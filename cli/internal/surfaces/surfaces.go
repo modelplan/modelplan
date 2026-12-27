@@ -53,6 +53,15 @@ func (b *builder) wake(at time.Time) {
 
 // Build writes both surfaces. It shows every subscription whatever the Deck has selected (D886).
 func Build(in Input) wire.Surfaces {
+	return build(in, false)
+}
+
+// BuildQuery also prepares the Glance for an answer that outlives its readings.
+func BuildQuery(in Input) wire.Surfaces {
+	return build(in, in.Params.At == nil)
+}
+
+func build(in Input, withExpiries bool) wire.Surfaces {
 	b := &builder{in: in}
 	list := b.members()
 	b.dense = len(list) >= denseFrom
@@ -88,7 +97,11 @@ func Build(in Input) wire.Surfaces {
 	if len(list) == 0 {
 		b.emptyGlance(&glance)
 	}
-	return wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next, At: in.Params.At}
+	out := wire.Surfaces{Glance: glance, Widget: widget, NextChangeAt: b.next, At: in.Params.At}
+	if withExpiries && len(glance.Rows) > 0 {
+		out.GlanceExpiries = b.glanceExpiries(glance, list, front(list, slots))
+	}
+	return out
 }
 
 // emptyGlance is the link and its words when no subscription is listed (#3050). Readers that are off, and a Mac on which no

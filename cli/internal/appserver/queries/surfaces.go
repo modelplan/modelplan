@@ -75,7 +75,7 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 		}
 		scopes := append([]string{}, view.Scopes...)
 		sort.Strings(scopes)
-		return appserver.Reply{Stamp: stamp, Scopes: scopes, Data: surfaces.Build(in)}, nil
+		return appserver.Reply{Stamp: stamp, Scopes: scopes, Data: surfaces.BuildQuery(in)}, nil
 	}}, nil
 }
 

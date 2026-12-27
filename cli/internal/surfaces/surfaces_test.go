@@ -342,7 +342,8 @@ func noticeScenes() []noticeScene {
 
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
-	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai", "scenes": scenes(), "noticeScenes": noticeScenes()}, "", "  ")
+	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
+		"scenes": scenes(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply()}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,6 +667,55 @@ func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 				t.Errorf("lane = %q, want %q", got, tc.lane)
 			}
 		})
+	}
+}
+
+func expiryReply() wire.Surfaces {
+	p := project(sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}, claudeOK)
+	return BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
+}
+
+func TestGlanceExpiryWhileWaitingForAnAnswer(t *testing.T) {
+	before := expiryReply()
+	if len(before.GlanceExpiries) == 0 || !before.GlanceExpiries[0].At.Equal(now.Add(time.Minute)) {
+		t.Fatalf("missing Glance expiry at the 42%% deadline: %+v", before.GlanceExpiries)
+	}
+	after := before.GlanceExpiries[0].Glance
+	if len(before.Glance.Rows) != 2 || len(after.Rows) != 2 || before.Glance.Rows[1].Value.EN != "42" {
+		t.Fatalf("expected two rows ending with 42%%: %+v -> %+v", before.Glance.Rows, after.Rows)
+	}
+	got := after.Rows[1]
+	if got.Value.EN == "42" || got.Short != nil || !strings.Contains(got.Spoken.EN, "out of date") {
+		t.Errorf("expired reading: %+v", got)
+	}
+	if !reflect.DeepEqual(before.Glance.Rows[0], after.Rows[0]) {
+		t.Errorf("unrelated row changed: %+v -> %+v", before.Glance.Rows[0], after.Rows[0])
+	}
+}
+
+func TestGlanceExpiryKeepsTheAgeInTheSingleWindowsSpeech(t *testing.T) {
+	p := project(sub{tool: "codex", windows: []rows.WindowInput{five(42, hour)}})
+	reply := BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
+	if len(reply.GlanceExpiries) == 0 || !reply.GlanceExpiries[0].At.Equal(now.Add(9*time.Minute)) {
+		t.Fatal("expected the reading to go stale ten minutes after it was read")
+	}
+	single := reply.GlanceExpiries[0].Glance.Single
+	if single == nil || single.Windows[0].Emphasis != wire.SurfaceEmphasisNone || single.Windows[0].Pace.EN != "10m ago" {
+		t.Fatalf("expected an old reading with its age: %+v", single)
+	}
+}
+
+func TestGlanceCountdownIsNotAnExpiry(t *testing.T) {
+	p := project(sub{tool: "codex", windows: []rows.WindowInput{five(42, 5*time.Minute)}})
+	reply := BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
+	if reply.NextChangeAt == nil || !reply.NextChangeAt.Before(now.Add(5*time.Minute)) {
+		t.Fatal("expected a countdown before the reset")
+	}
+	if len(reply.GlanceExpiries) != 1 || !reply.GlanceExpiries[0].At.Equal(now.Add(5*time.Minute)) {
+		t.Fatalf("expected only the reset: %+v", reply.GlanceExpiries)
+	}
+	if reply.GlanceExpiries[0].Glance.Single != nil {
+		t.Fatal("the single window must no longer show its percentage")
 	}
 }
 

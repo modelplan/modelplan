@@ -41,7 +41,9 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	subject := wire.SurfaceSubject{MemberID: row.MemberID, Name: text, Rest: text, Mark: wire.SurfaceMarkWarning, Spoken: text}
 	surface := wire.Surface{Unread: 2, NoteDrops: true, Subject: &subject, PeakLegend: &text, Single: &single, Lanes: &[]wire.SurfaceStripLane{strip}, LanesRest: &text, State: wire.SurfaceReady, Title: text, Range: text, RangeDays: &days, Columns: &columns, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{label}}
 	alias := wire.SurfaceAlias{MemberID: row.MemberID, Alias: "Work"}
-	for _, value := range []any{card, speech, subject, peak, single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, At: &now},
+	expiry := wire.SurfaceGlanceExpiry{At: now, Glance: surface}
+	for _, value := range []any{card, speech, subject, peak, single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, expiry,
+		wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, GlanceExpiries: []wire.SurfaceGlanceExpiry{expiry}, At: &now},
 		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, Aliases: []wire.SurfaceAlias{alias},
 			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8, GlanceOpened: &opened, At: &now}} {
 		if reflect.TypeOf(value) == t {

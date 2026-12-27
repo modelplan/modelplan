@@ -13,6 +13,7 @@ import XCTest
         struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }
         let now: Date
         let scenes: [Scene]
+        let glanceExpiry: WireSurfaces
     }
     private struct Picture { let lines: [TEQuotaInk.Line]; let bitmap: NSBitmapImageRep }
 
@@ -99,6 +100,21 @@ import XCTest
             cell["emphasis"] = "none"
             row[key] = cell
         }
+    }
+
+    func testExpiredReadingLeavesThePictureAndSpeech() throws {
+        let fixture = try Self.fixture()
+        let reply = fixture.glanceExpiry
+        let expiry = try XCTUnwrap(reply.glanceExpiries?.first)
+        let before = try Self.picture(reply.glance, now: fixture.now, chinese: false, file: "before-expiry")
+        let after = try Self.picture(expiry.glance, now: fixture.now.addingTimeInterval(60), chinese: false, file: "expiry") {
+            XCTAssertTrue($0.elements[1].spoken.contains("out of date"))
+            XCTAssertFalse($0.elements[1].spoken.contains("42%"))
+        }
+        XCTAssertTrue(before.lines.contains { $0.text == "42" && $0.white })
+        XCTAssertFalse(after.lines.contains { $0.text == "42" })
+        let valid = try XCTUnwrap(before.lines.first { $0.text == "62" && $0.white })
+        XCTAssertTrue(after.lines.contains(valid))
     }
 
     private static func picture(_ surface: WireSurface, now: Date, chinese: Bool, dark: Bool = true, unread: Bool = false,

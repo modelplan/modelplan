@@ -42,8 +42,16 @@ type Surfaces struct {
 	Widget Surface `json:"widget"`
 	// NextChangeAt is the first instant at which any of this reads differently from the clock alone. Ask again then.
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
+	// GlanceExpiries are the successive pictures to use while waiting for a new answer.
+	// They change only expired readings and the parts of the Glance that depend on them.
+	GlanceExpiries []SurfaceGlanceExpiry `json:"glanceExpiries,omitempty" null:"forbidden"`
 	// At repeats the query's previewed instant, so the client tells such a reply from one for now.
 	At *time.Time `json:"at,omitempty" null:"forbidden"`
+}
+
+type SurfaceGlanceExpiry struct {
+	At     time.Time `json:"at"`
+	Glance Surface   `json:"glance"`
 }
 
 type Surface struct {
