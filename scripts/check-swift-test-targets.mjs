@@ -5,8 +5,8 @@
 //
 // A target counts as run when a `swift test --package-path <dir>` in a workflow or a composite action reaches its source
 // directory (the package's own manifest, or another manifest that declares the same directory: the root desktop/native
-// manifest runs most lane packages that way) and leaves at least one of its XCTestCase classes in. `swift test list` and
-// a `--filter` run do not count. `--skip` takes classes out, and so does the `preexistingSkip` of
+// manifest runs most lane packages that way) and leaves at least one XCTest case in. `swift test list` and
+// a `--filter` run do not count. `--skip` takes tests out, and so does the `preexistingSkip` of
 // native-test-partition.json for a run whose arguments come from a shell array: the native test partition builds those
 // arrays and verifies that its legs ran the rest of the package.
 //
@@ -141,6 +141,26 @@ export function automaticFiles(files) {
   return reached;
 }
 
+// Collect direct members of each class and its extensions, including extensions in other files.
+function testMethods(sources) {
+  const methods = new Map();
+  for (const [, source] of sources) {
+    const code = source.replace(SWIFT_COMMENTS, " ");
+    const scopes = [];
+    const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\s*\{|\bfunc\s+(test\w*)\s*\(\s*\)|[{}]/g;
+    for (const [token, owner, method] of code.matchAll(tokens)) {
+      if (token === "}") scopes.pop();
+      else if (method) {
+        const name = scopes.at(-1);
+        if (!name) continue;
+        if (!methods.has(name)) methods.set(name, []);
+        methods.get(name).push(method);
+      } else scopes.push(owner);
+    }
+  }
+  return methods;
+}
+
 // files: Map of repository path to text, for the Swift files and the partition manifest below NATIVE and the workflow and
 // action files.
 export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
@@ -155,6 +175,7 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
   for (const target of targets) {
     const inside = [...files].filter(([file]) => file.startsWith(`${target.sources}/`) && file.endsWith(".swift"));
     target.classes = inside.flatMap(([, text]) => testClasses(text));
+    target.methods = testMethods(inside);
   }
   const partition = files.has(PARTITION) ? JSON.parse(files.get(PARTITION)).packages : {};
   const preexisting = new Map(Object.values(partition).map((p) => [p.packagePath, p.preexistingSkip ?? []]));
@@ -168,7 +189,16 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
       const skips = [...run.skip, ...(run.array ? preexisting.get(run.dir) ?? [] : [])].map((pattern) => new RegExp(pattern));
       for (const target of targets) {
         if (target.dir !== run.dir) continue;
-        if (!target.classes.some((c) => !skips.some((skip) => skip.test(`${target.name}.${c}/`)))) continue;
+        const included = target.classes.some((c) => {
+          const prefix = `${target.name}.${c}/`;
+          const methods = target.methods.get(c);
+          if (!methods) {
+            // A class without discovered methods cannot prove coverage under a method filter.
+            return !skips.some((skip) => skip.source.includes("/") || skip.test(prefix));
+          }
+          return methods.some((method) => !skips.some((skip) => skip.test(prefix + method)));
+        });
+        if (!included) continue;
         if (!runners.has(target.sources)) runners.set(target.sources, new Set());
         runners.get(target.sources).add(file);
       }
@@ -188,7 +218,7 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
     } else if (!target.classes.length) {
       problems.push(`${label}: no XCTestCase class found in its sources, so nothing shows that it runs`);
     } else if (!by.length) {
-      problems.push(`${label}: no workflow runs it (no job names its package, or every run skips all its classes); add it to a job, or list it in FROZEN with its reason`);
+      problems.push(`${label}: no workflow runs it (no job names its package, or every run skips all its tests); add it to a job, or list it in FROZEN with its reason`);
     } else if (by.some((f) => automatic.has(f))) {
       run.push({ id: target.id, by: by.filter((f) => automatic.has(f)) });
       if (reason !== undefined) problems.push(`${label}: listed in OPT_IN, but ${run.at(-1).by[0]} runs it on its own; remove the entry`);

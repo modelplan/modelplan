@@ -409,6 +409,16 @@
       ]
     },
     {
+      "file": "RowsQuotaBalance.json",
+      "type": "RowsQuotaBalance",
+      "optional": [],
+      "required": [
+        "label",
+        "amount",
+        "read"
+      ]
+    },
+    {
       "file": "RowsQuotaCell.json",
       "type": "RowsQuotaCell",
       "optional": [
@@ -469,6 +479,14 @@
         },
         {
           "field": "headline",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "balance",
           "omission": true,
           "null": false,
           "wrongType": true,
@@ -2803,6 +2821,14 @@
       "type": "WireConsentGrantParams",
       "optional": [
         {
+          "field": "stopHistory",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        },
+        {
           "field": "forget",
           "omission": true,
           "null": true,
@@ -2894,6 +2920,14 @@
         },
         {
           "field": "disabledReason",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
+          "field": "historyKept",
           "omission": true,
           "null": true,
           "wrongType": true,
@@ -4303,6 +4337,14 @@
       "optional": [
         {
           "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "glanceOpened",
           "omission": true,
           "null": false,
           "wrongType": false,

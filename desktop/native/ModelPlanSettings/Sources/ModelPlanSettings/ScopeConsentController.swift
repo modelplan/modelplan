@@ -217,10 +217,19 @@ public struct FirstRunReading: Sendable, Equatable {
     }
 
     @discardableResult public func requestForget(scopes: [String]) -> ScopeConsentConfirmation? {
+        requestCleanup(scopes: scopes, mutation: .forget(scopes: scopes))
+    }
+
+    @discardableResult public func requestRemoval(forTool tool: String) -> ScopeConsentConfirmation? {
+        let scopes = facts?.scopes.filter { $0.tool == tool }.map(\.scope) ?? []
+        return requestCleanup(scopes: scopes, mutation: .remove(scopes: scopes))
+    }
+
+    private func requestCleanup(scopes: [String], mutation: ScopeConsentMutation) -> ScopeConsentConfirmation? {
         guard canMutate, !scopes.isEmpty, Set(scopes).count == scopes.count, let facts else { return nil }
         let accepted = facts.scopes.filter { scopes.contains($0.scope) }
         guard accepted.count == scopes.count, Set(accepted.map(\.tool)).count == 1 else { return nil }
-        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: .forget(scopes: scopes)))
+        let value = ScopeConsentConfirmation(id: UUID(), intent: .init(mutation: mutation))
         phase = .confirmation(value); changed(); return value
     }
 

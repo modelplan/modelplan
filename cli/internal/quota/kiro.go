@@ -88,6 +88,8 @@ func (e codexbarEntry) kiroExit(provider string) *rows.KiroExit {
 	return exit
 }
 
+var errKiroHidden = errors.New("Kiro hidden during initialize")
+
 func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	adapter := kiroAdapter{}
@@ -98,6 +100,9 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 		return e
 	}
 	raw, err := askKiro(ctx, bin)
+	if errors.Is(err, errKiroHidden) {
+		return codexbarEntry{Status: "ok", Withheld: true}
+	}
 	if err != nil {
 		e.Error = err.Error()
 		e.ErrorCode = errorCode(err)
@@ -276,6 +281,10 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 		return nil, err
 	}
 	*initialized = true
+	// The app can replace the do-not-read list while Kiro answers initialize.
+	if hiddenAccountsOf(ctx).unverified(kiroAdapter{}.Vendor()) {
+		return nil, errKiroHidden
+	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "_kiro/account/getUsage", "params": map[string]any{}}); err != nil {
 		return nil, err
 	}

@@ -393,6 +393,10 @@ extension CockpitWindowController {
       visibilityChanged()
     } catch { degrade("appearance", error: error) }
   }
+  public func endFailedPreview(at: Date) {
+    guard usesTE, web != nil, !ending, let raw = try? bridge.endFailedPreview(at: at) else { return }
+    delivery.send(raw, onRejected: { true })
+  }
   /// #1756: open this tool's consent disclosure on the TE Deck (Glance's "Allow in the Deck").
   public func reviewConsent(_ tool: String) -> Bool {
     guard usesTE, web != nil, !ending, bridge.ready, !bridge.blocked, let raw = try? bridge.consentReview(tool: tool) else { return false }

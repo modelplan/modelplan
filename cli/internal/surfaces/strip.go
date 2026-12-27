@@ -111,19 +111,25 @@ func (b *builder) peakLegend(m member, lanes []wire.SurfaceStripLane) *rows.Text
 		return nil
 	}
 	peaks, hours, tentative := b.peaksOf(m), []rows.Text{}, 0
+	days, starts := map[string][]rows.Text{}, map[string][]time.Time{}
 	for _, p := range peaks {
-		if said := b.peakHours(p); !slices.Contains(hours, said) {
+		start := p.StartsAt.In(b.in.Zone)
+		date := start.Format(time.DateOnly)
+		said := b.peakHours(p)
+		days[date], starts[date] = append(days[date], said), append(starts[date], start)
+		if !slices.Contains(hours, said) {
 			hours = append(hours, said)
 		}
 		if p.Status != "confirmed" {
 			tentative++
 		}
 	}
+	weekdays, differ := b.weekdayHours(days, starts)
 	said := joinTexts(hours, "、", ", ")
-	if len(hours) > 2 {
+	if len(hours) > 2 || differ {
 		said = text("各段时间不同", "hours differ")
-	} else if b.everyWeekday(m) {
-		said = plus(text("工作日 ", "weekdays "), said)
+	} else if weekdays != nil {
+		said = plus(text("工作日 ", "weekdays "), joinTexts(weekdays, "、", ", "))
 	}
 	tail := rows.Text{}
 	switch tentative {
@@ -149,32 +155,52 @@ func (b *builder) peakHours(p wire.CockpitPeak) rows.Text {
 	return same(from.Format(layout) + "–" + until.Format(layout))
 }
 
-// everyWeekday: in the days ahead each Monday to Friday has the same peaks and the weekend has none. Today counts only
-// while a peak of it is known.
-func (b *builder) everyWeekday(m member) bool {
-	days := map[string]int{}
-	for _, p := range b.in.Peaks {
-		if local := p.StartsAt.In(b.in.Zone); p.RowID == m.row.ID {
-			if local.Weekday() == time.Saturday || local.Weekday() == time.Sunday {
-				return false
-			}
-			days[local.Format(time.DateOnly)]++
-		}
-	}
+// weekdayHours returns the full weekday schedule and whether the days differ. days and starts hold the peaks of each
+// date in order: their hours as said, and when they start.
+func (b *builder) weekdayHours(days map[string][]rows.Text, starts map[string][]time.Time) (weekdays []rows.Text, differ bool) {
 	y, month, d := b.in.Now.In(b.in.Zone).Date()
-	count := 0
-	for i := 1; i < 7; i++ {
+	var today []rows.Text
+	var seventh []time.Time // when the peaks of the weekday schedule start on day 7
+	for i := range 8 {
 		day := time.Date(y, month, d+i, 12, 0, 0, 0, b.in.Zone)
+		date := day.Format(time.DateOnly)
+		hours := days[date]
+		// The strip ends inside day 7, so a day 7 without a drawn peak says nothing.
+		if i == 7 && len(hours) == 0 {
+			break
+		}
 		if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+			if len(hours) > 0 {
+				return nil, false
+			}
 			continue
 		}
-		n := days[day.Format(time.DateOnly)]
-		if n == 0 || count != 0 && n != count {
-			return false
+		switch {
+		case i == 0:
+			today = hours
+		case i == 7:
+			// It has the peaks of the schedule that start before the strip ends.
+			drawn := 0
+			for drawn < len(seventh) && seventh[drawn].Sub(b.in.Now) <= b.reach() {
+				drawn++
+			}
+			differ = differ || !slices.Equal(hours, weekdays[:drawn])
+		case len(hours) == 0:
+			return nil, false
+		case weekdays == nil:
+			weekdays = hours
+			for _, start := range starts[date] {
+				seventh = append(seventh, start.AddDate(0, 0, 7-i))
+			}
+		case !slices.Equal(weekdays, hours):
+			differ = true
 		}
-		count = n
 	}
-	return true
+	// peaksOf has already dropped today's ended peaks.
+	if len(today) > len(weekdays) || !slices.Equal(today, weekdays[len(weekdays)-len(today):]) {
+		differ = true
+	}
+	return weekdays, differ
 }
 
 // hasQuota: a subscription with a quota window. A prepaid balance, ZCode's count of MCP calls alone and a tool that was
