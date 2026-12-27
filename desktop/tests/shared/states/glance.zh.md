@@ -77,16 +77,16 @@
 
 ## 7. lanes-rest
 
-- 中文字样：其余 {n} 个都够用到下次重置；其余 {n} 个里，{m} 个够用到下次重置；另有 {n} 个在这 7 天内有变化，见上方各行
-- 英文字样：The other {n} last to their reset; {m} of the other {n} last to their reset; {n} more change in these 7 days, see the rows
-- 情形：Five or more; some have no lane
-- 要看到：One line under three lanes about the others
+- 中文字样：其余 {n} 个都够用到下次重置；其余 {n} 个里，{m} 个够用到下次重置；另有 {n} 个在这 7 天内有变化，见上方各行；{n} 个都没有当前额度读数
+- 英文字样：The other {n} last to their reset; {m} of the other {n} last to their reset; {n} more change in these 7 days, see the rows; None of the {n} has a current quota reading
+- 情形：Five or more; some or all have no lane
+- 要看到：One line about the others under three lanes, or about all tools when no lane is picked. No line when all await consent.
 - 操作：none
 - 不能出现：individual lanes
 - 放不下时：One 10 px line, ~296 px, ellipsis at end.
 - 出处：design v5
 - 引擎场景：some_judged_six
-- 代码与设计不同处：Code also has "其余 N 个没有已知的提前用完 / No early run-out known for the other N" and "N 个都没有当前读数"-type lines. main writes "够用到恢复" for "够用到下次重置", and "还有 {n} 个这 7 天里有变化，看上面的行" for "另有 {n} 个在这 7 天内有变化，见上方各行".
+- 代码与设计不同处：Code also has "其余 N 个没有已知的提前用完 / No early run-out known for the other N" and counts only tools with quota windows when no lane is picked. main writes "够用到恢复" for "够用到下次重置", and "还有 {n} 个这 7 天里有变化，看上面的行" for "另有 {n} 个在这 7 天内有变化，见上方各行".
 
 ## 8. monthly-column-only
 
