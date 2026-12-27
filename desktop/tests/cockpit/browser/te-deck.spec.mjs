@@ -2040,13 +2040,16 @@ test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter',
     const columns = getComputedStyle(el).gridTemplateColumns.split(' ').map(Number.parseFloat);
     const label = el.querySelector('strong span[title]');
     const reading = el.querySelector('[data-role=quota-value]');
-    return { columns, gap: reading.getBoundingClientRect().left - label.getBoundingClientRect().right, overflow: getComputedStyle(label).textOverflow,
+    const mark = label.nextElementSibling;
+    return { columns, gap: reading.getBoundingClientRect().left - mark.getBoundingClientRect().right, overflow: getComputedStyle(label).textOverflow,
+      markerGap: mark.getBoundingClientRect().left - label.getBoundingClientRect().right,
       clips: label.scrollWidth > label.clientWidth };
   });
   // The approved grid: columns at glass x 150, 246 and 342, right edge 442, and an 8 px label gutter.
   expect(geometry.columns).toEqual([120, 96, 96, 100]);
   expect(geometry).toMatchObject({ overflow: 'ellipsis', clips: true });
   expect(geometry.gap).toBeCloseTo(8, 1);
+  expect(geometry.markerGap).toBeCloseTo(3, 1);
 });
 
 test('D712: the empty dot matrix shows a muted Model legend with no lit dots', async ({ page }) => {
