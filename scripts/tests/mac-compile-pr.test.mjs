@@ -231,11 +231,11 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   const capturing = steps.slice(at).filter((s) => s.id === "captures" || s.id === "capture" || s.uses?.startsWith("actions/upload-artifact@"));
   assert.equal(capturing.length, 4, "declaration, capture and both uploads");
   for (const step of capturing) assert.equal(step["continue-on-error"], true, step.name ?? step.id ?? step.uses);
-  assert.ok(steps.slice(0, at).every((s) => s["continue-on-error"] === undefined), "compile, checks and tests block");
+  assert.ok(steps.slice(0, steps.findIndex((s) => s.id === "capture")).every((s) => s.id === "captures" || s["continue-on-error"] === undefined), "compile, checks and tests block");
   const own = capturing.reduce((sum, s) => sum + Number(s["timeout-minutes"]), 0);
   const [, with_, without] = /inputs\.captures == 'true' && (\d+) \|\| (\d+)/.exec(jobs.build["timeout-minutes"]);
   assert.ok(Number(without) === 90 && own <= Number(with_) - 90, `captures (${own} min) fit on top of the 90`);
-  assert.match(steps[at].run, /date \+%s\) - STARTED\)\) -le 5400/, "captures start only within the 90 minutes");
+  assert.match(steps.find((s) => s.id === "capture").run, /date \+%s\) - STARTED\)\) -le 5400/, "captures start only within the 90 minutes");
   assert.equal(steps.find((s) => s.name === CAPTURES_DONE_STEP).if, "${{ !cancelled() && steps.keep.outcome == 'success' }}");
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
@@ -346,7 +346,7 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   const step = steps.find((s) => s.id === "gui");
   assert.match(step.run, /bash desktop\/native\/tools\/ci\/pr-gui-classes\.sh$/m);
   assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
-  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "captures"));
+  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "capture"));
   assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
   // The app compiles the pins in, and the tests start this CLI: both are made before the build, and none may fail quietly.
   const at = (name) => steps.findIndex((s) => s.name === name);

@@ -326,11 +326,11 @@ export const touchesSmokeScope = (paths) => paths.some((path) => !path.endsWith(
 // Scope decisions cannot exempt result jobs when the trusted queue diff includes producer changes. The native smoke
 // follows this candidate's own diff, so the trusted path policy judges candidatePaths: the paths changed since the
 // group's own base, null when they could not be read.
-export function producerJobsState(runs, sha, { allowSmokeRetry = false, candidatePaths = null } = {}) {
+export function producerJobsState(runs, sha, { allowSmokeRetry = false, candidatePaths = null, hasMacCover } = {}) {
   if (!Array.isArray(candidatePaths)) return { state: "pending", why: "candidate diff unavailable for the native smoke policy" };
   const layout = allowSmokeRetry ? queueSmokeLayout(runs, sha) : queueScopeLayout(runs, sha);
   if (layout.state !== "success") return layout;
-  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true, hasMacCover });
   if (evidence.unexpected.length) return { state: "failure", why: evidence.unexpected.join(", ") };
   if (evidence.missing.length) return { state: "pending", why: evidence.missing.join(", ") };
   const byPath = new Map(layout.runs.map((run) => [run.path, run]));
@@ -458,13 +458,19 @@ export function runWithoutTrainLegs(run, shared = null) {
 // explicit required jobs and their scope decisions, including the native smoke.
 export function queueRequiredEvidence(runs, shared = null, { hasMacCover = () => false, train = false, exactJobs = false } = {}) {
   const missing = [], unexpected = [];
+  const waiveBuild = train && shared?.get(`${DESKTOP}:train`) === true;
   for (const run of runs) {
     if (!Object.hasOwn(SHARED_SCOPE_OUTPUTS, run.path)) continue;
     if (!Array.isArray(run.jobs) || !run.jobs.length) { missing.push(`${family(run.path)} jobs not read`); continue; }
-    if (!train && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
+    if (!waiveBuild && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs, run)) {
       const builds = run.jobs.filter((j) => j.name === "neutral-build");
-      if (builds.length !== 1 || !onMacRunner(builds[0]) || builds[0].status !== "completed" || builds[0].conclusion !== "success")
+      const [build] = builds;
+      const valid = builds.length === 1 && onMacRunner(build);
+      if (valid && ["queued", "in_progress"].includes(build.status) && build.conclusion == null) {
+        missing.push("macos-distribution: neutral-build unfinished");
+      } else if (!valid || build.status !== "completed" || build.conclusion !== "success") {
         unexpected.push("macos-distribution: neutral-build must succeed under shared run=true or have verified macOS cover");
+      }
     }
     const evidence = requiredEvidence(TRAIN_REQUIRED.filter((e) => e.workflow === run.path), run.jobs, shared, exactJobs);
     missing.push(...evidence.missing.map((reason) => `${family(run.path)}: ${reason}`));

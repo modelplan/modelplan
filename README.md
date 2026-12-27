@@ -46,7 +46,7 @@ See regular quota resets, known peak and off-peak periods, and extra quota reset
 
 **[Download the Mac beta](https://modelplan.ai/download)** · [Installation guide](docs/install-beta.md) · [Desktop source](desktop/)
 
-Requires Apple silicon and macOS 15 or later. Current beta builds are ad-hoc signed and unnotarized. Follow the guide to download, verify and update manually.
+Requires Apple silicon and macOS 15 or later. The Mac beta is signed with Developer ID and notarized by Apple. ModelPlan checks for updates automatically by default and asks before installing them.
 
 ## Website
 
@@ -189,7 +189,7 @@ Yes: the read-only API needs no key ([OpenAPI](https://modelplan.ai/openapi.json
 
 | | Directory | What it is |
 | --- | --- | --- |
-| Desktop app (preview) | [`desktop/`](desktop/) | A native macOS quota cockpit with a widget, effort comparison, launch field in the official edition, calendar and local sessions. Ad-hoc signed, not notarized |
+| Desktop app (preview) | [`desktop/`](desktop/) | A native macOS quota cockpit with a widget, effort comparison, launch field in the official edition, calendar and local sessions. Signed with Developer ID and notarized by Apple |
 | **ModelPlan Skill** | [`skills/model-plan/`](skills/model-plan/) | For any agent with Skills: model and effort choice, the multiplier for each step up, planning around your remaining quota and reset times |
 | Claude Code plugin | [`claude-code/`](claude-code/) | The Skill, `/modelplan:*` commands, status line and a prompt hook that shows you new hints and gives Claude a short task-start brief once per session and a factual line only when a window will not last to its reset (re-sent after compaction) |
 | Codex plugin | [`codex/`](codex/) | The Skill and a GPT effort dashboard with a ⚡ Fast / Ultrafast switch, your Codex quota and public reset notices |
@@ -197,7 +197,7 @@ Yes: the read-only API needs no key ([OpenAPI](https://modelplan.ai/openapi.json
 | Open data | [`data/`](data/) | The reviewed data behind the site: plan tiers, prices, quota metering, calendars, model identities and effort policies. Mirrored from modelplan.ai on every change, one pull request each |
 | Methodology | [`METHODOLOGY.md`](METHODOLOGY.md) | How ability, cost, time and the ★ effort are worked out, and the sources |
 
-Mac beta installation (ad-hoc signed, not notarized): [English](docs/install-beta.md) · [简体中文](docs/mac-beta-install.zh-CN.md).
+Mac beta installation: [English](docs/install-beta.md) · [简体中文](docs/mac-beta-install.zh-CN.md).
 
 ## Contributing
 
