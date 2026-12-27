@@ -300,6 +300,34 @@
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
+    "3561-te-knob-focus": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3561KnobFocus",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3561.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-knob-keyboard-preview-silver-en-US.png",
+        "deck-knob-keyboard-preview-silver-zh-CN.png",
+        "deck-knob-keyboard-preview-black-en-US.png",
+        "deck-knob-keyboard-preview-black-zh-CN.png",
+        "deck-knob-keyboard-left-silver-en-US.png",
+        "deck-knob-keyboard-left-silver-zh-CN.png",
+        "deck-knob-keyboard-left-black-en-US.png",
+        "deck-knob-keyboard-left-black-zh-CN.png",
+        "deck-knob-pointer-preview-silver-en-US.png",
+        "deck-knob-pointer-preview-silver-zh-CN.png",
+        "deck-knob-pointer-preview-black-en-US.png",
+        "deck-knob-pointer-preview-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
     "2083-te-deck-light": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture2083DeckLight",
       "harnessFiles": [
