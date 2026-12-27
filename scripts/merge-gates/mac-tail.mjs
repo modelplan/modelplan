@@ -22,6 +22,7 @@
 import { appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { client } from "./github.mjs";
 import { ACTIVE, readQueue } from "./gui-defer.mjs";
 import { queueFamilyRun, queueRunSources } from "./queue-mac.mjs";
@@ -39,7 +40,7 @@ export const ALL_PATHS = "*";
 export const watchedBy = (paths) => {
   if (paths === ALL_PATHS) return () => true;
   const re = new RegExp(paths);
-  return (list) => list.some((p) => re.test(p));
+  return (list) => list.some((p) => !distributionTest(p) && re.test(p));
 };
 
 // The queue entries after this one that are built or being merged. Found by PR number or group commit.

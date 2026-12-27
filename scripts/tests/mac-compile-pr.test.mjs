@@ -6,8 +6,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
+import { distributionTest } from "../ci-ok/mac-inputs.mjs";
+import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
-import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf } from "../merge-gates/rules.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -34,6 +36,31 @@ test("#3032: no Mac only when every changed file is provably unaffected", () => 
     assert.equal(macAffected(file), true, file);
     assert.equal(ask(["docs/a.md", file]).mac, true, file);
   }
+});
+
+test("#3885: the U10 discovery class alone takes no Mac, including the #3877 repair", () => {
+  const dir = "desktop/native/tools/distribution/";
+  const job = parseWorkflowYaml(read(".github/workflows/u10-candidate.yml")).doc.jobs.contracts;
+  assert.ok(job.steps.some((step) => step.run?.split("\n").includes(
+    `python3 -m unittest discover -s ${dir.slice(0, -1)} -p 'test_*.py' -v`)));
+  const file = dir + "test_developer_id.py";
+  for (const name of [file, dir + "test_new_tool2.py", dir + "test_.py"]) {
+    assert.equal(distributionTest(name), true, name);
+    assert.equal(ask([name]).mac, false, name);
+    assert.equal(touchesSmokeScope([name]), false, name);
+  }
+  for (const name of ["release.py", "test.py", "nested/test_new.py", "test_new.py.swift", "test_new.py\n", "test_a-b.py"]) {
+    assert.equal(ask([dir + name]).mac, true, name);
+    assert.equal(touchesSmokeScope([dir + name]), true, name);
+  }
+  for (const paths of [[file, SETTINGS], prPaths([{ filename: file, previous_filename: SETTINGS }]),
+    prPaths([{ filename: SETTINGS, previous_filename: file }])]) {
+    assert.equal(ask(paths).mac, true);
+    assert.equal(touchesSmokeScope(paths), true);
+  }
+  assert.equal(ask([file], { changed_files: FILE_LIST_LIMIT }).mac, true);
+  assert.equal(ask([file], { body: "Design-captures: settings-general" }).mac, true);
+  assert.equal(ask([file], { draft: true, labels: [{ name: "pictures" }] }).mac, true);
 });
 
 test("#3675: verification Python and Markdown need no Mac build or status, but a Swift change beside them does", () => {
@@ -87,6 +114,70 @@ test("#3032 review 8: a file list GitHub cut off compiles, for the planner as fo
 // The folders in which only the files of MAC_READS start the Mac, and the files outside Swift that the job's planner reads.
 const WATCHED = /^desktop\/(cockpit|tests\/(cockpit|shared))\//;
 const PLANNERS = ["scripts/mac-compile/plan.mjs", "scripts/mac-compile/pr.mjs", "desktop/native/tools/ci/native_test_partition.py"];
+
+// Check even a new module that isn't in git ls-files yet. A bare filename can be
+// relative to a working directory, and discovery can read a whole class at once.
+function checkDistributionReads(source, text) {
+  const possibleRead = /\btest_\w*\.py\b|\b(?:from|import)\s+(?:distribution\.)?test_\w+|\bdistribution\/[^\s"']*[*?]|\b(?:discover|glob|listdir|walk|find|cp|rsync)\b[^\n]*\bdistribution\b/;
+  const match = text.match(possibleRead);
+  assert.ok(!match, `${source} may read a distribution test: ${match?.[0]}`);
+  if (source.endsWith("Package.swift")) {
+    for (const [, resource] of text.matchAll(/\.(?:copy|process)\(\s*"([^"]+)"/g)) {
+      const folder = posix.normalize(resource).replace(/\/$/, "");
+      assert.doesNotMatch(folder, /(?:^|\/)(?:tools|distribution|native|desktop|\.\.|\.)$/, `${source} packages ${resource}`);
+    }
+  }
+}
+
+test("#3885: a Mac step, script or resource that reads a distribution test fails the scan", () => {
+  for (const command of [
+    "python3 desktop/native/tools/distribution/test_future.py",
+    "python3 -m unittest discover -s desktop/native/tools/distribution",
+    "cp tools/distribution/*.py target",
+    "from distribution import test_future",
+    '.copy("tools")', '.process("tools/distribution")',
+  ]) assert.throws(() => checkDistributionReads("Package.swift", command), assert.AssertionError, command);
+  const tracked = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\0");
+  const readers = new Set(tracked.filter((file) => file.endsWith(".swift")));
+  const scripts = new Set(tracked.filter((file) => /\.(?:sh|py|pl|mjs|js)$/.test(file)));
+  // Follow the command names, including scripts called through shell variables.
+  // The registry supplies the capture verifiers and npm supplies the build entry.
+  const jobs = [
+    ["mac-compile-pr-job", "build"], ["desktop", "native-smoke"], ["desktop", "app-smoke"],
+  ];
+  const commands = jobs.map(([workflow, job]) => {
+    const doc = parseWorkflowYaml(read(`.github/workflows/${workflow}.yml`)).doc;
+    return doc.jobs[job].steps.map((step) => step.run ?? JSON.stringify(step.with ?? {})).join("\n");
+  });
+  const inputs = new Map([
+    ["Mac steps", commands.join("\n")],
+    ["capture registry", JSON.stringify(registry)],
+    ["cockpit build", JSON.stringify(JSON.parse(read("desktop/cockpit/package.json")).scripts.build)],
+  ]);
+  for (const [source, text] of inputs) {
+    checkDistributionReads(source, text);
+    for (const script of scripts) if (text.includes(script)) readers.add(script);
+  }
+  for (const file of ["desktop/cockpit/build.mjs", "desktop/native/tools/ci/gui_test_selection.py",
+    "desktop/native/tools/ci/gui-watchdog.pl", "scripts/mac-compile/seedlib.sh"]) readers.add(file);
+  for (const file of scripts) if (file.startsWith("desktop/native/tools/app-smoke/test_")) readers.add(file);
+  for (const source of readers) {
+    const text = read(source);
+    checkDistributionReads(source, source.endsWith("Package.swift") ? text.replace(/exclude:\s*\[[^\]]*\]/g, "") : text);
+    if (source.endsWith(".swift")) continue;
+    const code = text.replace(/^\s*(?:#|\/\/).*$/gm, "");
+    for (const [, spec] of code.matchAll(/([\w./-]+\.(?:sh|py|pl|mjs|js))\b/g)) {
+      const relative = posix.join(posix.dirname(source), spec);
+      // The planner imports the Linux gate's review lists, which contain test paths.
+      if (relative.startsWith("scripts/merge-gates/") && source.startsWith("scripts/mac-compile/")) continue;
+      if (scripts.has(relative)) readers.add(relative);
+      else if (scripts.has(spec)) readers.add(spec);
+    }
+  }
+  for (const script of ["scripts/mac-compile/run.sh", "desktop/native/tools/ci/pr-gui-classes.sh",
+    "desktop/native/verification/test-animation-observer.mjs", "desktop/native/tools/package-neutral.sh"])
+    assert.ok(readers.has(script), script);
+});
 
 test("#3032: a repository file that a Swift source or the Mac job's planner reads is never listed as unaffected", () => {
   const tracked = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean);

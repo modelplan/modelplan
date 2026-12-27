@@ -1615,13 +1615,16 @@ test("D254 pr-scope reads NUL-separated paths: tab, quote, newline and unicode n
       git("add", "-A"); git("commit", "-qm", "pr");
       git("checkout", "-q", "-B", "merge", "main"); git("merge", "-q", "--no-ff", "-m", "m", "pr");
       const out = `${dir}.out`; fs.writeFileSync(out, "");
-      const r = spawnSync("bash", ["-c", sh], { cwd: dir, env: { PATH: process.env.PATH, MAC_PATHS: macPaths, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, ...extraEnv }, encoding: "utf8" });
+      const r = spawnSync("bash", ["-c", sh], { cwd: dir, env: { PATH: process.env.PATH, GITHUB_WORKSPACE: process.cwd(), MAC_PATHS: macPaths, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, ...extraEnv }, encoding: "utf8" });
       return { status: r.status, out: fs.readFileSync(out, "utf8").trim() };
     };
     for (const name of ["desktop/native/with\ttab.swift", 'desktop/native/with"quote.swift', "desktop/native/with\nnewline.swift", "desktop/native/\u00fcn\u00efcode-\u4e2d.swift"])
       assert.deepEqual(scope([name]), { status: 0, out: "mac=true" }, JSON.stringify(name));
     assert.deepEqual(scope(["docs/a.txt", "desktop/native/only.md"]), { status: 0, out: "mac=false" }, "no Mac path, markdown only");
     assert.deepEqual(scope(["docs/with\ttab.txt"]), { status: 0, out: "mac=false" });
+    const distribution = "desktop/native/tools/distribution/test_developer_id.py";
+    assert.deepEqual(scope([distribution]), { status: 0, out: "mac=false" });
+    assert.deepEqual(scope([distribution, "desktop/native/a.swift"]), { status: 0, out: "mac=true" });
     // A failing diff stops the step instead of emitting mac=false.
     const bad = scope(["desktop/native/a.swift"], { GIT_DIR: `${dir}/nowhere` });
     assert.notEqual(bad.status, 0);

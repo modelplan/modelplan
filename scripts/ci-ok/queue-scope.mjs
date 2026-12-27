@@ -11,6 +11,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { fullQueueCI } from "./producer-scope.mjs";
+import { macInputs } from "./mac-inputs.mjs";
 import results from "./results.json" with { type: "json" };
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -39,6 +40,7 @@ export function queueScope({ base, mode = "" }) {
   const workflow = (family) => readFileSync(`.github/workflows/${family}.yml`, "utf8");
   const changed = (from, ...only) => git("diff", "--no-renames", "--name-only", "-z", from, "HEAD", "--", ...only);
   const own = changed(base);
+  const ownMac = macInputs(own);
   const full = fullQueueCI();
   const list = (family, key = "QUEUE_PATHS") => pathList(workflow(family), key, family);
   const out = {};
@@ -46,17 +48,17 @@ export function queueScope({ base, mode = "" }) {
     const family = path.slice(".github/workflows/".length, -".yml".length);
     out[`${family}-run`] = true;
   }
-  for (const family of MAC) out[`${family}-run`] = matches(list(family), own);
+  for (const family of MAC) out[`${family}-run`] = matches(list(family), ownMac);
   // The visual job has its own list, exactly the gate's (scripts/merge-gates/visual.mjs VISUAL_PATHS).
   out["u11-cockpit-visual"] = matches(list("u11-cockpit", "VISUAL_PATHS"), own) || full;
 
   const desktop = list("desktop");
-  const ownDesktop = matches(desktop, own);
+  const ownDesktop = matches(desktop, ownMac);
   // The required smoke follows this candidate's own diff in both modes.
-  out["desktop-smoke_mac"] = matches(list("desktop", "MAC_PATHS"), changed(base, ":(exclude,glob)**/*.md"));
+  out["desktop-smoke_mac"] = matches(list("desktop", "MAC_PATHS"), macInputs(changed(base, ":(exclude,glob)**/*.md")));
   // D587: train mode takes the full macOS and GUI legs off the group. Otherwise they follow the whole group window (D547).
   const train = mode.toLowerCase() === "train";
-  const mac = !train && (ownDesktop || matches(desktop, changed(git("merge-base", "HEAD", "origin/main").trim())));
+  const mac = !train && (ownDesktop || matches(desktop, macInputs(changed(git("merge-base", "HEAD", "origin/main").trim()))));
   out["desktop-train"] = train;
   out["desktop-gui"] = mac;
   out["desktop-hosted"] = mac;
