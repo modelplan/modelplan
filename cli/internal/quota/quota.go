@@ -937,7 +937,8 @@ func evalWindow(w *Window, now time.Time) {
 		return
 	}
 	used := *w.UsedPercent
-	w.RemainingPercent = round1(math.Max(0, 100-used))
+	remaining := math.Max(0, 100-used)
+	w.RemainingPercent = &remaining
 	if w.ResetsAt != nil {
 		in := w.ResetsAt.Sub(now)
 		m := int(math.Ceil(in.Minutes()))

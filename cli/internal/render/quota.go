@@ -421,10 +421,16 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 		}
 		if c := a.Credits; c != nil {
 			bal := q.Unlimited
-			if c.Balance != nil {
+			label := q.Credits + " "
+			if c.Unit == "money" {
+				label = ""
+				if c.Balance != nil {
+					bal = rows.Money(rows.Credits{Balance: c.Balance, Currency: c.Currency}, false)
+				}
+			} else if c.Balance != nil {
 				bal = Thousands(*c.Balance)
 			}
-			line := fmt.Sprintf("  %s %s %s", s.c(gold, "◇"), q.Credits, s.c(hi, bal))
+			line := fmt.Sprintf("  %s %s%s", s.c(gold, "◇"), label, s.c(hi, bal))
 			if c.AgeMinutes != nil && *c.AgeMinutes >= int(quota.CreditsFresh/time.Minute) {
 				line += s.c(dim, " · "+fmt.Sprintf(q.ReadAgo, q.Dur(*c.AgeMinutes)))
 			}
