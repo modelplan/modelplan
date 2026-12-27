@@ -10,8 +10,11 @@ public struct ToolRowFacts: Equatable, Sendable {
     public let code: String?
     /// #3001: for `never_read`, how the last read ended.
     public let lastCause: String?
-    public init(consent: RowsConsent? = nil, state: RowsState? = nil, code: String? = nil, lastCause: String? = nil) {
+    public let cause: ReaderCauseEntry?
+    public init(consent: RowsConsent? = nil, state: RowsState? = nil, code: String? = nil, lastCause: String? = nil,
+                cause: ReaderCauseEntry? = nil) {
         self.consent = consent; self.state = state; self.code = code; self.lastCause = lastCause
+        self.cause = cause
     }
 }
 
@@ -126,6 +129,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             }
         }
         if actionableCode(facts?.code) == "never_read" {
+            if let cause = facts?.cause { return (cause.reason, true) }
             return (ReaderCauseTable.neverRead(lastCause: facts?.lastCause, tool: tool.tool, toolName: name), true)
         }
         if let code = actionableCode(facts?.code), !isKeychain(code),
@@ -133,7 +137,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             // #954 (G3-105): OpenCode Go's missing key keeps its own line (a found sign-in is not read, D230; the key
             // goes in OPENCODE_API_KEY); the row's fix still offers the manual key entry when there is one.
             if ReaderCauseTable.canonical(code) == "key_missing", let line = ToolKeyLines.keyMissingLine(tool) { return (line, true) }
-            return (entry.reason, !AlertSentence.notOpen(code, tool: tool.tool))
+            return (facts?.cause?.reason ?? entry.reason, !AlertSentence.notOpen(code, tool: tool.tool))
         }
         if tool.promptsKeychain {
             return (keychainPromptLine, false)
@@ -168,18 +172,20 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 if state == .needsConsent { code = "consent_required" }
             }
             let displayName = sub.name.english.isEmpty ? name(tool) : sub.name
-            let fix = code.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool, toolName: displayName.value(english), keyEntryAvailable: keyEntryAvailable) }
+            let cause = code == sub.causeCode ? sub.cause : (sub.causeCode == nil && code == toolFacts?.code && !stale ? toolFacts?.cause : nil)
+            let fix = code.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool, toolName: displayName.value(english),
+                                                               keyEntryAvailable: keyEntryAvailable, cause: cause) }
             let lastCause = code != "never_read" ? nil : sub.causeCode == "never_read" ? sub.lastCauseCode : toolFacts?.lastCause
             let status: SettingsText
             if code == "never_read" {
-                status = ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: displayName.value(english))
+                status = cause?.reason ?? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: displayName.value(english))
             } else if let fix, stale {
                 status = .init("The last reading is old · cause: \(fix.reason.english)",
                                "上次读数已过期 · 原因：\(fix.reason.chinese)")
             } else if let fix {
                 // Master spec §3.4 (D474): the same rung of the one reading ladder as the widget card ("读不到 · 需要登录");
                 // the fix button beside it is the one step. A cause without a rung keeps the shared table's sentence.
-                status = code.flatMap { ReadingLadder.entry(code: $0, tool: tool, toolName: displayName.value(english))?.title } ?? fix.reason
+                status = cause?.reason ?? code.flatMap { ReadingLadder.entry(code: $0, tool: tool, toolName: displayName.value(english))?.title } ?? fix.reason
             } else {
                 switch sub.source {
                 case .fresh: status = SettingsText("Reading works", "读取正常")
@@ -192,7 +198,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let capability = SubscriptionCapabilities.status(
                 tool: tool, toolName: displayName, scopes: tools.first { $0.tool.lowercased() == tool }?.scopes ?? [],
                 consent: toolFacts?.consent, quotaCode: code ?? (!stale && sub.source == .denied ? "consent_denied" : nil), quotaStale: stale,
-                quotaWaiting: code == nil && !stale && sub.source == .unavailable, quotaOff: sub.source == .readerDisabled, existingFix: fix, extra: capabilityFacts[tool] ?? [:], lastCause: lastCause)
+                quotaWaiting: code == nil && !stale && sub.source == .unavailable, quotaOff: sub.source == .readerDisabled,
+                existingFix: fix, extra: capabilityFacts[tool] ?? [:], lastCause: lastCause, engineCause: cause)
             var row = SubscriptionRow(id: id, tool: tool, name: displayName, plan: sub.plan, section: .added,
                                    consent: toolFacts?.consent, state: toolFacts?.state, causeCode: code,
                                    visible: !hiddenIDs.contains(id), position: index, addedCount: ordered.count,
@@ -216,13 +223,14 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                     // b7-owner-11g: a missing opt-in (ZCode's saved-login scope) is not "still reading"; the first-run list
                     // keeps dropping these codes through actionableCode, only this no-engine-row case keeps them.
                     let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
-                    let failFix = failCode.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable) }
+                    let failFix = failCode.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool.tool, toolName: displayName.english,
+                                                                               keyEntryAvailable: keyEntryAvailable, cause: toolFacts?.cause) }
                     let lastCause = failCode == "never_read" ? toolFacts?.lastCause : nil
                     var row = SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .added,
                                                    consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: false,
                                                    position: nil, addedCount: ordered.count,
                                                    status: failCode == "never_read"
-                                                       ? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool.tool, toolName: displayName.english)
+                                                       ? toolFacts?.cause?.reason ?? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool.tool, toolName: displayName.english)
                                                        : failFix?.reason ?? SettingsText("Reading…", "正在读取…"),
                                                    needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
                     row.causeFix = SubscriptionCapabilities.causeButton(tool: tool.tool, toolName: displayName, lastCause: lastCause, keyEntryAvailable: keyEntryAvailable)
@@ -233,7 +241,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 var fix: RowFixEntry?
                 let fixCode: String? = tool.block == .notSignedIn ? "not_signed_in" : (tool.block == nil ? actionableCode(toolFacts?.code) : nil)
                 if pre.needsAttention, let code = fixCode {
-                    fix = ReaderCauseTable.rowEntry(code: code, tool: tool.tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable)
+                    fix = ReaderCauseTable.rowEntry(code: code, tool: tool.tool, toolName: displayName.english,
+                                                    keyEntryAvailable: keyEntryAvailable, cause: toolFacts?.code == code ? toolFacts?.cause : nil)
                 }
                 detected.append(SubscriptionRow(id: tool.tool, tool: tool.tool, name: displayName, plan: "", section: .detected,
                                                 consent: toolFacts?.consent, state: toolFacts?.state, causeCode: nil, visible: true,

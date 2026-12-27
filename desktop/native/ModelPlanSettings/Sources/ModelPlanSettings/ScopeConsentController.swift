@@ -113,6 +113,7 @@ public struct FirstRunReading: Sendable, Equatable {
     /// The grant whose receipt says that nothing was saved.
     private var uncommittedRequestID: String?
     private var rowCodes: [String: RowsCode] = [:]
+    private var rowCauses: [String: ReaderCauseEntry] = [:]
     private var rowStates: [String: RowsState] = [:]
     /// #3001: how the last read of a paused tool ended.
     private var rowLastCauses: [String: RowsCode] = [:]
@@ -358,6 +359,9 @@ public struct FirstRunReading: Sendable, Equatable {
         for row in value.projection.rows where row.kind == .tool { consents[row.id] = row.consent }
         rowConsent = consents
         rowCodes = Dictionary(value.projection.rows.map { ($0.id, $0.reason.code) }, uniquingKeysWith: { first, _ in first })
+        rowCauses = Dictionary(value.projection.rows.map { row in
+            (row.id, ReaderCauseEntry(reason: row.reason, nextStep: row.nextStep))
+        }, uniquingKeysWith: { first, _ in first })
         rowStates = Dictionary(value.projection.rows.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         rowLastCauses = Dictionary(value.projection.rows.compactMap { row in row.reason.lastCause.map { (row.id, $0) } }, uniquingKeysWith: { first, _ in first })
         rowLocalUsage = Dictionary(value.projection.rows.compactMap { row in row.localUsage.map { (row.id.lowercased(), $0) } }, uniquingKeysWith: { first, _ in first })
@@ -415,7 +419,7 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
+        rowCauses = [:]; rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; retryNotices = [:]; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
@@ -619,7 +623,10 @@ public struct FirstRunReading: Sendable, Equatable {
         var ids = Set(rowCodes.keys).union(rowStates.keys)
         if let rowConsent { ids.formUnion(rowConsent.keys) }
         var result: [String: ToolRowFacts] = [:]
-        for id in ids { result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue, lastCause: rowLastCauses[id]?.rawValue) }
+        for id in ids {
+            result[id] = ToolRowFacts(consent: rowConsent?[id], state: rowStates[id], code: rowCodes[id]?.rawValue,
+                                     lastCause: rowLastCauses[id]?.rawValue, cause: rowCauses[id])
+        }
         return result
     }
     /// b8-owner-56: usage history and sessions answer to their own scope, not to the quota row's consent. A scope the user
@@ -1092,6 +1099,7 @@ extension ScopeConsentController {
     /// Test seam: put an engine row's state and readings in place without building a wire snapshot.
     func setRowForTesting(_ tool: String, state: RowsState, readings: [FirstRunReading] = [], code: String? = nil, lastCause: String? = nil) {
         rowCodes[tool] = code.flatMap { RowsCode(rawValue: $0) }
+        rowCauses[tool] = nil
         rowLastCauses[tool] = lastCause.flatMap { RowsCode(rawValue: $0) }
         rowStates[tool] = state; rowReadings[tool] = readings.isEmpty ? nil : readings; changed()
     }

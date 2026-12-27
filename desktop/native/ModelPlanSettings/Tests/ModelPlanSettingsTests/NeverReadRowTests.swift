@@ -79,10 +79,10 @@ import XCTest
     /// One retry link: where the cause's own button would only read again, the row keeps "Try again" alone.
     func testACauseWhoseButtonOnlyReadsAgainAddsNoSecondLink() throws {
         let cases: [(cause: String, line: SettingsText)] = [
-            ("network", .init("Never read successfully; automatic reading is paused. Last try: the reading could not reach the provider.",
-                              "从未读取成功，已暂停自动读取。上次尝试：无法连接服务商。")),
-            ("http_429", .init("Never read successfully; automatic reading is paused. Last try: the provider is receiving too many requests.",
-                               "从未读取成功，已暂停自动读取。上次尝试：请求太频繁。")),
+            ("network", .init("Never read successfully; automatic reading is paused. Last try: cannot reach the provider.",
+                              "从未读取成功，已暂停自动读取。上次尝试：连不上服务商。")),
+            ("http_429", .init("Never read successfully; automatic reading is paused. Last try: the provider is limiting requests.",
+                               "从未读取成功，已暂停自动读取。上次尝试：服务商正在限制请求。")),
         ]
         for item in cases {
             let built = model(paused(lastCause: item.cause))

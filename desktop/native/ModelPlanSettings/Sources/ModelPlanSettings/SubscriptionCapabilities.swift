@@ -171,7 +171,7 @@ public enum SubscriptionCapabilities {
     public static func status(tool: String, toolName: SettingsText, scopes: [String], consent: RowsConsent?,
                               quotaCode: String?, quotaStale: Bool, quotaWaiting: Bool, quotaAgeSeconds: Int? = nil,
                               quotaOff: Bool = false, existingFix: RowFixEntry?, extra: [ReaderCapability: CapabilityFacts] = [:],
-                              lastCause: String? = nil) -> CapabilityStatus {
+                              lastCause: String? = nil, engineCause: ReaderCauseEntry? = nil) -> CapabilityStatus {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
@@ -197,11 +197,11 @@ public enum SubscriptionCapabilities {
         cells.append(cell(.quota, quotaKind))
         if canon == "never_read" {
             // #3001: the whole sentence is the line; "Quota: can't read" in front of it would say less.
-            line = ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: toolName.english)
+            line = engineCause?.reason ?? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: toolName.english)
             fix = existingFix
             diagnosis = [id, canon, lastCause.map { ReaderCauseTable.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
         } else if quotaCode != nil || quotaStale {
-            let cause = canon.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
+            let cause = engineCause?.reason ?? canon.flatMap { ReaderCauseTable.entry(code: $0, tool: tool, toolName: toolName.english)?.reason }
             switch quotaKind {
             case .transient:
                 note(.quota, state: .init("temporarily unavailable", "暂时读不到"), cause: cause, code: canon,
@@ -216,7 +216,7 @@ public enum SubscriptionCapabilities {
                 note(.quota, state: .init("needs permission", "需要授权"), cause: nil, code: canon, button: button)
             case .stale:
                 // An old reading: the cause stays in the line; antigravity just needs the app open.
-                let hint: SettingsText? = id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason)
+                let hint: SettingsText? = engineCause?.reason ?? (id == "antigravity" ? opensAutomatically : (cause ?? existingFix?.reason))
                 note(.quota, state: .init("reading is old", "读数过期"), cause: hint, code: canon,
                      button: id == "antigravity" ? nil : existingFix)
             case .waiting where notOpen: line = cause
@@ -224,7 +224,7 @@ public enum SubscriptionCapabilities {
             default:
                 if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
-                    note(.quota, state: .init("can't read", "读不到"), cause: unrecognised, code: canon,
+                    note(.quota, state: .init("can't read", "读不到"), cause: engineCause?.reason ?? unrecognised, code: canon,
                          button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))
                 } else {
                     note(.quota, state: .init("can't read", "读不到"), cause: cause ?? existingFix?.reason, code: canon, button: existingFix)

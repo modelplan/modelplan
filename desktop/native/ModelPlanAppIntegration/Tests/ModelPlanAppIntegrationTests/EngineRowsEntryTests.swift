@@ -72,7 +72,15 @@ private actor RowsEntryClient: EngineClient {
         rows[0]["surfaces"] = ["menu", "settings", "dock"]
         if let tool { rows[0]["id"] = tool; rows[0]["name"] = ["en": "Antigravity", "zh": "Antigravity"] }
         rows[0]["state"] = state
-        rows[0]["reason"] = ["code": code, "text": ["en": code, "zh": code]]
+        let reasons: [String: (String, String)] = [
+            "runtime_missing": ("Node.js is required", "需要 Node.js"),
+            "closed": ("The quota could not be read; the reason is unknown", "读不到额度，原因未知"),
+            "parse_error": ("The reader could not parse the response", "返回的数据读不懂"),
+            "keychain_unavailable": ("Keychain access is unavailable", "现在打不开钥匙串"),
+            "http_401": ("The provider rejected the saved sign-in", "服务商拒绝了已保存的登录")
+        ]
+        let reason = try XCTUnwrap(reasons[code])
+        rows[0]["reason"] = ["code": code, "text": ["en": reason.0, "zh": reason.1]]
         rows[0].removeValue(forKey: "expiresAt"); rows[0].removeValue(forKey: "stateAfterExpiry")
         if accountless {
             rows[0]["accounts"] = [[String: Any]]()
@@ -414,7 +422,7 @@ private actor RowsEntryClient: EngineClient {
         // The rows builder's D322 output: surfaces Settings only, fresh, usage_not_reported, a current $0 USD balance.
         row["id"] = "grok"; row["vendorKey"] = "xai"; row["name"] = ["en": "Grok Build", "zh": "Grok Build"]
         row["surfaces"] = ["settings"]; row["state"] = "fresh"; row["consent"] = "allowed"
-        row["reason"] = ["code": "usage_not_reported", "text": ["en": "usage_not_reported", "zh": "usage_not_reported"]]
+        row["reason"] = ["code": "usage_not_reported", "text": ["en": "This plan reports no usage percentage; only the balance is shown", "zh": "该订阅不提供用量百分比，只显示余额"]]
         row["expiresAt"] = "2099-01-01T00:00:00Z"; row.removeValue(forKey: "stateAfterExpiry"); row.removeValue(forKey: "nextStep")
         account["plan"] = ["id": "grok", "name": ["en": "Grok Build", "zh": "Grok Build"]]
         account["credits"] = ["balance": 0.0, "unit": "money", "currency": "USD"]
@@ -453,7 +461,7 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "Quota: can't read · Unrecognised response")
+                       "Quota: can't read · The reader could not parse the response")
         // b8-owner-56 (#1462): a changed format cannot be fixed by a retry; the only fix is "Check for updates", drawn once the D531
         // updater (#1393) sets SubscriptionRowActions.checkUpdate. Until then the row has no button, not a misleading "Open Settings".
         XCTAssertNil(settingNode(view, id: "subscriptions.fix.codex"))

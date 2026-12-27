@@ -510,6 +510,15 @@ func toolStepText(tool string, code Code) (Text, bool) {
 	if code == CodeKeychainNotFound && takesPastedKey(tool) {
 		return Text{EN: "Paste the key again in Settings", ZH: "在设置中重新粘贴密钥"}, true // P2-54
 	}
+	if code == CodeSavedKeyRefused {
+		return replaceKeyStep, true
+	}
+	if display, ok := specialCause(tool, code); ok {
+		return display.Step, true
+	}
+	if code == CodeNeverRead || code == CodeRegionRefused || code == CodeOptionRejected || code == CodeUnsupportedClient {
+		return commonCauses[code].Step, true
+	}
 	if notOpen(tool, code) {
 		name, _, _ := rowTitle(tool)
 		return Text{EN: "Open " + name.EN + " to read the quota", ZH: "打开 " + name.ZH + " 后读取额度"}, true
@@ -532,8 +541,7 @@ func toolStepText(tool string, code Code) (Text, bool) {
 	return Text{}, false
 }
 
-// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps. The
-// Swift copies in Settings, first run and the Dock card use the same words; a test pins them.
+// ZCodeKeychainText (D380) and ZCodeUnreadableText (owner 11-22) are ZCode's own next steps.
 var (
 	ZCodeKeychainText = Text{EN: "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
 		ZH: "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"}

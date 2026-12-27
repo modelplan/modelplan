@@ -117,6 +117,9 @@ func notOpen(tool string, code Code) bool {
 
 func reasonForTool(tool string, outcome Outcome) Reason {
 	text := outcome.Text
+	if display, ok := specialCause(tool, outcome.Code); ok {
+		text = display.Reason
+	}
 	if tool == "opencodego" && outcome.Code == CodeNoPlan {
 		text = Text{EN: "This key has no OpenCode Go subscription", ZH: "这个密钥没有开通 OpenCode Go 套餐"}
 	}

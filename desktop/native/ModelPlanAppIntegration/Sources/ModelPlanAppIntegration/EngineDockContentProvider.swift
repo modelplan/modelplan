@@ -656,13 +656,16 @@ public enum EngineDeadlineFacts {
                 planName = planName.isEmpty ? balance : planName + " · " + balance
                 if let until = date(credits.displayUntil) { keptBoundaries.append(until) }
             }
+            let current = message(member.row, now: context.now)
+            let cause = causeCode == current.0.code.rawValue && retainedFailure == nil
+                ? ReaderCauseEntry(reason: current.0, nextStep: current.1) : nil
             return SettingsSubscription(id: member.id,
                 name: .init(member.name(english: true), member.name(english: false)),
                 plan: planName, vendor: member.row.vendorKey ?? "",
                 source: sourceState(member, now: context.now), isUnstable: !member.isStable,
                 causeCode: causeCode, tool: member.row.id, readRoute: member.account.route,
                 observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api,
-                lastCauseCode: member.row.reason.lastCause?.rawValue)
+                lastCauseCode: member.row.reason.lastCause?.rawValue, cause: cause)
         }
         // SET-9-42: a reader that failed before any account or reading exists has no Dock member, yet its tool
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
@@ -671,9 +674,10 @@ public enum EngineDeadlineFacts {
                   row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported ||
                     row.reason.code == .neverRead else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            let current = message(row, now: context.now)
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
-                source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue,
-                lastCauseCode: message(row, now: context.now).0.lastCause?.rawValue)
+                source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: current.0.code.rawValue,
+                lastCauseCode: current.0.lastCause?.rawValue, cause: .init(reason: current.0, nextStep: current.1))
         }
         if teWidgetEnabled {
             let readTimes = passWindows.compactMap { fact in
@@ -915,9 +919,8 @@ public enum EngineDeadlineFacts {
         case .none, .unknown: return sourceName(.knownUnknown)
         }
     }
-    /// D87 slice 4: a failed or stale row says its own cause from the shared table, in place of the
-    /// engine's generic sentence. A stale reading names its age and the cause of the failed refresh.
-    /// A code without a table entry returns nil and keeps the engine's text.
+    /// A retained reading has its own failure code. Use the row's full message
+    /// for a live failure, and the compiled account cause for an older attempt.
     private func causeLine(_ member: EngineAccountMember, now: Date) -> (reason: String, nextStep: String)? {
         let row = member.row, account = member.account
         let language: SettingsLanguage = english ? .english : .chinese
@@ -929,8 +932,10 @@ public enum EngineDeadlineFacts {
             return (ReaderCauseTable.staleLine(entry: entry, ageSeconds: Int(max(0, now.timeIntervalSince(observed))), language: language),
                     entry.action.value(language))
         }
-        guard row.state == .failed || row.state == .needsAction,
-              let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(message(row, now: now).0.code.rawValue), tool: row.id, toolName: name) else { return nil }
+        guard row.state == .failed || row.state == .needsAction else { return nil }
+        let current = message(row, now: now)
+        guard current.0.code != .fileLinked else { return nil }
+        let entry = ReaderCauseEntry(reason: current.0, nextStep: current.1)
         return (entry.reason.value(language), entry.action.value(language))
     }
     private func message(_ row: RowsRow, now: Date) -> (RowsReason, RowsNextStep?) {

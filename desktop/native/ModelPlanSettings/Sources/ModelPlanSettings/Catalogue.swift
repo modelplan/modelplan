@@ -57,8 +57,9 @@ public struct SettingsSubscription: Sendable {
     public let modelNames: [String], toolNames: [String]
     public let source: SubscriptionSourceState
     public let isUnstable: Bool
-    /// The engine's fixed failure code for this subscription's source, if it failed (D87); text comes from ReaderCauseTable.
+    /// The engine's fixed failure code and its message for this subscription, when available.
     public let causeCode: String?
+    public let cause: ReaderCauseEntry?
     /// #3001: for `never_read`, how the last read ended.
     public let lastCauseCode: String?
     /// The engine's tool id for this subscription's row (`codex`, `zai`, `opencodego`, ...). `vendor` is the
@@ -73,10 +74,12 @@ public struct SettingsSubscription: Sendable {
     public init(id: String, name: SettingsText, plan: String = "", vendor: String = "",
                 modelNames: [String] = [], toolNames: [String] = [], source: SubscriptionSourceState = .unavailable,
                 isUnstable: Bool = false, causeCode: String? = nil, tool: String = "",
-                readRoute: RowsRoute? = nil, observedAt: Date? = nil, payAsYouGo: Bool = false, lastCauseCode: String? = nil) {
+                readRoute: RowsRoute? = nil, observedAt: Date? = nil, payAsYouGo: Bool = false, lastCauseCode: String? = nil,
+                cause: ReaderCauseEntry? = nil) {
         self.id = id; self.name = name; self.plan = plan; self.vendor = vendor
         self.modelNames = modelNames; self.toolNames = toolNames; self.source = source; self.isUnstable = isUnstable
         self.causeCode = causeCode; self.lastCauseCode = lastCauseCode
+        self.cause = cause
         self.readRoute = readRoute; self.observedAt = observedAt; self.payAsYouGo = payAsYouGo
         self.tool = tool.isEmpty ? SubscriptionRowModel.toolID(vendor: vendor) : tool
     }
@@ -521,10 +524,11 @@ public enum SettingsCatalogue {
             // The raw state stays first so the renderer can still parse it; the cause text rides after a
             // separator. A stale or current source keeps its own status: a cause only explains a failure.
             guard sub.source != .stale, sub.source != .fresh, let code = sub.causeCode,
-                  let entry = ReaderCauseTable.entry(code: code, tool: sub.vendor, toolName: sub.name.value(p.language)) else { return sub.source.rawValue }
-            let reason = code != "never_read" ? entry.reason
+                  let entry = sub.cause ?? ReaderCauseTable.entry(code: code, tool: sub.vendor, toolName: sub.name.value(p.language)) else { return sub.source.rawValue }
+            let reason = code != "never_read" || sub.cause != nil ? entry.reason
                 : ReaderCauseTable.neverRead(lastCause: sub.lastCauseCode, tool: sub.vendor, toolName: sub.name.value(p.language))
-            return sub.source.rawValue + SubscriptionSourceState.causeSeparator + reason.value(p.language) + " · " + entry.action.value(p.language)
+            let words = [reason, entry.action].map { $0.value(p.language) }.filter { !$0.isEmpty }
+            return sub.source.rawValue + SubscriptionSourceState.causeSeparator + words.joined(separator: " · ")
         }
         case .projectNames: return .toggle(p.showProjectNames)
         case .retention:

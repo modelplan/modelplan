@@ -11,8 +11,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -627,6 +629,7 @@ func Generate(root string) ([]byte, error) {
 	fmt.Fprintf(&b, "public enum WireProtocol {\n    public static let version = %s\n    public static let jsonrpc = %s\n    public static let rowsVersion = %d\n    public static let maxFrameBytes = %d\n}\n\n", quoted(wire.ProtocolVersion), quoted(wire.JSONRPC), rows.Version, wire.MaxFrameBytes)
 	fmt.Fprintf(&b, "// Named JSON-RPC error codes used by the Swift client.\npublic enum WireErrorCode {\n    public static let protocolMismatch: Int = %d\n    public static let busy: Int = %d\n    /// No tool may be read at this consent generation (or a grant was refused).\n    public static let consentRejected: Int = %d\n    public static let consentChanged: Int = %d\n}\n\n", wire.CodeProtocolMismatch, wire.CodeBusy, wire.CodeConsentRejected, wire.CodeConsentChanged)
 	writeChildEnvironmentSwift(&b)
+	writeCauseDisplays(&b)
 	b.WriteString(support)
 	b.WriteString("\n")
 	keys := []string{}
@@ -645,4 +648,31 @@ func Generate(root string) ([]byte, error) {
 		}
 	}
 	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n'), nil
+}
+
+// The app can also open older snapshots with only a failure code. Export the
+// engine's compiled display facts alongside the wire types for that path.
+func writeCauseDisplays(b *bytes.Buffer) {
+	fmt.Fprint(b, `public struct RowsCauseDisplay: Sendable {
+    public let reason, step, button, keyButton: (String, String)
+    public let target, app: String
+    public let settings, informational, alternateKey: Bool
+
+    public static let byCode: [String: Self] = [
+`)
+	pair := func(text rows.Text) string {
+		return fmt.Sprintf("(%s, %s)", quoted(text.EN), quoted(text.ZH))
+	}
+	displays := rows.CauseDisplays()
+	for _, key := range slices.Sorted(maps.Keys(displays)) {
+		d := displays[key]
+		fmt.Fprintf(b, "        %s: .init(reason: %s, step: %s, button: %s, keyButton: %s, target: %s, app: %s, settings: %t, informational: %t, alternateKey: %t),\n",
+			quoted(key), pair(d.Reason), pair(d.Step), pair(d.Button), pair(d.KeyButton), quoted(d.Target), quoted(d.App), d.Settings, d.Informational, d.AlternateKey)
+	}
+	fmt.Fprint(b, "    ]\n    public static let paused: [String: (String, String)] = [\n")
+	paused := rows.PausedReasons()
+	for _, key := range slices.Sorted(maps.Keys(paused)) {
+		fmt.Fprintf(b, "        %s: %s,\n", quoted(key), pair(paused[key]))
+	}
+	fmt.Fprint(b, "    ]\n}\n\n")
 }
