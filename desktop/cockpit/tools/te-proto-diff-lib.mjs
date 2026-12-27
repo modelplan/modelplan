@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Pure helpers of the TE prototype-vs-build diff tool (D766): colour/length comparison, explained-diff matching, verdict, report.
 // The browser half lives in te-proto-diff.mjs.
+import { EVIDENCE_NOTE } from '../../tests/cockpit/fidelity/reference.mjs';
 
 export const STYLE_PROPS=['color','backgroundColor','backgroundImage','borderTopColor','borderTopWidth','borderTopStyle','borderBottomColor','borderBottomWidth',
  'borderTopLeftRadius','boxShadow','opacity','fontFamily','fontSize','fontWeight','letterSpacing','textTransform','outlineColor','outlineWidth','outlineStyle'];
-/** The look of the reference that counts (#2640): the page as it opens. The older CSS layer in the same file proves nothing. */
+/** Compare the prototype as it opens (#2640), skipping the older CSS layer in the same file. */
 export const REFERENCE_MATERIAL='d26';
 // In that material a canvas draws the surface of the keys, the knob and the screen. Their elements compute to "transparent" and "none" there,
 // which says nothing about the design, so these properties are neither recorded nor compared. Text, boxes, opacity and outlines are.
@@ -86,6 +87,7 @@ export function renderReport({meta={},diffs,pixels,missing,errors,pixelTolerance
  const open=diffs.filter(d=>!d.explained),done=diffs.filter(d=>d.explained);
  const L=[];
  L.push('# TE prototype vs build diff','');
+ L.push(EVIDENCE_NOTE,'');
  L.push('Verdict: '+v,'');
  L.push('- prototype: '+(meta.proto??'-'),'- language: '+(meta.lang??'-')+', themes: '+(meta.themes??[]).join(', '),'- rendered: '+(meta.when??'-'),'- unexplained: '+open.length+', explained: '+done.length+', missing parts: '+missing.length+', errors: '+errors.length,'');
  const table=(title,rows)=>{
@@ -102,7 +104,7 @@ export function renderReport({meta={},diffs,pixels,missing,errors,pixelTolerance
  else{
   L.push('| state | theme | interaction | part | differing pixels | share | image |','|---|---|---|---|---|---|---|');
   for(const p of pixels)L.push('| '+[p.state,p.theme,p.interaction,p.part??'(whole state)',p.diffPixels+' / '+p.total,(p.ratio*100).toFixed(2)+'%'+(p.ratio>pixelTolerance?' (over '+(pixelTolerance*100)+'%)':''),p.image??''].map(cell).join(' | ')+' |');
-  L.push('','Fixtures differ between prototype and build (vendors, numbers, models), so whole-state pixel shares are informative; the box and style tables are the contract.','');
+  L.push('','Fixtures differ between prototype and build (vendors, numbers, models). Whole-state pixel shares give context for the box and style differences.','');
  }
  L.push('## Missing parts','');
  if(!missing.length)L.push('None.','');

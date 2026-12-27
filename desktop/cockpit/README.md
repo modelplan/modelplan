@@ -61,7 +61,7 @@ All browser work goes through `/home/dev/.local/bin/heavy --exclusive` (D811/D81
 
 - boxes and computed styles (colour, border, shadow, radius, font, opacity, outline) of every part in `tools/te-proto-diff-parts.json`, matched by selector on each side, without the fill, border, corner and shadow of the keys, the knob and the screen, which the reference draws on a canvas (the prototype has no stable ids, so each part names its prototype selector and its `data-role` on the build side);
 - the same styles under hover, press, focus (keys, knob, time slider) and for the selected key of each state;
-- a pixel diff per state and per interaction crop, with a diff image. Fixtures differ between the two sides (vendors, numbers), so pixel shares are context; the box and style tables are the contract;
+- a pixel diff per state and per interaction crop, with a diff image. Fixtures differ between the two sides (vendors, numbers), so pixel shares give context for the box and style differences;
 - a verdict: `ZERO-DIFF`, `EXPLAINED` (every difference has a reason in `tools/te-proto-diff-explained.json`: a decision row or audit item) or `DIFFERENT`.
 
 ```

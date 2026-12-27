@@ -365,7 +365,8 @@ jobs:
   checks:
     needs: [shared-queue-scope, queue-reuse]
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
-    runs-on: ubuntu-latest
+    # #3603: setup-python publishes Python 3.9 for Ubuntu 24.04 x64.
+    runs-on: ubuntu-24.04
     outputs:
       mac: ${{ steps.scope.outputs.run }}
     steps:
@@ -414,6 +415,11 @@ jobs:
         run: python -m unittest discover -s skills/model-plan/evals -p 'test_*.py' -v
       # #3053: pure Python checks (they read the cockpit's strings among others), so drafts and merge groups see a
       # mismatch without a Mac. Without Go the walkthrough engine test would skip.
+      # #3603: match the train's Python after the skill evals have run on 3.12.
+      - uses: actions/setup-python@v5
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.9"
       - uses: actions/setup-go@v5
         if: ${{ !cancelled() }}
         with:
