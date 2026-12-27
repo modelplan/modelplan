@@ -4,12 +4,12 @@
 // ready and never authorizes a write: missing, expired or malformed evidence only means that the PR is evaluated.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { priority, statusMeets } from "./decide.mjs";
+import { statusMeets } from "./decide.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const MARK = /^[0-9a-f]{64}$/;
 // Raise the version when a decision rule changes, so evidence from older rules is not reused.
-const VERSION = 6;
+const VERSION = 7;
 // Bounds what the mark cannot see. An expired entry is evaluated again.
 export const EVIDENCE_TTL = 60 * 60 * 1000;
 
@@ -50,8 +50,7 @@ export function readinessMark(pr, required, covered) {
   const contexts = rollup === null ? { nodes: [] } : rollup.contexts;
   if (!Array.isArray(contexts?.nodes) || contexts.pageInfo?.hasNextPage) return null;
   return hash([pr.state, pr.baseRefName, pr.labels.nodes.map(l => l?.name).sort(), pr.reviewDecision ?? null, pr.mergeable === "CONFLICTING",
-    // Only P2 and P3 need a CLEAN merge state.
-    priority(pr) >= 2 && pr.mergeStateStatus === "CLEAN", pr.stack?.id ?? null, requiredEvidence(contexts.nodes, required)]);
+    pr.stack?.id ?? null, requiredEvidence(contexts.nodes, required)]);
 }
 
 // The newest modelplan-gates commit status as REST reports it: state and publisher, the fields the admission decision reads.

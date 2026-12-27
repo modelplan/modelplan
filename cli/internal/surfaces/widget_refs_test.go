@@ -56,6 +56,24 @@ func readWidgetTable(t *testing.T) []widgetTableRow {
 
 type widgetFact = sceneFact
 
+// The native capture substitutes the arrival time. Check the approved templates
+// independently of the Mac capture, including the position of the placeholder.
+func TestAccountResetCardWording(t *testing.T) {
+	for _, row := range readWidgetTable(t) {
+		if row.ID != "card-reset-on-account" {
+			continue
+		}
+		if want := "Reset on this account since {time}"; row.EN != want {
+			t.Errorf("English reset wording: got %q, want %q", row.EN, want)
+		}
+		if want := "本账号 {time} 起已重置"; row.ZH != want {
+			t.Errorf("Chinese reset wording: got %q, want %q", row.ZH, want)
+		}
+		return
+	}
+	t.Fatal("missing card-reset-on-account in the widget table")
+}
+
 // DesignCapture3051 draws this native card from the account's arrival, not the
 // engine's announcement text. Check the same inputs without adding a Glance scene.
 func widgetScenes(t *testing.T) map[string]scene {

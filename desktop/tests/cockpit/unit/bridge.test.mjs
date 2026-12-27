@@ -12,6 +12,7 @@ import { appearance,capture,rawCommands as commands,pageId,sessionId,source,shel
 linkCompiledStudy();
 const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const { tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+const { endFailedPreview } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape-input.js');
 function fixture() {
   const events=[],calls=[];let retained=null,id=100;
   const view={clear(){retained=null;calls.push('clear');},render(data){retained=data;calls.push('render');},nextDeadline(){return null;},tick(now){calls.push(['tick',now]);},configure(){calls.push('configure');},updateAppearance(){calls.push('appearance');},shell(){calls.push('shell');},active(v){calls.push('active:'+v);},dispose(){calls.push('dispose');}};
@@ -20,6 +21,30 @@ function fixture() {
   assert.equal(bridge.receive(send('visibility',{visible:true,occluded:false,key:true}),source),true);
   return {bridge,send,events,calls,retained:()=>retained};
 }
+test('a failed refresh returns only the matching held minute to now', () => {
+  const f = fixture();
+  const minute = Date.UTC(2026, 11, 24, 13);
+  const actions = [];
+  const voice = { textContent: 'preview' };
+  const tape = {
+    root: { dataset: { reduceMotion: 'true' } }, range: 'today', tapeOffset: 3600000,
+    widgetTapeMinute: minute, tapeReadingAt: minute, get: () => voice,
+    actions: { action: (...args) => actions.push(args) }, refresh: () => actions.push('refresh'),
+  };
+  f.bridge.view.endFailedPreview = at => endFailedPreview(tape, at);
+  const send = atUnixMs => f.bridge.receive(f.send('endFailedPreview', { atUnixMs }), source);
+  assert.equal(send('invalid'), false);
+  assert.equal(send(String(minute - 60000)), true);
+  assert.equal(tape.tapeOffset, 3600000);
+  assert.deepEqual(actions, []);
+  assert.equal(send(String(minute)), true);
+  assert.equal(tape.tapeOffset, 0);
+  assert.equal(tape.widgetTapeMinute, null);
+  assert.equal(tape.tapeReadingAt, null);
+  assert.equal(voice.textContent, '');
+  assert.deepEqual(actions, [['deckTape', 'now'], 'refresh']);
+});
+
 test('real Go cockpit encoding is the typed display input, ready once',()=>{
   const f=fixture();f.bridge.ready();assert.equal(f.events.filter(e=>e.type==='ready').length,1);
   const data=capture();assert.equal(f.bridge.receive(f.send('display',{data}),source),true);
