@@ -14,7 +14,7 @@ import { HOSTED_MAC_LEGS, HOSTED_WORKFLOWS } from "../merge-gates/hosted.mjs";
 import { requeuePlan, reserveCandidate, runRequeue, MAX_ATTEMPTS } from "../train/requeue.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { onlyPublisherJobFailed, PUBLISHER_JOB, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
-import { classifyOutcome, readOutcomes } from "../train/outcomes.mjs";
+import { classifyOutcome, formatReport, readOutcomes, summarizeWeek, weeklyReport } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
 import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
@@ -1577,6 +1577,95 @@ test("historical reduced publisher writes failed train-ok without moving green o
   const build = await buildCheck({ gh: fakeGitHub({ trainRuns: [r], jobsByRun: { [r.id]: [plan, cheap] }, green: A, runsById: { 77: walkOf(A) } }), git: lineGit([A, G0]), sha: A, walkthroughRun: "77" });
   assert.equal(build.ok, false);
   assert.match(build.problems.join(" "), /no passing train at exactly/);
+});
+
+test("weekly main-red counts use seven complete UTC days", async () => {
+  const first = run(A, { created_at: "2026-12-29T00:00:00Z", conclusion: "failure" });
+  const retry = { ...first, run_attempt: 2, conclusion: "success" };
+  const last = run(B, { created_at: "2027-01-04T23:59:59Z" });
+  const pending = run(C, { created_at: "2027-01-01T12:00:00Z" });
+  const listing = [
+    run(A, { created_at: "2026-12-28T23:59:59Z" }),
+    first, retry, retry,
+    pending, { ...pending, run_attempt: 2, status: "in_progress" },
+    last,
+    run(D, { created_at: "2027-01-05T00:00:00Z" }),
+  ];
+  const gh = {
+    pages: async (path, key) => {
+      if (key === "workflow_runs") {
+        assert.match(path, /branch=main&created=2026-12-29\.\.2027-01-05$/);
+        return { complete: true, items: listing };
+      }
+      if (path === `/actions/runs/${first.id}/attempts/1/jobs`) return { complete: true, items: [] };
+      const current = [retry, last].find((r) => path === `/actions/runs/${r.id}/attempts/${r.run_attempt}/jobs`);
+      assert.ok(current, path);
+      return { complete: true, items: jobs(current) };
+    },
+    get: async () => [],
+  };
+  const report = await weeklyReport(gh, new Date("2027-01-05T18:00:00Z"));
+  assert.deepEqual(report.days.map(({ day, total }) => [day, total]), [
+    ["2026-12-29", 1], ["2026-12-30", 0], ["2026-12-31", 0], ["2027-01-01", 0],
+    ["2027-01-02", 0], ["2027-01-03", 0], ["2027-01-04", 1],
+  ]);
+  assert.equal(report.week.total, 2);
+  assert.equal(report.week.counts.success, 2);
+  assert.deepEqual(report.records.map((r) => r.attempt).sort(), [1, 2]);
+  assert.match(formatReport(report), /\| success \| 1 \| 100.0% \| 2 \|/);
+});
+
+test("weekly main-red counts preserve outcome classes", () => {
+  const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/train-outcomes.json", import.meta.url)));
+  const records = fixture.map(({ run, verdict, jobs, annotations, newer, expected }) => {
+    if (expected === "success") {
+      run.created_at = "2026-12-24T00:00:00Z";
+      verdict = { ...verdict, state: "deferred", deferred: ["transport"] };
+    }
+    return classifyOutcome({ run, verdict, jobs, notes: new Map(annotations), newer });
+  });
+  const dates = ["2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
+  const report = summarizeWeek(records, dates);
+  assert.deepEqual(report.week.counts, {
+    success: 1, "acquisition miss": 1, "runner admission failure": 1,
+    "test failure": 1, "incomplete evidence": 1, superseded: 1,
+  });
+  assert.equal(report.week.withAcquisitionMiss, 2);
+  assert.equal(report.week.deferredSuccesses, 1);
+  const summary = formatReport(report);
+  assert.match(summary, /4 red runs among 6 completed runs/);
+  assert.match(summary, /\| success \| 1 \| 100.0% \| 1 \|/);
+  assert.match(summary, /\| test failure \| 0 \| 0.0% \| 1 \|/);
+  assert.match(summary, /\| superseded \| 0 \| 0.0% \| 1 \|/);
+  assert.match(summary, /attempt 1: success \(owner evidence deferred\)/);
+  assert.doesNotMatch(summary, /RealBinaryTests/);
+});
+
+test("weekly main-red counts reject incomplete listings", async () => {
+  const now = new Date("2027-01-05T12:00:00Z");
+  const current = run(A, { created_at: "2027-01-03T12:00:00Z", run_attempt: 2 });
+  const failed = run(B, { created_at: "2027-01-04T12:00:00Z", conclusion: "failure" });
+  const records = sharedJobs(failed, { fail: "transport" });
+  const shared = records.find((job) => job.name === SHARED_MAC_CHECKS);
+  const pages = new Map([
+    ["/actions/workflows/train.yml/runs?branch=main&created=2026-12-29..2027-01-05", [current, failed]],
+    [`/actions/runs/${failed.id}/attempts/1/jobs`, records],
+    [`/check-runs/${shared.id}/annotations`, []],
+    [`/actions/runs/${current.id}/attempts/2/jobs`, jobs(current)],
+    [`/actions/runs/${current.id}/attempts/1/jobs`, []],
+  ]);
+  for (const missing of pages.keys()) {
+    const gh = {
+      pages: async (path) => {
+        assert.ok(pages.has(path), path);
+        return { complete: path !== missing, items: pages.get(path) };
+      },
+      get: async () => [],
+    };
+    await assert.rejects(weeklyReport(gh, now), /incomplete train .*listing/, missing);
+  }
+  const complete = { pages: async (path) => ({ complete: true, items: pages.get(path) }) };
+  assert.equal((await weeklyReport(complete, now)).week.total, 2);
 });
 
 test("issue 2207: issue-shaped outcomes keep capacity, test evidence and cancellations distinct", async () => {
