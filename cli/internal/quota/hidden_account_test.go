@@ -489,6 +489,34 @@ func TestHiddenToolWithoutAnAccountNameIsNotRead(t *testing.T) {
 	}
 }
 
+func TestKiroHiddenDuringInitializeSendsNoUsageRequest(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	bin, log := fakeKiro(t, kiroUsage)
+	t.Setenv("MODELPLAN_KIRO", bin)
+	p := nativePaths(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	productionConsent(t, "kiro", true)
+	// The fake records initialize before answering it. From then on the app hides Kiro.
+	ctx := WithHiddenAccounts(context.Background(), p.Cache, func() map[string]bool {
+		calls, _ := os.ReadFile(log)
+		return map[string]bool{"kiro#runtime_rpc": bytes.Contains(calls, []byte("\ninitialize\n"))}
+	})
+	at := time.Now().UTC()
+	if err := RefreshNativeProviders(ctx, p, at, []string{"kiro"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := kiroCalls(t, log); len(calls) != 2 || calls[1] != "initialize" {
+		t.Fatalf("expected only initialize, got %v", calls)
+	}
+	onlyNamed(t, shownInput(p, "kiro", at), "")
+	if !readerAttemptDue(p.Cache, "kiro", at) {
+		t.Fatal("the handshake alone should not delay the next usage read")
+	}
+}
+
 // Hiding a subscription and showing it again is no way around the wait its last real read left.
 func TestAHiddenPlaceholderKeepsTheWaitOfTheReadItReplaces(t *testing.T) {
 	isolateHome(t)

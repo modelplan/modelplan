@@ -1047,7 +1047,7 @@ func TestReaderAnswersCountOnlyAfterTheTransferCompletes(t *testing.T) {
 			return
 		}
 		defer resp.Body.Close()
-		if r.s.networkReturnedAt.Load() != nil {
+		if r.s.networkAnsweredAt.Load() != nil || r.s.networkReturnedAt.Load() != nil {
 			t.Error("headers alone counted as a completed transfer")
 		}
 		if _, err := io.ReadAll(resp.Body); err != nil {
@@ -1057,8 +1057,8 @@ func TestReaderAnswersCountOnlyAfterTheTransferCompletes(t *testing.T) {
 	r.engine()
 	var paths quota.Paths
 	r.s.rhythmPaths(&paths)
-	if !paths.NetworkReturnedAt.Equal(r.start) {
-		t.Fatalf("the reader answer reached the schedule at %v", paths.NetworkReturnedAt)
+	if !paths.NetworkAnsweredAt.Equal(r.start) || !paths.NetworkReturnedAt.IsZero() {
+		t.Fatalf("reader answer at %v, system return at %v", paths.NetworkAnsweredAt, paths.NetworkReturnedAt)
 	}
 	r.want(0)
 }

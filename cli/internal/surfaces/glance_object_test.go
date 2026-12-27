@@ -124,6 +124,30 @@ func TestGlanceTableOneSubscription(t *testing.T) {
 	}
 }
 
+func TestGlanceSingleKeepsOldWeekApartFromFreshFiveHours(t *testing.T) {
+	s := lasting("codex")
+	s.windows[0] = judged(five(40, 3*hour))
+	s.windows[1].ObservedAt = in(-10 * time.Minute)
+	glance := at(project(s), now).Glance
+	if glance.Single == nil || len(glance.Single.Windows) != 2 || glance.Lanes == nil || len(*glance.Lanes) != 2 {
+		t.Fatalf("expected both windows and lanes: %+v", glance)
+	}
+	weekly, short := glance.Single.Windows[0], glance.Single.Windows[1]
+	if weekly.Name.EN != "Week" || weekly.Value != same("71") || weekly.Pace != text("10 分钟前", "10m ago") {
+		t.Errorf("old week: %+v", weekly)
+	}
+	if short.Name.EN != "5h" || short.Pace != text("用得比时间快", "over pace") {
+		t.Errorf("fresh five hours: %+v", short)
+	}
+	lanes := *glance.Lanes
+	if got := drawn(&lanes[0].Lane); got != "- | 96" {
+		t.Errorf("old week lane: %q", got)
+	}
+	if got := drawn(&lanes[1].Lane); got != "+ | 3" {
+		t.Errorf("fresh five-hour lane: %q", got)
+	}
+}
+
 // The one subscription view is for a value that can be listed by window, and the reading of an old one stays grey.
 func TestTheSingleViewNeedsAReadableValue(t *testing.T) {
 	failed := codexOK
@@ -216,6 +240,35 @@ func TestGlanceTableLanesRest(t *testing.T) {
 	}
 	if len(*stale.Lanes) != 0 {
 		t.Errorf("an old reading has no lane among three: %v", laneNames(t, stale))
+	}
+}
+
+func TestGlanceNoLanesRestWhileWaitingForConsent(t *testing.T) {
+	var waiting []sub
+	for _, tool := range sixTools {
+		waiting = append(waiting, sub{tool: tool, consent: rows.ConsentUnset})
+	}
+	g := at(project(waiting...), now).Glance
+	if len(g.Rows) != 6 || len(laneNames(t, g)) != 0 || g.LanesRest != nil {
+		t.Errorf("waiting for consent: %d rows, lanes %v, rest %+v", len(g.Rows), laneNames(t, g), g.LanesRest)
+	}
+}
+
+func TestGlanceLanesRestCountsBalancesWithoutLanes(t *testing.T) {
+	old := []sub{}
+	for _, tool := range sixTools[:4] {
+		s := lasting(tool)
+		s.age = 45 * time.Minute
+		old = append(old, s)
+	}
+	mixed := at(project(append(old, wallet)...), now).Glance
+	want := text("4 个都没有当前读数", "None of the 4 has a current reading")
+	if mixed.Title.EN != "Quota · All 5" || len(laneNames(t, mixed)) != 0 || restLine(mixed) != want {
+		t.Errorf("four old readings and a balance: title %q, lanes %v, rest %+v, want %+v", mixed.Title.EN, laneNames(t, mixed), mixed.LanesRest, want)
+	}
+	balances := at(project(wallet, wallet, wallet, wallet, wallet), now).Glance
+	if balances.Title.EN != "Quota · All 5" || len(laneNames(t, balances)) != 0 || balances.LanesRest != nil {
+		t.Errorf("balances only: title %q, lanes %v, rest %+v", balances.Title.EN, laneNames(t, balances), balances.LanesRest)
 	}
 }
 

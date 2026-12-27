@@ -218,4 +218,34 @@ final class CockpitDeckPlacementTests: XCTestCase {
     XCTAssertEqual(session.records(on: [a, b]), [.init(display: b.frame, origin: CGPoint(x: 3, y: 4))], "put back clears one display")
     XCTAssertTrue(session.hasRecords)
   }
+
+  /// #3050, glance.json `top-key-full-panel`: the small screen on the Glance key shows where the Deck will land. The place
+  /// is the Deck's in the room it can move in, so a Deck remembered at a corner of the display is at that corner of the
+  /// block's travel, not a little off the middle as its centre is.
+  @MainActor func testTheKeysSmallScreenShowsADeckAtACornerInThatCorner() throws {
+    func place(_ origin: CGPoint, width: CGFloat, _ label: String) throws -> CGPoint {
+      let display = CockpitScreen(frame: CGRect(x: 0, y: 0, width: width, height: 900),
+                                  visibleFrame: CGRect(x: 0, y: 0, width: width, height: 875))
+      let session = CockpitShellSession()
+      session.remember(origin, arrangement: CockpitDeckPlacement.key(for: display), on: display.frame)
+      return try XCTUnwrap(session.deckPlace(fromGlance: CGRect(x: 100, y: 445, width: 368, height: 424), size: .automatic,
+                                             anchor: CGRect(x: 400, y: 875, width: 28, height: 24), screens: { [display] }), label)
+    }
+    // A 580 x 528 pt Deck on 1440 x 875 pt of usable room: 860 pt to move across, 347 pt down.
+    let corners: [(String, CGPoint, CGPoint)] = [
+      ("top left", CGPoint(x: 0, y: 347), CGPoint(x: 0, y: 0)), ("top right", CGPoint(x: 860, y: 347), CGPoint(x: 1, y: 0)),
+      ("bottom left", CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 1)), ("bottom right", CGPoint(x: 860, y: 0), CGPoint(x: 1, y: 1)),
+      // Hanging over the left edge, its title strip still in reach: held at the left.
+      ("over the left edge", CGPoint(x: -100, y: 347), CGPoint(x: 0, y: 0)),
+    ]
+    for (label, origin, expected) in corners {
+      let shown = try place(origin, width: 1440, label)
+      XCTAssertEqual(shown.x, expected.x, accuracy: 0.001, label)
+      XCTAssertEqual(shown.y, expected.y, accuracy: 0.001, label)
+    }
+    // As wide as the display, the Deck has no room across: the middle.
+    let narrow = try place(.zero, width: 520, "no room across")
+    XCTAssertEqual(narrow.x, 0.5, accuracy: 0.001)
+    XCTAssertEqual(narrow.y, 1, accuracy: 0.001)
+  }
 }

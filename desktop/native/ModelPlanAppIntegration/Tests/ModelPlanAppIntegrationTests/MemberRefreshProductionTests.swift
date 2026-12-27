@@ -3,6 +3,7 @@ import Foundation
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanSettings
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -90,6 +91,69 @@ private actor MemberRefreshTestClient: EngineClient {
         XCTAssertEqual(sent, 0)
         await app.composition.stop()
     }
+    func testDeckRefreshAllRecordsOneCountForThreeStartedSubscriptions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("deck-refresh-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        account.removeValue(forKey: "refreshNotBefore")
+        account["freshUntil"] = "2099-01-01T00:00:00Z"
+        row["surfaces"] = ["dock", "menu"]
+        row["state"] = "fresh"
+        row["expiresAt"] = "2099-01-01T00:00:00Z"
+        let ids = (1...3).map { String(format: "%016x", $0) }
+        row["accounts"] = ids.map { id in
+            account.merging(["subscriptionRef": id, "accountLocator": id]) { _, new in new }
+        }
+        projection["rows"] = [row]
+        json["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
+
+        let moment = Date()
+        var client: MemberRefreshTestClient?
+        let app = EngineRowsEntry.make(
+            configuration: .init(executableURL: root.appendingPathComponent("not-launched"), applicationVersion: "synthetic",
+                                 allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]),
+            createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
+            deadlineNow: { moment }, makeClient: { _, store in
+                let engine = MemberRefreshTestClient(store: store)
+                client = engine
+                return engine
+            }, activateSettings: {})
+        defer { app.composition.dock.close() }
+        await app.prepare()
+        app.allowDockPresentation()
+        await app.composition.start()
+        let engine = try XCTUnwrap(client)
+        let delivery = engine.context
+        let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                                        consentGeneration: 1, data: rows)
+        await app.composition.store.consume(.rowsChanged(.init(envelope: envelope, delivery: delivery), invalidRowCount: 0))
+        for _ in 0..<100 where app.memberRefreshAdapter == nil || app.composition.presentedContent.snapshot.inputs.count != 3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(app.composition.presentedContent.snapshot.inputs.map(\.id).sorted(), ids)
+        let adapter = try XCTUnwrap(app.memberRefreshAdapter)
+        for member in app.composition.accountMembers.members {
+            XCTAssertEqual(adapter.admission(for: member, delivery: delivery, now: moment), .ready)
+        }
+        let before = try XCTUnwrap(app.currentSettingsContext.refreshHistory)
+        app.refreshFromCockpit("all")
+        for _ in 0..<100 where app.currentSettingsContext.refreshHistory == before {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let sent = await engine.sentCount()
+        XCTAssertEqual(sent, 3)
+        let attempt = SettingsRefreshAttempt(at: moment, result: .init("Refresh started: 3", "开始刷新 3 项"))
+        XCTAssertEqual(app.currentSettingsContext.refreshHistory, before + [attempt])
+        await app.composition.stop()
+    }
+
     func testNormalEntryInstallsNegotiatedAdapterAndMapsOutcomes() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("member-refresh-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -106,10 +170,25 @@ private actor MemberRefreshTestClient: EngineClient {
         let engine = try XCTUnwrap(client)
         let context = engine.context
         XCTAssertEqual(adapter.admission(for: member, delivery: context, now: Date()), .ready)
+        let moment = Date()
+        app.composition.currentDate = { moment }
+        let settings = app.settingsCoordinatorForChecks
+        var page = settings.editor.context
+        let previous = (0..<20).map {
+            SettingsRefreshAttempt(at: Date(timeIntervalSince1970: Double($0)), result: .init("Earlier", "Earlier"))
+        }
+        page.refreshHistory = previous
+        settings.update(context: page)
+
         try await adapter.request(member: member, delivery: context)
+        let history = try XCTUnwrap(settings.editor.context.refreshHistory)
+        let latest = SettingsRefreshAttempt(at: moment, result: .init("Refresh started: 1", "开始刷新 1 项"))
+        XCTAssertEqual(history, Array(previous.dropFirst()) + [latest])
+
         await engine.setOutcome(try .init(outcome: .deferred, notBefore: .init("2099-01-01T00:00:00Z"), reason: .floor))
         try await adapter.request(member: member, delivery: context)
         XCTAssertEqual(adapter.admission(for: member, delivery: context, now: Date()), .deferred)
+        XCTAssertEqual(settings.editor.context.refreshHistory, history)
         let requestCount = await engine.requestCount()
         XCTAssertEqual(requestCount, 2)
         let unsupported = AppServerMemberRefreshAdapter(client: engine, store: app.composition.store)
