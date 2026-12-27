@@ -56,7 +56,7 @@ public struct EngineResetEventWording: Sendable {
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.
     public func bankedUnverifiedDetail() -> String {
-        english ? "Confirmed publicly · this Mac has not read the new count yet" : "官方已确认 · 本机尚未读到新增次数"
+        ""
     }
 
     /// b8-owner-73: the card's second line, said once. An announcement counts down to its deadline; a confirmation says what

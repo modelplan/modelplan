@@ -688,7 +688,7 @@ func quotaSpeed(c config, d *digest.Digest, harness string) *Speed {
 
 // fastNow: the Fast tier the harness runs now, when it draws plan quota (Codex only).
 func fastNow(a *quota.Account, c config, d *digest.Digest) *Speed {
-	if a.Harness == nil || a.Harness.ServiceTier != "fast" {
+	if !a.Harness.IsFast() {
 		return nil
 	}
 	return quotaSpeed(c, d, harnessOf(a.Source))
