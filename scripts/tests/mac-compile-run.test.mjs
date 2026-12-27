@@ -70,13 +70,7 @@ fi`);
     const app = { packagePath: pkg, testModule: "ModelPlanAppIntegrationTests", allowedSkips };
     fs.writeFileSync(file, JSON.stringify({ packages: { "app-integration": app } }));
   }
-  if (olderJob) {  // its definition lays only the scripts down, but main is fetched in the checkout
-    const git = (...args) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: d }).status, 0, args[0]);
-    const own = fs.readFileSync(path.join(d, partition));
-    fs.renameSync(path.join(trusted, partition), path.join(d, partition));
-    for (const args of [["init", "-q"], ["add", partition], ["commit", "-qm", "main"], ["update-ref", "refs/remotes/origin/main", "HEAD"]]) git(...args);
-    fs.writeFileSync(path.join(d, partition), own);
-  }
+  if (olderJob) fs.rmSync(path.join(trusted, partition));  // its definition lays only the scripts down
   fs.writeFileSync(path.join(d, "plan.tsv"), `${pkg}\tapp\t${mode}\t${filter}\tNone\n`);
   return run(d, {}, path.join(scripts, "run.sh"));
 }
@@ -107,12 +101,15 @@ test("#3970: a test replacing the trusted partition cannot authorize its own ski
   assert.match(result.stdout, /no tests ran/);
 });
 
-test("a job definition older than run.sh still gets main's partition, not the pull request's", () => {
-  const ok = runWithSkips(skippedCase, ["Suite/testListed"], { olderJob: true });
+test("a job definition older than run.sh runs its tests and allows no skip, also not the pull request's own", () => {
+  const passed = "Test Case '-[ModelPlanAppIntegrationTests.Suite testOrdinary]' passed (0.001 seconds).";
+  const ok = runWithSkips(passed, [], { olderJob: true });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  assert.match(ok.stdout, /all 1 skipped by rule/);
-  const own = runWithSkips(skippedCase.replace("testListed", "testUnlisted"), ["Suite/testListed"], { olderJob: true });
-  assert.notEqual(own.status, 0, own.stdout + own.stderr);
+  for (const id of ["testListed", "testUnlisted"]) {  // the pull request's own list allows testUnlisted
+    const result = runWithSkips(skippedCase.replace("testListed", id), ["Suite/testListed"], { olderJob: true });
+    assert.notEqual(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /no tests ran/);
+  }
 });
 
 test("#3970: one pass plus a skip still passes", () => {

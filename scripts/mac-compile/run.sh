@@ -26,9 +26,10 @@ script_dir=$(dirname "${BASH_SOURCE[0]}")
 # Standalone runs read the trusted file before invoking any PR code. Seed
 # jobs only build tests and their sparse checkout contains no partition.
 if [ "$SEED_WRITE" = 0 ] && [ -z "${MAC_COMPILE_PARTITION+x}" ]; then
-  # A pull request's job can be older than this script and not lay the file beside it; its checkout has main fetched.
-  partition=desktop/native/tools/ci/native-test-partition.json
-  MAC_COMPILE_PARTITION=$(cat "$script_dir/../../$partition" 2>/dev/null || git show "origin/main:$partition") || exit 1
+  # A pull request's job can be older than this script and not lay the file beside it: then no skip is allowed.
+  partition=$script_dir/../../desktop/native/tools/ci/native-test-partition.json
+  if [ -e "$partition" ]; then MAC_COMPILE_PARTITION=$(<"$partition") || exit 1
+  else MAC_COMPILE_PARTITION='{"packages":{"app-integration":{"packagePath":""}}}'; fi
 fi
 readonly MAC_COMPILE_PARTITION
 . "$script_dir/seedlib.sh"
