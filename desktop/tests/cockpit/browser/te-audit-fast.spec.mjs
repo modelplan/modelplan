@@ -55,7 +55,11 @@ test('TE audit rejects a provider dropped from Usage after a valid bridge delive
 // expected figures are the ones in the route registry; there is no second set.
 const repo = path => fileURLToPath(new URL('../../../../' + path, import.meta.url));
 const registry = JSON.parse(readFileSync(repo('cli/internal/quota/routes.registry.json'), 'utf8'));
-const deckFigures = `(() => {${readFileSync(repo('desktop/tests/shared/deck-quota-figures.js'), 'utf8')}})()`;
+const figureScript = readFileSync(repo('desktop/tests/shared/deck-quota-figures.js'), 'utf8');
+const deckFigures = `(() => {
+  const rendered = window.requestedDisplay && window.drawnDisplay === window.requestedDisplay;
+  ${figureScript}
+})()`;
 // A required journey needs the Deck; one of an optional route is checked here only when its `surfaces` name the Deck.
 const deckJourneys = ({ routes, supplementaryJourneys }) => [
   ...routes.flatMap(route => (route.journey.cases ?? []).filter(entry => !optionalReason(route.candidate) || entry.surfaces?.includes('deck'))
@@ -105,16 +109,27 @@ test.describe('reader journeys on the Deck', () => {
   async function draw(page, baseURL, reader, data) {
     const send = rawCommands();
     const deliver = async (type, body) => {
-      const accepted = await page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, body));
+      const accepted = await page.evaluate(raw => {
+        const message = JSON.parse(raw);
+        if (message.type === 'display') window.requestedDisplay = message.requestId;
+        return window.modelPlanCockpit.receive(raw);
+      }, send(type, body));
       expect(accepted, type).toBe(true);
     };
     const account = data.projection.rows.find(row => row.id === reader)?.accounts.find(entry => entry.windows.length);
     const scope = account ? account.subscriptionRef ?? reader + '#' + account.route : 'all';
     await page.goto(baseURL + '/?skin=te&pageId=' + pageId + '&form=deck');
+    await page.evaluate(() => {
+      window.webkit = { messageHandlers: { cockpit: { postMessage(raw) {
+        const message = JSON.parse(raw);
+        if (message.type === 'rendered') window.drawnDisplay = message.requestId;
+      } } } };
+    });
     await deliver('load', { appearance: { ...appearance, reduceMotion: true }, shell });
     await deliver('visibility', { visible: true, occluded: false, key: true });
     await deliver('display', { data });
     await deliver('shell', { ...shell, scope });
+    return deliver;
   }
   /** What is wrong on the Deck once its figures have faded in, for an expectation. */
   const onDeck = (page, expected, message) => expect.poll(async () => wrongFigures(expected, JSON.parse(await page.evaluate(deckFigures))), { message });
@@ -128,6 +143,32 @@ test.describe('reader journeys on the Deck', () => {
       }
     });
   }
+
+  test('#3782: a second sign-in needs its own rendered receipt before the Deck can show its subscription', async ({ page, baseURL }) => {
+    const journey = journeys.find(entry => entry.fixture === 'kiro-acp');
+    const signedOut = journey.steps.findIndex(step => step.answer === 'signed-out');
+    const current = journey.steps[signedOut + 1];
+    const data = answerOf(journey, signedOut + 2);
+    const account = data.projection.rows.find(row => row.id === journey.reader).accounts[0];
+    expect(account.subscriptionRef).toBeNull();
+    const scope = journey.reader + '#' + account.route;
+    await page.setViewportSize({ width: 580, height: 528 });
+    const deliver = await draw(page, baseURL, journey.reader, answerOf(journey, signedOut + 1));
+    expect(JSON.parse(await page.evaluate(deckFigures))).toEqual({ figures: [], lost: 0 });
+    // Hold back the new receipt. The host still knows only All, so it cannot send the new scope yet.
+    await page.evaluate(() => {
+      const host = window.webkit.messageHandlers.cockpit;
+      const accept = host.postMessage;
+      host.postMessage = raw => {
+        if (JSON.parse(raw).type === 'rendered') window.admit = () => accept(raw);
+      };
+    });
+    await deliver('display', { data });
+    expect(await page.evaluate(deckFigures)).toBeNull();
+    await page.evaluate(() => window.admit());
+    await deliver('shell', { ...shell, scope });
+    expect(wrongFigures(current, JSON.parse(await page.evaluate(deckFigures)))).toBeNull();
+  });
 
   test('a changed and a missing figure on the Deck make a route fail', async ({ page, baseURL }) => {
     const journey = journeys.find(entry => entry.fixture === 'claude-file');

@@ -422,6 +422,27 @@ import ModelPlanWire
         XCTAssertEqual(size(preview.section), "3 MB")
     }
 
+    /// #3293: the session counts are asked for again each time the Diagnostics page comes on screen.
+    func testTheDiagnosticsPageTellsTheHostWhenItComesOnScreen() async throws {
+        let editor = try await editor()
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: editor, presence: presence)
+        defer { preview.hide() }
+        var shown = 0
+        preview.onDiagnosticsShown = { shown += 1 }
+        preview.show()
+        XCTAssertEqual(shown, 0, "another page asks for nothing")
+        preview.hide()
+        preview.show(paneID: "diagnostics")
+        XCTAssertEqual(shown, 1, "a link that opens the window on it")
+        preview.select("section-general")
+        preview.select("section-diag")
+        XCTAssertEqual(shown, 2, "chosen in the window")
+        preview.hide()
+        preview.show()
+        XCTAssertEqual(shown, 3, "the window coming back with it")
+    }
+
     /// The login states the design review asks to see, each on an editor of its own.
     private func loginPages(_ finish: TEWindowFrame.Finish, _ language: SettingsLanguage) async throws -> [(String, TESettingsSection)] {
         var pages: [(String, TESettingsSection)] = []

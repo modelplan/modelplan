@@ -44,7 +44,7 @@ of the feeds it writes; the GitHub releases keep every build.
    accepts the commit before the Mac build is eligible (#3059). It refuses a short SHA, a commit that is not on main's
    first-parent history (a merged pull request's own commits are not), a commit older than the release boundary
    (`RELEASE_BOUNDARY` in the workflow), a commit without its own full train proof and, unless `owner_test` is on, a
-   build number that is not higher than the one the channel's live feed offers. Every later job checks out exactly the
+   build number that is not higher than the channel's highest published build. Every later job checks out exactly the
    accepted commit, so the notes in step 1 must be in it. Landing need not pause. The sign and feed jobs read the train
    runs again right before their first key: if the accepted run and attempt is no longer the newest at that commit,
    for example because a newer train failed while an approval waited, they stop, and the release is dispatched again
@@ -125,13 +125,13 @@ it by hand, in this order:
 3. Right before uploading, from a main checkout with `gh` signed in:
    `python3 desktop/native/tools/distribution/update_publish.py check-upload --draft <folder> --run-id <run id>`.
    It checks that the run is a successful manual `main` run of `macos-release.yml`, downloads that run's artifact and
-   refuses, before anything is written, when a draft file differs from it, when a live feed it would replace already
-   offers this build or a newer one (an older draft never replaces a newer feed, R1393-8), when a beta draft carries
+   refuses, before anything is written, when a draft file differs from it, when the channel's highest published build
+   is equal to or higher than this draft (R1393-8), when a beta draft carries
    `appcast.xml`, when a stable draft (`appcast.xml`) carries an archive whose Info.plist does not keep the cockpit
    entry closed (D770), or when a live feed cannot be read. It reads the live feeds past the CDN cache. Add
    `--first-publication appcast.xml` (or `appcast-beta.xml`) only for a feed that has never been published. It prints
-   the files to upload, in order; upload exactly those and nothing else. A stable release older than the live beta
-   leaves `appcast-beta.xml` out of the list.
+   the files to upload, in order; upload exactly those and nothing else. A stable release leaves `appcast-beta.xml`
+   out of the list if its build is equal to or lower than the highest build published on beta.
 4. Make sure `macos/<zip name>` does not exist yet in the `modelplan-updates` bucket (archives are never replaced),
    then upload the zip first (`Content-Type: application/zip`; the host's rule serves it immutable for a year).
 5. `curl -fsS https://updates.modelplan.ai/macos/<zip name> | shasum -a 256` must print the zip's digest from the run.
@@ -188,3 +188,8 @@ done.
 `update_feed.py withdraw` removes a bad build from the feed so no further copy is offered it. Copies that already
 installed it get the fix as a new, higher build (the previous code rebuilt); Sparkle never downgrades. Anyone who
 needs the previous version now downloads it from the GitHub release page.
+
+Publish the full output of `withdraw`. It keeps the channel's highest published build in `modelplanHighestBuild`,
+even when no items remain. For an older feed, `withdraw` takes that number from the newest item before removing it.
+Run `update_publish.py check-build --build <new build> --channel <stable or beta>` for the replacement.
+Both `check-build` and the final `check-upload` require a higher number. After withdrawing build 30, use 31 or higher.
