@@ -276,7 +276,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			if saved[x.Provider] == ManualKeyMigrationNeeded {
 				x.Read = "saved key migration needed"
 			}
-			if x.KeyEnv != "" {
+			if x.Provider == toolid.OpenCodeGo && hiddenOpenCodeGoProjection(p) != nil {
+				x.KeySet = true
+			} else if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
 				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
 				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
