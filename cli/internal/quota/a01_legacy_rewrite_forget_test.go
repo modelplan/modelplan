@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
@@ -204,6 +205,34 @@ func a01SidecarsClean(t *testing.T, cache string, gone ...string) {
 				}
 			}
 		}
+	}
+}
+
+func TestCodexScopeHistoryForget(t *testing.T) {
+	for _, tc := range []struct{ scope, gone, keep string }{
+		{consent.ScopeCodexLocalHistory, "codex/plus", "codex/pro codex/team"},
+		{consent.ScopeCodexRuntimeUsage, "codex/team", "codex/plus codex/pro"},
+		{consent.ScopeCodexAccountUsageSavedLogin, "codex/pro", "codex/plus codex/team"},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			cache := a01Record(t)
+			legacyObserve(t, cache, func(source, plan, _ string) bool { return source == "claude-code" && plan == "" }, a01Now.Add(20*time.Minute))
+			a01Want(t, cache, a01All)
+			// An older writer advances a separate cycle without recording the new feed.
+			at := a01Now.Add(30 * time.Minute)
+			mixed := a01Readings(at, 20).Accounts[2]
+			mixed.Plan = "mixed"
+			if err := history.Observe(cache, quota.Report{Accounts: []quota.Account{mixed}}, at); err != nil {
+				t.Fatal(err)
+			}
+			legacyObserve(t, cache, func(source, plan, _ string) bool { return plan == "mixed" }, at.Add(10*time.Minute))
+			a01Want(t, cache, "claude-code/ claude-code/max codex/mixed codex/plus codex/pro codex/team")
+			if err := quota.EraseScope(quota.Paths{Cache: cache}, tc.scope, true); err != nil {
+				t.Fatal(err)
+			}
+			a01Want(t, cache, "claude-code/ claude-code/max "+tc.keep)
+			a01SidecarsClean(t, cache, tc.gone, "codex/mixed")
+		})
 	}
 }
 
