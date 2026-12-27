@@ -1518,7 +1518,13 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 	if x.Provider == "zai" {
 		g, granted := p.ReaderAccessGrant(x.Provider)
 		login := zcodeLoginRoute(p, x.Provider)
-		_, pasted, err := p.pastedKey(x.Provider)
+		var pasted bool
+		var err error
+		if p.diagnosticsOnly {
+			pasted = !p.ZaiPastedKeyPassed && ManualKeyPresent(p.Cache, x.Provider)
+		} else {
+			_, pasted, err = p.pastedKey(x.Provider)
+		}
 		switch {
 		case login:
 			ctx := productionReaderContext(context.Background(), p, x.Provider)
