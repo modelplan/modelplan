@@ -9697,17 +9697,20 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
 public struct WireSurfaceSingle: Codable, Sendable {
     public let `memberId`: String
     public let `plan`: RowsText
+    public let `spokenRead`: RowsText?
     public let `windows`: [WireSurfaceWindow]
     public let `reserve`: WireSurfaceReserve?
     private enum CodingKeys: String, CodingKey {
         case `memberId`
         case `plan`
+        case `spokenRead`
         case `windows`
         case `reserve`
     }
-    public init(`memberId`: String, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil) throws {
+    public init(`memberId`: String, `plan`: RowsText, `spokenRead`: RowsText? = nil, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil) throws {
         self.`memberId` = `memberId`
         self.`plan` = `plan`
+        self.`spokenRead` = `spokenRead`
         self.`windows` = `windows`
         self.`reserve` = `reserve`
         try validate()
@@ -9716,6 +9719,8 @@ public struct WireSurfaceSingle: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`memberId` = try c.decode(String.self, forKey: .`memberId`)
         self.`plan` = try c.decode(RowsText.self, forKey: .`plan`)
+        if c.contains(.`spokenRead`), try c.decodeNil(forKey: .`spokenRead`) { throw WireDecodeError.invalidIdentity }
+        self.`spokenRead` = try c.decodeIfPresent(RowsText.self, forKey: .`spokenRead`)
         self.`windows` = try c.decode([WireSurfaceWindow].self, forKey: .`windows`)
         if c.contains(.`reserve`), try c.decodeNil(forKey: .`reserve`) { throw WireDecodeError.invalidIdentity }
         self.`reserve` = try c.decodeIfPresent(WireSurfaceReserve.self, forKey: .`reserve`)
@@ -9726,6 +9731,7 @@ public struct WireSurfaceSingle: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`memberId`, forKey: .`memberId`)
         try c.encode(`plan`, forKey: .`plan`)
+        try c.encodeIfPresent(`spokenRead`, forKey: .`spokenRead`)
         try c.encode(`windows`, forKey: .`windows`)
         try c.encodeIfPresent(`reserve`, forKey: .`reserve`)
     }
