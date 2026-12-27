@@ -64,6 +64,10 @@ on:
         description: "D617: sign and notarize the owner test package (cockpit open) for the owner only; never published"
         type: boolean
         default: false
+      walkthrough_run:
+        description: "Owner tests require the successful Test build walkthrough run ID for expected_sha"
+        type: string
+        required: false
 env:
   # Fixed at build time inside every updater app; change only in a reviewed PR (Codex update-host request, 2026-12-07).
   MODELPLAN_UPDATE_FEED_URL: https://updates.modelplan.ai/macos/appcast.xml
@@ -139,12 +143,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
           OWNER_TEST: ${{ inputs.owner_test }}
+          WALKTHROUGH_RUN: ${{ inputs.walkthrough_run }}
         # A public release needs the owner hardware evidence too. The private owner test build does not; the step names what was not run (#3053).
         run: |
           set -euo pipefail
-          owed=
-          [ "$OWNER_TEST" != true ] || owed=--allow-owed
-          node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" ${owed:+"$owed"} || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+          if [ "$OWNER_TEST" = true ]; then
+            node scripts/train/train.mjs build-check --sha "$EXPECTED_SHA" --walkthrough-run "$WALKTHROUGH_RUN" --allow-owed \
+              || { echo "::error::$EXPECTED_SHA needs a passing train and a successful walkthrough"; exit 1; }
+          else
+            node scripts/train/train.mjs verify --sha "$EXPECTED_SHA" || { echo "::error::$EXPECTED_SHA has no full train proof"; exit 1; }
+          fi
       - name: Require proof of every required subscription route and a finished milestone for a candidate
         env:
           VERSION: ${{ inputs.version }}

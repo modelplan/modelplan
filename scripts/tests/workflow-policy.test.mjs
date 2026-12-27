@@ -2296,16 +2296,17 @@ function releaseWorld(t) {
   git("checkout", "-qb", "open"); git("commit", "-q", "--allow-empty", "-m", "never merged");
   const open = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
-  // node and python3 stand in for train.mjs verify (tested in train-gui-fallback) and update_publish.py check-build
+  // node and python3 stand in for train.mjs verify and build-check (tested in train-gui-fallback and train) and update_publish.py check-build
   // (tested in test_update_publish.py): they record their arguments and answer as told.
   const bin = path.join(dir, "bin"), log = path.join(dir, "calls"), out = path.join(dir, "out");
   fs.mkdirSync(bin);
   for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\ncase "$1" in scripts/train/candidate-routes.mjs) exit "$ROUTES_STATUS";; esac\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
   // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
-  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
+  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, walkthrough = "77", channel = "beta" } = {}) => {
     // The workflow pins the boundary on this repository's main; the synthetic history has its own.
     const value = { "7c612a8089397e0e79dd4187a0d972b497943f4d": boundary, "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    value["${{ inputs.walkthrough_run }}"] = walkthrough;
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
     for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
@@ -2397,8 +2398,19 @@ test("#3059: a publishable build must be higher than the published one; an owner
   assert.ok(owner.ok, owner.text);
   assert.deepEqual([owner.calls.length, owner.output], [1, `sha=${one.merge}\n`]);
   // #3053: only the private owner build may owe the owner hardware evidence; a public release may not.
-  assert.deepEqual(owner.calls, [`node scripts/train/train.mjs verify --sha ${one.merge} --allow-owed`]);
+  assert.deepEqual(owner.calls, [`node scripts/train/train.mjs build-check --sha ${one.merge} --walkthrough-run 77 --allow-owed`]);
   assert.equal(candidate(one.merge).calls[0], `node scripts/train/train.mjs verify --sha ${one.merge}`);
+});
+
+product.test("#2584: missing or failed walkthrough proof stops an owner test before candidate acceptance", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one } = releaseWorld(t);
+  for (const walkthrough of ["", "82"]) {
+    const r = candidate(one.merge, { ownerTest: true, walkthrough, proof: 1 });
+    assert.equal(r.ok, false);
+    assert.match(r.text, /needs a passing train and a successful walkthrough/);
+    assert.deepEqual(r.calls, [`node scripts/train/train.mjs build-check --sha ${one.merge} --walkthrough-run ${walkthrough} --allow-owed`]);
+    assert.equal(r.output, "");
+  }
 });
 
 product.test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {

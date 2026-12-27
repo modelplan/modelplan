@@ -711,6 +711,28 @@ test("canary: a build needs a passing train at exactly its commit, green at or p
   assert.equal((await check({}, "main", "77")).ok, false, "a branch name is not a commit");
 });
 
+test("#2584: even a green train cannot authorize an owner test with missing or failed walkthrough evidence", async () => {
+  const train = run(A);
+  const walk = walkOf(A);
+  const check = (walkthroughRun, conclusion) => buildCheck({
+    gh: fakeGitHub({
+      trainRuns: [train], green: A,
+      jobsByRun: { [train.id]: jobs(train), [walk.id]: walkJobs(walk) },
+      runsById: { [walk.id]: { ...walk, conclusion } },
+    }),
+    git: lineGit([A, G0]), sha: A, walkthroughRun,
+  });
+  const missing = await check("", "success");
+  assert.equal(missing.ok, false);
+  assert.match(missing.problems.join(" "), /--walkthrough-run is required/);
+  const failed = await check("77", "failure");
+  assert.equal(failed.ok, false);
+  assert.match(failed.problems.join(" "), /not a green main dispatch or scheduled run/);
+  const passed = await check("77", "success");
+  assert.equal(passed.ok, true);
+  assert.equal(passed.train.train.run, train.id);
+});
+
 test("TG-05: a scheduled walkthrough of B cannot release A; A's own scheduled or manual green can", async () => {
   const ra = run(A);
   const sched = (s, over = {}) => ({ ...walkOf(s), event: "schedule", head_sha: s, ...over });
