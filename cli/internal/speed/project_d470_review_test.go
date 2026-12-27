@@ -229,7 +229,7 @@ func TestD470ReviewUnnamedAutoReviewThroughTheAccountingParser(t *testing.T) {
 		Sessions:      []PerfSession{{Ref: "aaaaaaaaaaaaaaaa", Key: "k-chat", Source: "codex", FirstAt: chat.At, LastAt: chat.At}},
 	}}
 	priced := modelPricer{}
-	got := v.reviewRuns(day(review.At), priced)
+	got := v.reviewRuns(day(review.At), priced, usageSlots{size: 24}, new([]TokenSums))
 	if got.Runs != 1 || got.Tokens.Total != review.usageBuckets.Sum() || !got.ModelApprox || got.Model != FallbackModel(day(review.At)) {
 		t.Fatalf("review row: %+v (parsed model %q)", got, review.Model)
 	}
