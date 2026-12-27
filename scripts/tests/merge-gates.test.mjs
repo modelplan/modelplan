@@ -681,8 +681,24 @@ test("2422: a draft family result cannot supply ready-only proof", () => {
       { ...ready, display_title: "unmarked success" },
     ]) assert.equal(decide([prior, other]).state, R.PENDING);
   }
-  assert.equal(decide([ready, { ...deferred, id: 4 }]).state, R.PENDING);
+  assert.equal(decide([ready, { ...deferred, id: 4 }]).state, R.SUCCESS);
   assert.equal(decide([{ ...ready, conclusion: "skipped" }]).state, R.PENDING, "ready pushes also need a successful ready run");
+});
+
+test("#4022: the same-second draft deferral on #3990 cannot hide the newest ready run", () => {
+  const path = ".github/workflows/u4-swift-wire.yml";
+  const created_at = "2026-12-27T16:40:06Z";
+  const ready = run(path, "success", 52139152354, "completed", { created_at, display_title: R.READY_PROOF_TITLE });
+  const deferred = run(path, "skipped", 52139152991, "completed", { created_at, display_title: R.DRAFT_DEFERRED_TITLE });
+  const decide = (runs) => evalPr({ runs: [...greenCi, ...runs], comments: [comment(v("merge"))] });
+  assert.equal(decide([deferred, ready]).state, R.SUCCESS);
+  const newer = { ...ready, id: ready.id + 1 };
+  for (const latest of [
+    { ...newer, conclusion: "failure" },
+    { ...newer, status: "in_progress", conclusion: null },
+  ]) {
+    assert.match(decide([ready, latest, deferred]).why, /waiting for ready-only CI: u4-swift-wire result/);
+  }
 });
 
 test("#2451: only active ready-only CI keeps a merge group pending", () => {
