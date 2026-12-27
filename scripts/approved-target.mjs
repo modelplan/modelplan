@@ -34,6 +34,7 @@ const NOT_SHIPPED = [
   /^(clients|desktop)\/(?:[^/]+\/)*(?:[A-Za-z]*Tests|tests)\//, // test directories
   /^cli\/(?:.*_test\.go$|(?:[^/]+\/)*testdata\/)/,
   /^desktop\/native\/tools\/ci\//, // test lists (partition, GUI map, captures) and the tools and harnesses that read them
+  /^desktop\/native\/verification\/ObservationSelfTests\.swift$/,
   /^desktop\/official-visuals\/cockpit-baselines\/README\.md$/, // describes the approved pictures
 ];
 // Folder descriptions and agent instructions, except where the folder's files are packed into the app. Other Markdown
@@ -111,7 +112,7 @@ export function judgeCommits(base, head, cwd = process.cwd()) {
 // They carry no issue and are asked neither question. pr: {ref, own, bot}: the head branch, whether it is in this
 // repository, and whether the workflow bot opened the pull request (unknown is not the bot).
 export function isExempt({ ref, own, bot }) {
-  return own === true && (/^train-revert\/pr-/.test(ref) || (bot === true && /^(data\/sync-|deps\/codexbar-v)/.test(ref)));
+  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-|deps\/codexbar-v)/.test(ref);
 }
 
 // ---- the issues a pull request belongs to ----
@@ -294,7 +295,7 @@ const headOf = ({ headRefName, isCrossRepository, author }) => ({ ref: headRefNa
 // ---- the pull requests of this run ----
 
 // The merge commits a group adds to its base, oldest first: [{number, base, head, named, pr}]. Earlier entries of the queue
-// have their own group. The merge subject gives the head's owner and branch, so a revert is known without GitHub.
+// have their own group. The merge subject gives the head's owner and branch. Only GitHub can confirm the author.
 export function groupMembers(event, repo, cwd = process.cwd()) {
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
   const commits = git("rev-list", "--first-parent", "--reverse", `${event.merge_group.base_sha}..HEAD`).split("\n").filter(Boolean);

@@ -318,6 +318,13 @@ test("#3052: target files alone pass, however they change", (t) => {
   });
 });
 
+test("#3645: observation self-tests may travel with a state table change", (t) => {
+  fixture(t).passes("table and self-tests", {
+    [TABLE]: table(edit(ROWS, "old", { en: "13m ago" })),
+    "desktop/native/verification/ObservationSelfTests.swift": "test\n",
+  });
+});
+
 // The files of #3029 at 5db5aa22f: state tables with their specs, native tests and both test lists.
 const NATIVE_TESTS = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
 const LEDGERS = ["desktop/native/tools/ci/gui-test-map.json", "desktop/native/tools/ci/native-test-partition.json"];
@@ -570,7 +577,7 @@ const SHA = "a".repeat(40);
 const GENERATED = [
   { ref: "data/sync-0.27.24-51789194923", bot: true, body: summary({ version: "0.27.24", previous: "0.27.10", changes: [{ name: "a.json", what: "2 values changed" }] }) },
   { ref: "deps/codexbar-v0.40.0", bot: true, body: PIN },
-  { ref: REVERT_BRANCH(12, SHA), bot: false, body: revertBody({ plan: { pr: 12, sha: SHA, red: SHA, green: SHA, run: 1, attempt: 2, legs: [] }, pull: { body: "Closes #5" }, incidentUrl: `https://github.com/${REPO}/issues/9`, why: "only merge", repo: REPO }) },
+  { ref: REVERT_BRANCH(12, SHA), bot: true, body: revertBody({ plan: { pr: 12, sha: SHA, red: SHA, green: SHA, run: 1, attempt: 2, legs: [] }, pull: { body: "Closes #5" }, incidentUrl: `https://github.com/${REPO}/issues/9`, why: "only merge", repo: REPO }) },
 ];
 
 test("#3052: the three generated pull requests pass without an issue; the same body on another branch is red", (t) => {
@@ -600,10 +607,21 @@ test("#3052: the three generated pull requests pass without an issue; the same b
   assert.equal(isExempt({ ref: "claude/work", own: true, bot: true }), false);
 });
 
+test("#3645: a person on a train revert branch still needs both checks", (t) => {
+  const f = fixture(t);
+  const from = { ref: REVERT_BRANCH(12, SHA), bot: false };
+  f.merge({ [ADR]: "new\n", ...code() }, {}, { from: `modelplan/${from.ref}` });
+  serve(world({ pulls: [pull(7, "Refs #5", "OPEN", from)] }));
+  const result = f.step(pullEvent("Refs #5", from));
+  assert.equal(result.status, 1, result.log);
+  assert.match(result.log, /names no issue/);
+  assert.match(result.log, /changes the approved target/);
+});
+
 test("#3052: the workflows still open their pull requests from the exempt branches", () => {
   assert.match(read(".github/workflows/data-sync.yml"), /branch="data\/sync-\$version-\$GITHUB_RUN_ID"/);
   assert.match(read(".github/workflows/codexbar-pin.yml"), /b="deps\/codexbar-v\$V"/);
-  assert.equal(isExempt({ ref: REVERT_BRANCH(12, SHA), own: true }), true);
+  assert.equal(isExempt({ ref: REVERT_BRANCH(12, SHA), own: true, bot: true }), true);
 });
 
 test("#3052: the current body counts, not the event's, and a closed pull request is not asked", (t) => {
