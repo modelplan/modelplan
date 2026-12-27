@@ -1519,6 +1519,14 @@
       "type": "WireCockpitForecast",
       "optional": [
         {
+          "field": "projectedRemainingPercent",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "runsOutAt",
           "omission": true,
           "null": true,

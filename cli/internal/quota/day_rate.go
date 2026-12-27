@@ -114,6 +114,8 @@ func (w Window) RunOutForecast() *rows.WindowForecast {
 			return nil
 		}
 		if *w.UsedPercent <= 0 || *w.UsedPercent <= 100*elapsed/length {
+			leftAtReset := math.Max(0, 100-*w.ProjectedPercent)
+			out.ProjectedRemainingPercent = &leftAtReset
 			return out
 		}
 		out.Basis, minutes = "cycle-average", left*elapsed / *w.UsedPercent

@@ -217,6 +217,7 @@ export type WireCockpitForecast = {
   readonly "basis": "recent-rate" | "cycle-average" | "none";
   readonly "observedAt": string;
   readonly "pace": "tight" | "on_track" | "surplus" | "exhausted" | "full";
+  readonly "projectedRemainingPercent"?: number;
   readonly "runsOutAt": string | null;
   readonly "source": string;
   readonly "subscriptionRef": string;
@@ -2055,6 +2056,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "full"
         ],
         "type": "string"
+      },
+      "projectedRemainingPercent": {
+        "type": "number"
       },
       "runsOutAt": {
         "anyOf": [

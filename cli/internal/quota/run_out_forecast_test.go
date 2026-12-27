@@ -20,7 +20,7 @@ func TestRunOutForecastRecentRateIsTheReadingsMoment(t *testing.T) {
 	w.recent = []Sample{{At: now.Add(-30 * time.Minute), Used: 50, ResetsAt: w.ResetsAt}}
 	evalWindow(&w, now)
 	f := w.RunOutForecast()
-	if f == nil || f.Basis != "recent-rate" || f.RunsOutAt == nil {
+	if f == nil || f.Basis != "recent-rate" || f.RunsOutAt == nil || f.ProjectedRemainingPercent != nil {
 		t.Fatalf("forecast = %+v", f)
 	}
 	// 10 points in 30 minutes leaves 40 points for two hours.
@@ -41,12 +41,24 @@ func TestRunOutForecastCycleAverageWithoutRecentReadings(t *testing.T) {
 	w := forecastWindow(60, 40*time.Hour, 60*time.Hour, 0, now)
 	evalWindow(&w, now)
 	f := w.RunOutForecast()
-	if f == nil || f.Basis != "cycle-average" || f.Pace != "tight" || f.RunsOutAt == nil {
+	if f == nil || f.Basis != "cycle-average" || f.Pace != "tight" || f.RunsOutAt == nil || f.ProjectedRemainingPercent != nil {
 		t.Fatalf("forecast = %+v", f)
 	}
 	want := now.Add(time.Duration(40.0 / 60.0 * 40 * float64(time.Hour)))
 	if d := f.RunsOutAt.Sub(want); d < -time.Second || d > time.Second {
 		t.Fatalf("runsOutAt = %s, want %s", f.RunsOutAt, want)
+	}
+}
+
+func TestProjectedRestBeforeReset(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ used, want float64 }{{0, 100}, {20, 50}, {40, 0}} {
+		w := forecastWindow(tc.used, 40*time.Hour, 60*time.Hour, 0, now)
+		evalWindow(&w, now)
+		f := w.RunOutForecast()
+		if f == nil || f.RunsOutAt != nil || f.ProjectedRemainingPercent == nil || *f.ProjectedRemainingPercent != tc.want {
+			t.Errorf("used %v, want %v left before reset, got %+v", tc.used, tc.want, f)
+		}
 	}
 }
 

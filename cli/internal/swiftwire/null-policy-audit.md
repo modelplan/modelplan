@@ -84,6 +84,7 @@ containers and failure ID retain their required-key checks.
 | CockpitCycleShare.Model | coalesced | Null means no verified publication ID; the local string never crosses. |
 | CockpitCycleShare.Effort | coalesced | Null means an unknown or default effort. |
 | CockpitForecast.RunsOutAt | coalesced | Null means no run-out before the reset is forecast; it is never a past or invented moment. |
+| WindowForecast.ProjectedRemainingPercent | coalesced | In-process only. Absent without a lasting cycle projection. |
 | WindowForecast.RunsOutAt | coalesced | In-process only (the field is not on the wire); nil matches the cockpit field. |
 | CockpitSession.SubscriptionRef | coalesced | Null means no verified session binding; present identity remains strictly validated and is never inferred from a source-wide account. |
 | CockpitSession.Effort | coalesced | Null means an unreported or unsupported effort. |

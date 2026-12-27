@@ -213,6 +213,7 @@
     ],
     "forecasts": [
       {
+        "projectedRemainingPercent": 42.5,
         "source": "synthetic",
         "subscriptionRef": "0123456789abcdef",
         "windowId": "synthetic",
@@ -1313,6 +1314,7 @@
     },
     "forecasts": [
       {
+        "projectedRemainingPercent": 42.5,
         "source": "synthetic",
         "subscriptionRef": "0123456789abcdef",
         "windowId": "synthetic",

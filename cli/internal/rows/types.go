@@ -247,9 +247,10 @@ type Window struct {
 // when the window is forecast to be used up before its reset (or, with no reset time
 // known, from its recent burn rate).
 type WindowForecast struct {
-	RunsOutAt *time.Time `null:"coalesced"`
-	Pace      string     // tight | on_track | surplus | exhausted | full
-	Basis     string     // recent-rate | cycle-average | none
+	ProjectedRemainingPercent *float64   `null:"coalesced"`
+	RunsOutAt                 *time.Time `null:"coalesced"`
+	Pace                      string     // tight | on_track | surplus | exhausted | full
+	Basis                     string     // recent-rate | cycle-average | none
 }
 
 type RowsSummary struct {

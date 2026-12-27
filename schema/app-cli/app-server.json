@@ -1206,6 +1206,9 @@
           ],
           "type": "string"
         },
+        "projectedRemainingPercent": {
+          "type": "number"
+        },
         "runsOutAt": {
           "anyOf": [
             {

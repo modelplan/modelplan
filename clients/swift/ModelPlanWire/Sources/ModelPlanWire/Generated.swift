@@ -3639,6 +3639,7 @@ public struct WireCockpitEntityWindow: Codable, Sendable {
 }
 
 public struct WireCockpitForecast: Codable, Sendable {
+    public let `projectedRemainingPercent`: Double?
     public let `source`: String
     public let `subscriptionRef`: String
     public let `windowId`: String
@@ -3647,6 +3648,7 @@ public struct WireCockpitForecast: Codable, Sendable {
     public let `basis`: WireForecastBasis
     public let `observedAt`: WireTimestamp
     private enum CodingKeys: String, CodingKey {
+        case `projectedRemainingPercent`
         case `source`
         case `subscriptionRef`
         case `windowId`
@@ -3655,7 +3657,8 @@ public struct WireCockpitForecast: Codable, Sendable {
         case `basis`
         case `observedAt`
     }
-    public init(`source`: String, `subscriptionRef`: String, `windowId`: String, `runsOutAt`: WireTimestamp? = nil, `pace`: WireForecastPace, `basis`: WireForecastBasis, `observedAt`: WireTimestamp) throws {
+    public init(`projectedRemainingPercent`: Double? = nil, `source`: String, `subscriptionRef`: String, `windowId`: String, `runsOutAt`: WireTimestamp? = nil, `pace`: WireForecastPace, `basis`: WireForecastBasis, `observedAt`: WireTimestamp) throws {
+        self.`projectedRemainingPercent` = `projectedRemainingPercent`
         self.`source` = `source`
         self.`subscriptionRef` = `subscriptionRef`
         self.`windowId` = `windowId`
@@ -3667,6 +3670,8 @@ public struct WireCockpitForecast: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`projectedRemainingPercent`), try c.decodeNil(forKey: .`projectedRemainingPercent`) { throw WireDecodeError.invalidIdentity }
+        self.`projectedRemainingPercent` = try c.decodeIfPresent(Double.self, forKey: .`projectedRemainingPercent`)
         self.`source` = try c.decode(String.self, forKey: .`source`)
         self.`subscriptionRef` = try c.decode(String.self, forKey: .`subscriptionRef`)
         self.`windowId` = try c.decode(String.self, forKey: .`windowId`)
@@ -3679,6 +3684,7 @@ public struct WireCockpitForecast: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`projectedRemainingPercent`, forKey: .`projectedRemainingPercent`)
         try c.encode(`source`, forKey: .`source`)
         try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
         try c.encode(`windowId`, forKey: .`windowId`)

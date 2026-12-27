@@ -198,13 +198,14 @@ type CockpitRecentSession struct {
 // CockpitForecast is the engine's outlook for one current window. RunsOutAt is
 // present only when the window is forecast to run out before its reset.
 type CockpitForecast struct {
-	Source          string        `json:"source"`
-	SubscriptionRef string        `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
-	WindowID        string        `json:"windowId"`
-	RunsOutAt       *time.Time    `json:"runsOutAt" null:"coalesced"`
-	Pace            ForecastPace  `json:"pace"`
-	Basis           ForecastBasis `json:"basis"`
-	ObservedAt      time.Time     `json:"observedAt"`
+	ProjectedRemainingPercent *float64      `json:"projectedRemainingPercent,omitempty" null:"forbidden"`
+	Source                    string        `json:"source"`
+	SubscriptionRef           string        `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	WindowID                  string        `json:"windowId"`
+	RunsOutAt                 *time.Time    `json:"runsOutAt" null:"coalesced"`
+	Pace                      ForecastPace  `json:"pace"`
+	Basis                     ForecastBasis `json:"basis"`
+	ObservedAt                time.Time     `json:"observedAt"`
 }
 
 // ProjectForecasts reports only windows the alert rule could also see: a current reading of a
@@ -221,7 +222,9 @@ func ProjectForecasts(projection rows.Projection, admit func(string) bool, now t
 				if f == nil || !window.Current || window.ValidUntil == nil || !now.Before(*window.ValidUntil) || window.ObservedAt == nil {
 					continue
 				}
-				out = append(out, CockpitForecast{Source: row.ID, SubscriptionRef: *account.SubscriptionRef, WindowID: window.ID, RunsOutAt: f.RunsOutAt, Pace: ForecastPace(f.Pace), Basis: ForecastBasis(f.Basis), ObservedAt: *window.ObservedAt})
+				out = append(out, CockpitForecast{Source: row.ID, SubscriptionRef: *account.SubscriptionRef, WindowID: window.ID,
+					ProjectedRemainingPercent: f.ProjectedRemainingPercent, RunsOutAt: f.RunsOutAt,
+					Pace: ForecastPace(f.Pace), Basis: ForecastBasis(f.Basis), ObservedAt: *window.ObservedAt})
 			}
 		}
 	}

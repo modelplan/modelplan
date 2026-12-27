@@ -35,4 +35,11 @@ func TestCockpitForecastsOnlyCoverCurrentVerifiedWindows(t *testing.T) {
 	if f.Source != "codex" || f.SubscriptionRef != ref || f.WindowID != "weekly:a" || f.Pace != wire.ForecastTight || f.Basis != wire.ForecastRecentRate || !f.RunsOutAt.Equal(out) || !f.ObservedAt.Equal(observed) {
 		t.Fatalf("forecast = %+v", f)
 	}
+	zero := 0.0
+	forecast.RunsOutAt, forecast.ProjectedRemainingPercent = nil, &zero
+	forecast.Pace, forecast.Basis = "on_track", "none"
+	got = wire.ProjectForecasts(projection, func(r string) bool { return r == ref }, now)
+	if len(got) != 1 || got[0].RunsOutAt != nil || got[0].ProjectedRemainingPercent == nil || *got[0].ProjectedRemainingPercent != 0 {
+		t.Fatalf("just lasts to reset = %+v", got)
+	}
 }
