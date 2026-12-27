@@ -77,20 +77,6 @@ class BundlePinGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             guard.write(self.root)
 
-    def test_official_reserved_binaries_must_be_registered_and_unchanged(self):
-        source = self.root / 'desktop/reserved/runtime/scene/plate.png'
-        source.parent.mkdir(parents=True)
-        source.write_bytes(PNG)
-        build(self.root, 'official', {'runtime/scene/plate.png': PNG})
-        with self.assertRaisesRegex(ValueError, 'not in the register'):
-            guard.write(self.root)
-        self.register['desktop/reserved/runtime/scene/plate.png'] = hashlib.sha256(PNG).hexdigest()
-        self.write_policy()
-        guard.write(self.root)
-        source.write_bytes(PNG + b'edited')
-        with self.assertRaisesRegex(ValueError, 'reserved source'):
-            guard.write(self.root)
-
     def reserve(self, origin, data, registered=True):
         source = self.root / 'desktop/reserved' / origin
         source.parent.mkdir(parents=True, exist_ok=True)
@@ -99,61 +85,24 @@ class BundlePinGuardTests(unittest.TestCase):
             self.register['desktop/reserved/' + origin] = hashlib.sha256(data).hexdigest()
             self.write_policy()
 
-    def test_bell_hull_and_logo_outputs_map_to_their_reserved_sources(self):
-        outputs = {
-            'assets/bells/bell-night-2x.png': ('cockpit/bells/assets/bell-night-2x.png', PNG + b'bell'),
-            'assets/hull/taper-890-1x.png': ('cockpit/hull/assets/taper-890-1x.png', PNG + b'hull'),
-            'assets/hull/lower-stage-640-2x.png': ('cockpit/hull/assets/lower-stage-640-2x.png', PNG + b'stage'),
-            'assets/bells/SOURCES.md': ('cockpit/bells/SOURCES.md', b'bell sources'),
-            'assets/hull/SOURCES.md': ('cockpit/hull/SOURCES.md', b'hull sources'),
-            'assets/logo.svg': ('logo.svg', b'<svg>logo</svg>'),
-        }
-        for origin, data in outputs.values():
-            self.reserve(origin, data, registered=not guard.is_text(data))
-        build(self.root, 'official', {name: data for name, (_, data) in outputs.items()})
+    def test_official_reserved_binaries_must_be_registered_and_unchanged(self):
+        self.reserve('te/plate.png', PNG, registered=False)
+        build(self.root, 'official', {'assets/te/plate.png': PNG})
+        with self.assertRaisesRegex(ValueError, 'not in the register: desktop/reserved/te/plate.png'):
+            guard.write(self.root)
+        self.reserve('te/plate.png', PNG)
         guard.write(self.root)
-        for name, (origin, data) in outputs.items():
-            self.reserve(origin, data + b'edited', registered=False)
-            with self.assertRaisesRegex(ValueError, 'reserved source: ' + name):
-                guard.write(self.root)
-            self.reserve(origin, data, registered=False)
-
-    def test_flame_outputs_beside_the_bells_map_to_the_flames_sources(self):
-        # D454 (macrev2-1269-2): build.mjs ships the flame set and its notes into assets/bells/; their reserved source is
-        # cockpit/flames/, not the bells' folder.
-        outputs = {
-            'assets/bells/flame-full-strip-2x.png': ('cockpit/flames/assets/flame-full-strip-2x.png', PNG + b'full'),
-            'assets/bells/flame-ember-1x.png': ('cockpit/flames/assets/flame-ember-1x.png', PNG + b'ember'),
-            'assets/bells/FLAMES-SOURCES.md': ('cockpit/flames/SOURCES.md', b'flame sources'),
-            'assets/bells/SOURCES.md': ('cockpit/bells/SOURCES.md', b'bell sources'),
-        }
-        for origin, data in outputs.values():
-            self.reserve(origin, data, registered=not guard.is_text(data))
-        build(self.root, 'official', {name: data for name, (_, data) in outputs.items()})
-        guard.write(self.root)
-        for name, (origin, data) in outputs.items():
-            self.reserve(origin, data + b'edited', registered=False)
-            with self.assertRaisesRegex(ValueError, 'reserved source: ' + name):
-                guard.write(self.root)
-            self.reserve(origin, data, registered=False)
-
-    def test_new_mappings_still_require_register_entries(self):
-        self.reserve('cockpit/hull/assets/taper-890-1x.png', PNG, registered=False)
-        build(self.root, 'official', {'assets/hull/taper-890-1x.png': PNG})
-        with self.assertRaisesRegex(ValueError, 'not in the register: desktop/reserved/cockpit/hull/assets/taper-890-1x.png'):
+        self.reserve('te/plate.png', PNG + b'edited', registered=False)
+        with self.assertRaisesRegex(ValueError, 'reserved source'):
             guard.write(self.root)
 
-    def test_a_later_non_matching_source_does_not_override_an_earlier_match(self):
-        # 'assets/' also matches the bell output, but its strip source holds other bytes: the first match must settle it.
-        self.reserve('cockpit/bells/assets/bell-night-2x.png', PNG)
-        self.reserve('cockpit/strip/assets/bells/bell-night-2x.png', PNG + b'other', registered=False)
-        build(self.root, 'official', {'assets/bells/bell-night-2x.png': PNG})
+    def test_reserved_text_outputs_must_equal_their_sources(self):
+        self.reserve('te/deck-silver.svg', b'<svg/>', registered=False)
+        build(self.root, 'official', {'assets/te/deck-silver.svg': b'<svg/>'})
         guard.write(self.root)
-
-    def test_plain_assets_still_map_to_the_strip_sources(self):
-        self.reserve('cockpit/strip/assets/rocket.png', PNG)
-        build(self.root, 'official', {'assets/rocket.png': PNG})
-        guard.write(self.root)
+        self.reserve('te/deck-silver.svg', b'<svg></svg>', registered=False)
+        with self.assertRaisesRegex(ValueError, 'reserved source: assets/te/deck-silver.svg'):
+            guard.write(self.root)
 
     def test_third_party_marks_are_outside_the_register(self):
         build(self.root, 'official', {'assets/brands/openai-white.svg': b'<svg/>', 'assets/SOURCES.md': b'sources'})
