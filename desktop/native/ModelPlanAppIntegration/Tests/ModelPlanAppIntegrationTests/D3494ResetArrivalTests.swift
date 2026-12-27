@@ -31,8 +31,10 @@ import ModelPlanEngineStore
     }
 
     func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
-              fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false) throws -> WireRowsSnapshot {
-        let data = try reply(events, week: week, fiveHour: fiveHour, without: forgotten, outOfDate: outOfDate)
+              fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false,
+              weekLimitKey: String = "weekly") throws -> WireRowsSnapshot {
+        let data = try reply(events, week: week, fiveHour: fiveHour, without: forgotten, outOfDate: outOfDate,
+                             weekLimitKey: weekLimitKey)
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: data))
     }
 
@@ -40,7 +42,8 @@ import ModelPlanEngineStore
     /// when it was read; `fiveHour` adds a five-hour window whose period just began; `outOfDate` lets both readings,
     /// taken two hours ago, run past their freshness.
     func reply(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
-               fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false) throws -> [String: Any] {
+               fiveHour: Bool = false, without forgotten: String? = nil, outOfDate: Bool = false,
+               weekLimitKey: String = "weekly") throws -> [String: Any] {
         let schema = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli").standardizedFileURL
         func object(_ path: String) throws -> [String: Any] {
@@ -53,7 +56,9 @@ import ModelPlanEngineStore
         func window(_ id: String, _ role: String, duration: Int, reset: TimeInterval, observed: TimeInterval) -> [String: Any] {
             var window = template
             window["id"] = id; window["role"] = role; window["durationSeconds"] = duration; window["current"] = true
-            window["limitKey"] = id; window["poolKey"] = "main"; window["remainingPercent"] = 80
+            window["limitKey"] = role == "weekly" ? weekLimitKey : "five_hour"
+            window["label"] = role == "weekly" ? ["en": "Weekly", "zh": "每周"] : ["en": "5 hours", "zh": "5 小时"]
+            window["poolKey"] = "main"; window["remainingPercent"] = 80
             window["resetsAt"] = iso(reset); window["observedAt"] = iso(observed); window["validUntil"] = iso(reset)
             return window
         }
@@ -72,6 +77,8 @@ import ModelPlanEngineStore
         }
         if let forgotten { accounts.removeAll { $0["subscriptionRef"] as? String == forgotten } }
         rows[0]["accounts"] = accounts; rows[0]["state"] = "fresh"; rows[0]["expiresAt"] = "2099-01-01T00:00:00Z"
+        rows[0]["reason"] = ["code": "ok", "text": ["en": "Reading available", "zh": "已读到用量"]]
+        rows[0]["nextStep"] = NSNull()
         if outOfDate {
             for index in accounts.indices {
                 accounts[index]["observedAt"] = iso(-7_200); accounts[index]["freshUntil"] = iso(-3_600)
@@ -212,6 +219,28 @@ import ModelPlanEngineStore
         let other = try card(app, b, first)
         XCTAssertEqual(other.value, "Awaiting confirmation")
         XCTAssertEqual(other.pill, "Pending")
+    }
+
+    func testArrivalHeadlineAndDetailUseThePlanWeek() async throws {
+        let reset = event(first, "announced", published: -3_600, through: 3_600, arrivals: [arrived(a, at: -600)])
+        let app = try await launch(rows([reset]))
+        _ = try await notifications(1)
+        let arrival = try card(app, a, first)
+        let known = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+        XCTAssertEqual(known.rows.first { $0.id == "te.conclusion" }?.value, "Quota available")
+        XCTAssertEqual(known.rows.first { $0.id == "te.basis" }?.value, "Week: 80% left, 43% of the time left")
+        XCTAssertEqual(known.rows.first { $0.id == "quota:week" }?.value, "80%")
+        XCTAssertEqual(arrival.value, "Reset on this account since " + clockText(-600))
+        XCTAssertEqual(arrival.detail, "This Mac now reads the new weekly period")
+
+        // A weekly extra pool can have a number while the plan's weekly limit is unknown.
+        try await read(app, scene.rows([reset], weekLimitKey: "week"))
+        let notice = try card(app, a, first)
+        let unknown = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+        XCTAssertEqual(unknown.rows.first { $0.id == "quota:week" }?.kind, .extraQuota)
+        XCTAssertEqual(unknown.rows.first { $0.id == "te.conclusion" }?.value, "No quota reading")
+        XCTAssertEqual(notice.value, "Reset on this account since " + clockText(-600))
+        XCTAssertEqual(notice.detail, "")
     }
 
     func testAnArrivedResetNeedsAReadableWeekForTheNewPeriodSentence() async throws {

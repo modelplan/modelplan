@@ -450,9 +450,9 @@ public enum EngineDeadlineFacts {
                     arrival: event.arrival(for: member.account),
                     rose: event.isResetCredit && event.status == "confirmed" && Self.reserveRose(reserveReadings[member.id] ?? [], confirmedAt: event.confirmedAt ?? event.publishedAt),
                     credit: event.isResetCredit, now: context.now)
-                // A fresh account can have a readable session window and no readable weekly window.
+                // Only the plan-wide week can speak for the account's reset. Extra pools have their own rows.
                 let showsWeek = input.windows.contains { window in
-                    window.period == .week && window.showsCardRow &&
+                    window.isGeneral && window.period == .week && window.showsCardRow &&
                         DockInstrumentProjection.admittedRemaining(window, in: input, now: context.now) != nil
                 }
                 let showDetail = arrivedAt == nil || (reading == .observed && showsWeek)
