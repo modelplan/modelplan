@@ -85,9 +85,9 @@ func Load(cache string) Ledger { return LoadAdmitted(cache, consent.Capture()) }
 // again right before it prints (consent.BuildStable).
 func LoadAdmitted(cache string, admission consent.Admission) Ledger {
 	l, _ := load(cache)
-	withdrawn := withdrawnHistoryUnder(Path(cache), admission)
+	withdrawn := withdrawnHistoryUnder(Path(cache), l.feedKeys(), admission)
 	l.Cycles = slices.DeleteFunc(l.Cycles, func(c Cycle) bool {
-		return withdrawn(feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
+		return withdrawn(c.feedKey(), c.Feeds)
 	})
 	return l
 }
@@ -154,10 +154,11 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil // a newer build's ledger: not ours to overwrite
 	}
 	side, sideOK := loadFeeds(Path(cache))
+	keys := l.feedKeys()
 	for i := range l.Cycles {
 		c := &l.Cycles[i]
 		if len(c.Feeds) == 0 { // stripped by an older build's rewrite (A01), or never kept
-			c.Feeds = quota.MatchLedgerFeed(side, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0))
+			c.Feeds = quota.MatchLedgerFeed(side, keys, keys[i])
 		}
 	}
 	changed := false
@@ -176,7 +177,7 @@ func observe(cache string, r quota.Report, now time.Time) error {
 	l.prune(now)
 	var feeds []quota.LedgerFeed
 	for _, c := range l.Cycles {
-		feeds = appendFeed(feeds, feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0), c.Feeds)
+		feeds = appendFeed(feeds, c.feedKey(), c.Feeds)
 	}
 	b, _ := json.MarshalIndent(l, "", " ")
 	return errors.Join(writeFeeds(Path(cache), sideOK, feeds), write(Path(cache), append(b, '\n')))
@@ -196,16 +197,16 @@ func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
 
 // withdrawnHistory reports whether a row of this ledger may hold readings of a scope that is not
 // allowed now. It applies from the committed decision on, before any owed erase has run.
-func withdrawnHistory(ledger string) func(quota.LedgerFeed, []string) bool {
-	return withdrawnHistoryUnder(ledger, consent.Capture())
+func withdrawnHistory(ledger string, rows []quota.LedgerFeed) func(quota.LedgerFeed, []string) bool {
+	return withdrawnHistoryUnder(ledger, rows, consent.Capture())
 }
 
-func withdrawnHistoryUnder(ledger string, admission consent.Admission) func(quota.LedgerFeed, []string) bool {
+func withdrawnHistoryUnder(ledger string, rows []quota.LedgerFeed, admission consent.Admission) func(quota.LedgerFeed, []string) bool {
 	codex, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin)
 	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
 	side, _ := loadFeeds(ledger)
 	return func(row quota.LedgerFeed, feeds []string) bool {
-		if matched := quota.MatchLedgerFeed(side, row); matched != nil {
+		if matched := quota.MatchLedgerFeed(side, rows, row); matched != nil {
 			feeds = matched
 		}
 		switch row.Source {
@@ -216,6 +217,18 @@ func withdrawnHistoryUnder(ledger string, admission consent.Admission) func(quot
 		}
 		return false
 	}
+}
+
+func (c Cycle) feedKey() quota.LedgerFeed {
+	return feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0)
+}
+
+func (l Ledger) feedKeys() []quota.LedgerFeed {
+	keys := make([]quota.LedgerFeed, len(l.Cycles))
+	for i, c := range l.Cycles {
+		keys[i] = c.feedKey()
+	}
+	return keys
 }
 
 func feedKey(source, plan, limit, kind string, windowMinutes int, resetsAt, last time.Time, used float64, readings int) quota.LedgerFeed {

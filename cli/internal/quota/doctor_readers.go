@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -125,7 +126,7 @@ func diagnosticConsent(s consent.State, id, class string) string {
 	return "none"
 }
 
-// scopeConsent is the recorded decision for one scope (used for Claude's rows), the one `consent --json` and the
+// scopeConsent is the recorded decision for one scope, the one `consent --json` and the
 // app-server's scope facts show. The tool record summarises every scope of the tool, so it can stand
 // for a sibling's grant; here it only keeps a refusal. A reader that is on by default (D27) has no
 // decision: admitted=yes says so, consent stays "none" (#2883).
@@ -313,10 +314,16 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		cat = detect.Fallback()
 	}
 	presence := map[string]bool{}
+	antigravityRuntime, _ := consent.Definition(consent.ScopeAntigravityRuntimeUsage)
 	env := detect.Local()
-	env.DeepSeekKeySet = env.DeepSeekKeySet || ManualKeyPresent(p.Cache, deepseekVendor)
+	deepseekKey := ManualKeyPresence(p.Cache, deepseekVendor)
+	pending := !env.DeepSeekKeySet && deepseekKey == ManualKeyMigrationNeeded
+	env.DeepSeekKeySet = env.DeepSeekKeySet || deepseekKey != ""
 	for _, tool := range detect.Run(cat, env, p.CLIVersion, "").Tools {
 		presence[tool.ProviderID] = tool.Detected
+		if tool.ProviderID == antigravityRuntime.Tool {
+			presence[antigravityRuntime.ID] = tool.Detected && !slices.Contains(tool.UndetectedScopes(), antigravityRuntime.ID)
+		}
 	}
 	selected := map[string]Selection{}
 	selections, selectionErr := Selections(p)
@@ -349,6 +356,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			admitted = false
 		}
 		row := ReaderDiagnostic{Provider: id, Detected: yesNo(presence[id]), Consent: diagnosticConsent(policy, id, class), Admitted: yesNo(admitted), Last: "unknown", State: "unavailable:not_admitted", Beta: n.Managed != nil || id == "copilot" || id == "antigravity" || (id == "zai" && g.ConfigSource != nil), RuntimeKind: readerRuntimeKind(id)}
+		if id == deepseekVendor && pending {
+			row.Detected = ManualKeyMigrationNeeded
+		}
 		if id == "opencodego" {
 			row.Routes = OpenCodeGoRouteDiagnostics(p)
 		}
@@ -364,6 +374,10 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		}
 		if login, _ := consent.Definition(consent.ScopeClaudeAccountUsageSavedLogin); id == login.Tool {
 			row.Consent = scopeConsent(policy, login.ID)
+		}
+		if id == antigravityRuntime.Tool {
+			row.Detected = yesNo(presence[antigravityRuntime.ID])
+			row.Consent = scopeConsent(policy, antigravityRuntime.ID)
 		}
 		switch {
 		case policyPending:
@@ -425,8 +439,8 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			row.Last = diagnosticAge(last, now)
 		default:
 			e, exists := old[id]
-			if id == "zai" && (zaiSource == zaiPastedKey || zaiSource == zaiDetectedKey) {
-				e, exists = nativeJoin(p, x, e, exists, now)
+			if exists && id == "zai" && (zaiSource == zaiPastedKey || zaiSource == zaiDetectedKey) {
+				e, exists = native.nativeJoin(p, x, e, exists, now)
 				if native != nil && exists && e.Status != "" {
 					row.Refresh = native.ZaiRefresh
 				}
@@ -539,7 +553,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			if !chosen || !cached || x.Backend != BackendNative || !legacyNativeReader(p, x.Provider) {
 				continue
 			}
-			if _, joined := nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
+			if _, joined := native.nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
 				rows[i].State = readingLostState
 			}
 		}
@@ -750,14 +764,20 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	state, mode := admission.State(), admission.Mode()
 	keyScope, storeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	keyEnv := openCodeGoKeyEnv(p)
-	keyPresent := ManualKeyPresent(p.Cache, "opencodego")
+	saved := ManualKeyPresence(p.Cache, "opencodego")
+	keyPresent := saved != ""
 	if openCodeGoKeyScopeAllowed(state, mode) {
 		keyPresent = keyPresent || os.Getenv(keyEnv) != ""
 	} else if keyEnv == opencodegoReader.KeyEnv {
 		keyPresent = keyPresent || detect.Local().OpenCodeKeySet
 	}
 	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
-	if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
+	if saved == ManualKeyMigrationNeeded {
+		key.Presence = ManualKeyMigrationNeeded
+		if key.Admitted {
+			key.Admitted, key.Reason = false, ManualKeyMigrationNeeded
+		}
+	} else if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
 		key.Presence = "unknown"
 	}
 	store := routeDiagnostic(admission, "stored-key", storeScope, openCodeGoStorePresent())

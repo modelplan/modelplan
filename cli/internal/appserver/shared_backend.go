@@ -81,6 +81,7 @@ func (b *SharedBackend) now() time.Time {
 }
 
 type SharedBackend struct {
+	scheduler     atomic.Pointer[RefreshScheduler]
 	quotaHolds    rows.QuotaWindowHolds
 	widgetRefills widgetRefills
 	activityMu    sync.Mutex
@@ -321,6 +322,9 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	}
 	var report quota.Report
 	if !changed && admission.Mode() != consent.Off {
+		if scheduler := b.scheduler.Load(); scheduler != nil {
+			p.ProjectionHidden = scheduler.hiddenMember
+		}
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
 		in.Established = report.Established
@@ -508,7 +512,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			fact.Disabled = &reason
 		}
 		route := wireRoute(fact.Route)
-		scope := wire.ConsentScope{Scope: fact.Scope, Tool: fact.Tool, Route: route, Detected: fact.Detected, Retired: fact.Retired, State: wire.ConsentState(fact.State), DefaultCheck: fact.DefaultCheck, CleanupPending: fact.CleanupPending}
+		scope := wire.ConsentScope{Scope: fact.Scope, Tool: fact.Tool, Route: route, Detected: fact.Detected, Retired: fact.Retired, State: wire.ConsentState(fact.State), DefaultCheck: fact.DefaultCheck, CleanupPending: fact.CleanupPending, HistoryKept: fact.HistoryKept}
 		if fact.Keychain != nil {
 			choice := wire.KeychainUnset
 			switch *fact.Keychain {
@@ -625,7 +629,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			tools[tool.ProviderID] = tool
 		}
 	}
-	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, Keychain: keychain, Partial: p.Partial}
+	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, StopHistory: p.StopHistory, Keychain: keychain, Partial: p.Partial}
 	receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(definition consent.ScopeDefinition) (consent.Record, error) {
 		tool, ok := tools[definition.Tool]
 		if !ok {

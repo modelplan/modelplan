@@ -25,6 +25,8 @@ type Grant struct {
 	Deny               []string          `json:"deny"`
 	Forget             []string          `json:"forget,omitempty"`
 	Keychain           map[string]string `json:"keychain,omitempty"`
+	// StopHistory withdraws access while preserving the capture epoch and saved usage.
+	StopHistory []string `json:"stopHistory,omitempty"`
 	// Partial saves the choices that can be admitted and names the tools that cannot in the
 	// receipt. Without it one such tool refuses the whole grant (#2984).
 	Partial bool `json:"partial,omitempty"`
@@ -97,12 +99,17 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		return result, errors.New("invalid_request")
 	}
 	seen := map[string]bool{}
-	for _, ids := range [][]string{grant.Allow, grant.Deny, grant.Forget} {
+	for _, ids := range [][]string{grant.Allow, grant.Deny, grant.Forget, grant.StopHistory} {
 		for _, id := range ids {
-			if !ValidScope(id) || seen[id] {
+			if !ValidScope(id) || strings.HasSuffix(id, ".local_history"+QuotaOnlySuffix) || seen[id] {
 				return result, errors.New("invalid_request")
 			}
 			seen[id] = true
+		}
+	}
+	for _, id := range grant.StopHistory {
+		if !strings.HasSuffix(id, ".local_history") {
+			return result, errors.New("invalid_request")
 		}
 	}
 	for id, choice := range grant.Keychain {
@@ -114,7 +121,12 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 	hash := sha256.Sum256(raw)
 	requestHash := hex.EncodeToString(hash[:])
 	key := ReceiptKey(grant.ExpectStoreEpoch, grant.RequestID)
-	cleanup := append(append([]string{}, grant.Deny...), grant.Forget...)
+	revoke := append(append([]string{}, grant.Deny...), grant.Forget...)
+	cleanup := slices.Clone(revoke)
+	for _, id := range grant.StopHistory {
+		cleanup = append(cleanup, quotaCleanupID(id))
+	}
+	var runtimeInFlight bool
 	err := Transaction(file, func(s *State) error {
 		// Check the epoch before tuple-keyed receipt lookup, even at the same numeric generation.
 		if grant.ExpectStoreEpoch != s.StoreEpoch {
@@ -260,10 +272,20 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			}
 			s.Tools[d.Tool] = tool
 		}
-		for _, id := range cleanup {
+		// A stop keeps what was read. Note which history had been read, before the
+		// revocations below change what is admitted.
+		kept := map[string]uint64{}
+		for _, id := range grant.StopHistory {
+			if s.Scopes[id].Allowed || s.HistoryKept(id) || s.AllowsScope(id, Automatic) {
+				kept[id] = s.Generation + 1
+			}
+		}
+		for _, id := range revoke {
 			s.RevokeScope(id)
+		}
+		for _, id := range append(slices.Clone(revoke), grant.StopHistory...) {
 			r := s.Scopes[id]
-			r.Allowed, r.ConsentTextVersion, r.At = false, TextVersion, time.Now().UTC()
+			r.Allowed, r.ConsentTextVersion, r.At, r.HistoryKeptAt = false, TextVersion, time.Now().UTC(), kept[id]
 			if grant.Keychain[id] == "deny" {
 				SetKeychain(&r, "deny")
 			}
@@ -290,7 +312,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		if len(cleanup) > 0 {
 			result.Code = "cleanup_pending"
 			result.CleanupError = "cleanup_incomplete"
-			result.CleanupPending = cleanup
+			result.CleanupPending = pendingScopes(cleanup)
 		}
 		encoded, _ := json.Marshal(result)
 		if s.Requests == nil {
@@ -302,6 +324,16 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		}
 		s.Requests[key] = Receipt{RequestHash: requestHash, Result: encoded, PendingForget: cleanup, ForgetScopes: forgetScopes}
 		pruneReceipts(s, key)
+		// Sample the reader lock before publishing the denial. A runtime can
+		// stop and release it as soon as the new fence is visible, while the
+		// cleanup hook is still waiting. Leave that denial for RetryCleanup.
+		if slices.ContainsFunc(grant.Deny, runtimeScope) {
+			unlock, err := lockFileSharedOS(file + ".readers.lock")
+			if err == nil {
+				unlock()
+			}
+			runtimeInFlight = errors.Is(err, ErrBusy)
+		}
 		return nil
 	}, func(s *State) error {
 		if len(cleanup) == 0 {
@@ -313,11 +345,12 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			for _, f := range grant.Forget {
 				forget = forget || f == id
 			}
-			if hooks.Cleanup == nil || hooks.Cleanup(id, forget) != nil {
+			deferred := runtimeInFlight && !forget && runtimeScope(id)
+			if deferred || hooks.Cleanup == nil || hooks.Cleanup(id, forget) != nil {
 				pending = append(pending, id)
 			}
 		}
-		result.CleanupPending = pending
+		result.CleanupPending = pendingScopes(pending)
 		result.Code = "ok"
 		result.CleanupError = ""
 		if len(pending) > 0 {
@@ -354,6 +387,14 @@ type ScopeFact struct {
 	DefaultCheck   bool    `json:"defaultCheck"`
 	Keychain       *string `json:"keychain"`
 	CleanupPending bool    `json:"cleanupPending"`
+	HistoryKept    bool    `json:"historyKept,omitempty"`
+}
+
+// HistoryKept reports a stopped history path whose saved usage is still on this Mac: it
+// was read, stopped without erasing, and not revoked since.
+func (s State) HistoryKept(id string) bool {
+	r, ok := s.Scopes[id]
+	return ok && !r.Allowed && r.HistoryKeptAt > s.Revoked[id]
 }
 
 func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
@@ -389,6 +430,7 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 			v := "unset"
 			fact.Keychain = &v
 		}
+		fact.HistoryKept = a.state.HistoryKept(id)
 		if r, ok := a.state.Scopes[id]; ok {
 			fact.State = "denied"
 			if r.Allowed {
@@ -405,6 +447,11 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 		out = append(out, fact)
 	}
 	return out
+}
+
+func runtimeScope(id string) bool {
+	d, ok := Definition(id)
+	return ok && d.Class == Runtime
 }
 
 func scopeTool(id string) string {

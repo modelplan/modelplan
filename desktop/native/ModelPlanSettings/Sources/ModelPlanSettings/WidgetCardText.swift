@@ -15,7 +15,7 @@ public enum WidgetCardText {
     public enum Age: Equatable, Sendable { case unknown, justNow, minutes(Int), hours(Int), days(Int), older }
     public static func updated(_ age: Age) -> SettingsText {
         switch age {
-        case .unknown: return SettingsText("Not read yet", "未读取")
+        case .unknown: return SettingsText("Not read yet", "还没读取")
         case .justNow: return SettingsText("Updated just now", "刚刚更新")
         case .minutes(let n): return SettingsText("Updated \(n) min ago", "\(n) 分钟前更新")
         case .hours(let n): return SettingsText("Updated \(n) h ago", "\(n) 小时前更新")
@@ -57,6 +57,6 @@ public enum WidgetCardText {
     public static let noSubscriptions = SettingsText("No subscriptions yet", "还没有订阅")
     /// Master spec §3.4 (D474, D320): subscriptions exist but none has a good reading yet (first run, or every one failing).
     public static let noReadingYet = SettingsText("No quota read yet", "还没读到额度")
-    public static let noReadingYetHint = SettingsText("Sign in to a coding tool and it appears here", "登录一个编程工具后会自动出现")
+    public static let noReadingYetHint = SettingsText("Sign in to a coding tool and it appears here", "登录编程工具后，这里会自动显示")
     public static let openSubscriptions = SettingsText("Open Settings › Subscriptions", "打开设置 › 订阅")
 }

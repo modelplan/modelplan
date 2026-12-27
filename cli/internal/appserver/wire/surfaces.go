@@ -10,7 +10,7 @@ import (
 // SurfacesParamsLimit bounds the preferences of one query.
 const SurfacesParamsLimit = 256 << 10
 
-// SurfacesQueryParams are the App's own display preferences. They never widen what is read: the query starts no reader.
+// SurfacesQueryParams carry the App's display preferences and an optional look at the readings.
 type SurfacesQueryParams struct {
 	// Order is the one saved order of the Deck, the Glance and the widget (D244); Hidden the members left out of all three.
 	Order  []string `json:"order" schema:"maxItems=256"`
@@ -23,6 +23,8 @@ type SurfacesQueryParams struct {
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
 	// GlanceSlots is how many rows the client draws, from 4 to 8 (D880). The 368 x 424 Glance (D925) draws eight.
 	GlanceSlots int `json:"glanceSlots" schema:"minimum=4,maximum=8"`
+	// GlanceOpened marks the query sent on opening Glance. Background updates and widget previews omit it.
+	GlanceOpened *bool `json:"glanceOpened,omitempty" null:"forbidden"`
 	// At is the later instant the Deck's time strip previews (#2850): the widget's numbers, bars and return times are those
 	// of that instant (#3272). An old reading keeps showing now.
 	At *time.Time `json:"at,omitempty" null:"forbidden"`
@@ -45,8 +47,10 @@ type Surfaces struct {
 }
 
 type Surface struct {
-	State SurfaceState `json:"state"`
-	Title rows.Text    `json:"title"`
+	// Unread counts open reminders on the widget, including when its strip is tucked away.
+	Unread int          `json:"unread,omitempty" null:"forbidden" schema:"minimum=0"`
+	State  SurfaceState `json:"state"`
+	Title  rows.Text    `json:"title"`
 	// Range is the Glance's range, right of the title: seven days, or thirty while every plan has monthly quotas only.
 	Range rows.Text `json:"range"`
 	// RangeDays is the same in days, the width of the time strip. Absent on the widget; an engine without it means seven.
@@ -169,7 +173,11 @@ type SurfaceCell struct {
 
 // SurfaceRow is one Glance row or one widget tile.
 type SurfaceRow struct {
-	Kind SurfaceRowKind `json:"kind"`
+	// Card and Speech belong to the widget's subscription tiles. Neither is needed to read older rows.
+	Card   *SurfaceCard       `json:"card,omitempty" null:"forbidden"`
+	Speech *SurfaceSpeech     `json:"speech,omitempty" null:"forbidden"`
+	Refill *rows.WidgetRefill `json:"refill,omitempty" null:"forbidden"`
+	Kind   SurfaceRowKind     `json:"kind"`
 	// MemberID opens the Deck on this subscription; empty on "rest", "add" and a tool that has no member yet. "rest" opens
 	// the Deck on all of them; on the Glance its Name says how many and its Plan names them.
 	MemberID string `json:"memberId"`
@@ -225,6 +233,35 @@ type SurfaceRow struct {
 }
 
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
+// SurfaceCard holds the facts of one subscription, including a failure even when its last figures are still valid.
+type SurfaceCard struct {
+	Name       rows.Text       `json:"name"`
+	Plan       rows.Text       `json:"plan"`
+	Windows    []SurfaceWindow `json:"windows"`
+	Reserve    *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
+	PeakUntil  *time.Time      `json:"peakUntil,omitempty" null:"forbidden"`
+	LastOK     rows.Text       `json:"lastOk"`
+	Cause      rows.Text       `json:"cause"`
+	NextStep   rows.Text       `json:"nextStep"`
+	Today      rows.Text       `json:"today"`
+	SevenDays  rows.Text       `json:"sevenDays"`
+	Balance    rows.Text       `json:"balance"`
+	ResetEvent rows.Text       `json:"resetEvent"`
+}
+
+// SurfaceSpeech gives the parts in reading order. A hidden percentage can be omitted independently of the state.
+type SurfaceSpeech struct {
+	Name     rows.Text `json:"name"`
+	Tag      rows.Text `json:"tag"`
+	Window   rows.Text `json:"window"`
+	Value    rows.Text `json:"value"`
+	State    rows.Text `json:"state"`
+	Timing   rows.Text `json:"timing"`
+	Running  rows.Text `json:"running"`
+	LastRead rows.Text `json:"lastRead"`
+	NextStep rows.Text `json:"nextStep"`
+}
+
 type SurfaceDay struct {
 	At    *time.Time `json:"at,omitempty" null:"forbidden"`
 	Label rows.Text  `json:"label"`

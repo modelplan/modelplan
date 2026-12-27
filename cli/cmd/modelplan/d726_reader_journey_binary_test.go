@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -222,6 +223,8 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 			Journey           struct {
 				Cases  []journeyCase
 				Reason string
+				// GoCases run here only: the native journey leaves them out, and Reason names the issue that adds them back.
+				GoCases []journeyCase
 			}
 		}
 		SupplementaryJourneys []journeyCase
@@ -243,7 +246,10 @@ func readerJourneyCases(t *testing.T) []journeyCase {
 		if hasCases == hasReason {
 			t.Fatalf("%s must declare journey cases or a missing-coverage reason", route.ID)
 		}
-		for _, fixture := range route.Journey.Cases {
+		if len(route.Journey.GoCases) > 0 && !strings.Contains(route.Journey.Reason, "#") {
+			t.Fatalf("%s: a case left out of the native journey names the issue that adds it back", route.ID)
+		}
+		for _, fixture := range slices.Concat(route.Journey.Cases, route.Journey.GoCases) {
 			fixture.Reader, fixture.Scope = route.Reader, route.Scope
 			cases = append(cases, fixture)
 		}
@@ -351,7 +357,30 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Setenv(key, "")
 			}
 			st := &store.Store{Dir: cache}
-			saveFixture(t, st, newPublicationFixture(t, journeyPublication), store.State{CheckedAt: time.Now(), Base: "http://127.0.0.1:1"})
+			if tc.Fixture == "minimax-api-key" {
+				// The native journey starts without a publication: the fixture app server must find the tool there too.
+				var report detect.Report
+				output, err := exec.Command(binary, "detect", "--json").Output()
+				if err != nil || json.Unmarshal(output, &report) != nil || !slices.ContainsFunc(report.Tools, func(tool detect.Tool) bool {
+					return tool.ProviderID == tc.Reader && tool.Detected
+				}) {
+					t.Fatalf("a fresh home does not detect the installed tool: %v: %s", err, output)
+				}
+			}
+			saveFixture(t, st, newPublicationFixture(t, func(envelope map[string]json.RawMessage) {
+				journeyPublication(envelope)
+				if tc.Fixture == "minimax-api-key" {
+					// Include the installed tool in the synthetic detector catalogue.
+					var data map[string]json.RawMessage
+					if err := json.Unmarshal(envelope["data"], &data); err != nil {
+						t.Fatal(err)
+					}
+					for field, value := range testenv.JourneyDetectors(tc.Reader) {
+						data[field] = value
+					}
+					envelope["data"] = publicationJSON(t, data)
+				}
+			}), store.State{CheckedAt: time.Now(), Base: "http://127.0.0.1:1"})
 			if _, _, err := publication.Load(st); err != nil {
 				t.Fatalf("fixture publication: %v", err)
 			}
@@ -408,6 +437,18 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if err := json.Unmarshal(reply["result"], &receipt); err != nil || !receipt.Data.Committed ||
 				receipt.ConsentGeneration <= facts.ConsentGeneration {
 				t.Fatalf("grant did not commit a new consent generation: %s", reply)
+			}
+			if tc.Fixture == "zai-claude-code-settings-key" {
+				// The scope grant selects the environment key. Choosing settings takes an
+				// explicit profile selection, which the app server reads on restart.
+				p.stop(t)
+				cmd := exec.Command(binary, "connect", tc.Reader, "--profile", "claude-code")
+				cmd.Stdin = strings.NewReader("y\n")
+				if output, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("select settings profile: %v: %s", err, output)
+				}
+				p = startQueryBinaryCaps(t, binary, testenv.AppCapabilities(t))
+				view = subscribeJourneyRows(t, p)
 			}
 			if tc.Fixture == "claude-statusline" {
 				captureJourneyStatusline(t, binary, home, "")
@@ -466,6 +507,7 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if after := publication(); !reflect.DeepEqual(before, after) {
 				t.Fatal("local refresh changed the published ability, recommendation, tiers, resets, peaks or price")
 			}
+			saveJourneyReply(t, p, tc, "", 0)
 			p.stop(t)
 			var others []string
 			for _, row := range lastRows {
@@ -477,12 +519,12 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if len(tc.Steps) > 0 && previous == nil {
 				t.Fatal("no first reading to continue from")
 			}
-			for _, step := range tc.Steps {
+			for i, step := range tc.Steps {
 				if step.Keychain != "" {
 					credential = step.Keychain
 				}
 				if !t.Run(step.Answer, func(t *testing.T) {
-					previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous, others)
+					previous = replayJourneyStep(t, binary, home, tc, credential, step, *previous, others, i+1)
 				}) {
 					return // a later step builds on this one
 				}
@@ -623,7 +665,7 @@ func journeyReading(t *testing.T, all []rows.Row, reader string) *rows.Account {
 // replayJourneyStep opens the app server again after the reader's own waiting time, with the grant and
 // the readings of the step before, and waits for what the vendor's next answer must lead to.
 func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, credential string, step journeyStep, previous rows.Account,
-	others []string) *rows.Account {
+	others []string, number int) *rows.Account {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(home, "journey-next"), []byte(step.Answer), 0600); err != nil {
 		t.Fatal(err)
@@ -654,6 +696,7 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 			gone := slices.DeleteFunc(slices.Clone(others), func(id string) bool { return journeyRow(all, id) != nil })
 			if account == nil && row != nil && step.namedWithoutNumber(*row) && len(others) > 0 && len(gone) == 0 &&
 				requests() > before && (fallbacks() > fallbacksBefore) == step.Fallback {
+				saveJourneyReply(t, p, tc, step.Answer, number)
 				p.stop(t)
 				return &previous // the next step still continues from the last reading
 			}
@@ -695,12 +738,39 @@ func replayJourneyStep(t *testing.T, binary, home string, tc journeyCase, creden
 		case len(credentials.answered) == 0 && credentials.value != "":
 			problem = "no credential request"
 		default:
+			saveJourneyReply(t, p, tc, step.Answer, number)
 			p.stop(t)
 			return account
 		}
 	}
 	t.Fatalf("%s (%s): %s. Request: %s. Account: %+v", step.Answer, step.State, problem, refresh, previous)
 	return nil
+}
+
+// saveJourneyReply keeps what the Deck draws after this reading, for the browser check of the same journeys
+// (desktop/tests/cockpit/browser/te-audit-fast.spec.mjs, #3422). It names the reading by its place in the case; the
+// expected figures stay in the registry. Without the directory nothing is asked and nothing is written.
+func saveJourneyReply(t *testing.T, p *queryBinary, tc journeyCase, answer string, number int) {
+	t.Helper()
+	directory := os.Getenv("MODELPLAN_READER_JOURNEY_REPLIES")
+	if directory == "" {
+		return
+	}
+	var result struct{ Data json.RawMessage }
+	// A publication or a consent record saved meanwhile refuses the query; the app then asks again.
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		reply := p.call("cockpit/query", map[string]any{})
+		if err := json.Unmarshal(reply["result"], &result); err == nil && len(result.Data) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no cockpit reply: %s", reply)
+		}
+	}
+	saved := publicationJSON(t, map[string]any{"fixture": tc.Fixture, "answer": answer, "data": result.Data})
+	if err := os.WriteFile(filepath.Join(directory, fmt.Sprintf("%s.%d.json", tc.Fixture, number)), saved, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Add publication-shape fixtures to the existing canonical test graph. The

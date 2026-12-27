@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
-import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, macAffected, needsCompile, needsMac } from "../merge-gates/rules.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -34,6 +34,35 @@ test("#3032: no Mac only when every changed file is provably unaffected", () => 
     assert.equal(macAffected(file), true, file);
     assert.equal(ask(["docs/a.md", file]).mac, true, file);
   }
+});
+
+test("#3675: verification Python and Markdown need no Mac build or status, but a Swift change beside them does", () => {
+  const verification = "desktop/native/verification/";
+  const paths = ["walkthrough/walkthrough.py", "tests/test_walkthrough.py", "walkthrough/WALKTHROUGH.md"]
+    .map((file) => verification + file);
+  const head = "a".repeat(40);
+  const user = { login: "guanbear", id: 11829005 };
+  const repo = { full_name: "modelplan/modelplan" };
+  const pr = pull({ number: 7, state: "open", user, head: { sha: head, ref: "feature/x", repo }, base: { ref: "main", repo } });
+  const gate = (changed) => evaluatePr({
+    pr, files: changed.map((filename) => ({ filename })), statuses: [],
+    items: feed([{ user, body: `VERDICT: merge @ ${head} (macrev)`, created_at: "2026-12-26T16:30:00Z" }]),
+    runs: [{ path: ".github/workflows/ci.yml", event: "pull_request", head_sha: head, head_repository: repo,
+      head_branch: pr.head.ref, pull_requests: [{ number: pr.number }], status: "completed", conclusion: "success" }],
+    conf: parseDesignConf(read("scripts/merge-gates/design-paths.conf")),
+  });
+
+  assert.equal(ask(paths).mac, false);
+  const verdict = gate(paths);
+  assert.equal(verdict.state, "success", verdict.why);
+  const withSwift = [...paths, verification + "walkthrough/walkthrough_input.swift"];
+  assert.equal(ask(withSwift).mac, true);
+  assert.match(gate(withSwift).why, /^waiting for mac-compile at this head/);
+
+  for (const file of ["test_observation.py", "feature-map.md", "bin/deep/test.py", "bin/deep/notes.md"])
+    assert.equal(macAffected(verification + file), false, file);
+  for (const file of ["bin/run.sh", "walkthrough/steps.json", "walkthrough/notes.md.swift"])
+    assert.equal(ask([...paths, verification + file]).mac, true, file);
 });
 
 test("#3032 review 2: the web cockpit alone takes no Mac, for the planner and the gate alike; a declared capture does", () => {
@@ -71,7 +100,10 @@ test("#3032: a repository file that a Swift source or the Mac job's planner read
       if (!path.includes("/")) continue;
       const hits = files.has(path) ? [path] : tracked.filter((f) => f.endsWith("/" + path));
       // The planner runs on Linux; of what it reads, only a file in the watched folders shapes the Mac job.
-      for (const file of hits) if (!file.endsWith(".md") && (source.endsWith(".swift") || WATCHED.test(file))) named.add(file);
+      for (const file of hits) {
+        if (file.endsWith(".md") && !file.startsWith("desktop/native/verification/")) continue;
+        if (source.endsWith(".swift") || WATCHED.test(file)) named.add(file);
+      }
       for (const dir of dirs) if ((dir === path || dir.endsWith("/" + path)) && WATCHED.test(dir + "/")) folders.push(`${source}: ${literal}`);
     }
   }
@@ -160,10 +192,14 @@ test("#3032: a fixture or manifest change compiles the package that holds it", (
 test("#3032: an earlier run at the same head counts only when its build, and the captures it owes, passed", async () => {
   const sha = "a".repeat(40), repo = "modelplan/modelplan";
   const run = (over = {}) => ({ id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${sha}`, ...over });
-  const build = (over = {}) => ({ name: "mac / build", conclusion: "success", steps: [], ...over });
+  const base = `main:${"b".repeat(40)}`;
+  const build = ({ steps = [], ...over } = {}) => ({ name: "mac / build", conclusion: "success",
+    steps: [{ name: `Mac comparison base ${base}`, conclusion: "success" }, ...steps], ...over });
   const gh = (runs, jobs) => ({ get: async () => ({ workflow_runs: runs }), all: async () => jobs });
-  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures);
+  const done = (runs, jobs, captures = false) => doneBy(gh(runs, jobs), repo, 7, sha, "9", captures, base);
   assert.equal(await done([run()], [build()]), 5);
+  assert.equal(await done([run()], [{ ...build(), steps: [] }]), null, "an unbound build");
+  assert.equal(await done([run()], [build({ steps: [{ name: `Mac comparison base main:${sha}`, conclusion: "success" }] })]), null, "ambiguous base");
   assert.equal(await done([run({ id: 9 })], [build()]), null, "not itself");
   assert.equal(await done([run({ head_repository: { full_name: "fork/x" } })], [build()]), null);
   await assert.rejects(done([run()], [build({ conclusion: "failure" })]), /nothing is built again/);
@@ -172,6 +208,20 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURE_STEP, conclusion: "success" }] })], true), null, "a capture step is green even when it failed");
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })], true), 5);
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
+});
+
+test("#3393: the caller carries the planner's base to the build attempt's successful step", { skip: !HAVE_YAML }, () => {
+  const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
+  const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  assert.equal(caller.plan.outputs.base, "${{ steps.plan.outputs.base }}");
+  assert.equal(caller.mac.with.base, "${{ needs.plan.outputs.base }}");
+  assert.equal(job.on.workflow_call.inputs.base.required, true);
+  const step = job.jobs.build.steps.find((s) => s.name === "Mac comparison base ${{ inputs.base }}");
+  assert.equal(step.env.BASE, "${{ inputs.base }}");
+  const validate = (BASE) => spawnSync("bash", ["-c", step.run], { env: { BASE } }).status;
+  assert.equal(validate(`main:${"a".repeat(40)}`), 0);
+  assert.equal(validate(`parent:${"a".repeat(40)}`), 0);
+  assert.equal(validate(`parent:${"a".repeat(8)}`), 1);
 });
 
 test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {
