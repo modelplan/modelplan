@@ -24,6 +24,15 @@ test('#3217: the release note limits the flat comparison to quota only with no l
   assert.match(note, /keeps the comparison chart and verdict when only quota data is available and no model key is lit\./);
 });
 
+test('#3217: the Models capture waits for the empty-chart words the Deck draws', () => {
+  const harness = readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8');
+  const strings = readFileSync(new URL('desktop/cockpit/src/strings/te/models.ts', root), 'utf8');
+  for (const [constant, key] of [['empty', 'noModels'], ['unscored', 'empty'], ['noChart', 'noChart']]) {
+    const waited = harness.match(new RegExp(`let ${constant} = locale == "en-US" \\? "([^"]+)" : "([^"]+)"`));
+    for (const words of waited.slice(1)) assert.ok(strings.includes(`${key}: "${words}"`), `${key}: ${words}`);
+  }
+});
+
 test('Models capture registration covers each state exactly once for both finishes and locales', () => {
   const result = plan('Design-captures: 2525-te-models, 2487-te-deck-waiting', registry);
   assert.equal(result.npm, true);

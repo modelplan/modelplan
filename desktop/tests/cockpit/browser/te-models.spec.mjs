@@ -2985,6 +2985,26 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   }
 }
 
+// #3217: what the Mac capture waits for before its outside-tier pictures, after the same key press and with the
+// capture's own fixtures. Model 1 is lit there, so no point of it can be pressed.
+const captureHarness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+for (const [locale, vs, ability] of [['en', 'vs ', 'Ability'], ['zh-CN', '比 ', '能力']]) {
+  test(`#3217: at the capture's outside-tier entry the lit point is Model 1 at High (${locale})`, async ({ page }) => {
+    const reviewScene = Function(captureHarness.split('private static let reviewScenes = """')[1].split('"""')[0] + '\nreturn reviewScene')();
+    const receive = await openOwnerModels(page, teEdgeFixture('models-mixed'));
+    expect(await receive('appearance', { ...appearance, theme: 'day', locale, reduceMotion: true })).toBe(true);
+    await page.locator('[data-act=page3]').press('Enter');
+    for (const scene of ['extreme', 'none']) {
+      await page.locator('[data-act=model0]').press('Enter');
+      expect(await receive('display', { data: reviewScene(teEdgeFixture, scene, now.toISOString()) })).toBe(true);
+      await expect(page.locator('[data-role=te-base]')).toHaveText(vs + 'Model 1 ★H');
+      await expect(page.locator('[data-role=te-preview-point]')).toHaveCount(0);
+      await expect(page.locator('[data-role=te-effort-map] [data-role=te-lit-model]'))
+        .toHaveAttribute('aria-label', new RegExp(`^Model 1 · .* · ${ability} ↑ 50 · `));
+    }
+  });
+}
+
 // #2098: the cases the Models page opens with. Each is read from the page, in both languages and finishes, and is
 // captured for the designer when the visual job asks. Model N of the fixture scores 5 + 5N and costs N; 1, 3, 5, …
 // ran on the first subscription and 2, 4, … on the second.

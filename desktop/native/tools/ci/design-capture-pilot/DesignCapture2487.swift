@@ -612,7 +612,7 @@ extension G1SettingsJourneys {
             for action in ["page3", "0"] {
                 let button = "document.querySelector('[data-act=\"\(action)\"]')"
                 try await waitDOM("\(button)?.disabled === false")
-                _ = try await web.evaluateJavaScript("\(button).focus()")
+                _ = try await web.evaluateJavaScript("\(button).focus(); true")
                 try key("\r", code: 36)
             }
             try await waitDOM("document.querySelector('[data-role=te-entry-hint]')?.hidden === true")
@@ -621,8 +621,9 @@ extension G1SettingsJourneys {
                   return [box.x + box.width / 2, box.y + box.height / 2] })()
                 """)
             let point = try XCTUnwrap(center as? [Double])
-            let y = web.isFlipped ? CGFloat(point[1]) : web.bounds.height - CGFloat(point[1])
-            let location = web.convert(NSPoint(x: CGFloat(point[0]), y: y), to: nil)
+            // The page's points are in CSS pixels, and the view draws them at the window's layout scale.
+            let x = CGFloat(point[0]) * web.pageZoom, y = CGFloat(point[1]) * web.pageZoom
+            let location = web.convert(NSPoint(x: x, y: web.isFlipped ? y : web.bounds.height - y), to: nil)
             let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                 eventNumber: 0, clickCount: 0, pressure: 0))
@@ -893,12 +894,12 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
-            let empty = locale == "en-US" ? "No models used in this range" : "范围内没有型号记录"
+            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有型号记录"
             try await waitDOM("\(chart)?.textContent === '\(empty)'")
             images.append(try await image("deck-models-empty-range"))
             fixture = try edgeData("models-unscored-range", clock: clock)
             coordinator.refresh()
-            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这个范围内用过的型号没有已发布的档位"
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的型号没有公开的档位数据"
             try await waitDOM("\(chart)?.textContent === '\(unscored)'")
             images.append(try await image("deck-models-unscored-range"))
             fixture = try edgeData("models-no-chart", clock: clock)
@@ -913,12 +914,16 @@ extension G1SettingsJourneys {
             let named = "[...\(chart)?.querySelectorAll('g.answer title') ?? []].some(title => title.textContent.includes('Model 5'))"
             try await waitDOM("!!document.querySelector('[data-role=te-map-waiting]') && !!document.querySelector('[data-role=te-answer][data-model-id=mixed-5]') && \(named)")
             images.append(try await image("deck-models-mixed-history"))
+            // Model 1 is the lit key at this entry, and only a point that can be pressed carries its id and cost. The wait
+            // reads the lit point: Model 1 at the ability of High, the level that costs 3, and the plate names that level.
+            let lit = "document.querySelector('[data-role=te-effort-map] [data-role=te-lit-model]')?.getAttribute('aria-label')"
+            let atHigh = locale == "en-US" ? " · Ability ↑ 50 · " : " · 能力 ↑ 50 · "
             for below in [false, true] {
                 fixture = try tierFixture(clock: clock, below: below)
                 try await press("key-model-1")
                 coordinator.refresh()
                 let mark = below ? "NONE" : "EXTR"
-                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]') && document.querySelector('[data-model-id=comparison-0]')?.dataset.cost === '3'")
+                try await waitDOM("\(plate) === '\(vs)Model 1 ★H' && !document.querySelector('[data-role=te-preview-point]') && ['Model 1 · ', '\(atHigh)'].every(part => \(lit)?.includes(part))")
                 XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
                 if !below { images.append(try await image("deck-models-outside-tier-entry")) }
                 // An outside tier has no physical detent. Start from the native knob's actual
