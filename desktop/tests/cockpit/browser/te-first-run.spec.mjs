@@ -36,23 +36,23 @@ const two = () => [
 const push = async (page, state) => expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
 
 const copy = {
-  en: { waiting: 'Sign-in found · waiting for consent', local: 'Claude Code local settings',
+  en: { waiting: 'Sign-in found · waiting for consent',
     heading: 'Found 2 sign-ins; we ask about each one before reading',
     review: 'See what Codex would read ⏎' },
-  'zh-CN': { waiting: '找到登录 · 等你同意', local: 'Claude Code 本机设置', heading: '找到 2 个订阅的登录，读之前先逐个问你',
+  'zh-CN': { waiting: '找到登录 · 等你同意', heading: '找到 2 个订阅的登录，读之前先逐个问你',
     review: '先看 Codex 要读什么 ⏎' },
 };
 
 for (const locale of ['en', 'zh-CN']) {
   test(`P2-44 one page lists each sign-in with its source and one primary key (${locale})`, async ({ page }) => {
     const tools = two();
-    // A tool that reads no Keychain and has no path is named by its local settings.
+    // A tool that reads no Keychain and has no path names no place.
     tools[1] = tool('claude', 'Claude Code', { tool: 'other', attached: false, status: 'waiting', actions: ['allow'] });
     await open(page, base(locale, 'night', { subscriptionTools: tools }));
     const words = copy[locale];
     await expect(page.locator('[data-first-row]')).toHaveCount(2);
     await expect(page.locator('[data-first-row=codex] .te-first-name > *')).toHaveText(['Codex · Pro', words.waiting, '~/.codex/auth.json']);
-    await expect(page.locator('[data-first-row=claude] .te-first-name > *')).toHaveText(['Claude Code', words.waiting, words.local]);
+    await expect(page.locator('[data-first-row=claude] .te-first-name > *')).toHaveText(['Claude Code', words.waiting]);
     await expect(page.locator('.te-first-foot h2')).toHaveText(words.heading);
     // The privacy sentence is the window's own footer line (refreshChrome in TEAuxiliaryPanel.swift), so the glass has none.
     await expect(page.locator('.te-first')).not.toContainText(/upload|不上传/i);
@@ -457,6 +457,15 @@ for (const [locale, words] of Object.entries(states)) {
     const notOpen = tool('cursor', 'Cursor', { attached: false, status: 'not-open' });
     await open(page, base(locale, 'night', { subscriptionTools: [two()[0], none, refused, notOpen] }));
     await expect(line(page, 'kiro')).toHaveText(words.none);
+    // Its name and that sentence are all the row says, also where the host names a place: none is read.
+    await expect(page.locator('[data-first-row=kiro] .te-first-name > *')).toHaveText(['Kiro', words.none]);
+    await push(page, base(locale, 'night', { subscriptionTools: [two()[0], { ...none, location: '~/.kiro/settings.json' }, refused, notOpen] }));
+    await expect(page.locator('[data-first-row=kiro] .te-first-name > *')).toHaveText(['Kiro', words.none]);
+    // A key-only tool after "Allow reading", with no place from the host, draws no third line either.
+    const keyOnly = tool('minimax', 'MiniMax', { routes: ['key'], quotaConsent: 'allowed' });
+    await push(page, base(locale, 'night', { subscriptionTools: [keyOnly] }));
+    await expect(page.locator('[data-first-row=minimax] .te-first-name > *')).toHaveCount(2);
+    await push(page, base(locale, 'night', { subscriptionTools: [two()[0], none, refused, notOpen] }));
     await expect(page.locator('[data-first-row=kiro] button')).toHaveCount(0);
     await expect(page.locator('.te-first')).not.toContainText(words.reading);
     await expect(page.locator('.te-first-foot h2')).toHaveText(words.one);

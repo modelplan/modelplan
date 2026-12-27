@@ -210,6 +210,25 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         XCTAssertEqual(read.status, "waiting"); XCTAssertEqual(read.consent, "default"); XCTAssertTrue(read.asks)
     }
 
+    /// #2976: the first-run page has no other details to send the person to, so a tool it has no place for names none.
+    /// The Subscriptions window keeps its sentence.
+    @MainActor func testOnTheFirstRunPageAToolWithoutAPlaceNamesNone() async throws {
+        let (firstRun, entry) = try await firstRunPage(PageClient())
+        entry.controller.receiveAcceptedFacts(try Self.facts([("gemini.local_history", "local_log", "unset", false)]))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-no-place-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")))
+        await editor.reload()
+        let window = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil)
+        func location(_ page: TEManagedSubscriptions) throws -> String {
+            let tools = try XCTUnwrap(page.snapshot()["subscriptionTools"] as? [[String: Any]])
+            return try XCTUnwrap(tools.first { $0["id"] as? String == "gemini" }?["location"] as? String)
+        }
+        XCTAssertEqual(try location(firstRun), "")
+        XCTAssertFalse(try location(window).isEmpty)
+    }
+
     /// #3621: the sheet says local usage history is kept only where the tool has some.
     @MainActor func testRemoveAlertSaysUsageHistoryIsKeptOnlyWhereThereIsSome() {
         for (language, deletes, keeps) in [(SettingsLanguage.english, "quota records on this Mac", "local usage history"),

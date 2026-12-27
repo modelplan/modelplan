@@ -120,8 +120,9 @@ import ModelPlanWire
         case (_, .statusLine): return quotaSourceLabel("status", for: tool)
         case (_, .apiKeyApi):
             return text("The API key \(toolTitle(tool)) saved on this Mac", "\(toolTitle(tool)) 存在这台 Mac 上的 API 密钥")
-        default: return text("See the native consent details for this tool’s reading locations",
-                             "在原生授权说明里查看这家的读取位置")
+        // #2976: the first-run page has no other details to send the person to, so it names no place.
+        default: return firstRun ? "" : text("See the native consent details for this tool’s reading locations",
+                                             "在原生授权说明里查看这家的读取位置")
         }
     }
 

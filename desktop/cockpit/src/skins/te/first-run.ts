@@ -57,7 +57,7 @@ export function firstRunPanel(post: (message: string) => void) {
     const keychain = named && !either;
     // Where the host names both places for the Claude sign-in, its words stay.
     const shown = either ? location : place(locale, tool);
-    return { keychain, either, shown, text: keychain ? words.keychainSource : shown || fill(words.localSettings, { name: tool.name }) };
+    return { keychain, either, shown, text: keychain ? words.keychainSource : shown };
   }
 
   /** Where the saved sign-in a quota read takes its token from: the host's own path, else the Deck consent's. A local
@@ -91,8 +91,11 @@ export function firstRunPanel(post: (message: string) => void) {
     const name = html([tool.name, tool.plan].filter(Boolean).join(' · '));
     // An action of a newer host draws no key; the row names it, so it does not just look as if nothing can be done.
     const text = [state(words, locale, tool), ...tool.actions.filter(action => !knownAction(action))].join(' · ');
+    // The third line names a place that is read: none on a tool without a quota path, or where no place is known.
+    const noQuota = tool.status === 'waiting' && !waiting(tool);
+    const from = noQuota ? '' : source(words, locale, tool).text;
     const inner = `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span>
-      <span class="te-first-name"><b>${name}</b><small${tool.status === 'failed' ? ' class="te-first-cause"' : ''}>${html(text)}</small><small>${html(source(words, locale, tool).text)}</small></span>`;
+      <span class="te-first-name"><b>${name}</b><small${tool.status === 'failed' ? ' class="te-first-cause"' : ''}>${html(text)}</small>${from ? `<small>${html(from)}</small>` : ''}</span>`;
     // A waiting row opens that tool's own consent; it grants nothing by itself.
     const open = waiting(tool) ? `<button type="button" class="te-first-open" data-first-action="ask" data-first-id="${html(tool.id)}"${askable(tool) ? '' : ' disabled'}>${inner}</button>` :
       `<div class="te-first-open">${inner}</div>`;
