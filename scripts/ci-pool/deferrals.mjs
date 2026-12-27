@@ -59,6 +59,14 @@ const issueTitle = (list) => {
   return title.length > 256 ? `${title.slice(0, 253)}...` : title;
 };
 
+export function alertIssue(list, text, runId) {
+  return {
+    title: issueTitle(list),
+    body: text + `\n\nNightly run ${runId}.`
+      + "\n\n## Done when\nThe affected changes are fixed or reverted and the nightly owner GUI job passes on main.",
+  };
+}
+
 // Every job of a run: a ci.yml group run lists more than one page.
 export async function allJobs(get, id) {
   const jobs = [];
@@ -108,7 +116,7 @@ async function main(env) {
   console.log(`::error title=Nightly GUI failed::${text}`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
   if (list.length) {
-    const r = await fetch(base + "/issues", { method: "POST", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, body: JSON.stringify({ title: issueTitle(list), body: text + `\n\nNightly run ${env.OWN_RUN_ID}.` }) });
+    const r = await fetch(base + "/issues", { method: "POST", headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}` }, body: JSON.stringify(alertIssue(list, text, env.OWN_RUN_ID)) });
     if (!r.ok) console.log(`::warning::could not open the alert issue (HTTP ${r.status})`);
   }
 }
