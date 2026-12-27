@@ -9,8 +9,6 @@ import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
-import ModelPlanEngineClient
-import ModelPlanEngineStore
 import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
@@ -222,124 +220,54 @@ import ModelPlanWire
         }
     }
 
-    private actor FeedTimer {
-        private var pending: CheckedContinuation<Void, Never>?
-        private(set) var delay: Duration?
-        func wait(_ duration: Duration) async {
-            delay = duration
-            await withCheckedContinuation { pending = $0 }
-        }
-        func fire() {
-            pending?.resume()
-            pending = nil
-        }
-    }
-
-    private final class PreviewClock: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value: Date
-        init(_ start: Date) { value = start }
-        var now: Date { lock.withLock { value } }
-        func advance(to date: Date) { lock.withLock { value = date } }
-    }
-
-    /// Keep the real Deck strip at the same instant while the engine answers the widget's clock deadline.
-    func heldPreview(suffix: String, dark: Bool, locale: String, out: URL, noon: Date,
-                     hold: @MainActor (StaticDockPreviewHost, TEEngineSurfaces) async throws -> Void,
-                     display: @MainActor (CGImage) async throws -> CGImage) async throws {
+    /// #3768: supply the three pictures directly. TEEngineSurfacesTests exercises the order of the answers.
+    func testHostedDesignCaptureHeldPreview() async throws {
+        let out = try output()
         let ref = String(format: "%016x", 1)
-        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
-        let deadline = noon.addingTimeInterval(600)
+        let noon = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z"))
         let instant = noon.addingTimeInterval(3600)
-        let formatter = ISO8601DateFormatter()
-        let stamp = try WireTimestamp(formatter.string(from: deadline))
-        let later = try WireTimestamp(formatter.string(from: instant))
+        let later = try WireTimestamp(ISO8601DateFormatter().string(from: instant))
         let rows = try syntheticRows([.normal], base: noon, heldPreview: true)
-        let initial = try engineWidget([engineTile(ref, .normal, label: ("周", "wk"), value: ("60", "60"),
-            unit: ("%", "%"), reset: ("4天后", "in 4d"), lit: 8, spoken: ("now", "now"))])
-        let fresh = try WireSurfaces(glance: initial.glance, widget: initial.widget, nextChangeAt: stamp)
+        XCTAssertEqual(rows.projection.rows.first?.accounts.first?.windows.first?.remainingPercent, 60)
+        XCTAssertEqual(rows.projection.forecasts?.first?.runsOutAt?.rawValue, "2026-12-24T15:00:00Z")
         let preview = try engineWidget([engineTile(ref, .normal, label: ("周", "wk"), value: ("40", "40"),
             unit: ("%", "%"), reset: ("4天后", "in 4d"), lit: 5, spoken: ("later", "later"))], at: later)
         let old = try engineWidget([engineTile(ref, .kept, label: ("旧", "old"), value: ("60", "60"),
             unit: ("%", "%"), lit: 8, spoken: ("old", "old"))])
-        for (sizeName, size) in Self.sizes {
-            for fail in [false, true] {
-                let clock = PreviewClock(noon)
-                let timer = FeedTimer()
-                let answer: @Sendable (WireSurfacesQueryParams) throws -> WireSurfaces = { _ in
-                    clock.now >= deadline ? old : fresh
-                }
-                let previewed: @Sendable (WireTimestamp) throws -> WireSurfaces = { at in
-                    guard at == later else { throw EngineClientError.protocolViolation }
-                    if clock.now < deadline { return preview }
-                    if fail { throw EngineClientError.notReady }
-                    return try WireSurfaces(glance: old.glance, widget: old.widget, at: at)
-                }
-                try await withRows(rows, count: 1, wall: noon, appearance: dark ? .night : .day, size: size,
-                                   language: language, finished: { fresh }, desk: Desk(), answer: answer,
-                                   previewAnswer: previewed, clockNow: { clock.now }) { dock, app in
-                    let composition = app.composition
-                    let engine = try XCTUnwrap(composition.client as? WP15Engine)
-                    let preferences = try XCTUnwrap(composition.latestSettings?.snapshot.preferences)
-                    composition.teSurfaces.stop()
-                    let feed = TEEngineSurfaces(store: composition.store, client: engine, seen: { [ref] },
-                                               now: { clock.now }, sleep: { await timer.wait($0) })
-                    defer { feed.stop() }
-                    feed.onChange = { [weak dock] in dock?.refreshDockContent() }
-                    dock.teSurface = { at in
-                        feed.preview(at: at)
-                        return feed.widget
-                    }
-                    #if DEBUG
-                    dock.teStatedRowsForChecks = nil
-                    #endif
-                    feed.configure(preferences)
-                    feed.setWidget(wanted: true)
-                    feed.apply(composition.store.snapshot)
-                    try await g1Wait("the 12:10 deadline is armed") { await timer.delay == .seconds(600) }
-                    let view = dock.dockView
-                    try await hold(dock, feed)
-                    try await g1Wait("the 13:00 projection") { view.teTilesForChecks.first?.spoken == "later" }
-                    XCTAssertEqual(view.teTapeTimeForChecks, instant)
-                    let held = await engine.previewedAt
-                    XCTAssertEqual(held, [later])
-                    XCTAssertNotNil(view.presentedReadingsForChecks[ref])
-                    XCTAssertEqual(feed.widget.rows.first?.bar?.lit, 5)
-                    XCTAssertEqual(view.teTilesForChecks.first?.cells, 5)
-                    XCTAssertTrue(words(ref, dock).contains("40%"))
-                    @MainActor func save(_ name: String, _ image: CGImage) throws {
-                        let file = "widget-held-preview-\(name)-\(suffix)-\(sizeName).png"
-                        try write(image, to: out.appendingPathComponent(file))
-                    }
-                    clock.advance(to: deadline.addingTimeInterval(-1))
-                    if !fail { try save("before", draw(view, scale: 2)) }
-                    let requests = await engine.asked.count
-                    clock.advance(to: deadline)
-                    await timer.fire()
-                    try await g1Wait("the current reading was requested again") { await engine.asked.count > requests }
-                    // On main the deadline only asks for now. Replay the same held instant through
-                    // the feed if the tree has left the first projection in place.
-                    if await engine.previewedAt.count == 1 && feed.widget.rows.first?.spoken.en == "later" {
-                        feed.preview(at: nil)
-                        feed.preview(at: instant)
+        for (finish, appearance) in Self.finishes {
+            for (locale, language) in Self.locales {
+                for (sizeName, size) in Self.sizes {
+                    try await withRows(rows, count: 1, wall: noon, appearance: appearance, size: size,
+                                       language: language, finished: { old }, desk: Desk()) { dock, _ in
+                        let view = dock.dockView
+                        #if DEBUG
+                        dock.teStatedRowsForChecks = nil
+                        #endif
+                        @MainActor func save(_ state: String) throws {
+                            let file = "widget-held-preview-\(state)-\(finish)-\(locale)-\(sizeName).png"
+                            try write(try draw(view, scale: 2), to: out.appendingPathComponent(file))
+                        }
+                        dock.teSurface = { at in at == instant ? preview.widget : old.widget }
+                        dock.setTETapePreview(instant)
+                        XCTAssertEqual(view.teTapeTimeForChecks, instant)
+                        XCTAssertNotNil(view.presentedReadingsForChecks[ref])
+                        XCTAssertEqual(view.teTilesForChecks.first?.cells, 5)
+                        XCTAssertTrue(words(ref, dock).contains("40%"))
+                        try save("before")
+                        dock.teSurface = { _ in old.widget }
                         dock.refreshDockContent()
-                    }
-                    try await g1Wait("the old 60% reading and the second preview request") {
-                        let previews = await engine.previewedAt
-                        return previews.count == 2 && view.teTilesForChecks.first?.spoken == "old"
-                    }
-                    XCTAssertNotNil(view.presentedReadingsForChecks[ref])
-                    XCTAssertEqual(feed.widget.rows.first?.bar?.lit, 8)
-                    XCTAssertTrue(words(ref, dock).contains("60%"))
-                    XCTAssertTrue(words(ref, dock).contains(language == .chinese ? "旧" : "old"))
-                    if !fail { XCTAssertEqual(view.teTapeTimeForChecks, instant) }
-                    // The failed answer can arrive after the current rows do.
-                    else { try await g1Wait("the failed preview has ended") { view.teTapeTimeForChecks == nil } }
-                    let image = try draw(view, scale: 2)
-                    try save(fail ? "dropped" : "refreshed", image)
-                    if fail {
-                        let combined = try await display(image)
-                        try save("dropped-display", combined)
+                        XCTAssertEqual(view.teTapeTimeForChecks, instant)
+                        XCTAssertNotNil(view.presentedReadingsForChecks[ref])
+                        XCTAssertEqual(view.teTilesForChecks.first?.spoken, "old")
+                        let kept = words(ref, dock)
+                        XCTAssertTrue(kept.contains("60%"))
+                        XCTAssertTrue(kept.contains(language == .chinese ? "旧" : "old"))
+                        try save("refreshed")
+
+                        dock.setTETapePreview(nil)
+                        XCTAssertNil(view.teTapeTimeForChecks)
+                        XCTAssertEqual(words(ref, dock), kept)
+                        try save("dropped")
                     }
                 }
             }
@@ -432,9 +360,6 @@ import ModelPlanWire
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
                           clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
                           previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
-                          answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)? = nil,
-                          previewAnswer: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil,
-                          clockNow: (@MainActor () -> Date)? = nil,
                           _ body: @MainActor (StaticDockPreviewHost, EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -449,14 +374,13 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: { desk.environment }, deadlineNow: { wall },
             makeClient: { _, store in
-                WP15Engine(store: store, rows: rows, finished: tiles, previewed: previewAnswer ?? later.map { later in { _ in later } }, answer: answer)
+                WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } })
             }, activateSettings: {})
         #if DEBUG
         if let clock {
             EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
         }
         #endif
-        if let clockNow { app.composition.currentDate = clockNow }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock
         for _ in 0..<1000 where dock.dockView.presentedReadingsForChecks.count != count {

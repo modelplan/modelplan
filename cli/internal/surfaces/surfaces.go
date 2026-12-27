@@ -784,8 +784,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	switch {
 	case !deadline.IsZero():
 		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.glanceTime(deadline, false))
-		if back != nil {
-			rest = plus(b.backAt(back), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.glanceTime(deadline, false)))
+		if priority == back {
+			rest = plus(b.backAt(priority), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.glanceTime(deadline, false)))
 		}
 		return about(priority, wire.SurfaceMarkNone, rest, text("（如果包含你的账号）", "(if it covers your account)"))
 	case runOut != nil:

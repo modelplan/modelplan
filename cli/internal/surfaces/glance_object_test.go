@@ -325,6 +325,16 @@ func tightAnnouncement() rows.ResetEvent {
 	return e
 }
 
+func TestGlanceTightAnnouncementUsesOnlyItsOwnReturn(t *testing.T) {
+	codex := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}
+	claude := sub{tool: "claude", windows: []rows.WindowInput{week(0, 2*hour)}}
+	glance := at(project(codex, claude), now, told(tightAnnouncement())).Glance
+	want := tableFacts(t, "tight-announced-reset", "", "{名称}", "Codex", "{name}", "Codex")[0]
+	if got := line(glance); got != want {
+		t.Fatalf("Codex conclusion with Claude returning in two hours: got %+v, want %+v", got, want)
+	}
+}
+
 func TestGlanceTightAnnouncedReset(t *testing.T) {
 	want := tableFacts(t, "tight-announced-reset", "", "{名称}", "Codex", "{name}", "Codex")[0]
 	for _, hours := range []int{20, 17, 9, 0} {
