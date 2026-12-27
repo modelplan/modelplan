@@ -1586,9 +1586,21 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
     }
     jobs.forEach((j, i) => Object.assign(j, { id: 1000 + i, run_id: ci.id, head_sha: group, run_attempt: 1 }));
     const endpoint = `/actions/runs/${ci.id}/attempts/1/jobs`;
+    const later = { ...ci, id: 400, head_sha: refs[1].object.sha, head_branch: refs[1].ref.slice(11) };
+    const coverJobs = structuredClone(jobs);
+    for (const job of coverJobs) {
+      job.run_id = later.id;
+      job.head_sha = later.head_sha;
+      if (job.name === SHARED_SCOPE_JOB) job.steps[0].name = SHARED_SCOPE_SHA(later.head_sha);
+      if (job.name === "macos-distribution / mac-tail / defer") job.steps = [{ name: R.MAC_RAN_STEP, conclusion: "success" }];
+    }
     intercept((path, query) => {
       if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [ci] };
+      if (path === "/actions/runs" && query.get("head_sha") === later.head_sha) return { workflow_runs: [later] };
       if (path === endpoint) return { jobs };
+      if (path === "/actions/workflows/macos-distribution.yml/runs") return { workflow_runs: [] };
+      if (path === "/actions/workflows/ci.yml/runs") return { workflow_runs: [later] };
+      if (path === `/actions/runs/${later.id}/attempts/1/jobs`) return { jobs: coverJobs };
     });
     const check = async (state, QUEUE_MAC_MODE) => {
       const result = await replay(undefined, "workflow_dispatch", { group_sha: group }, undefined, { QUEUE_MAC_MODE });
@@ -1606,6 +1618,13 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
       await check(R.FAILURE, mode);
       required.conclusion = "success";
     }
+    // #3658: the repository switched to train after this legacy group deferred its build.
+    jobs.find((j) => j.name === "macos-distribution / neutral-build").conclusion = "skipped";
+    jobs.find((j) => j.name === "macos-distribution / mac-tail / defer").steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }];
+    await check(R.SUCCESS, "train");
+    assert.ok(requests.includes(`/actions/runs/${later.id}/attempts/1/jobs`));
+    coverJobs.find((j) => j.name === "macos-distribution / neutral-build").conclusion = "failure";
+    await check(R.FAILURE, "train");
   });
 });
 

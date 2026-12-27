@@ -2100,6 +2100,11 @@ export function macCoverState(cover, { workflow, groupSha = null, runId = null, 
   if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
   return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
+export function verifiedMacCover(groupSha, repo) {
+  return (jobs, run) => macCovered(jobs)
+    && macCoverState(run.macCover, { workflow: run.path, groupSha, runId: run.id, repo }).state === SUCCESS;
+}
+
 // Every deferred run of one queue commit must have a verified cover (run.macCover, read by evaluate.mjs).
 export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {}) {
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
@@ -2140,7 +2145,9 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
   if (ci.state === SUCCESS && (sharedScope || (!train && groupSha))) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
+    const evidence = queueRequiredEvidence(selected, sharedScope, {
+      train: trainMode, hasMacCover: trainMode ? verifiedMacCover(groupSha, repo) : macCovered,
+    });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }
@@ -2185,7 +2192,7 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = RE
   const selected = latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true });
   const layout = queueSmokeLayout(selected, groupSha, now);
   if (layout.state !== SUCCESS) return layout;
-  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true, hasMacCover: verifiedMacCover(groupSha, repo) });
   const shared = layout.runs.find((run) => run.path === ANCHOR_WORKFLOW && run.sharedRun);
   if (shared) {
     for (const name of Object.values(resultNames)) {

@@ -326,11 +326,11 @@ export const touchesSmokeScope = (paths) => paths.some((path) => !path.endsWith(
 // Scope decisions cannot exempt result jobs when the trusted queue diff includes producer changes. The native smoke
 // follows this candidate's own diff, so the trusted path policy judges candidatePaths: the paths changed since the
 // group's own base, null when they could not be read.
-export function producerJobsState(runs, sha, { allowSmokeRetry = false, candidatePaths = null } = {}) {
+export function producerJobsState(runs, sha, { allowSmokeRetry = false, candidatePaths = null, hasMacCover } = {}) {
   if (!Array.isArray(candidatePaths)) return { state: "pending", why: "candidate diff unavailable for the native smoke policy" };
   const layout = allowSmokeRetry ? queueSmokeLayout(runs, sha) : queueScopeLayout(runs, sha);
   if (layout.state !== "success") return layout;
-  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true, hasMacCover });
   if (evidence.unexpected.length) return { state: "failure", why: evidence.unexpected.join(", ") };
   if (evidence.missing.length) return { state: "pending", why: evidence.missing.join(", ") };
   const byPath = new Map(layout.runs.map((run) => [run.path, run]));
@@ -462,7 +462,7 @@ export function queueRequiredEvidence(runs, shared = null, { hasMacCover = () =>
   for (const run of runs) {
     if (!Object.hasOwn(SHARED_SCOPE_OUTPUTS, run.path)) continue;
     if (!Array.isArray(run.jobs) || !run.jobs.length) { missing.push(`${family(run.path)} jobs not read`); continue; }
-    if (!waiveBuild && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
+    if (!waiveBuild && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs, run)) {
       const builds = run.jobs.filter((j) => j.name === "neutral-build");
       const [build] = builds;
       const valid = builds.length === 1 && onMacRunner(build);

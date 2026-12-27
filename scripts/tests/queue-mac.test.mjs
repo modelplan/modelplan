@@ -692,11 +692,16 @@ test("#2331 legacy shared distribution scope requires a real build or verified c
   assert.equal(group(train, { mode: "train" }).state, R.SUCCESS);
   mutateFamily(c, path, (r) => { r.jobs[0].steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }]; });
   assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE, "a defer marker alone cannot cover");
+  assert.equal(group(c, { mode: "train" }).state, R.FAILURE, "train also requires proof of the cover");
   mutateFamily(c, path, (r) => {
     const jobs = [job("mac-tail / defer", "success", LINUX, "completed", { steps: [{ name: R.MAC_RAN_STEP, conclusion: "success" }] }), job("neutral-build", "success", HOSTED_MAC)];
     r.macCover = { run: qrun(path, jobs, { sha: M1, pr: 8 }), jobs, contains: true };
   });
   assert.equal(group(c, { mode: "legacy" }).state, R.SUCCESS, "verified later build covers the group");
+  assert.equal(group(c, { mode: "train" }).state, R.SUCCESS, "the verified cover survives a mode switch");
+  mutateFamily(c, path, (r) => { r.macCover.contains = false; });
+  assert.equal(group(c, { mode: "train" }).state, R.FAILURE, "an unrelated group cannot cover");
+  assert.equal(smokeVerdict(bindJobs(c)).state, R.FAILURE, "the fast path also checks containment");
 });
 
 // The job list GitHub recorded for merge group 7291445f (#2844, ci.yml run 51335768374): the first group in the shared layout,
