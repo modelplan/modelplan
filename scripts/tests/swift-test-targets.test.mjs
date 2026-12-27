@@ -17,22 +17,6 @@ test("every Swift test target below desktop/native is run", () => {
   assert.deepEqual(checkSwiftTestTargets(repository()).problems, []);
 });
 
-test("#3957: inactive AssemblyTests methods cannot prove coverage", () => {
-  const path = "desktop/native/AssemblyTests/SelectionAssemblyTests.swift";
-  const files = repository();
-  const source = files.get(path);
-  assert.equal(source.match(/\bfunc test\w+\(/g).length, 20);
-  const guarded = edit(files, path, /    func testAllUsesPublicDefaults[\s\S]*?(?=^\})/m,
-    "#if MODELPLAN_E2E_JOURNEY\n$&#endif\n");
-  const result = checkSwiftTestTargets(guarded);
-  assert.equal(result.problems.length, 1);
-  assert.match(result.problems[0], /#ModelPlanAssemblyTests .*no workflow runs it/);
-
-  const restored = edit(files, path, /    func testAllUsesPublicDefaults[\s\S]*?(?=    @MainActor func testRuntimeUsesPublicStore)/,
-    "#if MODELPLAN_E2E_JOURNEY\n$&#endif\n");
-  assert.deepEqual(checkSwiftTestTargets(restored).problems, []);
-});
-
 test("removing the native job's entry from the workflow makes the comparison red", () => {
   const without = edit(repository(), NATIVE_JOB, /^.*swift test --package-path desktop\/native --jobs 2 --skip GeneratedDecoderTests\n/m, "");
   const red = checkSwiftTestTargets(without).problems.join("\n");
@@ -84,6 +68,22 @@ const fixture = (...workflows) => new Map([
 const RUN = "swift test --package-path desktop/native/A";
 // The repository's own frozen list names targets that no fixture has.
 const check = (files, optIn = {}, frozen = {}) => checkSwiftTestTargets(files, optIn, frozen);
+
+test("#3957: a target with only inactive methods has no coverage", () => {
+  const files = fixture(["ci", "  push:\n", RUN]);
+  files.set(SOURCE, `final class ATests: XCTestCase {
+    #if MODELPLAN_E2E_JOURNEY
+    func testJourney() throws {}
+    @MainActor func testRuntime() async throws {}
+    #endif
+  }`);
+  const result = check(files);
+  assert.equal(result.problems.length, 1);
+  assert.match(result.problems[0], /#ATests .*no workflow runs it/);
+
+  const restored = edit(files, SOURCE, /    #endif\n/, "    #endif\n    @MainActor func testDefault() async throws {}\n");
+  assert.deepEqual(check(restored).problems, []);
+});
 
 test("#3957: nested branches use the flags of the run that skips the tests", () => {
   const source = `final class ATests: XCTestCase {

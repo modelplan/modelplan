@@ -161,13 +161,11 @@ function activeSwift(source, defines) {
     if (kind === "endif") {
       active = branches.pop().parent;
     } else {
-      const terms = condition.trim().split(/\s*&&\s*/);
-      const known = kind === "else" || terms.every((term) => /^(?:!?\w+|os\(macOS\)|canImport\((?:AppKit|Darwin)\))$/.test(term));
-      const matches = kind === "else" || terms.every((term) =>
-        term.startsWith("!") ? !defines.has(term.slice(1)) : defines.has(term));
-      active = branch.parent && !branch.taken && known && matches;
-      // An unsupported expression leaves the remaining alternatives uncertain too.
-      branch.taken ||= matches || !known;
+      const flag = condition.trim();
+      const matches = kind === "else" || defines.has(flag);
+      active = branch.parent && !branch.taken && matches;
+      // Only a missing named flag proves that the next branch is eligible.
+      branch.taken ||= matches || !/^\w+$/.test(flag);
     }
     return false;
   }).join("\n");
@@ -223,7 +221,7 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
       if (run.filtered) continue;
       // Both lists are regular expressions that swift test matches against <module>.<class>/<test>.
       const skips = [...run.skip, ...(run.array ? preexisting.get(run.dir) ?? [] : [])].map((pattern) => new RegExp(pattern));
-      const defines = new Set([...run.defines, "os(macOS)", "canImport(AppKit)", "canImport(Darwin)", "true"]);
+      const defines = new Set(run.defines);
       for (const target of targets) {
         if (target.dir !== run.dir) continue;
         const sources = target.inside.map((source) => activeSwift(source, defines));
