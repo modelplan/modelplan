@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
 var now = time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
@@ -95,6 +98,87 @@ func TestHistoryAccountContinuity(t *testing.T) {
 				t.Fatalf("history JSON = %s, error = %v", b, err)
 			}
 		})
+	}
+}
+
+func TestUnchangedSavedLoginSwitchKeepsHistoryProvenance(t *testing.T) {
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	paths := quota.Paths{Cache: t.TempDir(), CodexHome: os.Getenv("CODEX_HOME")}
+	state, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const saved = consent.ScopeCodexAccountUsageSavedLogin
+	hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+		return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+	}}
+	for _, scope := range []string{consent.ScopeCodexRuntimeUsage, saved} {
+		grant := consent.Grant{RequestID: scope, ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+			ConsentTextVersion: consent.TextVersion, Allow: []string{scope}}
+		if _, err := consent.ApplyGrant(consent.Path(), grant, hooks); err != nil {
+			t.Fatal(err)
+		}
+		state = consent.Capture().State()
+	}
+	// Read the cached snapshots through the quota reader so it stamps the actual feed.
+	observe := func(ref, route, scope, feed string, used float64, at time.Time) {
+		t.Helper()
+		w := fiveHour("codex", "high", used, at, now.Add(4*time.Hour)).Accounts[0].Windows[0]
+		snap, err := json.Marshal(map[string]any{
+			"schemaVersion": 1, "status": "ok", "plan": "pro", "subscriptionRef": ref,
+			"loginGeneration": quota.CodexLoginGeneration(paths.CodexHome),
+			"observedAt":      at, "route": route, "admission": state.CaptureStamp(scope), "windows": []quota.Window{w},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(paths.Cache, "observed", "codex-account.json"), snap, 0600); err != nil {
+			t.Fatal(err)
+		}
+		report := quota.Read(paths, at)
+		if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 || report.Accounts[0].Windows[0].Provenance() != feed {
+			t.Fatalf("expected %s reading: %+v", feed, report.Accounts)
+		}
+		if err := Observe(paths.Cache, report, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(Path(paths.Cache)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	observe("account-a", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 12, now)
+	observe("account-b", "app-server", consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime, 40, now.Add(time.Minute))
+	back := now.Add(2 * time.Minute)
+	observe("account-a", "oauth", saved, quota.ProvenanceSavedLogin, 12, back)
+
+	want := []string{quota.ProvenanceCodexRuntime, quota.ProvenanceSavedLogin}
+	ledger, err := load(paths.Cache)
+	if err != nil || len(ledger.Cycles) != 2 {
+		t.Fatalf("history: %+v, %v", ledger, err)
+	}
+	a := ledger.Cycles[0]
+	if !a.ObservedAt().Equal(back) || !a.LastAt.Equal(now) || a.LastUsed != 12 || len(a.Spent) != 0 || !slices.Equal(a.Feeds, want) {
+		t.Errorf("switch changed spending or lost provenance: %+v", a)
+	}
+	feeds, ok := loadFeeds(Path(paths.Cache))
+	if !ok || len(feeds) != 2 || !slices.Equal(feeds[0].Feeds, want) || !feeds[0].Last.Equal(now) {
+		t.Errorf("history sidecar: %+v", feeds)
+	}
+	deny := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		ConsentTextVersion: consent.TextVersion, Deny: []string{saved}}
+	if _, err := consent.ApplyGrant(consent.Path(), deny, hooks); err != nil {
+		t.Fatal(err)
+	}
+	if cycles := Load(paths.Cache).Cycles; len(cycles) != 1 || cycles[0].LastUsed != 40 {
+		t.Errorf("after withdrawal: %+v", cycles)
+	}
+	if err := quota.EraseScope(paths, saved, true); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err = load(paths.Cache)
+	if err != nil || len(ledger.Cycles) != 1 || ledger.Cycles[0].LastUsed != 40 {
+		t.Errorf("after Forget: %+v, %v", ledger, err)
 	}
 }
 

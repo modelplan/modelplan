@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -67,52 +66,6 @@ func TestMP01CodexFallbackDoesNotCarrySavedLoginQuota(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestUnchangedSavedLoginSwitchKeepsHistoryProvenance(t *testing.T) {
-	t.Setenv("MODELPLAN_HISTORY", "")
-	start := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
-	cache, read, reject := quota.CodexScopeReplayForTest(t, start)
-	reject()
-	read(start)
-	var report quota.Report
-	quota.ApplyCodexAccountForTest(&report, cache, start)
-	if len(report.Accounts) != 1 || len(report.Accounts[0].Windows) != 1 {
-		t.Fatalf("expected one runtime window: %+v", report.Accounts)
-	}
-	runtime := report.Accounts[0].Windows[0]
-	if runtime.Kind != "five_hour" || runtime.Provenance() != quota.ProvenanceCodexRuntime {
-		t.Fatalf("expected scoped runtime reading: %+v", runtime)
-	}
-	observe := func(ref string, w quota.Window) {
-		t.Helper()
-		account := quota.Account{Source: "codex", Plan: "pro", Subscription: &quota.Binding{Ref: ref, Status: "verified"}, Windows: []quota.Window{w}}
-		if err := history.Observe(cache, quota.Report{Accounts: []quota.Account{account}}, w.ObservedAt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	observe("account-a", runtime)
-	other := runtime
-	used := 40.0
-	other.UsedPercent, other.ObservedAt = &used, start.Add(time.Minute)
-	observe("account-b", other)
-	back := quota.SavedLoginWindowForTest(runtime)
-	back.ObservedAt = start.Add(2 * time.Minute)
-	observe("account-a", back)
-
-	feeds, status := quota.LoadLedgerFeeds(quota.LedgerFeedsPath(history.Path(cache)))
-	if status != "" || len(feeds) != 2 || !slices.Equal(feeds[0].Feeds, []string{quota.ProvenanceCodexRuntime, quota.ProvenanceSavedLogin}) ||
-		!feeds[0].Last.Equal(runtime.ObservedAt) || feeds[0].Used != *runtime.UsedPercent {
-		t.Errorf("history sidecar changed the baseline or lost provenance: %s %+v", status, feeds)
-	}
-	withdrawSavedLogin(t, cache, false)
-	if cycles := history.Load(cache).Cycles; len(cycles) != 1 || cycles[0].LastUsed != used {
-		t.Errorf("after withdrawal: %+v", cycles)
-	}
-	forgetSavedLogin(t, cache)
-	if rows := ledgerRowsAt(t, history.Path(cache)); len(rows) != 1 || rows[0].LastUsed != used {
-		t.Errorf("after Forget: %+v", rows)
 	}
 }
 
