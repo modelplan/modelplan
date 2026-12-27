@@ -394,7 +394,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       #endif
     })
 
-  /// D641: the tour's cockpit targets on screen, keyed shutter / expand / cap. The page's DOM answers asynchronously, so
+  /// D641: the tour's cockpit targets on screen, keyed window / cap. The page's DOM answers asynchronously, so
   /// this keeps the last answer; `refreshTourAnchors()` asks again. Empty while the cockpit is not settled on screen.
   public internal(set) var tourAnchorFrames: [String: CGRect] = [:]
   var returningHome = false
