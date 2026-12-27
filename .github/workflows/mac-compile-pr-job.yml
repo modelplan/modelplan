@@ -88,7 +88,7 @@ jobs:
           git fetch -q --no-tags --depth=1 origin main
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json | tar -x -C "$trusted"
+          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json desktop/native/tools/ci/native-test-partition.json | tar -x -C "$trusted"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive HEAD -- scripts | tar -x -C "$trusted"
           { echo "TRUSTED=$trusted"

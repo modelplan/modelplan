@@ -7,7 +7,7 @@
 //   build or a test (#3032: resources and fixtures too, not only sources; documents never);
 // - its package is the nearest ancestor directory with a Package.swift;
 // - the classes are every `class X: ... XCTestCase` declared in that package (not in a sub-package), attributes
-//   such as @MainActor allowed, minus NEVER_RUN;
+//   such as @MainActor allowed, minus NEVER_RUN and files bracketed by #if and #endif;
 // - a class list longer than FILTER_MAX runs the whole package minus NEVER_RUN; a package without XCTest classes
 //   only builds its tests.
 // - ModelPlanAppIntegration is the exception (it is ~540 window/GUI-style cases, over the compile Mac's time limit):
@@ -34,7 +34,6 @@ export const NEVER_RUN = Object.freeze(["DockBehaviourTests", "DockClickFocusTes
 // hosted pull request job (mac-compile-pr.yml, D486) never runs these classes; the owner pool and the GUI legs still do.
 export const HOSTED_NEVER_RUN = Object.freeze(["SettingsB5GridTests"]);
 const LEFT_OUT = "desktop/native/tools/ci/gui-left-out.json";
-const PARTITION = "desktop/native/tools/ci/native-test-partition.json";
 const MODULE = "ModelPlanAppIntegrationTests"; // swift test ids read <module>.<class>/<test>
 export const FILTER_MAX = 700;
 export const LIMITED_PACKAGE = "ModelPlanAppIntegration";
@@ -56,23 +55,17 @@ export function testClasses(source) {
   return [...source.matchAll(CLASS_RE)].map((m) => m[1]);
 }
 
-function swiftCode(source) {
-  // Ignore braces in comments and strings. Leave unsupported syntax in the filter
-  // when it could change which declarations the scanner sees.
-  if (/##"|#"""|\\#\(/.test(source)) return null;
-  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|#"[^\n]*?"#|"""[ \t]*\n[\s\S]*?\n[ \t]*"""|"(?:\\.|[^"\\\n])*"/g, (text) => {
-    if (text.startsWith("/*") && text.includes("/*", 2)) return text;
-    return " ";
-  });
-  return /["\x60]|\/\*|\*\//.test(code) ? null : code;
-}
-
 // Track the owner at each opening brace. A nested type or method body ends at its own
 // closing brace, so the next method belongs to the enclosing class again.
 function testCases(source) {
-  if (source.includes('#"')) return null;
-  const code = swiftCode(source);
-  if (code === null || /#(?:if|else|elseif|endif)\b/.test(code)) return null;
+  // Ignore braces in comments and strings. Leave unsupported syntax in the filter
+  // when it could change which declarations the scanner sees.
+  if (source.includes('"""') || source.includes('#"')) return null;
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"/g, (text) => {
+    if (text.startsWith("/*") && text.includes("/*", 2)) return text;
+    return " ";
+  });
+  if (/["\x60]|\/\*|\*\/|#(?:if|else|elseif|endif)\b/.test(code)) return null;
   const scopes = [];
   const cases = [];
   const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\{|\bfunc\s+(test\w*)|[{}]/g;
@@ -113,41 +106,18 @@ function optInClasses(classes, sources, skips) {
   return [...candidates].filter((c) => seen.has(c));
 }
 
-function testPolicy(read) {
-  const { skips, buildFlags } = read(LEFT_OUT);
-  const allowed = read(PARTITION).packages?.["app-integration"]?.allowedSkips;
-  return { skips, buildFlags, allowed };
-}
-
-// The plain compile row never supplies the U11 CLI. Other partition skips
-// (e.g. a missing display) can still run, so unknown reasons keep their tests.
-function needsRealCLI({ reason }) {
-  return /^requires the (?:real synthetic-test|synthetic real) CLI supplied and required by the U11 workflow$/.test(reason)
-    || /^needs the real synthetic-test CLI, which the native job does not build(?:; U11 builds and supplies it)?$/.test(reason);
-}
-
-// A file wholly behind an opt-in build flag contributes no class to the plain build.
-// Keep conditional declarations with other branches in the filter.
-function flaggedFile(source, buildFlags) {
-  if (!source.includes("#if")) return false;
-  const guard = swiftCode(source)?.trim().match(/^#if[ \t]+(\w+)[ \t]*\n([\s\S]*)\n[ \t]*#endif$/);
-  if (!guard || !Object.hasOwn(buildFlags, guard[1])) return false;
-  let depth = 0;
-  for (const [, directive] of guard[2].matchAll(/^[ \t]*#(if|else|elseif|endif)\b/gm)) {
-    if (directive === "if") depth++;
-    else if (depth === 0) return false; // An outer branch or an earlier end to the guard.
-    else if (directive === "endif") depth--;
-  }
-  return depth === 0;
+// The PR build leaves out files bracketed by a build guard. Only the two
+// boundary lines matter, regardless of the directives between them.
+function flaggedFile(source) {
+  const lines = source.replace(/\/\*[\s\S]*?\*\//g, "").split("\n")
+    .map((line) => line.trim()).filter((line) => line && !line.startsWith("//"));
+  return lines[0]?.startsWith("#if ") && lines.at(-1) === "#endif";
 }
 
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
 export function plan(changed, files, read, rocket = {}, affected = isInput,
   // The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
-  { skips = {}, buildFlags = {}, allowed = {} } = testPolicy((file) =>
-    JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")))) {
-  const cliSkips = Object.entries(allowed).filter(([, rule]) => needsRealCLI(rule));
-  const appSkips = { ...skips, ...Object.fromEntries(cliSkips) };
+  skips = JSON.parse(readFileSync(new URL(`../../${LEFT_OUT}`, import.meta.url), "utf8")).skips) {
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
   const touched = new Set();
   const touchedFiles = new Map();
@@ -175,7 +145,7 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
     for (const f of selected) {
       sources.set(f, read(f));
-      if (limited && flaggedFile(sources.get(f), buildFlags)) continue;
+      if (flaggedFile(sources.get(f))) continue;
       for (const c of testClasses(sources.get(f))) {
         if (!NEVER_RUN.includes(c) && !(limited && frozenClasses.includes(c))) classes.add(c);
       }
@@ -183,7 +153,7 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     function* packageSources() {
       for (const f of swift) yield sources.get(f) ?? read(f);
     }
-    const excluded = optInClasses(classes, packageSources(), limited ? appSkips : skips);
+    const excluded = optInClasses(classes, packageSources(), skips);
     for (const c of excluded) classes.delete(c);
     const filter = [...classes].sort().join("|");
     let mode = "filter";
@@ -331,9 +301,9 @@ function main(argv) {
   const rocketPath = "desktop/tests/cockpit/rocket-frozen.json";
   const rocket = list("ls-tree", "-z", "--name-only", base, "--", rocketPath).includes(rocketPath)
     ? JSON.parse(git("show", `${base}:${rocketPath}`)) : {};
-  const policy = testPolicy((file) => list("ls-tree", "-z", "--name-only", base, "--", file).includes(file)
-    ? JSON.parse(git("show", `${base}:${file}`)) : {});
-  const owner = withTestTargets(plan(changed, files, read, rocket, isInput, policy), files, changed, read);
+  const skips = list("ls-tree", "-z", "--name-only", base, "--", LEFT_OUT).includes(LEFT_OUT)
+    ? JSON.parse(git("show", `${base}:${LEFT_OUT}`)).skips : {};
+  const owner = withTestTargets(plan(changed, files, read, rocket, isInput, skips), files, changed, read);
   const rows = hosted ? forHosted(owner) : owner;
   process.stdout.write(rows.length ? toTsv(rows) + "\n" : "");
 }

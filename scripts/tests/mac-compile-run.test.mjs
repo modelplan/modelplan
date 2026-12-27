@@ -17,7 +17,7 @@ function setup(version = "Swift 6.0") {
   return d;
 }
 const env = (d, extra) => ({ ...process.env, PATH: `${path.join(d, "bin")}:${process.env.PATH}`, RUNNER_TEMP: d, GITHUB_STEP_SUMMARY: path.join(d, "sum"), ...extra });
-const run = (d, extra) => spawnSync("bash", [runSh, path.join(d, "plan.tsv"), path.join(d, "scratch"), "abcdef0123"], { cwd: d, encoding: "utf8", env: env(d, extra) });
+const run = (d, extra, script = runSh) => spawnSync("bash", [script, path.join(d, "plan.tsv"), path.join(d, "scratch"), "abcdef0123"], { cwd: d, encoding: "utf8", env: env(d, extra) });
 const seedDir = (d) => path.join(d, "seed");
 const pkgSeed = (d) => path.join(seedDir(d), "desktop_native_Pkg");
 
@@ -31,7 +31,8 @@ function setupTests(mode, out) {
 test("#3970: a display-dependent failure in the owner plan fails the compile check", () => {
   const pkg = "desktop/native/ModelPlanAppIntegration";
   const file = `${pkg}/Tests/ModelPlanAppIntegrationTests/NativeShellBatchTests.swift`;
-  const rows = plan([file], [`${pkg}/Package.swift`, file], (f) => fs.readFileSync(new URL(`../../${f}`, import.meta.url), "utf8"));
+  const source = "final class NativeShellBatchTests: XCTestCase { func testAWidgetCarryKeepsTheAttachedCockpitOpen() {} }";
+  const rows = plan([file], [`${pkg}/Package.swift`, file], () => source, {}, undefined, {});
   const d = setupTests("filter", `if [ "$1" = test ]; then
   [[ " $* " == *" --filter NativeShellBatchTests "* ]] || exit 2
   echo "Test Case '-[ModelPlanAppIntegrationTests.NativeShellBatchTests testAWidgetCarryKeepsTheAttachedCockpitOpen]' failed (0.1 seconds)."
@@ -43,6 +44,73 @@ fi`);
   assert.match(result.stdout, /pass 0 \/ fail 1/);
   assert.notEqual(result.status, 0);
   assert.deepEqual([rows[0].mode, rows[0].filter], ["filter", "NativeShellBatchTests"]);
+});
+
+// Model the trusted runner checkout and the separate PR working directory.
+function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite" } = {}) {
+  const pkg = "desktop/native/ModelPlanAppIntegration";
+  const d = setupTests(mode, `if [ "$1" = test ]; then
+  cat <<'RESULTS'
+${log}
+RESULTS
+  exit ${exit}
+fi`);
+  const trusted = path.join(d, "trusted");
+  const scripts = path.join(trusted, "scripts/mac-compile");
+  fs.mkdirSync(scripts, { recursive: true });
+  for (const name of ["run.sh", "seedlib.sh"]) {
+    fs.copyFileSync(path.join(path.dirname(runSh), name), path.join(scripts, name));
+  }
+  const partition = "desktop/native/tools/ci/native-test-partition.json";
+  for (const [root, ids] of [[trusted, allowed], [d, ["Suite/testUnlisted"]]]) {
+    const file = path.join(root, partition);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const allowedSkips = Object.fromEntries(ids.map(id => [id, { leg: "headless", reason: "fixture" }]));
+    const app = { packagePath: pkg, testModule: "ModelPlanAppIntegrationTests", allowedSkips };
+    fs.writeFileSync(file, JSON.stringify({ packages: { "app-integration": app } }));
+  }
+  fs.writeFileSync(path.join(d, "plan.tsv"), `${pkg}\tapp\t${mode}\t${filter}\tNone\n`);
+  return run(d, {}, path.join(scripts, "run.sh"));
+}
+
+const skippedCase = "Test Case '-[ModelPlanAppIntegrationTests.Suite testListed]' skipped (0.001 seconds).";
+
+test("#3970: only a filter with exclusively trusted skipped IDs can pass without a pass", () => {
+  const allowed = ["Suite/testListed"];
+  const ok = runWithSkips(skippedCase, allowed);
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /all 1 skipped by rule/);
+  const unlisted = skippedCase.replace("testListed", "testUnlisted");
+  for (const log of ["", skippedCase + "\n" + unlisted, skippedCase.replace("Suite", "Other"),
+    skippedCase.replace("ModelPlanAppIntegrationTests", "OtherModule"), skippedCase + "\nTest Case 'bad' skipped"]) {
+    const result = runWithSkips(log, allowed);
+    assert.notEqual(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /no tests ran/);
+  }
+  for (const options of [{ mode: "skip" }, { exit: 1 }]) {
+    assert.notEqual(runWithSkips(skippedCase, allowed, options).status, 0);
+  }
+});
+
+test("#3970: one pass plus a skip still passes", () => {
+  const passed = "Test Case '-[ModelPlanAppIntegrationTests.Suite testOrdinary]' passed (0.001 seconds).";
+  const result = runWithSkips(skippedCase + "\n" + passed, []);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /pass 1 \/ fail 0/);
+});
+
+test("#3970: frozen #3911 results at 06de7c6b pass with three allowed skips", () => {
+  const log = `Test Case '-[ModelPlanAppIntegrationTests.DockCodexRuntimeRealServerTests testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime]' skipped (0.001 seconds).
+Test Case '-[ModelPlanAppIntegrationTests.DockCodexRuntimeRealServerTests testR06LocalHistoryChangeReachesTheSameSubscribedMember]' skipped (0.001 seconds).
+Test Case '-[ModelPlanAppIntegrationTests.DockCodexRuntimeRealServerTests testSameRuntimeMemberUpdatesTheOpenCard]' skipped (0.001 seconds).`;
+  const allowed = [
+    "DockCodexRuntimeRealServerTests/testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime",
+    "DockCodexRuntimeRealServerTests/testR06LocalHistoryChangeReachesTheSameSubscribedMember",
+    "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard",
+  ];
+  const result = runWithSkips(log, allowed, { filter: "DockCodexRuntimeRealServerTests" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /all 3 skipped by rule/);
 });
 
 test("mac-compile prints every executed test result beyond the log tail", () => {

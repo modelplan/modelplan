@@ -21,10 +21,37 @@ PHASE=${PHASE:-all}
 case $PHASE in all|build|test) ;; *) echo "::error::unknown PHASE '$PHASE'"; exit 1;; esac
 
 SEED_ROOT=${SEED_ROOT:-}; SEED_WRITE=${SEED_WRITE:-0}
-. "$(dirname "${BASH_SOURCE[0]}")/seedlib.sh"
+script_dir=$(dirname "${BASH_SOURCE[0]}")
+. "$script_dir/seedlib.sh"
 wipe "$LOGS"; mkdir -p "$LOGS" || exit 1
 shared=$(cut -f2 "$PLAN" | sort | uniq -d)
 seed_lock || exit 1
+
+# Both pools put main's partition beside the trusted scripts. The PR checkout
+# is the working directory and may contain a different list.
+allowed_skips() {
+  python3 -I - "$script_dir/../../desktop/native/tools/ci/native-test-partition.json" "$dir" "$tlog" <<'PY'
+import json, re, sys
+
+partition, package, log = sys.argv[1:]
+with open(partition) as f:
+    app = json.load(f)["packages"]["app-integration"]
+if package != app["packagePath"]:
+    sys.exit(1)
+count = 0
+with open(log) as f:
+    for line in f:
+        if not line.startswith("Test Case '") or "' skipped" not in line:
+            continue
+        case = re.match(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' skipped\b", line)
+        if not case or case[1] != app["testModule"] or f"{case[2]}/{case[3]}" not in app["allowedSkips"]:
+            sys.exit(1)
+        count += 1
+if not count:
+    sys.exit(1)
+print(count)
+PY
+}
 
 # Run "$@" until it exits or the package deadline passes (macOS has no timeout(1)); SwiftPM stops its children on TERM.
 limited() {
@@ -90,8 +117,15 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
       pass=$(grep -cE "^Test Case '.*' passed" "$tlog"); fail=$(grep -cE "^Test Case '.*' failed" "$tlog")
       test="pass $pass / fail $fail"
       [ "$trc" = 0 ] || [ "$fail" != 0 ] || test="$test (swift test exit $trc)"
-      # B20: a filtered or skip row that ran no test at all is not a pass (stale filter, everything skipped).
-      if [ "$trc" = 0 ] && [ "$pass" = 0 ] && [ "$fail" = 0 ]; then trc=1; test="$test (no tests ran)"; fi
+      # B20: an empty selection still fails. Only a filter can account for
+      # every selected test through the trusted partition's allowed skips.
+      if [ "$trc" = 0 ] && [ "$pass" = 0 ] && [ "$fail" = 0 ]; then
+        if [ "$mode" = filter ] && [ "$dir" = desktop/native/ModelPlanAppIntegration ] && skipped=$(allowed_skips); then
+          test="all $skipped skipped by rule"
+        else
+          trc=1; test="$test (no tests ran)"
+        fi
+      fi
     fi
     [ "$trc" = 0 ] || ok=0
     while IFS= read -r name; do

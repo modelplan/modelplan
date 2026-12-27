@@ -78,16 +78,14 @@ const aiFiles = {
 };
 const aiRead = (f) => aiFiles[f];
 
-function planSingleChange(name) {
+function planSingleChange(name, source, skips) {
   const file = `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`;
-  const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   const inputs = { ...aiFiles, [file]: source };
-  const rows = plan([file], Object.keys(inputs), (f) => inputs[f]);
+  const rows = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, skips);
   return [rows[0], forHosted(rows)[0]];
 }
 
-test("#3970: the three files changed by #3911 at 06de7c6b only build tests", () => {
-  // Freeze the declarations and policy at #3911 so new product tests can run.
+test("#3970: #3911 at 06de7c6b filters the runtime class and leaves the result to the runner", () => {
   const changed = [
     "CommunityCockpitDetailsRealServerTests",
     "DockCodexRuntimeRealServerTests",
@@ -112,29 +110,20 @@ test("#3970: the three files changed by #3911 at 06de7c6b only build tests", () 
     }
     #endif`,
   };
-  const rule = { leg: "headless", reason: "requires the real synthetic-test CLI supplied and required by the U11 workflow" };
-  const policy = {
-    buildFlags: { MODELPLAN_DOCK_REAL_CONTEXT_JOURNEY: "manual journey" },
-    allowed: {
-      "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": rule,
-      "DockCodexRuntimeRealServerTests/testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime": rule,
-      "DockCodexRuntimeRealServerTests/testR06LocalHistoryChangeReachesTheSameSubscribedMember": rule,
-    },
-  };
   const read = (file) => sources[file];
-  const rows = plan(changed, files, read, {}, undefined, policy);
+  const rows = plan(changed, files, read, {}, undefined, {});
   const app = toTsv(forHosted(rows)).split("\t");
-  assert.deepEqual(app.slice(2, 4), ["build-tests", "-"]);
+  assert.deepEqual(app.slice(2, 4), ["filter", "DockCodexRuntimeRealServerTests"]);
 
   const [ordinary] = plan(changed, files, (file) => file === changed[1]
     ? read(file).replace("XCTestCase {", "XCTestCase { func testOrdinary() {}")
-    : read(file), {}, undefined, policy);
+    : read(file), {}, undefined, {});
   assert.deepEqual([ordinary.mode, ordinary.filter], ["filter", "DockCodexRuntimeRealServerTests"]);
 
   const extension = `${AI}/Tests/More.swift`;
   const [mixed] = plan(changed, [...files, extension], (file) => file === extension
     ? "extension DockCodexRuntimeRealServerTests { func testOrdinary() {} }"
-    : read(file), {}, undefined, policy);
+    : read(file), {}, undefined, {});
   assert.deepEqual([mixed.mode, mixed.filter], ["filter", "DockCodexRuntimeRealServerTests"]);
 });
 
@@ -143,9 +132,24 @@ for (const journey of ["DockStripRealServerTests", "DockResetRealServerTests"]) 
     const file = (name) => `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`;
     const changed = [file(journey), file("NativeShellBatchTests")];
     const files = [`${AI}/Package.swift`, ...changed];
-    const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+    const sources = {
+      [files[0]]: "",
+      [changed[0]]: `/* Header */
+        // More comments
+
+        #if MANUAL
+        final class ${journey}: XCTestCase {
+          #if INNER
+          func testJourney() {}
+          #endif
+        }
+        #endif
+
+        // End`,
+      [changed[1]]: "final class NativeShellBatchTests: XCTestCase { func testOrdinary() {} }",
+    };
     for (const paths of [[changed[0]], changed]) {
-      const rows = plan(paths, files, read);
+      const rows = plan(paths, files, (f) => sources[f], {}, undefined, {});
       const expected = paths.length === 1 ? ["build-tests", ""] : ["filter", "NativeShellBatchTests"];
       for (const row of [rows[0], forHosted(rows)[0]]) {
         assert.deepEqual([row.mode, row.filter], expected);
@@ -158,24 +162,40 @@ test("#3970: a build flag only removes a file when it guards every declaration",
   const file = `${AI}/Tests/Journey.swift`;
   const guarded = "#if OPTIONAL\nfinal class Journey: XCTestCase {}\n#endif";
   const ordinary = "final class Ordinary: XCTestCase { func testOrdinary() {} }";
-  const nested = guarded.replace("#endif", "#if INNER\n#else\n#endif\n#endif");
-  for (const source of [ordinary + "\n" + guarded, guarded + "\n" + ordinary,
-    guarded.replace("#endif", "#else\n" + ordinary + "\n#endif"),
-    nested.replace(/#endif$/, "#elseif OTHER\n" + ordinary + "\n#endif")]) {
-    const [row] = plan([file], [...Object.keys(aiFiles), file], () => source, {}, undefined, { buildFlags: { OPTIONAL: "manual" } });
-    assert.equal(row.mode, "filter");
-    assert.ok(row.filter.split("|").includes("Ordinary"));
+  for (const source of [ordinary + "\n" + guarded, guarded + "\n" + ordinary]) {
+    const [row] = plan([file], [...Object.keys(aiFiles), file], () => source, {}, undefined, {});
+    assert.deepEqual([row.mode, row.filter], ["filter", "Journey|Ordinary"]);
+  }
+  for (const branch of ["#else", "#elseif OTHER"]) {
+    const source = guarded.replace("#endif", branch + "\n" + ordinary + "\n#endif");
+    const [row] = plan([file], [...Object.keys(aiFiles), file], () => source, {}, undefined, {});
+    assert.deepEqual([row.mode, row.filter], ["build-tests", ""]);
   }
 });
 
+test("#3970: the same guard boundaries apply to a standalone package", () => {
+  const file = "desktop/native/Sub/Tests/Guarded.swift";
+  const inputs = { "desktop/native/Sub/Package.swift": "", [file]: "#if MANUAL\nclass Journey: XCTestCase {}\n#endif" };
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, {});
+  assert.deepEqual([row.mode, row.filter], ["build-tests", ""]);
+});
+
 test("#3386: changing only SettingsWindowCaptureTests builds tests in both pools", () => {
-  for (const row of planSingleChange("SettingsWindowCaptureTests")) {
+  const source = "final class SettingsWindowCaptureTests: XCTestCase { func testCaptureSettingsWindowWhenRequested() {} }";
+  const skips = { "SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested": "opt-in" };
+  for (const row of planSingleChange("SettingsWindowCaptureTests", source, skips)) {
     assert.deepEqual([row.mode, row.filter], ["build-tests", ""]);
   }
 });
 
 test("#3386: G1SettingsJourneys keeps its ordinary tests after the nested Acknowledgments class", () => {
-  for (const row of planSingleChange("G1SettingsJourneys")) {
+  const source = `final class G1SettingsJourneys: XCTestCase {
+    func testHostedDesignCaptureSettingsGeneral() {}
+    final class Acknowledgments {}
+    func testOrdinary() {}
+  }`;
+  const skips = { "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral": "opt-in" };
+  for (const row of planSingleChange("G1SettingsJourneys", source, skips)) {
     assert.deepEqual([row.mode, row.filter], ["filter", "G1SettingsJourneys"]);
   }
 });
@@ -187,7 +207,7 @@ test("#3386: ambiguous ownership keeps the class in the filter", () => {
     [file]: "final class Capture: XCTestCase { func testListed() {} }",
     [`${AI}/Tests/More.swift`]: "extension Capture where Self: Protocol { func testOrdinary() {} }",
   };
-  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { skips: { "Capture/testListed": "opt-in" } });
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { "Capture/testListed": "opt-in" });
   assert.deepEqual([row.mode, row.filter], ["filter", "Capture"]);
 });
 
@@ -203,7 +223,7 @@ test("#3386: only classes with at least one case and no ordinary cases leave the
     [`${AI}/Tests/More.swift`]: "extension Mixed { func testOrdinary() {} }",
   };
   const skips = { "Capture/testOne": "opt-in", "Capture/testTwo": "opt-in", "Mixed/testOne": "opt-in", "Empty/testOld": "opt-in" };
-  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { skips });
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, skips);
   assert.deepEqual([row.mode, row.filter], ["filter", "Empty|Mixed"]);
   const [ordinary] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, {});
   assert.equal(ordinary.filter, "Capture|Empty|Mixed");
@@ -388,13 +408,13 @@ test("#3386: the CLI takes opt-in cases from the base even when the head changes
   assert.deepEqual(row.slice(2, 4), ["filter", "SkinNeutralTests"]);
 });
 
-test("#3970: only base partition skips can remove a class from the CLI filter", () => {
+test("#3970: neither base nor head partition skips remove a class from the CLI filter", () => {
   const rule = { leg: "headless", reason: "requires the real synthetic-test CLI supplied and required by the U11 workflow" };
   const row = planFromRepo({}, {}, undefined, undefined, undefined, {
     base: { "RocketOnlyTests/testY": rule },
     head: { "SkinNeutralTests/testX": rule },
   });
-  assert.deepEqual(row.slice(2, 4), ["filter", "SkinNeutralTests"]);
+  assert.deepEqual(row.slice(2, 4), ["filter", "RocketOnlyTests|SkinNeutralTests"]);
 });
 
 test("D709: a class listed only in the PR head's rocket-frozen.json still runs in the required leg", () => {
