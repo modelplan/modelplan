@@ -24,14 +24,7 @@ type Folder struct {
 }
 
 func OpenFolder(path string, key [32]byte) (*Folder, error) {
-	if key == [32]byte{} {
-		return nil, ErrInvalid
-	}
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCMWithRandomNonce(block)
+	aead, err := groupCipher(key)
 	if err != nil {
 		return nil, err
 	}
@@ -40,6 +33,17 @@ func OpenFolder(path string, key [32]byte) (*Folder, error) {
 		return nil, err
 	}
 	return &Folder{os.NewFile(uintptr(fd), "devices"), aead}, nil
+}
+
+func groupCipher(key [32]byte) (cipher.AEAD, error) {
+	if key == [32]byte{} {
+		return nil, ErrInvalid
+	}
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
 }
 
 func (f *Folder) Close() error {
