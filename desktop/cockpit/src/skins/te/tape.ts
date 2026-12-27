@@ -174,7 +174,10 @@ function planTag(plan: string, peers: string[]) {
   const all = [plan, ...peers], names = [...new Set(all)];
   const tags = new Map(names.map(name => [name, shortPlan(name, all.filter((_, at) => at !== all.indexOf(name)))]));
   const clashes = (name: string) => tags.get(name) !== name && names.some(other => other !== name && tags.get(other) === tags.get(name));
-  for (let clash = names.find(clashes); clash !== undefined; clash = names.find(clashes)) tags.set(clash, clash);
+  // Restore all clashes together so the first lane cannot decide which plan keeps a short tag.
+  for (let conflicts = names.filter(clashes); conflicts.length; conflicts = names.filter(clashes)) {
+    for (const name of conflicts) tags.set(name, name);
+  }
   return tags.get(plan)!;
 }
 

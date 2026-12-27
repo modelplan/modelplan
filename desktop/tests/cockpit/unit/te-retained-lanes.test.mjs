@@ -89,6 +89,9 @@ test('#3030 Deck plan tags stay apart beside unrelated plans and never split a b
     // Two different plans never share a tag.
     [['Google AI Pro', 'Google AI Ultra', 'Pro'], ['Google AI Pro', 'Ultra', 'Pro']],
     [['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max'], ['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max']],
+    // #3671: restoring B Pro can collide with the short tag of A B Pro.
+    [['A Pro', 'B Pro', 'B Max', 'A B Pro'], ['A Pro', 'B Pro', 'Max', 'A B Pro']],
+    [['A B Pro', 'B Max', 'B Pro', 'A Pro'], ['A B Pro', 'Max', 'B Pro', 'A Pro']],
     // A cut never falls inside a bracket or a Chinese name.
     [['Cursor Pro (Standard)', 'Cursor Pro (Composer Fast)'], ['(Standard)', '(Composer Fast)']],
     [['GLM Coding Lite （新客 ¥118） 忙时', 'GLM Coding Lite （老客 ¥49） 忙时'], ['（新客 ¥118） 忙时', '（老客 ¥49） 忙时']],
