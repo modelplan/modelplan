@@ -1156,6 +1156,39 @@ public struct RowsQuotaAvailabilityNotice: Codable, Sendable {
     }
 }
 
+public struct RowsQuotaBalance: Codable, Sendable {
+    public let `label`: RowsText
+    public let `amount`: RowsText
+    public let `read`: RowsText
+    private enum CodingKeys: String, CodingKey {
+        case `label`
+        case `amount`
+        case `read`
+    }
+    public init(`label`: RowsText, `amount`: RowsText, `read`: RowsText) throws {
+        self.`label` = `label`
+        self.`amount` = `amount`
+        self.`read` = `read`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`label` = try c.decode(RowsText.self, forKey: .`label`)
+        self.`amount` = try c.decode(RowsText.self, forKey: .`amount`)
+        self.`read` = try c.decode(RowsText.self, forKey: .`read`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`label`, forKey: .`label`)
+        try c.encode(`amount`, forKey: .`amount`)
+        try c.encode(`read`, forKey: .`read`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct RowsQuotaCell: Codable, Sendable {
     public let `windowId`: String?
     public let `scoped`: Bool?
@@ -1199,6 +1232,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
     public let `windows`: [RowsQuotaWindowDisplay]
     public let `availabilityNotice`: RowsQuotaAvailabilityNotice?
     public let `headline`: RowsQuotaHeadline?
+    public let `balance`: RowsQuotaBalance?
     private enum CodingKeys: String, CodingKey {
         case `from`
         case `state`
@@ -1212,8 +1246,9 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         case `windows`
         case `availabilityNotice`
         case `headline`
+        case `balance`
     }
-    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay], `availabilityNotice`: RowsQuotaAvailabilityNotice? = nil, `headline`: RowsQuotaHeadline? = nil) throws {
+    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay], `availabilityNotice`: RowsQuotaAvailabilityNotice? = nil, `headline`: RowsQuotaHeadline? = nil, `balance`: RowsQuotaBalance? = nil) throws {
         self.`from` = `from`
         self.`state` = `state`
         self.`available` = `available`
@@ -1226,6 +1261,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`windows` = `windows`
         self.`availabilityNotice` = `availabilityNotice`
         self.`headline` = `headline`
+        self.`balance` = `balance`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -1247,6 +1283,8 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`availabilityNotice` = try? c.decodeIfPresent(RowsQuotaAvailabilityNotice.self, forKey: .`availabilityNotice`)
         if c.contains(.`headline`), try c.decodeNil(forKey: .`headline`) { throw WireDecodeError.invalidIdentity }
         self.`headline` = try? c.decodeIfPresent(RowsQuotaHeadline.self, forKey: .`headline`)
+        if c.contains(.`balance`), try c.decodeNil(forKey: .`balance`) { throw WireDecodeError.invalidIdentity }
+        self.`balance` = try? c.decodeIfPresent(RowsQuotaBalance.self, forKey: .`balance`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -1264,6 +1302,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         try c.encode(`windows`, forKey: .`windows`)
         try c.encodeIfPresent(`availabilityNotice`, forKey: .`availabilityNotice`)
         try c.encodeIfPresent(`headline`, forKey: .`headline`)
+        try c.encodeIfPresent(`balance`, forKey: .`balance`)
     }
     private func validate() throws {
     }
@@ -6010,6 +6049,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
     public let `consentTextVersion`: Int
     public let `allow`: [String]
     public let `deny`: [String]
+    public let `stopHistory`: [String]?
     public let `forget`: [String]?
     public let `keychain`: [String: WireKeychainChoice]?
     public let `partial`: Bool?
@@ -6020,17 +6060,19 @@ public struct WireConsentGrantParams: Codable, Sendable {
         case `consentTextVersion`
         case `allow`
         case `deny`
+        case `stopHistory`
         case `forget`
         case `keychain`
         case `partial`
     }
-    public init(`requestId`: String, `expectStoreEpoch`: String, `expectGeneration`: UInt64, `consentTextVersion`: Int, `allow`: [String], `deny`: [String], `forget`: [String]? = nil, `keychain`: [String: WireKeychainChoice]? = nil, `partial`: Bool? = nil) throws {
+    public init(`requestId`: String, `expectStoreEpoch`: String, `expectGeneration`: UInt64, `consentTextVersion`: Int, `allow`: [String], `deny`: [String], `stopHistory`: [String]? = nil, `forget`: [String]? = nil, `keychain`: [String: WireKeychainChoice]? = nil, `partial`: Bool? = nil) throws {
         self.`requestId` = `requestId`
         self.`expectStoreEpoch` = `expectStoreEpoch`
         self.`expectGeneration` = `expectGeneration`
         self.`consentTextVersion` = `consentTextVersion`
         self.`allow` = `allow`
         self.`deny` = `deny`
+        self.`stopHistory` = `stopHistory`
         self.`forget` = `forget`
         self.`keychain` = `keychain`
         self.`partial` = `partial`
@@ -6044,6 +6086,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
         self.`consentTextVersion` = try c.decode(Int.self, forKey: .`consentTextVersion`)
         self.`allow` = try c.decode([String].self, forKey: .`allow`)
         self.`deny` = try c.decode([String].self, forKey: .`deny`)
+        self.`stopHistory` = try c.decodeIfPresent([String].self, forKey: .`stopHistory`)
         self.`forget` = try c.decodeIfPresent([String].self, forKey: .`forget`)
         self.`keychain` = try c.decodeIfPresent([String: WireKeychainChoice].self, forKey: .`keychain`)
         self.`partial` = try c.decodeIfPresent(Bool.self, forKey: .`partial`)
@@ -6058,6 +6101,7 @@ public struct WireConsentGrantParams: Codable, Sendable {
         try c.encode(`consentTextVersion`, forKey: .`consentTextVersion`)
         try c.encode(`allow`, forKey: .`allow`)
         try c.encode(`deny`, forKey: .`deny`)
+        try c.encodeIfPresent(`stopHistory`, forKey: .`stopHistory`)
         try c.encodeIfPresent(`forget`, forKey: .`forget`)
         try c.encodeIfPresent(`keychain`, forKey: .`keychain`)
         try c.encodeIfPresent(`partial`, forKey: .`partial`)
@@ -6165,6 +6209,7 @@ public struct WireConsentScope: Codable, Sendable {
     public let `keychain`: WireKeychainChoice?
     public let `cleanupPending`: Bool
     public let `disabledReason`: WireScopeDisabledReason?
+    public let `historyKept`: Bool?
     private enum CodingKeys: String, CodingKey {
         case `scope`
         case `tool`
@@ -6176,8 +6221,9 @@ public struct WireConsentScope: Codable, Sendable {
         case `keychain`
         case `cleanupPending`
         case `disabledReason`
+        case `historyKept`
     }
-    public init(`scope`: String, `tool`: String, `route`: RowsRoute, `detected`: Bool, `retired`: Bool, `state`: WireConsentState, `defaultCheck`: Bool, `keychain`: WireKeychainChoice? = nil, `cleanupPending`: Bool, `disabledReason`: WireScopeDisabledReason? = nil) throws {
+    public init(`scope`: String, `tool`: String, `route`: RowsRoute, `detected`: Bool, `retired`: Bool, `state`: WireConsentState, `defaultCheck`: Bool, `keychain`: WireKeychainChoice? = nil, `cleanupPending`: Bool, `disabledReason`: WireScopeDisabledReason? = nil, `historyKept`: Bool? = nil) throws {
         self.`scope` = `scope`
         self.`tool` = `tool`
         self.`route` = `route`
@@ -6188,6 +6234,7 @@ public struct WireConsentScope: Codable, Sendable {
         self.`keychain` = `keychain`
         self.`cleanupPending` = `cleanupPending`
         self.`disabledReason` = `disabledReason`
+        self.`historyKept` = `historyKept`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -6202,6 +6249,7 @@ public struct WireConsentScope: Codable, Sendable {
         self.`keychain` = try c.decodeIfPresent(WireKeychainChoice.self, forKey: .`keychain`)
         self.`cleanupPending` = try c.decode(Bool.self, forKey: .`cleanupPending`)
         self.`disabledReason` = try? c.decodeIfPresent(WireScopeDisabledReason.self, forKey: .`disabledReason`)
+        self.`historyKept` = try? c.decodeIfPresent(Bool.self, forKey: .`historyKept`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -6217,6 +6265,7 @@ public struct WireConsentScope: Codable, Sendable {
         try c.encode(`keychain`, forKey: .`keychain`)
         try c.encode(`cleanupPending`, forKey: .`cleanupPending`)
         try c.encodeIfPresent(`disabledReason`, forKey: .`disabledReason`)
+        try c.encodeIfPresent(`historyKept`, forKey: .`historyKept`)
     }
     private func validate() throws {
         try WireValidation.identity(`scope`)

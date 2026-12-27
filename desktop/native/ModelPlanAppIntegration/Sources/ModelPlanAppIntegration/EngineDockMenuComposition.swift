@@ -224,7 +224,7 @@ public struct EngineMenuRefreshResult {
         get { clock.now }
         set { clock.now = newValue }
     }
-    private var resetNotifier:EngineResetNotifier?
+    private(set) var resetNotifier:EngineResetNotifier?
     private(set) var desktopNotifier: EngineDesktopNotifier?
     private var desktopNoticeAttachment: UUID?
     private var resetScratch:URL?

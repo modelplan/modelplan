@@ -835,7 +835,7 @@ test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus st
   await page.mouse.move(box.x + 20, box.y + 20);
   await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgb(240, 240, 236)');
   await page.mouse.move(0, 0);
-  await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgb(60, 60, 58)');
+  await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await expect(target).toBeFocused();
@@ -3165,7 +3165,7 @@ test.describe('#2087 Deck page details', () => {
     });
   }
 
-  for (const [locale, none, unreported] of [['zh-CN', '没有记录', '这家不给用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
+  for (const [locale, none, unreported] of [['zh-CN', '没有记录', '不提供用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
     const name = row => row.name[locale === 'en' ? 'en' : 'zh'];
     // #2501: both sentences are whole where they stand.

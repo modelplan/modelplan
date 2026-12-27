@@ -63,6 +63,11 @@ import ModelPlanWire
     private func admittedScopes(_ tool: String) -> [WireConsentScope] {
         scopes(tool).filter { entry.controller.isReading($0.scope) }
     }
+    /// #3621: a tool has local usage history when a history path of it is read now, or when the engine says that a
+    /// stopped one still has its saved usage on this Mac.
+    static func hasLocalHistory(_ scopes: [WireConsentScope], isReading: (String) -> Bool) -> Bool {
+        scopes.contains { $0.scope.hasSuffix(".local_history") && ($0.historyKept == true || isReading($0.scope)) }
+    }
     private func toolTitle(_ tool: String) -> String {
         let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
                      "kimi": "Kimi", "gemini": "Gemini CLI", "deepseek": "DeepSeek", "opencodego": "OpenCode Go",
@@ -379,10 +384,10 @@ import ModelPlanWire
             openOriginal?(tool)
         case "remove":
             // Every consent scope of the tool goes in one confirmation; the sheet below is the only way to confirm it.
-            let all = scopes(tool).map(\.scope).sorted()
-            guard window.attachedSheet == nil, !all.isEmpty,
-                  let confirmation = controller.requestForget(scopes: all) else { return }
-            let alert = Self.removalAlert(name: row.name, language: language, canHide: row.canChangeVisibility)
+            guard window.attachedSheet == nil,
+                  let confirmation = controller.requestRemoval(forTool: tool) else { return }
+            let hasHistory = Self.hasLocalHistory(scopes(tool)) { controller.isReading($0) }
+            let alert = Self.removalAlert(name: row.name, language: language, hasLocalHistory: hasHistory, canHide: row.canChangeVisibility)
             alert.beginSheetModal(for: window) { [weak self, weak window] reply in
                 Task { @MainActor in
                     defer { controller.cancelConfirmation(id: confirmation.id) }
@@ -409,14 +414,19 @@ import ModelPlanWire
     }
 
     /// The removal sheet: no default button, so Return never confirms it; Esc cancels; Hide Instead is the way back.
-    static func removalAlert(name: String, language: SettingsLanguage, canHide: Bool = true) -> NSAlert {
+    static func removalAlert(name: String, language: SettingsLanguage, hasLocalHistory: Bool, canHide: Bool = true) -> NSAlert {
         let t = { (en: String, zh: String) in SettingsText(en, zh).value(language) }
         let alert = NSAlert()
         alert.icon = NSApplication.shared.applicationIconImage
         alert.messageText = t("Remove \(name)?", "移除 \(name)？")
-        alert.informativeText = t(
-            "This revokes reading permission and deletes its quota records on this Mac. You can reconnect it from Subscriptions › Add… later.\n\nHide Instead removes it from the Deck and Quota Bar, pauses reading, and keeps its reading permission and records.",
-            "撤销读取同意，删掉它在这台 Mac 上的额度记录。以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅、暂停读取，并保留读取同意和记录。")
+        // #3621: a tool with no local usage history is not promised that any is kept.
+        let effect = hasLocalHistory
+            ? t("This stops all reading, deletes its quota records on this Mac and keeps its local usage history.",
+                "停止所有读取，删除它在这台 Mac 上的额度记录，保留本地用量历史。")
+            : t("This stops all reading and deletes its quota records on this Mac.", "停止所有读取，删除它在这台 Mac 上的额度记录。")
+        alert.informativeText = effect + t(
+            " You can reconnect it from Subscriptions › Add… later.\n\nHide Instead removes it from the Deck and Quota Bar, pauses reading, and keeps its reading permission and records.",
+            "以后可以在 订阅 › 接入… 里重新接入。\n\n改成隐藏会从完整面板和额度条隐藏这项订阅、暂停读取，并保留读取同意和记录。")
         alert.addButton(withTitle: t("Remove", "移除")).keyEquivalent = ""
         let hide = alert.addButton(withTitle: t("Hide Instead", "改成隐藏"))
         hide.keyEquivalent = ""
