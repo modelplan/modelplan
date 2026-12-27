@@ -193,7 +193,7 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: third.id });
   data.history.subscriptions.push({ subscriptionRef: third.id, sources: [], usage: { today: measured, recent7d: measured, recent30d: measured } });
   const rows = [row, other, third];
-  const home = currentDay => renderHomeUsage({ appearance: { locale: 'en' }, range: 'today', rows, models: [],
+  const home = (currentDay, locale = 'en') => renderHomeUsage({ appearance: { locale }, range: 'today', rows, models: [],
     model: { data }, text: key => key }, currentDay, now);
 
   const cell = home(true).column(row);
@@ -201,15 +201,19 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/);
   assert.match(cell, /te-home-line-two">Observed locally</);
   assert.doesNotMatch(home(true).detailRows(row).join(''), /%/);
-  // A measured subscription keeps the share it had without the local count.
+  // A measured subscription keeps its share when the local count disappears.
   const share = home(true).detailRows(other).join('');
+  assert.match(share, /50% of measured usage/);
+  assert.match(home(true, 'zh-CN').detailRows(other).join(''), /占已统计用量的 50%/);
   data.history.localCounts = [];
-  assert.match(share, /50% of all subscriptions/);
   assert.equal(share, home(true).detailRows(other).join(''));
   assert.match(home(true).column(row), /No record/);
   // The only measured subscription has no share to draw.
   rows.splice(2);
   assert.doesNotMatch(home(true).detailRows(other).join(''), /%/);
+  rows.splice(0, 1, third);
+  assert.match(home(true).detailRows(other).join(''), /50% of all subscriptions/);
+  assert.match(home(true, 'zh-CN').detailRows(other).join(''), /占全部订阅的 50%/);
 });
 
 test('after local midnight Usage and Quota keep 7 and 30 day local counts under their date, and clear today', async () => {

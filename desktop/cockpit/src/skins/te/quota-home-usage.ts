@@ -110,7 +110,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
     // #3192: the share of a single subscription is 100% and says nothing, so it is not drawn.
     const share = !usage.localObserved && compatible.length > 1 && compatible.length === measured.length ?
-      words.shareOf(Math.round(100 * usage.tokens / total)) : '';
+      words.shareOf(Math.round(100 * usage.tokens / total), compatible.length === c.rows.length) : '';
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';

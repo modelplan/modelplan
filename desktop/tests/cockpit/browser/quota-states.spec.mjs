@@ -956,17 +956,23 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
   await expect(page.locator(NAMES)).toHaveCount(total - names.length);
   expect(new Set([...names, ...await d.texts(NAMES)]).size).toBe(total);
 
-  // Three subscriptions, two with local usage: the third says it has none, and the share is of the two.
-  await d.open(scene([sub('codex'), sub('claude'), sub('kimi')], { history: true }));
-  const usage = await d.texts(`${ROWS} [data-role=quota-home-usage]`);
-  const tokens = usage.map(text => text.match(/^([\d.]+) ?M tokens/)?.[1]).filter(Boolean).map(Number);
-  expect(tokens).toHaveLength(2);
-  expect(usage[2]).toContain('No record');
-  await d.openRow();
-  // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
-  // #3192: the sentence names no count; the number is still the share of the two with a reading.
-  const [, share] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of all subscriptions/);
-  expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
+  // Three subscriptions, two with measured usage and one with no record.
+  for (const locale of LOCALES) {
+    const localized = deck(page, locale);
+    await localized.open(scene([sub('codex'), sub('claude'), sub('kimi')], { history: true }));
+    const usage = await localized.texts(`${ROWS} [data-role=quota-home-usage]`);
+    const amount = locale === 'en' ? /^([\d.]+) ?M tokens/ : /^([\d.]+) ?M/;
+    const tokens = usage.map(text => text.match(amount)?.[1]).filter(Boolean).map(Number);
+    expect(tokens).toHaveLength(2);
+    expect(usage[2]).toContain(locale === 'en' ? 'No record' : '没有记录');
+    await localized.openRow();
+    // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
+    const detail = (await localized.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ');
+    const wording = locale === 'en' ? /(\d+)% of measured usage/ : /占已统计用量的 (\d+)%/;
+    expect(detail).toMatch(wording);
+    const [, share] = detail.match(wording);
+    expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
+  }
 });
 
 /* ---------- transitions ---------- */
