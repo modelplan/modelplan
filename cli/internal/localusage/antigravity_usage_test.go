@@ -678,30 +678,36 @@ func TestAntigravityStepModelNames(t *testing.T) {
 		step       agFix
 		retries    []agFix
 		compaction bool
+		next       *agFix // a second step, at idx+1
 		// legacy dated, legacy undated, typed dated, typed undated
 		want [4]string
 	}{
-		{"D listed response", two("pro", 7), 7, *keyed(100, "pro"), nil, false, all(flash + "=200 " + pro + "=100")},
-		{"D listed without ID", two("", 7), 7, plain, nil, false, all(flash + "=200 " + pro + "=100")},
-		{"D unlisted response", two("pro", 7), 9, *keyed(100, "pro"), nil, false, all(flash + "=200 " + pro + "=100")},
-		{"E listed distinct retry", one(keyed(100, "a"), 7), 7, *keyed(100, "a"), []agFix{*keyed(3, "c")}, false, all(pro + "=103")},
+		{"D listed response", two("pro", 7), 7, *keyed(100, "pro"), nil, false, nil, all(flash + "=200 " + pro + "=100")},
+		{"D listed without ID", two("", 7), 7, plain, nil, false, nil, all(flash + "=200 " + pro + "=100")},
+		{"D unlisted response", two("pro", 7), 9, *keyed(100, "pro"), nil, false, nil, all(flash + "=200 " + pro + "=100")},
+		// The first step reaches the generation only through the second one's two IDs.
+		{"D mirror of a mirror", two("pro", 7), 9, agFix{input: 100, provider: "p"}, nil, false,
+			&agFix{input: 100, response: "pro", provider: "p"},
+			[4]string{flash + "=200 " + pro + "=100", flash + "=200 " + pro + "=100 partial",
+				flash + "=200 " + pro + "=100", flash + "=200 " + pro + "=100 partial"}},
+		{"E listed distinct retry", one(keyed(100, "a"), 7), 7, *keyed(100, "a"), []agFix{*keyed(3, "c")}, false, nil, all(pro + "=103")},
 		{"listed by two models", map[int64][]byte{
 			1: gen("Gemini 2.5 Pro", keyed(100, "a"), []uint64{7}),
 			2: gen("Gemini 2.5 Flash", keyed(200, "b"), []uint64{7}),
-		}, 7, *keyed(100, "a"), []agFix{*keyed(3, "c")}, false, all(agDefaultModel + "=3 " + flash + "=200 " + pro + "=100")},
-		{"105 linked retry", one(&plain, 7), 7, plain, []agFix{{input: 5}}, false,
+		}, 7, *keyed(100, "a"), []agFix{*keyed(3, "c")}, false, nil, all(agDefaultModel + "=3 " + flash + "=200 " + pro + "=100")},
+		{"105 linked retry", one(&plain, 7), 7, plain, []agFix{{input: 5}}, false, nil,
 			[4]string{pro + "=105", pro + "=105", pro + "=100", pro + "=100"}},
 		{"108 retry beside a listed generation", map[int64][]byte{
 			1: gen("Gemini 2.5 Pro", &plain, nil, agFix{input: 5}),
 			2: gen("Gemini 2.5 Pro", nil, []uint64{7}, agFix{input: 3}),
-		}, 7, plain, []agFix{{input: 5}}, false,
+		}, 7, plain, []agFix{{input: 5}}, false, nil,
 			[4]string{pro + "=108", pro + "=108 partial", pro + "=108", pro + "=108 partial"}},
-		{"150 and 50 cache read", one(keyed(100, "a")), 7, agFix{input: 150, cacheRead: 50, response: "a"}, nil, false, all(pro + "=150+50")},
-		{"distinct ID", one(keyed(100, "a")), 7, *keyed(100, "b"), nil, false, all(pro + "=200")},
-		{"without ID", one(&plain), 7, plain, nil, false,
+		{"150 and 50 cache read", one(keyed(100, "a")), 7, agFix{input: 150, cacheRead: 50, response: "a"}, nil, false, nil, all(pro + "=150+50")},
+		{"distinct ID", one(keyed(100, "a")), 7, *keyed(100, "b"), nil, false, nil, all(pro + "=200")},
+		{"without ID", one(&plain), 7, plain, nil, false, nil,
 			[4]string{pro + "=100", pro + "=100 partial", pro + "=100", pro + "=100 partial"}},
 		// Without step_type the step is an ordinary one, and an undated one proves no second call.
-		{"44 compaction", map[int64][]byte{1: gen("", &agFix{modelID: 246, input: 4}, nil)}, 7, agFix{modelID: 246, input: 40}, nil, true,
+		{"44 compaction", map[int64][]byte{1: gen("", &agFix{modelID: 246, input: 4}, nil)}, 7, agFix{modelID: 246, input: 40}, nil, true, nil,
 			[4]string{pro + "=44", pro + "=4 partial", pro + "=44", pro + "=44"}},
 	} {
 		for i, cell := range []string{"legacy dated", "legacy undated", "typed dated", "typed undated"} {
@@ -715,7 +721,11 @@ func TestAntigravityStepModelNames(t *testing.T) {
 				for _, r := range tc.retries {
 					step = agPutBytes(step, 28, agRetry(r))
 				}
-				agWriteDB(t, path, agDB{gens: tc.gens, steps: map[int64][]byte{tc.idx: step},
+				steps := map[int64][]byte{tc.idx: step}
+				if tc.next != nil {
+					steps[tc.idx+1] = agStepBlob("", tc.next, sec)
+				}
+				agWriteDB(t, path, agDB{gens: tc.gens, steps: steps,
 					traj: [][]byte{agPutBytes(nil, 2, agTS(agBase(), 0))}})
 				if i >= 2 {
 					var compactions []int64

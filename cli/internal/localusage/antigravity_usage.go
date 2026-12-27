@@ -1077,6 +1077,7 @@ type agEvent struct {
 	tsRank                                                     uint8
 	session                                                    string
 	model                                                      string
+	borrowed                                                   bool // model is not the record's own
 	input, output, cacheCreate, cacheRead, reasoning, totalOut uint64
 	messageID                                                  string
 	msgRank                                                    uint8
@@ -1093,9 +1094,8 @@ type agContext struct {
 	labels           map[string]string
 	model            string // the record's own name
 	modelID          uint64
-	listed           []string                 // what the generations that list the step are counted as
-	last             string                   // the last generation's model
-	generated        map[string]*agGeneration // identities of the generation events
+	listed           []string // what the generations that list the step are counted as
+	last             string   // the last generation's model, for a step
 	ts               agStamp
 	hasTS            bool
 	trajectoryTS     int64
@@ -1122,46 +1122,46 @@ func agMax(a, b uint64) uint64 {
 	return b
 }
 
-// agEventModel names one event, once it is known that the event is counted: by its own name or id;
-// else by the one model of the generations that list its step; else, when no generation lists it, by
-// the model of the last generation. An event that shares an identity with a generation's merges with
-// it and borrows nothing, so that the generation keeps its name. A compaction has its own rule.
-func agEventModel(u agUsage, ids []string, c agContext) string {
+// agEventModel names one event: by its own name or id; else by the one model of the generations
+// that list its step; else, when no generation lists it, by the model of the last generation; else
+// not at all. The name is borrowed in the middle two cases, and agMerge keeps any other name over a
+// borrowed one, so a mirror never renames the call it merges with. A compaction has its own rule.
+func agEventModel(u agUsage, c agContext) (model string, borrowed bool) {
 	idModel := agModelFromID(u.modelID, c.labels)
 	if c.compactionModels != nil {
 		// Each attempt has its own enum. Never inherit the last answer's model.
 		if m := c.compactionModels[u.modelID]; m != "" {
-			return m
+			return m, false
 		}
 		if idModel != "" {
-			return idModel
+			return idModel, false
 		}
-		return agDefaultModel
+		return agDefaultModel, false
 	}
 	rowModel := agNormalizePublishedModel(c.model, c.labels)
 	switch {
 	case idModel != "" && agResolution(idModel) == 2:
-		return idModel
+		return idModel, false
 	case c.modelID == u.modelID && rowModel != "" && agResolution(rowModel) == 2:
-		return rowModel
+		return rowModel, false
 	case idModel != "":
-		return idModel
+		return idModel, false
 	case rowModel != "":
-		return rowModel
-	case c.model != "" || slices.ContainsFunc(ids, func(id string) bool { return c.generated[id] != nil }):
-		return agDefaultModel
+		return rowModel, false
+	case c.model != "":
+		return agDefaultModel, false
 	}
-	borrowed := c.last
+	name := c.last
 	if len(c.listed) > 0 {
-		borrowed = c.listed[0]
-		if slices.ContainsFunc(c.listed, func(m string) bool { return m != borrowed }) {
-			borrowed = ""
+		name = c.listed[0]
+		if slices.ContainsFunc(c.listed, func(m string) bool { return m != name }) {
+			name = ""
 		}
 	}
-	if borrowed == "" {
-		return agDefaultModel
+	if name == "" || name == agDefaultModel {
+		return agDefaultModel, false
 	}
-	return borrowed
+	return name, true
 }
 
 // agAppend ports append_usage_event. It reports true when a token-bearing record has no
@@ -1195,7 +1195,7 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	totalOut := agMax(u.totalOut, agSat(u.visibleOut, u.reasoning))
 	output := agMax(u.visibleOut, agSub(totalOut, u.reasoning))
 	reasoning := agMax(u.reasoning, agSub(totalOut, output))
-	model := agEventModel(u, ids, c)
+	model, borrowed := agEventModel(u, c)
 	msg, rank := u.preferredMessageID()
 	for _, id := range ids {
 		old, ok := idTS[id]
@@ -1203,10 +1203,22 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 			idTS[id] = stamp
 		}
 	}
-	*events = append(*events, agEvent{ts: stamp.ts, tsRank: stamp.rank, session: c.session, model: model,
+	*events = append(*events, agEvent{ts: stamp.ts, tsRank: stamp.rank, session: c.session, model: model, borrowed: borrowed,
 		input: u.input, output: output, cacheCreate: u.cacheCreate, cacheRead: u.cacheRead, reasoning: reasoning,
 		totalOut: totalOut, messageID: msg, msgRank: rank, identities: ids})
 	return false
+}
+
+// agNameRank orders the names of two events of one call: none, borrowed, then the record's own by
+// how far it is resolved.
+func agNameRank(e agEvent) int {
+	switch {
+	case e.borrowed:
+		return 1
+	case agResolution(e.model) == 0:
+		return 0
+	}
+	return 1 + agResolution(e.model)
 }
 
 // agMerge ports merge_usage_event: a mirror takes the larger of each counter.
@@ -1217,8 +1229,8 @@ func agMerge(t *agEvent, d agEvent) {
 	t.cacheRead = agMax(t.cacheRead, d.cacheRead)
 	t.reasoning = agMax(t.reasoning, d.reasoning)
 	t.totalOut = agMax(agMax(t.totalOut, d.totalOut), agSat(t.output, t.reasoning))
-	if agResolution(d.model) > agResolution(t.model) {
-		t.model = d.model
+	if agNameRank(d) > agNameRank(*t) {
+		t.model, t.borrowed = d.model, d.borrowed
 	}
 	if d.tsRank > t.tsRank || (d.tsRank == t.tsRank && d.ts < t.ts) {
 		t.ts, t.tsRank = d.ts, d.tsRank
@@ -1458,12 +1470,6 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		for _, idx := range g.stepIdx {
 			links[idx] = append(links[idx], g)
 		}
-		// Without IDs, a generation's event carries the identity of each step it lists.
-		if g.answered() && len(g.usage.identityKeys()) == 0 {
-			for _, id := range agGenerationIdentities(session, genRows[i].idx, g.stepIdx) {
-				named[id] = g
-			}
-		}
 		// Unlinked, a step can mirror any attempt, matched by time and counters.
 		if len(g.stepIdx) == 0 {
 			for _, u := range attempts {
@@ -1551,7 +1557,10 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		if resolved == "" && g.usage != nil {
 			resolved = agModelFromID(g.usage.modelID, labels)
 		}
-		c := agContext{labels: labels, model: resolved, modelID: g.modelID, last: agNormalizePublishedModel(current, labels), trajectoryTS: trajectoryTS, session: session}
+		if resolved != "" {
+			current = resolved
+		}
+		c := agContext{labels: labels, model: current, modelID: g.modelID, trajectoryTS: trajectoryTS, session: session}
 		if g.ts > 0 {
 			c.ts, c.hasTS = agStamp{g.ts, 3}, true
 		}
@@ -1559,11 +1568,9 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		if g.usage != nil {
 			u = *g.usage
 		}
-		answers[i], g.counted = c, agEventModel(u, nil, c)
+		answers[i] = c
+		g.counted, _ = agEventModel(u, c)
 		last = g.counted
-		if resolved != "" {
-			current = resolved
-		}
 	}
 	for i, s := range steps {
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
@@ -1571,7 +1578,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			c.compactionModels = compactionModels
 		} else {
 			c.model = agRowModel(s.model, s.modelID, labels)
-			c.last, c.generated = last, named
+			c.last = last
 			for _, g := range links[stepRows[i].idx] {
 				c.listed = append(c.listed, g.counted)
 			}
