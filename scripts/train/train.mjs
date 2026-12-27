@@ -620,7 +620,15 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
     if (again.run_attempt !== walk.run_attempt || again.status !== "completed" || again.conclusion !== "success")
       problems.push("walkthrough run " + walkthroughRun + " changed after it was read (attempt " + again.run_attempt + ", " + again.status + ", " + again.conclusion + ")");
   }
-  return { ok: !problems.length, problems, owed: owedEvidence(e.train), train: e, green, walkthrough: walk && { id: walk.id, title: walk.display_title, conclusion: walk.conclusion } };
+  return { ok: !problems.length, problems, owed: owedEvidence(e.train), train: e, green, walkthrough: walk && { id: walk.id, attempt: walk.run_attempt, title: walk.display_title, conclusion: walk.conclusion } };
+}
+
+// #3059 and #2584: signing rechecks the exact attempts that passed before approval.
+export function releaseProofOutputs(result) {
+  if (!result.ok) return "";
+  const { train, walkthrough } = result;
+  const proof = "train=" + train.train.run + "/" + train.train.attempt + "\n";
+  return walkthrough ? proof + "walkthrough=" + walkthrough.id + "/" + walkthrough.attempt + "\n" : proof;
 }
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -649,8 +657,7 @@ async function main() {
       process.exitCode = result.ok ? 0 : 1;
       return;
     }
-    // #3059: macos-release.yml hands the judged run and attempt to its signing jobs, which refuse anything newer.
-    if (result.ok && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "train=" + result.train.train.run + "/" + result.train.train.attempt + "\n");
+    if (result.ok && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, releaseProofOutputs(result));
     if (result.owed?.length) {
       const text = owedText(result, { allowOwed, sha });
       console.log(text);

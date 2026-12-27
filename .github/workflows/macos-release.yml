@@ -98,6 +98,7 @@ jobs:
     outputs:
       sha: ${{ steps.accept.outputs.sha }}
       train: ${{ steps.proof.outputs.train }}
+      walkthrough: ${{ steps.proof.outputs.walkthrough }}
     steps:
       - name: Require a full commit SHA
         env:
@@ -455,6 +456,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           ACCEPTED_TRAIN: ${{ needs.candidate.outputs.train }}
+          OWNER_TEST: ${{ inputs.owner_test }}
+          ACCEPTED_WALKTHROUGH: ${{ needs.candidate.outputs.walkthrough }}
         run: |
           set -euo pipefail
           newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&head_sha=$SOURCE_COMMIT&per_page=100" --jq '
@@ -463,6 +466,11 @@ jobs:
               and ((.display_title // "" | startswith("main train ") | not) or .display_title == "main train " + .head_sha))]
             | max_by(.id) // empty | "\(.id)/\(.run_attempt) \(.status)"')
           [ "$newest" = "$ACCEPTED_TRAIN completed" ] || { echo "::error::the train proof of $SOURCE_COMMIT changed after it was accepted: run/attempt $ACCEPTED_TRAIN was accepted, the newest is now ${newest:-none}; nothing was signed; dispatch the release again with the newest proven commit"; exit 1; }
+          if [ "$OWNER_TEST" = true ]; then
+            [[ "$ACCEPTED_WALKTHROUGH" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "::error::missing or invalid accepted walkthrough proof"; exit 1; }
+            current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${ACCEPTED_WALKTHROUGH%/*}" --jq '"\(.id)/\(.run_attempt) \(.status) \(.conclusion)"')
+            [ "$current" = "$ACCEPTED_WALKTHROUGH completed success" ] || { echo "::error::walkthrough proof changed after approval was requested; nothing was signed"; exit 1; }
+          fi
       - name: Import the Developer ID identity into a temporary keychain
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
