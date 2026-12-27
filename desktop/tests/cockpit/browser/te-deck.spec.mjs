@@ -4,6 +4,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -775,6 +776,36 @@ for (const [locale, words] of Object.entries({
     expect(await receive('shell', { ...at(month), range: 'today' })).toBe(true);
     await subscription.nth(0).press('Enter');
     await stands('today');
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) for (const count of [1, 2]) {
+  const spare = locale === 'zh-CN' ? `可重置 ${count} 次` : count === 1 ? '1 spare reset' : '2 spare resets';
+  const brief = locale === 'zh-CN' ? `可重置 ${count}` : `res. ${count}`;
+  test(`#3543 Deck Quota All keeps Pro 200 and ${spare} visible (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const account = data.projection.rows[0].accounts[0];
+    account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+    data.details.subscriptions.push({ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [],
+      resetCards: { state: 'complete', count, truncated: false, sources: [],
+        items: Array.from({ length: count }, (_, i) => ({ id: String(i + 1).padStart(64, '0'), expiresAt: '2026-11-04T15:00:00Z' })) } });
+    expect(await receive('display', { data })).toBe(true);
+    const line = page.locator('.te-quota-home-row').first().locator('strong small');
+    await expect(line).toHaveAttribute('title', 'Pro 200 · ' + spare);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await line.evaluate(node => node.clientWidth)).toBeGreaterThan(0);
+    expect(await cutLines(line)).toEqual([]);
+    await expect(line).toHaveText('Pro 200 · ' + (locale === 'en' ? brief : spare));
+    account.plan.name = { en: 'Pro', zh: 'Pro' };
+    expect(await receive('display', { data })).toBe(true);
+    await expect(line).toHaveText('Pro · ' + spare);
+    expect(await cutLines(line)).toEqual([]);
+    account.plan.name = { en: 'Extended subscription plan', zh: 'Extended subscription plan' };
+    expect(await receive('display', { data })).toBe(true);
+    await expect(line).toHaveText(spare);
+    await expect(line).toHaveAttribute('title', 'Extended subscription plan · ' + spare);
+    expect(await cutLines(line)).toEqual([]);
   });
 }
 
@@ -2226,24 +2257,24 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
-      const time = locale === 'en' ? en : zh;
+      const time = locale === 'en' ? en : zh.replaceAll(' ', '').replace('小时', '时');
       await expect(line.locator('.te-label-time')).toHaveText(locale === 'en' ? `· In ${time}` : `· ${time}后`);
       const label = locale === 'en' ? extra.label.en : extra.label.zh;
-      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${time}后`);
+      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${zh}后`);
       const box = await line.evaluate(node => {
         const time = node.querySelector('.te-label-time');
         const label = node.querySelector('.te-label-name');
         const next = node.closest('.te-home-quota-cell').nextElementSibling;
         return {
-          labelCut: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis',
-          timeCut: time.scrollWidth > time.clientWidth,
+          labelEllipsis: getComputedStyle(label).textOverflow,
           right: time.getBoundingClientRect().right,
           lineRight: node.getBoundingClientRect().right,
           nextLeft: next.getBoundingClientRect().left,
         };
       });
-      expect(box.labelCut).toBe(true);
-      expect(box.timeCut).toBe(false);
+      expect(box.labelEllipsis).toBe('ellipsis');
+      expect(await cutLines(line.locator('.te-label-name'))).toHaveLength(1);
+      expect(await cutLines(line.locator('.te-label-time'))).toEqual([]);
       expect(box.right).toBeLessThanOrEqual(box.lineRight + 0.5);
       expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
     }
@@ -2860,6 +2891,24 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(rows.nth(1).getByRole('cell').first()).toHaveText('1 次');
   });
 
+  test('#3543 Chinese Quota All spells out the named countdown when the whole line fits', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const windows = data.projection.rows[0].accounts[0].windows;
+    const reset = new Date(now.valueOf() + 2 * 3_600_000).toISOString();
+    windows[0].resetsAt = reset;
+    Object.assign(windows[2], { remainingPercent: 0, resetsAt: reset });
+    expect(await receive('display', { data })).toBe(true);
+    const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+    const line = codex.locator('.te-home-usage-value .te-label-reset');
+    await page.evaluate(() => document.fonts.ready);
+    await expect(codex.locator('.te-home-quota-cell').first().locator('small')).toHaveText('2 小时后');
+    await expect(line).toHaveText('专项型号 · 2 小时后');
+    await expect(line.locator('.te-label-name')).toHaveText('专项型号');
+    expect(await cutLines(line)).toEqual([]);
+    expect(await cutLines(line.locator(':scope > span'))).toEqual([]);
+  });
+
   test('fourth overview column replaces usage only for the strictly most used extra window or an exhausted extra', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
     const data = quotaHomeDesignFixture();
@@ -2882,7 +2931,16 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(fourth('ZCode').locator('[data-role=reading-number]')).toHaveText('用完');
     await expect(fourth('ZCode').locator('.te-bar i')).toHaveCount(12);
     await expect(fourth('ZCode').locator('.te-bar i.lit')).toHaveCount(0);
-    await expect(fourth('ZCode')).toContainText('MCP · 3 天 20 小时后');
+    const mcp = fourth('ZCode').locator('.te-label-name');
+    await expect(mcp).toHaveText('MCP');
+    await page.evaluate(() => document.fonts.ready);
+    expect(await mcp.evaluate(node => node.clientWidth)).toBeGreaterThan(0);
+    expect(await cutLines(mcp)).toEqual([]);
+    await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
+    const line = fourth('ZCode').locator('.te-label-reset');
+    await expect(line).toHaveAttribute('title', 'MCP · 3 天 20 小时后恢复');
+    expect(await cutLines(line.locator('.te-label-time'))).toEqual([]);
+    expect(await line.evaluate(node => node.querySelector('.te-label-time').getBoundingClientRect().right <= node.getBoundingClientRect().right)).toBe(true);
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;

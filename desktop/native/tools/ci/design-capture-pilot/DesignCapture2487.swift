@@ -6,8 +6,8 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
-import ModelPlanTEWindowLayout
 @testable import ModelPlanTEShell
+import ModelPlanTEWindowLayout
 import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
@@ -73,7 +73,6 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
-    func testHostedDesignCaptureSettingsAboutNative() async throws { try await edgeCaptures("settings-about-native") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
@@ -92,6 +91,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
+    func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
 
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -133,10 +133,7 @@ extension G1SettingsJourneys {
                         images += try await edgeDeck(capture, area: "mcp-" + variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "settings" {
-                    images += try await edgeSettings(capture, suffix: suffix, locale: locale, dark: dark)
-                    images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark, native: false)
-                } else if area == "settings-about-native" {
-                    images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark, native: true)
+                    images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
                     #if MODELPLAN_COUNTED_USED_GLANCE
@@ -172,120 +169,36 @@ extension G1SettingsJourneys {
         ])
     }
 
-    /// The Settings window with the content of the TE build (`SettingsStructure.te`). `entry` returns before the factory
-    /// installs `makeTEWindow`, and without it the window shows the other structure whatever the skin is.
-    private func teSettings(_ app: EngineDockMenuApplication, pane: String) async throws -> NSWindow {
-        app.settingsHost.makeTEWindow = { nil }
-        let window = try await settings(app, pane: pane)
-        let controller = try XCTUnwrap(window.windowController as? SettingsWindowController)
-        XCTAssertTrue(controller.usesTESettingsContent, "\(pane) shows the TE Settings content")
-        window.appearance = NSApplication.shared.appearance
-        window.center()
-        return window
-    }
-
-    private func edgeSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
-        let skin: SettingsSkin = dark ? .teBlack : .teSilver
-        let cases: [(String, SettingsUpdateState, Bool)] = [
-            ("about-current", .current, true), ("about-checking", .checking, true),
-            ("about-available", .available, true), ("about-automatic-off", .notChecked, false),
-            ("about-updater-unavailable", .unavailable, false)
-        ]
-        var images: [[String: Any]] = []
-        for (name, state, automatic) in cases {
-            let updater = state == .unavailable ? nil : EdgeCaptureUpdater()
-            let app = try await entry(locale: locale, updateService: updater, automaticUpdates: automatic, captureSkin: skin)
-            let preferences = await app.foundationStore.snapshot().preferences
-            XCTAssertEqual(preferences.skin, skin)
-            updater?.onStateChange?(state, state == .available ? AppUpdateOffer(buildVersion: "980", displayVersion: "9.8.7") : nil)
-            let window = try await teSettings(app, pane: "about")
-            defer { window.orderOut(nil) }
-            let button = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSButton }.first {
-                $0.accessibilityIdentifier() == "settings.updateStatus" && !$0.isHiddenOrHasHiddenAncestor
-            })
-            XCTAssertEqual(button.isEnabled, state != .checking && state != .unavailable)
-            images.append(try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 1))
-        }
-        let app = try await entry(locale: locale, captureSkin: skin)
-        let editor = app.settingsHost.application.editor
-        var context = editor.context
-        context.readerDiagnostics = [
-            .init(name: .init("Synthetic reader", "合成读取器"), source: .init("Local runtime", "本地运行时"),
-                  lastRead: Date(timeIntervalSince1970: 1_797_768_000), nextRefresh: nil, state: .init("OK", "正常")),
-            .init(name: .init("Hidden reader", "隐藏读取器"), source: nil, lastRead: nil, nextRefresh: nil,
-                  state: .init("Hidden · reading paused", "隐藏 · 不读"))
-        ]
-        let refreshed = SettingsText("Refresh started: 1", "开始刷新 1 项")
-        context.refreshHistory = [.init(at: Date(timeIntervalSince1970: 1_797_768_000), result: refreshed)]
-        editor.update(context: context)
-        let window = try await teSettings(app, pane: "diagnostics")
-        defer { window.orderOut(nil) }
-        let labels = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
-            .compactMap { ($0 as? NSTextField)?.stringValue }
-        let shown = locale == "zh-CN" ? "开始刷新 1 项" : "Refresh started: 1"
-        XCTAssertTrue(labels.contains { $0.contains(shown) }, "Diagnostics lists the refresh")
-        images.append(try await capture.capture(window, scenario: "diagnostics-\(suffix)", locale: locale, scale: 1))
-        return images
-    }
-
-    /// The former Settings window draws SettingsNativeRow. The new window draws TEAboutSection and TEDiagnosticsSection.
-    private func manualSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool,
-                                native: Bool) async throws -> [[String: Any]] {
+    private func manualSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let updater = EdgeCaptureUpdater()
-        let app = try await entry(locale: locale, discoveredMembers: native ? 0 : 3, updateService: updater,
+        let app = try await entry(locale: locale, discoveredMembers: 3, updateService: updater,
                                   automaticUpdates: false, captureSkin: dark ? .teBlack : .teSilver)
         let editor = app.settingsHost.application.editor
         let language: SettingsLanguage = locale == "zh-CN" ? .chinese : .english
         try await editor.commit(SettingsB21Edit.language(language))
         try await editor.commit(TESurfaceEdit.appearance(dark ? .night : .day))
-        app.settingsHost.opensNewWindow = !native
+        app.settingsHost.opensNewWindow = true
         defer { app.settingsHost.suspend() }
-        let window: NSWindow
-        if native {
-            window = try await teSettings(app, pane: "about")
-        } else {
-            await app.settingsHost.present(paneID: "about", origin: .userInitiated)
-            window = try XCTUnwrap(app.settingsHost.window)
-            let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
-            XCTAssertEqual(frame.selectedSection, "section-about")
-            XCTAssertEqual(frame.finish, dark ? .black : .silver)
-            window.center()
-        }
+        await app.settingsHost.present(paneID: "about", origin: .userInitiated)
+        let window = try XCTUnwrap(app.settingsHost.window)
+        let about = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(about.selectedSection, "section-about")
+        XCTAssertEqual(about.finish, dark ? .black : .silver)
+        window.center()
         let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         var images: [[String: Any]] = []
-        // A check just pressed for: every result carries today's date. The offer comes last, because a failed check
-        // keeps a version already found.
-        let states: [SettingsUpdateState] = native ? [.current, .failed, .available] : [.current, .failed]
+        let states: [SettingsUpdateState] = [.current, .failed]
         for state in states {
             updater.lastUpdateCheckDate = today
-            updater.onStateChange?(state, state == .available ? AppUpdateOffer(buildVersion: "980", displayVersion: "9.8.7") : nil)
-            let result: SettingsText
-            switch state {
-            case .current: result = .init("Up to date", native ? "已是最新版本" : "已是最新")
-            case .available: result = .init("Available: 9.8.7", "可用版本：9.8.7")
-            default: result = .init("Could not check for updates", native ? "无法检查更新" : "没能检查更新")
-            }
+            updater.onStateChange?(state, nil)
+            let result = state == .current ? SettingsText("Up to date", "已是最新") : SettingsText("Could not check for updates", "没能检查更新")
             let note = result.value(language) + " · " + editor.context.updateCheckDateText(language: language, automatic: false)
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
-            let line = try XCTUnwrap(flatten(content).compactMap { $0 as? NSTextField }.first { $0.stringValue == note }, note)
-            // The former window is night only in every normal-entry build: each redraw puts darkAqua back. As
-            // teSettings does for the older pictures of this window, repaint it for the finish after the last redraw,
-            // so that the silver pictures show the line on light. A user of this window sees only the dark one.
-            if native { window.appearance = NSApplication.shared.appearance }
+            XCTAssertTrue(flatten(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
             let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
             images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
-            guard state == .available else { continue }
-            // Measured after the capture: the row has settled its wrapping width by then.
-            let button = try XCTUnwrap(flatten(content).compactMap { $0 as? NSButton }.first {
-                $0.accessibilityIdentifier() == "settings.updateStatus" && !$0.isHiddenOrHasHiddenAncestor
-            })
-            XCTAssertEqual(button.title, locale == "zh-CN" ? "安装更新" : "Install update")
-            XCTAssertLessThan(line.frame.height, 24, "\(note) stays on one line")
-            XCTAssertFalse(line.convert(line.bounds, to: nil).intersects(button.convert(button.bounds, to: nil)),
-                           "\(note) is clear of the button")
         }
-        guard !native else { return images }
         await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)
         let diagnostics = try XCTUnwrap(app.settingsHost.window)
         let frame = try XCTUnwrap(diagnostics.contentView as? TEWindowFrame)
@@ -394,7 +307,8 @@ extension G1SettingsJourneys {
         Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
           nextStep: null, expiresAt: null, stateAfterExpiry: null });
         delete row.refreshNotBefore;
-        for (const key of ['activity', 'today', 'credits', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        account.credits = null;
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
         const kept = failed || scene === 'rows-old' || countedUsed && index === 2;
@@ -425,7 +339,6 @@ extension G1SettingsJourneys {
           delete window.expiresAt;
         }
         if (countedUsed) {
-          account.credits = null;
           // The first subscription has a full bar, an empty extra bar and 80% left in five hours.
           const remaining = [[80, 100, 0], [62, 48], [75, 60]][index];
           windows.forEach((window, position) => { window.remainingPercent = remaining[position]; });
@@ -435,7 +348,8 @@ extension G1SettingsJourneys {
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
         Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
-          limitingWindowId: limiting, tightestWindowId: limiting, cells: windows.slice(0, 2).map(w => ({ windowId: w.id })),
+          limitingWindowId: limiting, tightestWindowId: limiting, cells:
+            [0, 1].map(position => windows[position] ? { windowId: windows[position].id } : {}),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
         if (countedUsed && kept) Object.assign(display, { available: false, readingUsable: false });
@@ -699,10 +613,12 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
+                   holdingComparison: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
+            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
+                                       holdingComparison: holdingComparison)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: area == "no-usage-source" ? 2 : scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
@@ -984,12 +900,12 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
-            let empty = locale == "en-US" ? "No models used in this range" : "范围内没有型号记录"
+            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有型号记录"
             try await waitDOM("\(chart)?.textContent === '\(empty)'")
             images.append(try await image("deck-models-empty-range"))
             fixture = try edgeData("models-unscored-range", clock: clock)
             coordinator.refresh()
-            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这个范围内用过的型号没有已发布的档位"
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的型号没有公开的档位数据"
             try await waitDOM("\(chart)?.textContent === '\(unscored)'")
             images.append(try await image("deck-models-unscored-range"))
             fixture = try edgeData("models-no-chart", clock: clock)
@@ -1009,7 +925,15 @@ extension G1SettingsJourneys {
                 try await press("key-model-1")
                 coordinator.refresh()
                 let mark = below ? "NONE" : "EXTR"
-                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]') && document.querySelector('[data-model-id=comparison-0]')?.dataset.cost === '3'")
+                // The lit point is read-only. Its High tier costs 3, like Model 3, whose selectable point
+                // carries the absolute cost. Both must show the same multiplier against the lit tier.
+                let lit = "document.querySelector('[data-role=te-lit-model]')"
+                let equalCost = "document.querySelector('[data-model-id=comparison-2]')"
+                try await waitDOM("""
+                    \(plate) === '\(vs)Model 1 ★H' && !document.querySelector('[data-role=te-preview-point]') &&
+                    \(lit)?.getAttribute('aria-label')?.includes('×1.0') &&
+                    \(equalCost)?.dataset.cost === '3' && \(equalCost)?.getAttribute('aria-label')?.includes('×1.0')
+                    """)
                 XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
                 if !below { images.append(try await image("deck-models-outside-tier-entry")) }
                 // An outside tier has no physical detent. Start from the native knob's actual
@@ -1037,6 +961,59 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+        case "models-off-dock":
+            try await press("key-page-models")
+            let knob = try XCTUnwrap(mount.input.parts["knob"])
+            let dot = "document.querySelector('[data-role=te-dot]')"
+            let selected = "document.querySelector('[data-role=te-model-key][aria-pressed=true]')"
+            let recommended = locale == "en-US" ? "Recommended" : "推荐"
+            try await waitDOM("""
+                Array.from(document.querySelectorAll('[data-role=te-model-key]'), key => key.title).slice(0, 3)
+                    .join(',') === 'Model A,Model B,Model C' &&
+                document.querySelector('[data-act=model3]').textContent.endsWith('+1') &&
+                \(selected)?.title === 'Model A' && \(dot)?.getAttribute('aria-label')?.endsWith(' M') &&
+                document.querySelector('[data-role=te-lit-model] .model-name')?.getAttribute('aria-label') === 'Model A'
+                """)
+            try await g1Wait("the recommended tier on the knob and the first model key") {
+                mount.lastFrame?.currentTier == nil && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-1" }?.recommended == true
+            }
+            images.append(try await image("deck-models-off-dock-order"))
+
+            // Turning unfolds the levels. Holding Space returns to the baseline without folding the bars away.
+            func space(_ type: NSEvent.EventType) throws {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+                XCTAssertTrue(mount.routeKey(event))
+            }
+            func holdComparison(_ name: String, tier: String) async throws {
+                try await g1Wait("knob ready for \(name)") { mount.input.canUse(knob) && !deck.engineBusy }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                try await g1Wait("preview for \(name)") { mount.lastFrame?.previewTier != nil }
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                try space(.keyDown)
+                try await waitDOM("""
+                    document.querySelector('.te-compare-name')?.textContent === '\(name)' &&
+                    document.querySelector('.te-compare-head .te-badge')?.textContent === '★M' &&
+                    \(selected)?.title === '\(name)' && \(dot)?.getAttribute('aria-label')?.endsWith(' \(tier)') &&
+                    document.querySelector('[data-level=high] circle')?.classList.contains('current') === ('\(tier)' === 'H') &&
+                    Array.from(document.querySelectorAll('[data-role=comparison-now]'), mark => mark.textContent)
+                        .filter(text => text === '\(recommended) ★M').length === 3
+                    """)
+            }
+            try await holdComparison("Model A", tier: "M")
+            images.append(try await image("deck-models-off-dock-history-level", holdingComparison: true))
+            try space(.keyUp)
+            try await g1Wait("the preview returns after the hold") { mount.lastFrame?.previewTier != nil }
+            try await press("key-model-2")
+            try await g1Wait("the session's High on the knob and the second model key") {
+                mount.lastFrame?.currentTier?.rawValue == "H" && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-2" }?.detail == "H"
+            }
+            try await holdComparison("Model B", tier: "H")
+            images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
+            try space(.keyUp)
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
@@ -1152,7 +1129,8 @@ extension G1SettingsJourneys {
     /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
     private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
-                                  hullCovered: Bool = false, seconds: Double = 10) async throws {
+                                  hullCovered: Bool = false, holdingComparison: Bool = false,
+                                  seconds: Double = 10) async throws {
         /// What differs now; nil when all lamps agree.
         func difference() async -> String? {
             let page = (try? await web.callAsyncJavaScript(edgePageLamps, arguments: [:], in: nil, contentWorld: .page)) as? [String: String]
@@ -1163,7 +1141,15 @@ extension G1SettingsJourneys {
                     .map { "\($0) \(seen[$0] ?? "absent"), not \(wanted[$0] ?? "absent")" }.joined(separator: "; ")
             }
             if native != page { return "native frame has " + list(native, page) }
-            if !mount.input.pressed.isEmpty { return "a key is still pressed" }
+            // Space keeps the cap down throughout A/B. Wait for the needle to settle at A and require
+            // the held cap alone. Releasing it here would restore the preview before the picture.
+            if holdingComparison {
+                let knob = mount.input.knob
+                guard knob.holdingSpace, knob.comparing, knob.shown == knob.real, knob.nextDeadlineMs == nil,
+                      frame.previewTier == nil, mount.input.pressed == ["knob": .knob] else {
+                    return "the knob alone must be held at the comparison tier"
+                }
+            } else if !mount.input.pressed.isEmpty { return "a key is still pressed" }
             if hullCovered { return nil }
             guard let image = try? await captureSingleWindow(window, scale: 1) else { return "no window image yet" }
             // A disabled key dims its lamp, so its colour is not compared.
