@@ -27,34 +27,6 @@ on:
       - desktop/third-party/**
       - desktop/package.json
       - .github/workflows/u10-candidate.yml
-      - .github/workflows/macos-release.yml
-      - .github/workflows/macos-distribution.yml
-      - .github/workflows/macos-publication-check.yml
-      - .github/workflows/macos-update.yml
-      - .github/workflows/desktop.yml
-      - .github/workflows/repo-checks.yml
-      - .github/workflows/trusted-mac.yml
-      - source-policy.json
-      - scripts/check-source-policy.mjs
-      - scripts/check-visual-pack.mjs
-      - scripts/check-font-pack.mjs
-      - scripts/check-porthole-pack.mjs
-      - scripts/visual-pack-format.mjs
-      - scripts/workflow-policy.mjs
-      - scripts/step-timeout-baseline.json
-      - scripts/dialog-policy.mjs
-      - scripts/quota-colour.mjs
-      - cli/internal/render/quota_colour_generated.go
-      - AGENTS.md
-      - CLAUDE.md
-      - data/manifest.json
-      - reader/manifest.json
-      - reader/LICENSE
-      - reader/public-reader.d.mts
-      - reader/public-reader.mjs
-      - LICENSES/LicenseRef-ModelPlan-Visuals-1.0.txt
-      - codex/ui/kit/**
-      - docs/assets/**
   workflow_dispatch:
 permissions:
   contents: read
@@ -84,22 +56,21 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
           EVENT: ${{ github.event_name }}
-          QUEUE_PATHS: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/(u10-candidate|macos-(release|distribution|publication-check|update)|desktop|repo-checks|trusted-mac)\.yml$|source-policy\.json$|scripts/(check-source-policy|check-visual-pack|check-font-pack|check-porthole-pack|visual-pack-format|workflow-policy|dialog-policy|quota-colour)\.mjs$|scripts/step-timeout-baseline\.json$|cli/internal/render/quota_colour_generated\.go$|AGENTS\.md$|CLAUDE\.md$|data/manifest\.json$|reader/(manifest\.json|LICENSE|public-reader\.d\.mts|public-reader\.mjs)$|LICENSES/LicenseRef-ModelPlan-Visuals-1\.0\.txt$|codex/ui/kit/.*$|docs/assets/.*$)
+          QUEUE_PATHS: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/u10-candidate\.yml$)
         run: |
           set -eu
           full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
           queue_paths_changed() {
-            local excludes=()
-            if [ "$EVENT" = pull_request ]; then excludes=(':(exclude,glob)**/*.md'); fi
-            git diff --no-renames --name-only -z "$BASE" HEAD -- "${excludes[@]}" > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+            git diff --no-renames --name-only -z "$BASE" HEAD -- > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
             rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
-          if queue_paths_changed || [ "$full_ci" = true ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
+          # #3876: every PR head needs contracts, including drafts and Markdown-only changes.
+          if [ "$EVENT" = pull_request ] || queue_paths_changed || [ "$full_ci" = true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "running contracts"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
@@ -115,7 +86,7 @@ jobs:
 
   contracts:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -153,7 +124,7 @@ jobs:
     uses: ./.github/workflows/mac-tail.yml
     with:
       workflow: .github/workflows/u10-candidate.yml
-      paths: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/(u10-candidate|macos-(release|distribution|publication-check|update)|desktop|repo-checks|trusted-mac)\.yml$|source-policy\.json$|scripts/(check-source-policy|check-visual-pack|check-font-pack|check-porthole-pack|visual-pack-format|workflow-policy|dialog-policy|quota-colour)\.mjs$|scripts/step-timeout-baseline\.json$|cli/internal/render/quota_colour_generated\.go$|AGENTS\.md$|CLAUDE\.md$|data/manifest\.json$|reader/(manifest\.json|LICENSE|public-reader\.d\.mts|public-reader\.mjs)$|LICENSES/LicenseRef-ModelPlan-Visuals-1\.0\.txt$|codex/ui/kit/.*$|docs/assets/.*$)
+      paths: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/u10-candidate\.yml$)
 
   candidate:
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}
