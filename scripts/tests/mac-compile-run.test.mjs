@@ -47,7 +47,7 @@ fi`);
 });
 
 // Model the trusted runner checkout and the separate PR working directory.
-function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false } = {}) {
+function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false, olderJob = false, snapshot } = {}) {
   const pkg = "desktop/native/ModelPlanAppIntegration";
   const partition = "desktop/native/tools/ci/native-test-partition.json";
   const d = setupTests(mode, `if [ "$1" = test ]; then
@@ -71,7 +71,14 @@ fi`);
     fs.writeFileSync(file, JSON.stringify({ packages: { "app-integration": app } }));
   }
   fs.writeFileSync(path.join(d, "plan.tsv"), `${pkg}\tapp\t${mode}\t${filter}\tNone\n`);
-  return run(d, {}, path.join(scripts, "run.sh"));
+  const script = path.join(scripts, "run.sh");
+  if (!olderJob) return run(d, {}, script);
+  // Its definition lays only the scripts down and runs two phases; between them PR code writes its own list there.
+  fs.rmSync(path.join(trusted, partition));
+  const built = run(d, { PHASE: "build" }, script);
+  assert.equal(built.status, 0, built.stdout + built.stderr);
+  fs.copyFileSync(path.join(d, partition), path.join(trusted, partition));
+  return run(d, { PHASE: "test", ...(snapshot ? { MAC_COMPILE_PARTITION: snapshot } : {}) }, script);
 }
 
 const skippedCase = "Test Case '-[ModelPlanAppIntegrationTests.Suite testListed]' skipped (0.001 seconds).";
@@ -98,6 +105,20 @@ test("#3970: a test replacing the trusted partition cannot authorize its own ski
   const result = runWithSkips(log, ["Suite/testListed"], { replacePartition: true });
   assert.notEqual(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /no tests ran/);
+});
+
+test("a job definition older than run.sh runs its tests and allows no skip, also not the pull request's own", () => {
+  const passed = "Test Case '-[ModelPlanAppIntegrationTests.Suite testOrdinary]' passed (0.001 seconds).";
+  const ok = runWithSkips(passed, [], { olderJob: true });
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  for (const id of ["testListed", "testUnlisted"]) {  // the pull request's own list allows testUnlisted
+    const result = runWithSkips(skippedCase.replace("testListed", id), ["Suite/testListed"], { olderJob: true });
+    assert.notEqual(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /no tests ran/);
+  }
+  const app = { packagePath: "desktop/native/ModelPlanAppIntegration", testModule: "ModelPlanAppIntegrationTests", allowedSkips: { "Suite/testListed": {} } };
+  const present = runWithSkips(skippedCase, [], { olderJob: true, snapshot: JSON.stringify({ packages: { "app-integration": app } }) });
+  assert.equal(present.status, 0, present.stdout + present.stderr);  // a job that passes its snapshot keeps the skips
 });
 
 test("#3970: one pass plus a skip still passes", () => {
