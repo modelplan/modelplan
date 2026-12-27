@@ -664,10 +664,14 @@ extension G1SettingsJourneys {
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
         case "usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range":
-            let range = area == "usage-all-today" ? "today" : area == "usage-all-7d-record-inside-range" ? "7d" : "30d"
+            let range: CockpitRange = area == "usage-all-today" ? .today : area == "usage-all-7d-record-inside-range" ? .sevenDays : .thirtyDays
             try await press("key-page-usage")
-            try await press("key-range-\(range)")
-            try await waitDOM("document.querySelector('[data-role=te-usage-chart]')?.dataset.range === '\(range)' && document.querySelectorAll('[data-role=te-usage-rows] [role=row]').length === 2")
+            // The shipped Deck has a range lever and no range keys. As in the app, the coordinator gets the app's range
+            // and sends a choice to the page; without it the next shell message puts the page back to 7d.
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(range)
+            try await waitDOM("document.querySelector('[data-role=te-usage-chart]')?.dataset.range === '\(range.rawValue)' && document.querySelectorAll('[data-role=te-usage-rows] [role=row]').length === 2")
+            try await g1Wait("the range lever at \(range.rawValue)") { mount.lastFrame?.sliderPosition == CockpitRange.allCases.firstIndex(of: range) }
             images.append(try await image("deck-" + area, scale: 2))
         case "usage":
             try await press("key-sub-1")
