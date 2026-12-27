@@ -319,12 +319,15 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
 for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
   test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const { dir, head, bin, step } = stagedRun(t);
+    assert.equal(step.env.MERGED, "${{ steps.merge.outputs.merged }}");
+    const cwd = path.join(dir, "capture-subject");
+    assert.equal(spawnSync("git", ["read-tree", "--empty"], { cwd }).status, 0);
     const p = plan(`Design-captures: ${order.join(", ")}`, registry);
     const log = path.join(dir, "log");
     const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
       cwd: path.join(dir, "capture-subject"), encoding: "utf8",
       env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, LOG: log, PLAN: JSON.stringify(p), ...stepEnv(dir),
-        MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
+        MERGED: head, MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const runs = fs.readFileSync(log, "utf8").split(/^(?=ARGS )/m).filter((r) => r.startsWith("ARGS"));
@@ -350,7 +353,7 @@ function runStep(t, ids, override = {}) {
   const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
     cwd: path.join(dir, "capture-subject"), encoding: "utf8",
     env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: path.join(dir, "capture-subject"), LOG: log, PLAN: JSON.stringify(plan(`Design-captures: ${ids}`, registry)), ...stepEnv(dir),
-      MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
+      MERGED: head, MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
   });
   return { dir, result, out: result.stdout + result.stderr, log: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
 }

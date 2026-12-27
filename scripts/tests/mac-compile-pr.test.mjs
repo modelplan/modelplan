@@ -293,6 +293,7 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   git("checkout", "-q", "main");
   const repaired = commit("test", "repaired");
   const conflict = commit("feature", "incompatible");
+  git("update-ref", "refs/remotes/origin/main", conflict);
   const run = (ref, sha, COMPARISON) => {
     git("checkout", "-qf", "--detach", head);
     const env = { PATH: `${dir}:${process.env.PATH}`, PR: "7", SHA: head, GITHUB_REPOSITORY: "o/r",
@@ -310,6 +311,9 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   assert.equal(git("show", "HEAD:test"), "repaired");
   assert.equal(git("show", "HEAD:feature"), "upper layer");
   assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${repaired}\n${head}`);
+  const outputs = readFileSync(path.join(dir, "outputs"), "utf8");
+  assert.ok(outputs.includes(`merged=${git("rev-parse", "HEAD")}\n`));
+  assert.ok(outputs.includes(`main=${conflict}\n`));
   assert.match(readFileSync(path.join(dir, "summary"), "utf8"), new RegExp(`${head} merged into main ${repaired}`));
   assert.equal(run("parent", parent, `parent:${parent}`).status, 0);
   assert.equal(git("rev-parse", "HEAD"), head);
@@ -446,9 +450,11 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
       // The headless step with a recorder in place of the script: what it hands to verify and to the tests.
       writeFileSync(path.join(ci, "native_test_partition.py"), `import os, sys\nopen(os.environ["CALLS"], "a").write(" ".join(sys.argv[1:]) + "\\n")\nif "--args" in sys.argv: open(sys.argv[sys.argv.index("--args") + 1], "w").write("--filter\\nx\\n")\n`);
       writeFileSync(path.join(old, "calls"), "");
-      const ran = sh(headless.run, { LEFT_OUT_RULE: rule });
+      const main = "a".repeat(40);
+      assert.equal(headless.env.ROCKET_FROZEN_BASE_REF, "${{ steps.merge.outputs.main }}");
+      const ran = sh(headless.run, { LEFT_OUT_RULE: rule, ROCKET_FROZEN_BASE_REF: main });
       const verify = readFileSync(path.join(old, "calls"), "utf8").trim().split("\n").at(-1);
-      assert.equal(verify.startsWith("verify --left-out-ref origin/main --static "), rule === "true", verify);
+      assert.equal(verify.startsWith(`verify --left-out-ref ${main} --static `), rule === "true", verify);
       assert.equal(verify.startsWith("verify --static "), rule === "false", verify);
       assert.match(ran, rule === "true" ? new RegExp(`CLI=${old}/u11-cli JOURNEY=${old}/modelplan-reader-journey`) : /CLI= JOURNEY=$/m);
       const gui = step.run.split("\n").find((line) => line.includes("MODELPLAN_U11_TEST_CLI"));
@@ -456,21 +462,23 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
     }
   } finally { rmSync(old, { recursive: true, force: true }); }
 
-  // Selection compares the live base to the checkout, or asks for the whole share if the checkout cannot be read.
+  // An unreadable recorded merge still asks for the whole share.
   const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
   const bin = (name, body) => writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   bin("bash", `echo "BASE=$BASE HEAD=$HEAD SCRATCH=$SCRATCH TOKEN=$GH_TOKEN"`);
   assert.equal(step.env.BASE, "${{ steps.live.outputs.base }}");
+  assert.equal(step.env.HEAD, "${{ steps.merge.outputs.merged }}");
+  assert.equal(step.env.ROCKET_FROZEN_BASE_REF, "${{ steps.merge.outputs.main }}");
   const base = (git) => {
     bin("git", git);
-    const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, BASE: sha, HEADLESS_SCRATCH: "h" } });
+    const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, BASE: sha, HEAD: merged, HEADLESS_SCRATCH: "h" } });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
   const sha = "a".repeat(40);
   const merged = "b".repeat(40);
-  assert.equal(base(`test "$*" = "rev-parse HEAD" && echo ${merged}`), `BASE=${sha} HEAD=${merged} SCRATCH=h TOKEN=`);
-  assert.equal(base("exit 1"), "BASE= HEAD= SCRATCH=h TOKEN=");
+  assert.equal(base(`test "$*" = "cat-file -e ${merged}^{commit}"`), `BASE=${sha} HEAD=${merged} SCRATCH=h TOKEN=`);
+  assert.equal(base("exit 1"), `BASE= HEAD=${merged} SCRATCH=h TOKEN=`);
 
   const say = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs.result.steps.at(-1);
   assert.equal(say.env.GUI, "${{ needs.mac.outputs.gui }}");

@@ -87,6 +87,7 @@ jobs:
           ref: ${{ inputs.sha }}
           persist-credentials: false
       - name: Merge head ${{ inputs.sha }} into base ${{ steps.live.outputs.base }}
+        id: merge
         timeout-minutes: 1
         env:
           BASE: ${{ steps.live.outputs.base }}
@@ -111,13 +112,19 @@ jobs:
             fi
             exit 1
           fi
-          echo "Head $SHA merged into $KIND $BASE" >> "$GITHUB_STEP_SUMMARY"
+          # Later build and test steps can move refs. Keep the inputs to selection in step outputs.
+          merged=$(git rev-parse HEAD)
+          main=$(git rev-parse origin/main)
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+          echo "Head $SHA merged into $KIND $BASE as $merged" >> "$GITHUB_STEP_SUMMARY"
       - name: Take the scripts from main
-        # The partition reads its exclusions through origin/main.
+        env:
+          MAIN: ${{ steps.merge.outputs.main }}
         run: |
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json | tar -x -C "$trusted"
+          git archive "$MAIN" -- scripts desktop/native/tools/ci/design-capture-registry.json | tar -x -C "$trusted"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive "$SHA" -- scripts | tar -x -C "$trusted"
           { echo "TRUSTED=$trusted"
@@ -212,14 +219,18 @@ jobs:
           ls -l "$bin/ModelPlanCommunityApp"
       - name: Native test partition rules
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: python3 desktop/native/tools/ci/native_test_partition.py check
       - name: App integration tests, headless leg (classes in native-test-partition.json; no window server)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
+        env:
+          ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: |
           rule=()
           if [ "$LEFT_OUT_RULE" = true ]; then
-            rule=(--left-out-ref origin/main)
+            rule=(--left-out-ref "$ROCKET_FROZEN_BASE_REF")
             export MODELPLAN_U11_TEST_CLI="$RUNNER_TEMP/u11-cli" MODELPLAN_READER_JOURNEY_CLI="$RUNNER_TEMP/modelplan-reader-journey"
             export MODELPLAN_READER_JOURNEY_REGISTRY="$GITHUB_WORKSPACE/cli/internal/quota/routes.registry.json"
           fi
@@ -240,10 +251,12 @@ jobs:
         timeout-minutes: 7
         env:
           BASE: ${{ steps.live.outputs.base }}
+          HEAD: ${{ steps.merge.outputs.merged }}
+          ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: |
-          # Select from the change applied to the live base, with the merged sources checked out.
-          HEAD=$(git rev-parse HEAD) || BASE=
-          export HEAD BASE SCRATCH="$HEADLESS_SCRATCH"
+          # An unreadable commit asks for the whole share. Never substitute the current HEAD.
+          [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$HEAD^{commit}" || BASE=
+          export BASE SCRATCH="$HEADLESS_SCRATCH"
           [ "$LEFT_OUT_RULE" != true ] || export MODELPLAN_U11_TEST_CLI="$RUNNER_TEMP/u11-cli"
           unset GH_TOKEN
           bash desktop/native/tools/ci/pr-gui-classes.sh
@@ -282,6 +295,7 @@ jobs:
         timeout-minutes: 23
         env:
           PLAN: ${{ steps.captures.outputs.plan }}
+          MERGED: ${{ steps.merge.outputs.merged }}
           MODELPLAN_DESIGN_CAPTURE_SHA: ${{ inputs.sha }}
           MODELPLAN_DESIGN_CAPTURE_PR: ${{ inputs.pr }}
         run: |
@@ -303,7 +317,7 @@ jobs:
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT"
             # Every scenario starts from the PR's own test target, then gets its harness files.
             tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
-            git checkout -q -- "$tests"
+            git checkout -q "$MERGED" -- "$tests"
             git clean -fdq -- "$tests"
             while IFS= read -r file; do
               cp "$SCENES/$file" "$tests/$(basename "$file")"
