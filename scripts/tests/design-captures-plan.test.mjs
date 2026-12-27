@@ -487,6 +487,7 @@ test("the review scenarios require every finish, language and widget size (#3660
   const states = {
     "3593-te-kiro-format": ["deck-kiro-format-update", "deck-kiro-format-no-updater", "subscriptions-manager-kiro-format",
       "settings-subs-kiro-format-none", "settings-subs-kiro-format-old"],
+    "3593-te-kiro-kept": ["deck-kiro-kept", "card-kiro-kept"],
     "3028-te-mcp-allowance": ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000", "single-3", "single-0",
       "single-1000", "single-percentage", "single-window-kept"].map((state) => "deck-mcp-" + state),
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
@@ -518,7 +519,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     }
     assert.deepEqual(scenario.outputs, expected, id);
     for (const surface of registry.surfaces) {
-      assert.equal(surface.scenarios.includes(id), !surface.path.includes("ModelPlanSettings/") || id === "3593-te-kiro-format");
+      assert.equal(surface.scenarios.includes(id), !surface.path.includes("ModelPlanSettings/") || id.startsWith("3593-te-kiro-"));
     }
   }
 });

@@ -9,6 +9,7 @@
         "2417-settings-alerts",
         "3151-te-settings-window",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3621-te-remove-subscription"
       ]
     },
@@ -19,6 +20,7 @@
         "2404-te-window-frames",
         "3151-te-settings-window",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "te-widget-held-preview",
@@ -33,6 +35,7 @@
       "scenarios": [
         "2487-te-deck",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "te-widget-held-preview",
@@ -50,6 +53,7 @@
         "2525-te-models",
         "2487-te-alerts",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "te-widget-held-preview",
@@ -1580,6 +1584,33 @@
         "settings-subs-kiro-format-old-silver-zh-CN.png",
         "settings-subs-kiro-format-old-black-en-US.png",
         "settings-subs-kiro-format-old-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3593-te-kiro-kept": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3593Kept",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI",
+        "-DMODELPLAN_CAUSE_HELPERS"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-kiro-kept-silver-en-US.png",
+        "deck-kiro-kept-silver-zh-CN.png",
+        "deck-kiro-kept-black-en-US.png",
+        "deck-kiro-kept-black-zh-CN.png",
+        "card-kiro-kept-silver-en-US.png",
+        "card-kiro-kept-silver-zh-CN.png",
+        "card-kiro-kept-black-en-US.png",
+        "card-kiro-kept-black-zh-CN.png"
       ],
       "verifier": null
     },

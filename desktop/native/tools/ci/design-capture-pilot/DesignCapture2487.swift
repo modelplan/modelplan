@@ -6,6 +6,9 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
+#if MODELPLAN_CAUSE_HELPERS
+import ModelPlanTEWindowLayout
+#endif
 @testable import ModelPlanTEShell
 import WebKit
 import XCTest
@@ -83,6 +86,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
+    func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
@@ -113,10 +117,17 @@ extension G1SettingsJourneys {
                     try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
                         .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
                                           into: capture.output, dark: dark, locale: locale)
+                    try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark)
                     #endif
                     for variant in ["kiro-format-update", "kiro-format-no-updater"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
+                } else if area == "kiro-kept" {
+                    #if MODELPLAN_CAUSE_HELPERS
+                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
+                        .drawKiroKeptCard(into: capture.output, dark: dark, locale: locale)
+                    #endif
+                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
                 } else if area == "cause-words" {
                     #if MODELPLAN_CAUSE_HELPERS
                     try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
@@ -393,11 +404,12 @@ extension G1SettingsJourneys {
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
         let codes = ["kiro-format-update": "schema_changed", "kiro-format-no-updater": "schema_changed",
+                     "kiro-kept": "schema_changed",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
                      "unread-keychain": "keychain_denied", "unread-network": "network"]
         var rows: [[String: Any]]
         if let code = codes[area] {
-            let kept = code == "schema_changed" || area.hasSuffix("-kept") || code == "network"
+            let kept = area.hasSuffix("-kept") || code == "network"
             let snapshot = try causeRows(code, kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
@@ -413,6 +425,8 @@ extension G1SettingsJourneys {
                     "quotaDisplay": [display]
                 ]
                 rows[0]["accounts"] = [account]
+                // The Deck lists dock rows only, and the engine keeps a Kiro tool with no reading off it: supplied for the picture.
+                if code == "schema_changed" { rows[0]["surfaces"] = ["dock", "menu", "settings"] }
             }
         } else {
             let source = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
@@ -664,16 +678,13 @@ extension G1SettingsJourneys {
                     images.append(try await image("rows-end"))
                 }
             }
-        case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
+        case "kiro-format-update", "kiro-format-no-updater", "kiro-kept", "unread-retired", "unread-retired-kept",
              "unread-keychain", "unread-network":
             try await press("key-sub-1")
-            try await waitDOM("!!document.querySelector('[data-role=te-screen] h2') && !!document.querySelector('[data-primary]')")
+            // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
+            let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && !!document.querySelector('[data-primary]')")
             images.append(try await image("deck-" + area))
-            #if MODELPLAN_CAUSE_HELPERS
-            if area == "kiro-format-update" {
-                try await captureManager(app, bundle: bundle, capture: capture, suffix: suffix, locale: locale, dark: dark)
-            }
-            #endif
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
@@ -1013,8 +1024,14 @@ extension G1SettingsJourneys {
     }
 
     #if MODELPLAN_CAUSE_HELPERS
-    private func captureManager(_ app: EngineDockMenuApplication, bundle: VerifiedCockpitBundle,
-                                capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+    /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
+    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+        let app = try await entry(locale: locale, updateService: EdgeCaptureUpdater(), captureSkin: dark ? .teBlack : .teSilver,
+                                  captureRows: try causeRows("schema_changed", kept: true))
+        defer { app.removeStatusItem() }
+        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
         let layout = try TELayout.decode(Data(contentsOf: url))
         let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
@@ -1025,6 +1042,7 @@ extension G1SettingsJourneys {
         var context = editor.context
         context.capabilities.updateServiceAvailable = true
         editor.update(context: context)
+        try await g1Wait("the kept rows reach the app") { app.composition.store.snapshot.rows != nil }
         await editor.reload()
         let tool = try DesignCapture3051.providerID(for: "schema_changed")
         let manager = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: editor, focus: tool)
@@ -1036,7 +1054,7 @@ extension G1SettingsJourneys {
         let window = try XCTUnwrap(panel.window)
         let browser = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
         try await g1Wait("the subscription manager's failed reading") {
-            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]')")) as? Bool == true
+            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]') && !!document.querySelector('.te-sub-cause')")) as? Bool == true
         }
         _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
     }

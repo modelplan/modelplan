@@ -629,6 +629,21 @@ import ModelPlanWire
         "network": ["en": "Can't reach the service", "zh": "连不上服务"]
     ]
 
+    /// #2883: Kiro's card over a kept reading, with the longer cause and the time of the last good read.
+    func drawKiroKeptCard(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let kept = Sub(provider: try Self.providerID(for: "schema_changed"), windows: [week(34)], state: "failed",
+                       value: "retained", age: 4_800, failure: "schema_changed")
+        let scene = WidgetScene(name: kept.provider, rows: .subs([kept]))
+        try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            try presentSyntheticHostCard(host, id: Self.ref(0))
+            try write(try draw(card: host.card),
+                      to: folder.appendingPathComponent("card-kiro-kept-\(dark ? "black" : "silver")-\(locale).png"))
+        }
+    }
+
     func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
