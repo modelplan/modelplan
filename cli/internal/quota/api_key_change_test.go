@@ -346,6 +346,9 @@ func Test3597OpenCodeKeptReadingWithIdentityOff(t *testing.T) {
 		{name: "diagnostic busy", diagnostic: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.diagnostic && os.Geteuid() == 0 {
+				t.Skip("file modes do not stop root")
+			}
 			p, ks := openCodeChangeFixture(t, openCodeGoFromEnv)
 			t.Setenv("MODELPLAN_IDENTITY", "off")
 			ctx := context.Background()

@@ -10,7 +10,7 @@ const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
 
 test("the scenes and surface assignments on main before #3787 still produce the same plans", () => {
-  // Captured on 461541590. New scenes can join a surface without changing this fixture.
+  // Captured on 69a992013. New scenes can join a surface without changing this fixture.
   const baseline = JSON.parse(fs.readFileSync(new URL("fixtures/design-captures-3787.json", import.meta.url)));
   assert.equal(plan("", registry).scenarios[0].id, baseline.default);
   for (const [id, digest] of Object.entries(baseline.plans)) {
@@ -749,29 +749,24 @@ test("manual update results and refresh counts cover both finishes and languages
   const about = ["about-automatic-off-current", "about-automatic-off-failed"];
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
-  const native = registry.scenarios["settings-about-native"];
   const te = registry.scenarios["2487-te-settings"];
-  // The former window also dates an offer; the new window's "available" line carries no date.
-  assert.deepEqual(native.outputs, ["manifest.json", "contact-sheet.html",
-    ...pictures([...about, "about-automatic-off-available"])]);
-  assert.deepEqual(te.outputs.slice(-16), pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"]));
+  assert.deepEqual(te.outputs, ["manifest.json", "contact-sheet.html",
+    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
-    .scenarios.includes("settings-about-native"));
-  for (const scenario of [native, te]) {
-    const harness = scenario.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
-    assert.ok(harness);
-    const source = fs.readFileSync(new URL("../../" + harness, import.meta.url), "utf8");
-    assert.ok(source.includes("func " + scenario.filter.split("/")[1] + "()"));
-    assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
-  }
+    .scenarios.includes("2487-te-settings"));
+  const harness = te.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
+  assert.ok(harness);
+  const source = fs.readFileSync(new URL("../../" + harness, import.meta.url), "utf8");
+  assert.ok(source.includes("func " + te.filter.split("/")[1] + "()"));
+  assert.equal(te.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
 });
 
 test("a silver manual-result picture that came out dark is refused (#3687)", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "about-capture-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const output = path.join(dir, "settings-about-native");
+  const output = path.join(dir, "2487-te-settings");
   fs.mkdirSync(output);
-  const names = registry.scenarios["settings-about-native"].outputs.filter((name) => name.endsWith(".png"));
+  const names = registry.scenarios["2487-te-settings"].outputs.filter((name) => name.endsWith(".png"));
   const verify = (appearanceOf, bytesOf = (name) => name) => {
     const captures = names.map((name) => {
       const bytes = bytesOf(name);

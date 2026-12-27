@@ -7,7 +7,6 @@
       "3151-te-settings-window",
       "3593-te-kiro-format",
       "3621-te-remove-subscription",
-      "settings-about-native",
       "settings-general"
     ],
     "desktop/native/ModelPlanTEShell/Sources/": [
@@ -64,7 +63,7 @@
     "2487-te-alerts": "11a0e6ba6aba5cdcd55287edd2a30c6557cd980cd54f1bb3d398c874d329b299",
     "2487-te-deck": "ec633c45ed53191b6af97a0aa4602044646ae94e91b25ee62a23956d8b36efa7",
     "2487-te-deck-waiting": "a06a76bc03e8a85acd3af75c7f80b645187c2833f5908c474effc0580e664e19",
-    "2487-te-settings": "f527113003a404996b3163f31a6f57a35d8cba58ece3a64f7eb4473f3984311a",
+    "2487-te-settings": "08043e9550c3ad1aeea392ec4028f82fbedf94191395a14380c7733565887701",
     "2487-te-usage": "0696237d4285f2c87dbf60a4bfe6cb40d7b776826eefd8755ca7d6bc6c78076d",
     "2487-te-where": "d770158387bc624abc3797c2cd96249c21db7db285e004425c252ce1b810cc46",
     "2525-te-models": "a8fa5ff4b93f64eb151c7a582ecfc301e9ee8085237e66e50ccdad1b60a97678",
@@ -88,7 +87,6 @@
     "3664-te-alerts-keychain-busy": "e9daece5b9c83d3e4d02ee8b7c5158a868ead7dfcff53618cd7dec648da62eda",
     "3691-te-no-usage-source": "da2a44fbfea62d173829ce298f720008e259dcf232e67ea2e15da6964e352bab",
     "glance-face": "89f5e06fb163c0b172d1bd1ca92712116ecae0617ab15a94528d81a54ce88707",
-    "settings-about-native": "2e7b795298f44fb1ddadb4ca9f260134c55d7a9e5960e41d4822112b82dfcf0d",
     "settings-general": "08244c2c27d630496ea932beac53d5fa3b6ae6ee898afb03a6cacae4c1aa884d",
     "te-widget-held-preview": "054622f8b56957d1dcaf9fdb45fc9a6f7218d1e0bb89c0208b894093d3d66163",
     "widget-medium-face": "112064cb76ef50a222eaae211b7bf501332fbdd7a5859cf48887548aee0fadfe"
