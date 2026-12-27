@@ -57,6 +57,8 @@ type usageRecord struct {
 	Replay      string `json:"replay,omitempty"`
 	Requestless bool   `json:"requestless,omitempty"`
 	Response    bool   `json:"response,omitempty"`
+	// Explicit Codex identity on an ordinary token_count (not a fallback key).
+	Identified bool `json:"identified,omitempty"`
 	// Own: the rollout proves its own thread recorded this Codex response, so it is no fork's
 	// replay. Absent when unproven, and in records written before ownership was read.
 	Own bool `json:"own,omitempty"`
@@ -429,6 +431,7 @@ func accountingRows(cache string) ([]PerfRow, map[string]bool) {
 // SessionResponse is one counted response and the model and source it ran under, kept per session log
 // (the log's file key, as PerfSession.Key) for pricing a session (D470 3).
 type SessionResponse struct {
+	RequestKey    string `json:"-"` // hashed explicit identity only
 	Source, Model string
 	GrantEpoch    *GrantEpoch
 	sidechain     bool // no timing row holds it
@@ -520,7 +523,11 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 	}
 	bySession := map[string][]SessionResponse{}
 	for _, v := range seen {
-		bySession[v.file] = append(bySession[v.file], SessionResponse{Source: v.source, Model: v.Model, GrantEpoch: v.epoch, sidechain: v.Sidechain, Response: Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets}})
+		request := v.Compacted
+		if v.Response || v.Identified || v.source == toolid.ClaudeCodeSource && v.Replay != "" && !v.Requestless {
+			request = v.Key
+		}
+		bySession[v.file] = append(bySession[v.file], SessionResponse{RequestKey: request, Source: v.source, Model: v.Model, GrantEpoch: v.epoch, sidechain: v.Sidechain, Response: Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets}})
 	}
 	rows := map[string]*PerfRow{}
 	for _, v := range seen {
@@ -1135,6 +1142,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		}
 	} else {
 		identified := e.Payload.ResponseID != ""
+		record.Identified = identified
 		if pending, ok := p.pending[p.latest]; ok {
 			matches := pending.usageBuckets == buckets
 			if totals, ok := p.pendingTotals[p.latest]; ok && e.Payload.Info != nil && e.Payload.Info.Total != nil {
