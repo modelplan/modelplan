@@ -86,6 +86,24 @@ final class ReaderCauseTableTests: XCTestCase {
         XCTAssertEqual(ReaderCauseTable.entry(code: "tool_not_found")?.reason.chinese, "找不到工具命令")
     }
 
+    func testMissingAndEmptyToolNamesUseCompleteSentencesOnTheCardAndRow() throws {
+        let expected = SettingsText("Can't find the tool command", "找不到工具命令")
+        for name in [nil, ""] as [String?] {
+            for code in ["not_found", "tool_not_found"] {
+                let card = try XCTUnwrap(ReaderCauseTable.entry(code: code, toolName: name))
+                let row = try XCTUnwrap(ReaderCauseTable.rowEntry(code: code, toolName: name))
+                XCTAssertEqual(card.reason, expected, code)
+                XCTAssertEqual(row.reason, expected, code)
+                XCTAssertEqual(card.action, SettingsText("Check connected tools in Settings", "到设置里检查已连接的工具"))
+                XCTAssertEqual(row.action, SettingsText("Open install page", "打开安装页面"))
+            }
+            let signIn = try XCTUnwrap(ReaderCauseTable.entry(code: "not_signed_in", toolName: name))
+            let fix = try XCTUnwrap(ReaderCauseTable.rowEntry(code: "not_signed_in", toolName: name))
+            XCTAssertEqual(signIn.action, SettingsText("Open the tool and sign in", "打开工具并登录"))
+            XCTAssertEqual(fix.action, SettingsText("Open the tool", "打开工具"))
+        }
+    }
+
     func testUnknownAndGenericCodesKeepTheEngineText() {
         for code in ["other", "reader_error", "parse_error", "stale_reading", "", "surprise"] {
             XCTAssertNil(ReaderCauseTable.entry(code: code), code)

@@ -657,6 +657,9 @@ func writeCauseDisplays(b *bytes.Buffer) {
     public let reason, step, button, keyButton: (String, String)
     public let target, app: String
     public let settings, informational, alternateKey: Bool
+    public var unnamedReason: (String, String)? = nil
+    public var unnamedStep: (String, String)? = nil
+    public var unnamedButton: (String, String)? = nil
 
     public static let byCode: [String: Self] = [
 `)
@@ -666,8 +669,18 @@ func writeCauseDisplays(b *bytes.Buffer) {
 	displays := rows.CauseDisplays()
 	for _, key := range slices.Sorted(maps.Keys(displays)) {
 		d := displays[key]
-		fmt.Fprintf(b, "        %s: .init(reason: %s, step: %s, button: %s, keyButton: %s, target: %s, app: %s, settings: %t, informational: %t, alternateKey: %t),\n",
+		fmt.Fprintf(b, "        %s: .init(reason: %s, step: %s, button: %s, keyButton: %s, target: %s, app: %s, settings: %t, informational: %t, alternateKey: %t",
 			quoted(key), pair(d.Reason), pair(d.Step), pair(d.Button), pair(d.KeyButton), quoted(d.Target), quoted(d.App), d.Settings, d.Informational, d.AlternateKey)
+		if d.UnnamedReason != (rows.Text{}) {
+			fmt.Fprintf(b, ", unnamedReason: %s", pair(d.UnnamedReason))
+		}
+		if d.UnnamedStep != (rows.Text{}) {
+			fmt.Fprintf(b, ", unnamedStep: %s", pair(d.UnnamedStep))
+		}
+		if d.UnnamedButton != (rows.Text{}) {
+			fmt.Fprintf(b, ", unnamedButton: %s", pair(d.UnnamedButton))
+		}
+		fmt.Fprint(b, "),\n")
 	}
 	fmt.Fprint(b, "    ]\n    public static let paused: [String: (String, String)] = [\n")
 	paused := rows.PausedReasons()

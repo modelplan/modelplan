@@ -61,15 +61,19 @@ public enum ReaderCauseTable {
         return RowsCauseDisplay.byCode[id + suffix] ?? RowsCauseDisplay.byCode[suffix]
     }
 
-    static func render(_ text: (String, String), name: String?) -> SettingsText {
-        let name = name.flatMap { $0.isEmpty ? nil : $0 }
-        return .init(text.0.replacingOccurrences(of: "{tool}", with: name ?? "the tool"),
-                     text.1.replacingOccurrences(of: "{tool}", with: name ?? "工具"))
+    static func render(_ text: (String, String), unnamed: (String, String)? = nil, name: String?) -> SettingsText {
+        guard let name, !name.isEmpty else {
+            let fallback = unnamed ?? text
+            return .init(fallback.0, fallback.1)
+        }
+        return .init(text.0.replacingOccurrences(of: "{tool}", with: name),
+                     text.1.replacingOccurrences(of: "{tool}", with: name))
     }
 
     public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil) -> ReaderCauseEntry? {
         guard let display = display(rawCode, tool), !display.step.0.isEmpty else { return nil }
-        return .init(reason: render(display.reason, name: toolName), action: render(display.step, name: toolName),
+        return .init(reason: render(display.reason, unnamed: display.unnamedReason, name: toolName),
+                     action: render(display.step, unnamed: display.unnamedStep, name: toolName),
                      target: display.settings ? .openSettings : .guidance)
     }
 

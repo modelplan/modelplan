@@ -1,7 +1,34 @@
 // SPDX-License-Identifier: MIT
 package rows
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestUnnamedCauseTemplates(t *testing.T) {
+	displays := CauseDisplays()
+	for key, display := range displays {
+		for _, pair := range []struct{ named, unnamed Text }{
+			{display.Reason, display.UnnamedReason},
+			{display.Step, display.UnnamedStep},
+			{display.Button, display.UnnamedButton},
+		} {
+			if !strings.Contains(pair.named.EN, "{tool}") && !strings.Contains(pair.named.ZH, "{tool}") {
+				continue
+			}
+			if pair.unnamed.EN == "" || pair.unnamed.ZH == "" ||
+				strings.Contains(pair.unnamed.EN, "{tool}") || strings.Contains(pair.unnamed.ZH, "{tool}") {
+				t.Errorf("%s: missing complete unnamed wording for %+v", key, pair.named)
+			}
+		}
+	}
+	for _, key := range []string{":not_found", "kiro:not_found"} {
+		if got := displays[key].UnnamedReason; got != (Text{"Can't find the tool command", "找不到工具命令"}) {
+			t.Errorf("%s: unnamed reason %+v", key, got)
+		}
+	}
+}
 
 func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 	wait := Text{"Wait for the next reading", "等下一次读取"}

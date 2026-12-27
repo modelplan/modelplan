@@ -10,10 +10,11 @@ import (
 // CauseDisplay supplies the compact controls for a row and its card. The wire
 // carries the full reason and step. Code-only records use these compiled words.
 type CauseDisplay struct {
-	Reason, Step, Button                  Text
-	Target, App                           string
-	Settings, Informational, AlternateKey bool
-	KeyButton                             Text
+	Reason, Step, Button                      Text
+	UnnamedReason, UnnamedStep, UnnamedButton Text
+	Target, App                               string
+	Settings, Informational, AlternateKey     bool
+	KeyButton                                 Text
 }
 
 var replaceKeyStep = Text{"Replace or remove the key in Settings", "在设置中更换或移除密钥"}
@@ -37,9 +38,10 @@ var toolCauses = map[causeKey]CauseDisplay{
 		Button: Text{"Open Antigravity", "打开 Antigravity"}, Target: "openTool", App: antigravityID,
 	},
 	{toolid.Copilot, CodeUnsupportedLogin}: {
-		Reason: Describe(CodeNotSignedIn).Text,
-		Step:   Text{"Sign in to {tool} in your editor or terminal", "在编辑器或终端中登录 {tool}"},
-		Button: Text{"How to sign in", "查看登录方法"}, Target: "explain",
+		Reason:      Describe(CodeNotSignedIn).Text,
+		Step:        Text{"Sign in to {tool} in your editor or terminal", "在编辑器或终端中登录 {tool}"},
+		UnnamedStep: Text{"Sign in where the tool runs", "在工具运行的地方登录"},
+		Button:      Text{"How to sign in", "查看登录方法"}, Target: "explain",
 	},
 	{toolid.Codex, CodeSchemaChanged}: {
 		Reason: Text{"The Codex CLI is too old; please update it", "Codex 命令行过旧，请更新"},
@@ -56,9 +58,11 @@ var toolCauses = map[causeKey]CauseDisplay{
 		Button: Text{"Install kiro-cli, or check the kiro-cli path you configured", "安装 Kiro 命令行工具，或检查你配置的 Kiro 命令行工具路径"}, Target: "installTool",
 	},
 	{toolid.Cursor, CodeUnsupportedLogin}: {
-		Reason: Describe(CodeNotSignedIn).Text,
-		Step:   Text{"Open {tool} and sign in", "打开 {tool} 并登录"},
-		Button: Text{"Open {tool}", "打开 {tool}"}, Target: "openTool",
+		Reason:        Describe(CodeNotSignedIn).Text,
+		Step:          Text{"Open {tool} and sign in", "打开 {tool} 并登录"},
+		UnnamedStep:   Text{"Open the tool and sign in", "打开工具并登录"},
+		UnnamedButton: Text{"Open the tool", "打开工具"},
+		Button:        Text{"Open {tool}", "打开 {tool}"}, Target: "openTool",
 	},
 	{toolid.Codex, CodeRuntimeMissing}: {
 		Reason: Text{"Node.js is required", "需要 Node.js"},
@@ -92,6 +96,7 @@ func CauseDisplays() map[string]CauseDisplay {
 		}
 		if display.Button == (Text{}) {
 			display.Button = display.Step
+			display.UnnamedButton = display.UnnamedStep
 		}
 		result[tool+":"+string(code)] = display
 	}
@@ -106,6 +111,8 @@ func CauseDisplays() map[string]CauseDisplay {
 			base := result[":"+string(key.code)]
 			display.Step = base.Step
 			display.Reason = base.Reason
+			display.UnnamedStep = base.UnnamedStep
+			display.UnnamedReason = base.UnnamedReason
 		}
 		put(key.tool, key.code, display)
 	}
@@ -156,6 +163,7 @@ func commonDisplays() map[Code]CauseDisplay {
 	retry := Text{"No action needed; it retries on its own", "会自动重试，不用处理"}
 	reopen := Text{"It retries on its own; reopen the tool if it keeps failing", "会自动重试；一直失败就重新打开这个工具"}
 	open := Text{"Open {tool}", "打开 {tool}"}
+	openUnnamed := Text{"Open the tool", "打开工具"}
 	allow := Text{"Allow reading", "允许读取"}
 	settings := Text{"Open Settings", "在设置查看"}
 	keychain := CauseDisplay{
@@ -165,9 +173,10 @@ func commonDisplays() map[Code]CauseDisplay {
 	}
 	return map[Code]CauseDisplay{
 		CodeNotFound: {
-			Reason: Text{"Can't find the {tool} command", "找不到 {tool} 命令"},
-			Step:   Text{"Check connected tools in Settings", "到设置里检查已连接的工具"},
-			Button: Text{"Open install page", "打开安装页面"}, Target: "installTool", Settings: true,
+			Reason:        Text{"Can't find the {tool} command", "找不到 {tool} 命令"},
+			UnnamedReason: Text{"Can't find the tool command", "找不到工具命令"},
+			Step:          Text{"Check connected tools in Settings", "到设置里检查已连接的工具"},
+			Button:        Text{"Open install page", "打开安装页面"}, Target: "installTool", Settings: true,
 		},
 		CodeRuntimeMissing: toolCauses[causeKey{toolid.Codex, CodeRuntimeMissing}],
 		CodeTimeout: {
@@ -184,8 +193,9 @@ func commonDisplays() map[Code]CauseDisplay {
 		},
 		CodeKeychainTemporarilyUnavailable: {Step: retry, Button: Text{"Retry now", "立即重试"}, Target: "retry"},
 		CodeRPCError: {
-			Reason: Text{"{tool}'s background service returned an error", "{tool} 后台服务出错"},
-			Step:   reopen, Button: Text{"Retry", "重试"}, Target: "retry",
+			Reason:        Text{"{tool}'s background service returned an error", "{tool} 后台服务出错"},
+			UnnamedReason: Text{"The tool's background service returned an error", "工具后台服务出错"},
+			Step:          reopen, Button: Text{"Retry", "重试"}, Target: "retry",
 		},
 		CodeClosed: {Step: reopen, Button: Text{"Retry", "重试"}, Target: "retry"},
 		CodeNeverRead: {
@@ -193,13 +203,17 @@ func commonDisplays() map[Code]CauseDisplay {
 			Button: Text{"Try again", "再试一次"}, Target: "retry",
 		},
 		CodeNotSignedIn: {
-			Step:   Text{"Open {tool} and sign in", "打开 {tool} 并登录"},
-			Button: open, Target: "openTool",
+			Step:          Text{"Open {tool} and sign in", "打开 {tool} 并登录"},
+			UnnamedStep:   Text{"Open the tool and sign in", "打开工具并登录"},
+			UnnamedButton: openUnnamed,
+			Button:        open, Target: "openTool",
 		},
 		CodeLoginExpired: {
-			Reason: Text{"The sign-in has expired", "登录已过期"},
-			Step:   Text{"Open {tool} and sign in again", "打开 {tool} 并重新登录"},
-			Button: open, Target: "openTool",
+			Reason:        Text{"The sign-in has expired", "登录已过期"},
+			Step:          Text{"Open {tool} and sign in again", "打开 {tool} 并重新登录"},
+			UnnamedStep:   Text{"Open the tool and sign in again", "打开工具并重新登录"},
+			UnnamedButton: openUnnamed,
+			Button:        open, Target: "openTool",
 		},
 		CodeKeychainUnset: keychain, CodeKeychainUnavailable: keychain, CodeKeychainNotFound: keychain,
 		CodeKeychainDenied: {
@@ -234,8 +248,9 @@ func commonDisplays() map[Code]CauseDisplay {
 			Button: Text{"Check the plan with the provider", "向服务商确认套餐"}, Target: "explain",
 		},
 		CodeUsageNotReported: {
-			Reason: Text{"{tool} reports no usage percentage; only the balance is shown", "{tool} 不提供用量百分比，只显示余额"},
-			Step:   Text{"No action needed", "不用处理"}, Target: "explain", Informational: true,
+			Reason:        Text{"{tool} reports no usage percentage; only the balance is shown", "{tool} 不提供用量百分比，只显示余额"},
+			UnnamedReason: Text{"No usage percentage is reported; only the balance is shown", "不提供用量百分比，只显示余额"},
+			Step:          Text{"No action needed", "不用处理"}, Target: "explain", Informational: true,
 		},
 		CodeUnsupportedLogin: {
 			Reason: Text{"This sign-in type is not supported for reading", "还读不了这种登录方式"},
@@ -248,9 +263,10 @@ func commonDisplays() map[Code]CauseDisplay {
 			Button: Text{"Use the replacement tool", "改用替代工具"}, Target: "explain",
 		},
 		CodeOptionRejected: {
-			Reason: Text{"{tool} is too old", "{tool} 版本太旧"},
-			Step:   Text{"Update the tool, then refresh", "更新这个工具后刷新"},
-			Button: Text{"Update the tool", "更新这个工具"}, Target: "explain",
+			Reason:        Text{"{tool} is too old", "{tool} 版本太旧"},
+			UnnamedReason: Text{"This tool is too old", "这个工具版本太旧"},
+			Step:          Text{"Update the tool, then refresh", "更新这个工具后刷新"},
+			Button:        Text{"Update the tool", "更新这个工具"}, Target: "explain",
 		},
 		CodeParseError:          {Button: Text{"Open Settings", "打开设置"}, Target: "openSettings"},
 		CodeSchemaChanged:       {Button: Text{"Open Settings", "打开设置"}, Target: "openSettings"},
@@ -310,9 +326,10 @@ func toolDisplays() map[causeKey]CauseDisplay {
 			Step:   Text{"Open Antigravity", "打开 Antigravity"}, Target: "openTool", Informational: true,
 		},
 		{kiroID, CodeNotFound}: {
-			Reason: Text{"Can't find the {tool} command", "找不到 {tool} 命令"},
-			Step:   Text{"Check connected tools in Settings", "到设置里检查已连接的工具"},
-			Button: Text{"Install kiro-cli", "安装 Kiro 命令行工具"}, Target: "installTool", Settings: true,
+			Reason:        commonCauses[CodeNotFound].Reason,
+			UnnamedReason: commonCauses[CodeNotFound].UnnamedReason,
+			Step:          Text{"Check connected tools in Settings", "到设置里检查已连接的工具"},
+			Button:        Text{"Install kiro-cli", "安装 Kiro 命令行工具"}, Target: "installTool", Settings: true,
 		},
 		{kiroID, CodeNotSignedIn}: kiroSignIn, {kiroID, CodeLoginExpired}: kiroSignIn, {kiroID, CodeUnsupportedLogin}: kiroSignIn,
 	}
