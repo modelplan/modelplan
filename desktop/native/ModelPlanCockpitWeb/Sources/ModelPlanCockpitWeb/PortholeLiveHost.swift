@@ -112,7 +112,6 @@ import WebKit
     }
   }
   func setVisible(_ visible: Bool) { guard conditions.visible != visible else { return }; conditions.visible = visible; apply() }
-  func setFieldOpen(_ open: Bool) { guard conditions.fieldOpen != open else { return }; conditions.fieldOpen = open; apply() }
   /// The cockpit's page zoom or window changed: the same scene, re-placed and re-drawn at the new size.
   func layoutChanged() { guard renderer != nil else { return }; compose(); drawFrame() }
   func discard() { conditions.pageWants = false; spec = nil; apply() }

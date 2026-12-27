@@ -22,10 +22,9 @@ import ModelPlanWire
     addTeardownBlock { try? FileManager.default.removeItem(at: root) }
     let html = Data("<!doctype html><title>synthetic</title>".utf8)
     try html.write(to: root.appendingPathComponent("index.html"))
-    try html.write(to: root.appendingPathComponent("field.html"))
     let manifest = try JSONSerialization.data(withJSONObject: [
       "schemaVersion": 1, "edition": "community", "interfaceOnly": true,
-      "files": ["index.html": VerifiedCockpitBundle.digest(html), "field.html": VerifiedCockpitBundle.digest(html)],
+      "files": ["index.html": VerifiedCockpitBundle.digest(html)],
     ])
     try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
     return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
@@ -130,32 +129,6 @@ import ModelPlanWire
     page.open()
     for _ in 0..<500 where failures.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertEqual(failures, [.bundleResource])
-  }
-
-  /// Finding 1 (P1): a press on the enlarged field, outside the smaller cockpit under it, reached the cockpit's
-  /// local press monitor as an outside click and closed the cockpit (and, through the console, the field).
-  func testAPressOnTheEnlargedFieldDoesNotCloseTheAttachedCockpit() throws {
-    let icon = try menuBarIcon()
-    let bundle = try bundle()
-    let page = try page(bundle, reduceMotion: true, icon: icon)
-    defer { page.discard() }
-    page.open(); detachSyntheticLoad(page)
-    XCTAssertTrue(page.isAttached)
-    let cockpit = try XCTUnwrap(page.window).frame
-    let field = CockpitFieldPanel(bundle: bundle)
-    field.open(payload: "{}", near: cockpit)
-    defer { field.close() }
-    let fieldWindow = try XCTUnwrap(field.verificationWindow)
-    XCTAssertEqual(fieldWindow.identifier, CockpitWindowController.fieldWindowIdentifier)
-    let f = fieldWindow.frame
-    let press = try XCTUnwrap([CGPoint(x: f.minX + 4, y: f.midY), CGPoint(x: f.maxX - 4, y: f.midY), CGPoint(x: f.minX + 4, y: f.minY + 4)]
-      .first { !cockpit.contains($0) }, "the field is wider than the cockpit")
-    page.localPress(in: fieldWindow, at: press, eventType: .leftMouseDown)
-    XCTAssertNotNil(page.window, "a press on the field it opened keeps the attached cockpit")
-    XCTAssertTrue(field.isOpen)
-    page.localPress(in: nil, at: press, eventType: .leftMouseDown)
-    XCTAssertNil(page.window, "a press on bare desktop still closes it (at once with Reduce Motion)")
-    XCTAssertEqual(failures, [])
   }
 
   /// Keeps the main actor busy past the close's 120 ms wait, so that wait has ended when the next line runs.

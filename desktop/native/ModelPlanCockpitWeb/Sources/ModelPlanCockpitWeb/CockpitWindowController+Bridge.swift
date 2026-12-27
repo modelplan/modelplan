@@ -64,8 +64,6 @@ extension CockpitWindowController {
         }
         waiter?.resume()
       case .action(let intent):
-        // D644 / design 3.7: the porthole pauses while the Model Map is open; fieldClosed() resumes it.
-        if case .openField = intent { porthole?.setFieldOpen(true) } else if case .openFieldAt = intent { porthole?.setFieldOpen(true) }
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
@@ -246,18 +244,6 @@ extension CockpitWindowController {
   /// Plugin columns: one reading for a running plugin. Dropped while the page is hidden or has no plugin state.
   public func sendPluginData(id: String, data: [String: Any]) {
     guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.pluginData(id: id, data: data) else { return }
-    delivery.send(raw, onRejected: { true })
-  }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection (a public model id, nil for a clear) selects the same model on
-  /// the page's HUD, faders and porthole. Presentation only: a page that cannot show it keeps working.
-  /// Owner 11-19 (#1062): tells the page the enlarged field closed, so a click bouncing off the close does not reopen it.
-  public func fieldClosed() {
-    porthole?.setFieldOpen(false)
-    guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.fieldClosed() else { return }
-    delivery.send(raw, onRejected: { true })
-  }
-  public func selectModel(_ id: String?) {
-    guard bridge.ready, !bridge.blocked, !ending, let raw = try? bridge.setSelection(id) else { return }
     delivery.send(raw, onRejected: { true })
   }
   public func updateScope(_ key:String) {

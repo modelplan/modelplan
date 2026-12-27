@@ -59,9 +59,6 @@ import OSLog
     var blocksHints: Bool { inviteVisible || env.host.hints.preferences.tour.phase == .running }
 
     private func text(_ value: SettingsText) -> String { value.value(env.language()) }
-    private var fieldOpen: Bool {
-        NSApp.windows.contains { $0.identifier == CockpitWindowController.fieldWindowIdentifier && $0.isVisible }
-    }
 
     // MARK: Entry points
 
@@ -196,7 +193,6 @@ import OSLog
         if tour.step == .launchButton, env.cockpitShowing() { apply(.cockpitOpened); return }
         // Steps 2 and 3 describe the open cockpit. Hide the bubble while the Model Fleet is open.
         if tour.step != .launchButton, !env.cockpitShowing() { presenter.hide(); return }
-        if fieldOpen { presenter.hide(); return }
         env.refreshCockpitFrames(); startPolling()
         var context = TourContext()
         context.gaugesOff = env.widgetTurnedOff()

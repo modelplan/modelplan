@@ -628,7 +628,7 @@ extension CockpitWindowController {
   public func windowDidResignKey(_ notification: Notification) {
     // Spec item 1: key moving to another of our windows closes the attached cockpit, as Maccy's panel does. Not when
     // the app is not active (an accessory app that was never activated: our own helper took key) and not for a panel
-    // the cockpit owns (Help overlay, hint, the enlarged field).
+    // the cockpit owns (Help overlay or hint).
     if NSApp.isActive, let window, window.isVisible, let key = NSApp.keyWindow, key !== window, !Self.isOwnedChild(key) {
       _ = dismissal.request(.keyResigned)
     }
@@ -639,7 +639,7 @@ extension CockpitWindowController {
     #if DEBUG && !MODELPLAN_E2E_JOURNEY
     if id == debugFeelTuningIdentifier, window?.parent is CockpitPanel { return true }
     #endif
-    return id == helpOverlayIdentifier || id == fieldWindowIdentifier
+    return id == helpOverlayIdentifier
   }
   /// macrev2-845-1: a detached cockpit that lands on another display without a drag (the system moved it) is fitted
   /// to that display, as a drop is.
@@ -658,7 +658,7 @@ extension CockpitWindowController {
     applyLayout()
     rememberPlace(window.frame)
   }
-  /// The cockpit window's frame while it is on screen (the field opens on its display), else nil.
+  /// The cockpit window's frame while it is on screen, else nil.
   public var cockpitFrame: CGRect? {
     guard let window, window.isVisible, !ending else { return nil }
     return window.frame
