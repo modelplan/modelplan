@@ -230,25 +230,39 @@ extension G1SettingsJourneys {
             XCTAssertEqual(frame.finish, dark ? .black : .silver)
             window.center()
         }
-        let calendar = Calendar.current
-        let today = try XCTUnwrap(calendar.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
-        let older = try XCTUnwrap(calendar.date(byAdding: .day, value: -6, to: today))
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         var images: [[String: Any]] = []
-        for (state, date) in [(SettingsUpdateState.current, today), (.failed, older)] {
-            updater.lastUpdateCheckDate = date
-            updater.onStateChange?(state, nil)
+        // A check just pressed for: every result carries today's date. The offer comes last, because a failed check
+        // keeps a version already found.
+        let states: [SettingsUpdateState] = native ? [.current, .failed, .available] : [.current, .failed]
+        for state in states {
+            updater.lastUpdateCheckDate = today
+            updater.onStateChange?(state, state == .available ? AppUpdateOffer(buildVersion: "980", displayVersion: "9.8.7") : nil)
             let result: SettingsText
-            if state == .current {
-                result = .init("Up to date", native ? "已是最新版本" : "已是最新")
-            } else {
-                result = .init("Could not check for updates", native ? "无法检查更新" : "没能检查更新")
+            switch state {
+            case .current: result = .init("Up to date", native ? "已是最新版本" : "已是最新")
+            case .available: result = .init("Available: 9.8.7", "可用版本：9.8.7")
+            default: result = .init("Could not check for updates", native ? "无法检查更新" : "没能检查更新")
             }
             let note = result.value(language) + " · " + editor.context.updateCheckDateText(language: language, automatic: false)
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
-            XCTAssertTrue(flatten(content).compactMap { ($0 as? NSTextField)?.stringValue }.contains(note), note)
+            let line = try XCTUnwrap(flatten(content).compactMap { $0 as? NSTextField }.first { $0.stringValue == note }, note)
+            // The former window is night only in every normal-entry build: each redraw puts darkAqua back. As
+            // teSettings does for the older pictures of this window, repaint it for the finish after the last redraw,
+            // so that the silver pictures show the line on light. A user of this window sees only the dark one.
+            if native { window.appearance = NSApplication.shared.appearance }
             let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
             images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
+            guard state == .available else { continue }
+            // Measured after the capture: the row has settled its wrapping width by then.
+            let button = try XCTUnwrap(flatten(content).compactMap { $0 as? NSButton }.first {
+                $0.accessibilityIdentifier() == "settings.updateStatus" && !$0.isHiddenOrHasHiddenAncestor
+            })
+            XCTAssertEqual(button.title, locale == "zh-CN" ? "安装更新" : "Install update")
+            XCTAssertLessThan(line.frame.height, 24, "\(note) stays on one line")
+            XCTAssertFalse(line.convert(line.bounds, to: nil).intersects(button.convert(button.bounds, to: nil)),
+                           "\(note) is clear of the button")
         }
         guard !native else { return images }
         await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)
