@@ -654,6 +654,8 @@
       }
     },
     "usage": {
+      "accountingVersion": 1,
+      "pricingPublicationId": "synthetic",
       "measure": "synthetic",
       "today": {
         "bindings": [
@@ -814,7 +816,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -825,7 +828,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       },
       "recent7d": {
         "bindings": [
@@ -986,7 +991,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -997,7 +1003,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       },
       "recent30d": {
         "bindings": [
@@ -1158,7 +1166,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -1169,7 +1178,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       }
     },
     "providerHistory": [

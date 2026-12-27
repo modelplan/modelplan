@@ -8,8 +8,7 @@ import { historyRunningUntil } from '../session-activity.js';
 import { memberModelList } from '../plan-models.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import type { CockpitRange } from '../range.js';
-import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from '../skins/te/usage-data.js';
-
+import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export interface ModelKey {
   model: Pick<WireCockpitPublicationModel, 'id' | 'name' | 'efforts' | 'recommended'>;

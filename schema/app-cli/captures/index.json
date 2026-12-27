@@ -2455,7 +2455,24 @@
     {
       "file": "WireCockpitUsage.json",
       "type": "WireCockpitUsage",
-      "optional": [],
+      "optional": [
+        {
+          "field": "accountingVersion",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "pricingPublicationId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "measure",
         "today",
@@ -2594,6 +2611,14 @@
       "optional": [
         {
           "field": "models",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherModels",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -2788,6 +2813,22 @@
         },
         {
           "field": "unboundModels",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherSubscriptionProjects",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "otherUnboundModels",
           "omission": true,
           "null": false,
           "wrongType": false,

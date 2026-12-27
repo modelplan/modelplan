@@ -515,7 +515,9 @@ export type WireCockpitToday = {
 };
 
 export type WireCockpitUsage = {
+  readonly "accountingVersion"?: number;
   readonly "measure": string;
+  readonly "pricingPublicationId"?: string;
   readonly "recent30d": WireCockpitUsageWindow;
   readonly "recent7d": WireCockpitUsageWindow;
   readonly "today": WireCockpitUsageWindow;
@@ -563,6 +565,7 @@ export type WireCockpitUsageProject = {
 
 export type WireCockpitUsageProjectScope = {
   readonly "models"?: ReadonlyArray<WireCockpitUsageScopedModel>;
+  readonly "otherModels"?: number;
   readonly "otherProjects": number;
   readonly "projects": ReadonlyArray<WireCockpitUsageScopedProject>;
   readonly "sessionCount": number;
@@ -622,6 +625,8 @@ export type WireCockpitUsageWindow = {
   readonly "costUsd": number | null;
   readonly "otherProjects": WireCockpitUsageOther;
   readonly "otherSessions": WireCockpitUsageOther;
+  readonly "otherSubscriptionProjects"?: number;
+  readonly "otherUnboundModels"?: number;
   readonly "projectCount": number;
   readonly "projects": ReadonlyArray<WireCockpitUsageProject>;
   readonly "sessionCount": number;
@@ -3533,7 +3538,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitUsage": {
     "additionalProperties": false,
     "properties": {
+      "accountingVersion": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "measure": {
+        "type": "string"
+      },
+      "pricingPublicationId": {
+        "maxLength": 128,
+        "minLength": 1,
         "type": "string"
       },
       "recent30d": {
@@ -3808,6 +3822,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 128,
         "type": "array"
+      },
+      "otherModels": {
+        "minimum": 0,
+        "type": "integer"
       },
       "otherProjects": {
         "minimum": 0,
@@ -4158,6 +4176,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "otherSessions": {
         "$ref": "#/$defs/CockpitUsageOther"
+      },
+      "otherSubscriptionProjects": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "otherUnboundModels": {
+        "minimum": 0,
+        "type": "integer"
       },
       "projectCount": {
         "type": "integer"

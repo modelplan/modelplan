@@ -609,6 +609,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, cockpitPublicationStateContextKey{}, s.clientCapabilities[CapabilityCockpitPublicationStateV1])
 	base = context.WithValue(base, cockpitVisibleScopeContextKey{}, s.clientCapabilities[CapabilityCockpitVisibleScopeV1])
 	base = context.WithValue(base, cockpitHistoryContextKey{}, s.clientCapabilities[CapabilityCockpitHistoryV1])
+	base = context.WithValue(base, cockpitDisplayCoverageContextKey{}, s.clientCapabilities[CapabilityCockpitDisplayCoverageV1])
 	base = context.WithValue(base, cockpitLocalCountsContextKey{}, s.clientCapabilities[CapabilityCockpitLocalCountsV1])
 	base = context.WithValue(base, accountTodayContextKey{}, s.clientCapabilities[CapabilityAccountTodayV1])
 	base = context.WithValue(base, apiAccountsContextKey{}, s.clientCapabilities[CapabilityAPIAccountsV1])

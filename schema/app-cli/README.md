@@ -470,6 +470,8 @@ engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
 
 Clients that also declare `cockpitLocalCountsV1` receive optional `history.localCounts` from existing admitted local count caches. Each entry has an exact source identity, reader availability and observed counts for today, seven and thirty local calendar days. Each range specifies its measure (`reader-total`, `input-output`, or `output`) and has nullable tokens. A range without usable observations is unknown. A current verified source-wide display binding may provide a subscription reference, but carries no historical session ownership. These observations do not establish complete range coverage, billed usage, cost, generation speed, or quota. Older clients continue to receive their existing history contract. Antigravity's UTC cache view remains available to existing readers; local-day rows are computed from the admitted deduplicated events during refresh.
 
+Clients declaring both `cockpitHistoryV1` and `cockpitDisplayCoverageV1` receive the ledger `accountingVersion` and, when priced, the verified `pricingPublicationId` in `history.usage`. The windows give the number of omitted subscription scopes (`otherSubscriptionProjects`) and unbound models (`otherUnboundModels`). Each listed scope gives its omitted model count (`otherModels`). A negotiated reply omits zero counts. Earlier replies give no guarantee that a bounded list is complete. The counts describe the ranking after grouping by safe model identity, before clipping it for transport.
+
 ### Desktop notices (P2-41)
 
 Clients opt in with `desktopNoticesV1` and send the complete policy with

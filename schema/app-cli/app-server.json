@@ -2683,7 +2683,16 @@
     "CockpitUsage": {
       "additionalProperties": false,
       "properties": {
+        "accountingVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "measure": {
+          "type": "string"
+        },
+        "pricingPublicationId": {
+          "maxLength": 128,
+          "minLength": 1,
           "type": "string"
         },
         "recent30d": {
@@ -2958,6 +2967,10 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "otherModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "otherProjects": {
           "minimum": 0,
@@ -3308,6 +3321,14 @@
         },
         "otherSessions": {
           "$ref": "#/$defs/CockpitUsageOther"
+        },
+        "otherSubscriptionProjects": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "otherUnboundModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "projectCount": {
           "type": "integer"
