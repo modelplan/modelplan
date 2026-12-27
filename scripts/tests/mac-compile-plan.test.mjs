@@ -180,6 +180,26 @@ test("#3970: the debug build runs a file guarded by #if DEBUG", () => {
   }
 });
 
+test("#3970: only whole conditions known to be true keep guarded Mac tests in the filter", () => {
+  const pkg = "desktop/native/ModelPlanResources";
+  const file = `${pkg}/Tests/ModelPlanResourcesTests/SystemResourceReaderTests.swift`;
+  const source = `#if canImport(Darwin)
+import XCTest
+final class SystemResourceReaderTests: XCTestCase {
+  func testSavedOffSamplerNeverReadsTicks() {}
+}
+#endif`;
+  const files = [`${pkg}/Package.swift`, file];
+  for (const condition of ["canImport(Darwin)", "canImport(AppKit)", "os(macOS)", "DEBUG"]) {
+    const [row] = plan([file], files, () => source.replace("canImport(Darwin)", condition), {}, undefined, {});
+    assert.deepEqual([row.mode, row.filter], ["filter", "SystemResourceReaderTests"], condition);
+  }
+  for (const condition of ["CUSTOM_FLAG", "canImport(Darwin) && CUSTOM_FLAG", "DEBUG_EXTRA"]) {
+    const [row] = plan([file], files, () => source.replace("canImport(Darwin)", condition), {}, undefined, {});
+    assert.deepEqual([row.mode, row.filter], ["build-tests", ""], condition);
+  }
+});
+
 test("#3970: the same guard boundaries apply to a standalone package", () => {
   const file = "desktop/native/Sub/Tests/Guarded.swift";
   const inputs = { "desktop/native/Sub/Package.swift": "", [file]: "#if MANUAL\nclass Journey: XCTestCase {}\n#endif" };

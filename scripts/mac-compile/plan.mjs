@@ -111,7 +111,8 @@ function optInClasses(classes, sources, skips) {
 function flaggedFile(source) {
   const lines = source.replace(/\/\*[\s\S]*?\*\//g, "").split("\n")
     .map((line) => line.trim()).filter((line) => line && !line.startsWith("//"));
-  return lines[0]?.startsWith("#if ") && lines[0] !== "#if DEBUG" && lines.at(-1) === "#endif";
+  return lines[0]?.startsWith("#if ") && lines.at(-1) === "#endif"
+    && !/^#if (?:DEBUG|canImport\((?:Darwin|AppKit)\)|os\(macOS\))$/.test(lines[0]);
 }
 
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
