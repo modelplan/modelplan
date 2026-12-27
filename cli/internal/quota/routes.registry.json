@@ -1453,6 +1453,7 @@
         ]
       },
       "reader": "gemini",
+      "adapter": "gemini",
       "scope": "gemini.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [
@@ -1506,6 +1507,7 @@
         ]
       },
       "reader": "grok",
+      "adapter": "grok",
       "scope": "grok.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [
@@ -1558,6 +1560,7 @@
             ] }
         ]
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.saved_login",
       "status": "unmigrated",
@@ -1612,6 +1615,7 @@
             ] }
         ]
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.api_key",
       "status": "unmigrated",
@@ -1649,6 +1653,7 @@
     },
     {
       "id": "cursor.saved_login",
+      "adapter": "cursor",
       "candidate": {
         "required": false,
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
@@ -1717,6 +1722,7 @@
             ] }
         ]
       },
+      "adapter": "minimax",
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
       "status": "unmigrated",
@@ -1762,6 +1768,7 @@
       "journey": {
         "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
       },
+      "adapter": "deepseek",
       "reader": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "status": "unmigrated",
@@ -1817,6 +1824,7 @@
             ] }
         ]
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
       "status": "unmigrated",
@@ -1870,6 +1878,7 @@
             ] }
         ]
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
       "status": "unmigrated",

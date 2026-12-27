@@ -178,6 +178,23 @@ const (
 	openCodeGoFromStore  = "store"  // the key OpenCode saved in its own store, under the store scope (D529)
 )
 
+// SelectedRoute follows the same source precedence as the native collector.
+func (openCodeGoAdapter) SelectedRoute(p Paths) string {
+	admission := admissionFor(p)
+	state, mode := admission.State(), admission.Mode()
+	if !state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageAPIKey, mode) && !state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+		return ""
+	}
+	switch openCodeGoSource(p, openCodeGoKeyEnv(p)) {
+	case openCodeGoFromManual, openCodeGoFromEnv:
+		return "opencodego.api_key"
+	case openCodeGoFromStore:
+		return "opencodego.opencode_store"
+	default:
+		return ""
+	}
+}
+
 // openCodeGoSource names the one source this read may send, or "" when none may be sent.
 //   - An entered key is the only key used (D90) and goes only under the key scope: allowing just the store
 //     scope never sends it, nor falls back to another key (macrevb-1388-2).
