@@ -8,7 +8,8 @@ public enum SettingsLoginGuidance {
 }
 
 public extension SettingsPageContext {
-    /// Both About views use the updater's date and the same local calendar.
+    /// Both About views use the updater's date and the same local calendar. Sparkle stamps that date when a check
+    /// starts and again when it ends, whether or not it failed, so after a failed check it is the time of an attempt.
     func updateCheckDateText(language: SettingsLanguage, automatic: Bool) -> String {
         guard let date = lastUpdateCheckDate else { return "" }
         let calendar = Calendar.current
@@ -24,6 +25,10 @@ public extension SettingsPageContext {
             formatter.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
         }
         let value = formatter.string(from: date)
+        if updateState == .failed {
+            if english { return today ? "Tried today at \(value)" : "Last tried \(value)" }
+            return today ? "今天 \(value) 试过" : "上次尝试 \(value)"
+        }
         if english { return today ? "Checked today at \(value)" : "Last checked \(value)" }
         if today { return "今天 \(value) 检查过" }
         return automatic ? "\(value) 检查过" : "上次检查 \(value)"

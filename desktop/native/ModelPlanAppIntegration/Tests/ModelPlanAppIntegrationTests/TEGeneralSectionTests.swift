@@ -461,12 +461,26 @@ import ModelPlanWire
         var context = editor.context
         context.capabilities.updateServiceAvailable = true
         context.updateState = .failed
-        context.lastUpdateCheckDate = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
-        editor.update(context: context)
-        for (language, note) in [(SettingsLanguage.english, "Could not check for updates · Checked today at 10:12"),
-                                 (.chinese, "没能检查更新 · 今天 10:12 检查过")] {
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        let older = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -6, to: today))
+        let sameYear = Calendar.current.isDate(older, equalTo: today, toGranularity: .year)
+        for language in [SettingsLanguage.english, .chinese] {
             try await speak(editor, language)
-            XCTAssertTrue(shown(TEAboutSection(editor: editor, finish: .silver)).contains(note))
+            let english = language == .english
+            let day = DateFormatter()
+            day.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
+            day.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
+            let failed = english ? "Could not check for updates" : "没能检查更新"
+            // The updater's date is the attempt's: a failed line never says that the check happened.
+            for (date, words) in [(today, english ? "Tried today at 10:12" : "今天 10:12 试过"),
+                                  (older, (english ? "Last tried " : "上次尝试 ") + day.string(from: older))] {
+                context.lastUpdateCheckDate = date
+                editor.update(context: context)
+                let notes = shown(TEAboutSection(editor: editor, finish: .silver))
+                XCTAssertTrue(notes.contains(failed + " · " + words), "\(notes)")
+                XCTAssertFalse(notes.contains { $0.hasPrefix(failed) && ($0.contains("Checked") || $0.contains("检查过")) },
+                               "\(notes)")
+            }
         }
     }
 

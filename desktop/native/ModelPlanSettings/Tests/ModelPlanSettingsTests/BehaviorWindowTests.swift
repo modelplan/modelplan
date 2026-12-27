@@ -121,19 +121,26 @@ import XCTest
             day.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
             day.calendar = calendar
             day.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
-            let todayNote = english ? "Checked today at 10:12" : "今天 10:12 检查过"
-            let olderNote = (english ? "Last checked " : "上次检查 ") + day.string(from: older)
-            let results: [(SettingsUpdateState, String)] = [
-                (.current, english ? "Up to date" : "已是最新版本"),
-                (.failed, english ? "Could not check for updates" : "无法检查更新")
+            let checkedToday = english ? "Checked today at 10:12" : "今天 10:12 检查过"
+            let checkedOlder = (english ? "Last checked " : "上次检查 ") + day.string(from: older)
+            // The updater's date is the attempt's, so a failed check is never worded as one that happened.
+            let triedToday = english ? "Tried today at 10:12" : "今天 10:12 试过"
+            let triedOlder = (english ? "Last tried " : "上次尝试 ") + day.string(from: older)
+            let results: [(SettingsUpdateState, String, String, String)] = [
+                (.current, english ? "Up to date" : "已是最新版本", checkedToday, checkedOlder),
+                (.failed, english ? "Could not check for updates" : "无法检查更新", triedToday, triedOlder)
             ]
-            for (state, result) in results {
+            for (state, result, todayNote, olderNote) in results {
                 context.updateState = state
                 for (date, note) in [(today, todayNote), (older, olderNote)] {
                     context.lastUpdateCheckDate = date
                     editor.update(context: context)
                     let displayed = labels(try XCTUnwrap(controller.window?.contentView))
                     XCTAssertTrue(displayed.contains(result + " · " + note), "\(displayed)")
+                    if state == .failed {
+                        XCTAssertFalse(displayed.contains { $0.hasPrefix(result) && ($0.contains("Checked") || $0.contains("检查过")) },
+                                       "\(displayed)")
+                    }
                 }
             }
         }
