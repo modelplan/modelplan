@@ -82,13 +82,17 @@ jobs:
           ref: ${{ inputs.sha }}
           persist-credentials: false
       - name: Take the scripts from main
+        id: trusted
         # The same checkout: main is fetched as data (the partition reads its exclusions through origin/main).
         run: |
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
           git fetch -q --no-tags --depth=1 origin main
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json | tar -x -C "$trusted"
+          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json desktop/native/tools/ci/native-test-partition.json | tar -x -C "$trusted"
+          # Keep the same trusted policy across both runner invocations, before any PR code runs.
+          partition=$(python3 -I -c 'import json, sys; print(json.dumps(json.load(sys.stdin)))' < "$trusted/desktop/native/tools/ci/native-test-partition.json")
+          echo "partition=$partition" >> "$GITHUB_OUTPUT"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive HEAD -- scripts | tar -x -C "$trusted"
           { echo "TRUSTED=$trusted"
@@ -167,6 +171,7 @@ jobs:
         env:
           PLAN: ${{ inputs.plan }}
           PHASE: build
+          MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
         run: |
@@ -243,6 +248,7 @@ jobs:
         timeout-minutes: 45
         env:
           PHASE: test
+          MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"

@@ -308,6 +308,7 @@ func codexCLIDiagnostic(c *codexCLI) string {
 // ModelPlan caches. In particular it never calls ReadPermitted, whose legacy
 // paths can open tool-owned session files or inspect current login state.
 func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
+	p.diagnosticsOnly = true
 	policy, _ := consent.Current()
 	cat := loadReaderCatalogue(p.Cache)
 	if cat == nil {
@@ -316,6 +317,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	presence := map[string]bool{}
 	antigravityRuntime, _ := consent.Definition(consent.ScopeAntigravityRuntimeUsage)
 	env := detect.Local()
+	env.OpenCodeStoreFilesOnly = true
 	deepseekKey := ManualKeyPresence(p.Cache, deepseekVendor)
 	pending := !env.DeepSeekKeySet && deepseekKey == ManualKeyMigrationNeeded
 	env.DeepSeekKeySet = env.DeepSeekKeySet || deepseekKey != ""
@@ -544,13 +546,12 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	rows = append(rows, row)
 	// D506 backstop: a subscription read under the same consent that the report no longer joins is a
 	// diagnostic event, not "not read yet".
-	// Cache-only (macrevb-1356-2): the same join the report applies, on the cached aggregate entries;
-	// no report is built, so no tool-owned history is opened.
+	// A blocked selection already has a cause. Only admitted readings can be lost.
 	if selectionErr == nil {
 		for i := range rows {
 			x, chosen := selected[rows[i].Provider]
 			e, cached := old[rows[i].Provider]
-			if !chosen || !cached || x.Backend != BackendNative || !legacyNativeReader(p, x.Provider) {
+			if !chosen || !cached || x.Blocked != "" || x.Backend != BackendNative || !legacyNativeReader(p, x.Provider) {
 				continue
 			}
 			if _, joined := native.nativeJoin(p, x, e, true, now); !joined && readingLost(p, x.Provider, e) {
@@ -779,7 +780,7 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	} else if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
 		key.Presence = "unknown"
 	}
-	store := routeDiagnostic(admission, "stored-key", storeScope, openCodeGoStorePresent())
+	store := routeDiagnostic(admission, "stored-key", storeScope, p.openCodeGoStorePresent())
 	if mode == consent.Passive && store.Consent != "denied" {
 		store.Admitted, store.Reason = false, "privacy_passive"
 	}

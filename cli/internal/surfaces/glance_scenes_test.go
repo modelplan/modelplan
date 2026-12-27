@@ -105,6 +105,8 @@ func tableScenes() []scene {
 		{Name: "used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(five(0, hour)), week(40, 4*day)}}, lasting("claude")}},
 		{Name: "all_used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(week(0, hour))}}, {tool: "claude", windows: []rows.WindowInput{noReturn(week(0, hour))}}}},
 		{Name: "overage", input: []sub{{tool: "cursor", windows: []rows.WindowInput{paid}}, lasting("claude")}},
+		{Name: "tight_announced", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}, lasting("claude")},
+			ResetEvents: []rows.ResetEvent{tightAnnouncement()}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday2042))}},
 		{Name: "announced_claude", input: two, ResetEvents: []rows.ResetEvent{func() rows.ResetEvent {
 			e := reset("announced", "announced", now.Add(29*hour))
