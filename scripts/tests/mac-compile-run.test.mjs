@@ -47,7 +47,7 @@ fi`);
 });
 
 // Model the trusted runner checkout and the separate PR working directory.
-function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false } = {}) {
+function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false, olderJob = false } = {}) {
   const pkg = "desktop/native/ModelPlanAppIntegration";
   const partition = "desktop/native/tools/ci/native-test-partition.json";
   const d = setupTests(mode, `if [ "$1" = test ]; then
@@ -69,6 +69,13 @@ fi`);
     const allowedSkips = Object.fromEntries(ids.map(id => [id, { leg: "headless", reason: "fixture" }]));
     const app = { packagePath: pkg, testModule: "ModelPlanAppIntegrationTests", allowedSkips };
     fs.writeFileSync(file, JSON.stringify({ packages: { "app-integration": app } }));
+  }
+  if (olderJob) {  // its definition lays only the scripts down, but main is fetched in the checkout
+    const git = (...args) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: d }).status, 0, args[0]);
+    const own = fs.readFileSync(path.join(d, partition));
+    fs.renameSync(path.join(trusted, partition), path.join(d, partition));
+    for (const args of [["init", "-q"], ["add", partition], ["commit", "-qm", "main"], ["update-ref", "refs/remotes/origin/main", "HEAD"]]) git(...args);
+    fs.writeFileSync(path.join(d, partition), own);
   }
   fs.writeFileSync(path.join(d, "plan.tsv"), `${pkg}\tapp\t${mode}\t${filter}\tNone\n`);
   return run(d, {}, path.join(scripts, "run.sh"));
@@ -98,6 +105,14 @@ test("#3970: a test replacing the trusted partition cannot authorize its own ski
   const result = runWithSkips(log, ["Suite/testListed"], { replacePartition: true });
   assert.notEqual(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /no tests ran/);
+});
+
+test("a job definition older than run.sh still gets main's partition, not the pull request's", () => {
+  const ok = runWithSkips(skippedCase, ["Suite/testListed"], { olderJob: true });
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /all 1 skipped by rule/);
+  const own = runWithSkips(skippedCase.replace("testListed", "testUnlisted"), ["Suite/testListed"], { olderJob: true });
+  assert.notEqual(own.status, 0, own.stdout + own.stderr);
 });
 
 test("#3970: one pass plus a skip still passes", () => {
