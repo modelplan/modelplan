@@ -119,6 +119,28 @@ import ModelPlanCommunityHost
         XCTAssertEqual(surface.shows, 4, "an interrupted page still comes back")
         flow.dispose()
     }
+    /// Reopening the app while the page is up inspects first. A close during that wait is the later word: it stays closed.
+    func testAPageClosedWhileAReopenStillInspectsStaysClosed() async throws {
+        let application = try application(), backend = ConnectionBackendFake(), surface = ConnectionSurfaceFake(); var activations = 0
+        let flow = try CommunityConnectionFlow(application: application, backend: backend, canPresent: { true },
+            showSettings: { _ in XCTFail("unexpected") }, activate: { activations += 1 }, makeFirstRun: { _ in surface })
+        await flow.presentSetupAtLaunch()
+        XCTAssertEqual(surface.shows, 1)
+        backend.pauseDetect = true
+        let reopen = Task { await flow.reopenSetup() }
+        for _ in 0..<100 where backend.detectGate == nil { await Task.yield() }
+        let gate = try XCTUnwrap(backend.detectGate)
+        surface.onClosed?()
+        gate.resume(returning: backend.snapshot)
+        await reopen.value
+        XCTAssertEqual(surface.shows, 1, "the closed page stays closed")
+        XCTAssertEqual(activations, 1)
+        XCTAssertFalse(flow.isPresentingSetup)
+        backend.pauseDetect = false
+        await flow.reopenSetup()
+        XCTAssertEqual(surface.shows, 2, "the next press opens it again")
+        flow.dispose()
+    }
     func testSleepTakesAnOpenPageAwayAndBringsItBackWithoutTakingFocus() async throws {
         let application = try application(), surface = ConnectionSurfaceFake(); var activations = 0
         let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },

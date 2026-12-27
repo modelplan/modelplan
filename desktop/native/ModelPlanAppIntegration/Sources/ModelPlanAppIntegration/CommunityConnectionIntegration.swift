@@ -49,7 +49,8 @@ import ModelPlanCommunityHost
     private let makeFirstRun: @MainActor (SettingsEditor) -> any SettingsWindowSurface
     private var surface: (any SettingsWindowSurface)?
     private var generation: UInt64 = 0
-    /// The user's own open of the page that is on its way. A suspend or a newer request ends it by changing `generation`.
+    /// The user's own open of the page that is on its way. A suspend, a newer request or the user closing the page ends
+    /// it by changing `generation`.
     private var opening: UInt64?
     private var navigation: UUID?
     private var disposed = false
@@ -161,6 +162,8 @@ import ModelPlanCommunityHost
         guard let surface, eligible(token) else { return }
         (surface as? FirstRunClosing)?.onClosed = { [weak self] in
             guard let self, self.isPresentingSetup else { return }
+            // The user's close is later than an open that is still on its way, so that open ends too.
+            if self.opening == self.generation { self.generation &+= 1 }
             self.isPresentingSetup = false; self.onSetupClosed?()
         }
         (surface as? FirstRunFocusing)?.focus = tool
