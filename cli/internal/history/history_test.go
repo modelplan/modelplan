@@ -1,7 +1,9 @@
 package history
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +54,47 @@ func TestRisesGoToTheConfigurationThatSawThem(t *testing.T) {
 	l = Load(cache)
 	if len(l.Cycles) != 2 || !l.Cycles[0].Done(reset.Add(time.Hour)) || !l.Cycles[1].HitLimit {
 		t.Fatalf("after reset = %+v", l.Cycles)
+	}
+}
+
+func TestHistoryAccountContinuity(t *testing.T) {
+	for _, scenario := range []string{"restart", "old file"} {
+		t.Run(scenario, func(t *testing.T) {
+			cache, reset := t.TempDir(), now.Add(time.Hour)
+			if scenario == "old file" {
+				if err := os.MkdirAll(filepath.Dir(Path(cache)), 0700); err != nil {
+					t.Fatal(err)
+				}
+				legacy := `{"schemaVersion":1,"cycles":[{"source":"codex","plan":"pro","kind":"five_hour","windowMinutes":300,
+					"resetsAt":"2026-10-14T11:00:00Z","firstAt":"2026-10-14T09:00:00Z","firstUsed":5,"lastAt":"2026-10-14T09:00:00Z","lastUsed":5}]}`
+				if err := write(Path(cache), []byte(legacy)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, used := range []float64{10, 15} {
+				at := now.Add(time.Duration(i) * time.Minute)
+				report := fiveHour("codex", "high", used, at, reset)
+				report.Accounts[0].Subscription = &quota.Binding{Ref: "account-a", Status: "verified"}
+				if err := Observe(cache, report, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cycles := Load(cache).Cycles
+			if scenario == "old file" {
+				if len(cycles) != 2 || cycles[0].LastUsed != 5 || len(cycles[0].Spent) != 0 {
+					t.Fatalf("legacy cycle changed: %+v", cycles)
+				}
+				cycles = cycles[1:]
+			}
+			if len(cycles) != 1 || cycles[0].FirstUsed != 10 || cycles[0].LastUsed != 15 ||
+				len(cycles[0].Spent) != 1 || cycles[0].Spent[0].Points != 5 {
+				t.Fatalf("account cycles: %+v", cycles)
+			}
+			b, err := json.Marshal(cycles)
+			if err != nil || strings.Contains(string(b), "account-a") || strings.Contains(string(b), "subscriptionRef") {
+				t.Fatalf("history JSON = %s, error = %v", b, err)
+			}
+		})
 	}
 }
 

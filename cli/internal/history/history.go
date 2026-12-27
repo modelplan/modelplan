@@ -22,13 +22,24 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
-// Ledger is the file's content.
+// Ledger is the history exposed to callers.
 type Ledger struct {
 	SchemaVersion int     `json:"schemaVersion"`
 	Cycles        []Cycle `json:"cycles"`
 
 	// Newer: the file on disk is of a newer schema than this build knows. It is read as empty and never written over.
 	Newer bool `json:"-"`
+}
+
+// Only the on-disk ledger includes the account reference.
+type ledgerFile struct {
+	SchemaVersion int           `json:"schemaVersion"`
+	Cycles        []storedCycle `json:"cycles"`
+}
+
+type storedCycle struct {
+	Cycle
+	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 }
 
 // Cycle is one window from one reset to the next, as observed here.
@@ -53,6 +64,8 @@ type Cycle struct {
 	// Feeds: the provenance of the readings written into this cycle (quota.Window.Provenance), so a
 	// scoped Forget finds what that scope produced (AUD-01). Empty: written before it was kept.
 	Feeds []string `json:"feeds,omitempty"`
+
+	subscriptionRef string
 }
 
 // Share is the points one configuration spent in a cycle.
@@ -114,7 +127,7 @@ func load(cache string) (Ledger, error) {
 	if len(b) > 1<<20 {
 		return l, errors.New("cycle ledger too large")
 	}
-	var on Ledger
+	var on ledgerFile
 	if err := json.Unmarshal(b, &on); err != nil {
 		return l, err
 	}
@@ -125,7 +138,10 @@ func load(cache string) (Ledger, error) {
 	if on.SchemaVersion != 1 {
 		return l, errors.New("unsupported cycle ledger schema")
 	}
-	l.Cycles = on.Cycles
+	for _, row := range on.Cycles {
+		row.Cycle.subscriptionRef = row.SubscriptionRef
+		l.Cycles = append(l.Cycles, row.Cycle)
+	}
 	return l, nil
 }
 
@@ -175,11 +191,13 @@ func observe(cache string, r quota.Report, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
+	on := ledgerFile{SchemaVersion: l.SchemaVersion}
 	var feeds []quota.LedgerFeed
 	for _, c := range l.Cycles {
+		on.Cycles = append(on.Cycles, storedCycle{Cycle: c, SubscriptionRef: c.subscriptionRef})
 		feeds = appendFeed(feeds, c.feedKey(), c.Feeds)
 	}
-	b, _ := json.MarshalIndent(l, "", " ")
+	b, _ := json.MarshalIndent(on, "", " ")
 	return errors.Join(writeFeeds(Path(cache), sideOK, feeds), write(Path(cache), append(b, '\n')))
 }
 
@@ -220,7 +238,9 @@ func withdrawnHistoryUnder(ledger string, rows []quota.LedgerFeed, admission con
 }
 
 func (c Cycle) feedKey() quota.LedgerFeed {
-	return feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0)
+	key := feedKey(c.Source, c.Plan, c.Limit, c.Kind, c.WindowMinutes, c.ResetsAt, c.LastAt, c.LastUsed, 0)
+	key.SubscriptionRef = c.subscriptionRef
+	return key
 }
 
 func (l Ledger) feedKeys() []quota.LedgerFeed {
@@ -255,9 +275,10 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 		return false
 	}
 	used := *w.UsedPercent
-	c := l.find(a, w)
+	ref := verifiedSubscriptionRef(a)
+	c := l.find(a, w, ref)
 	if c == nil {
-		l.Cycles = append(l.Cycles, Cycle{Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt.UTC(),
+		l.Cycles = append(l.Cycles, Cycle{subscriptionRef: ref, Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt.UTC(),
 			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100,
 			Feeds: []string{w.Provenance()}})
 		return true
@@ -273,12 +294,12 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 	return true
 }
 
-// find: the cycle of this window, matched on its reset (within the jitter of a computed time).
-func (l *Ledger) find(a *quota.Account, w quota.Window) *Cycle {
+// find matches the account and window, allowing for jitter in the computed reset.
+func (l *Ledger) find(a *quota.Account, w quota.Window, ref string) *Cycle {
 	for i := range l.Cycles {
 		c := &l.Cycles[i]
 		d := c.ResetsAt.Sub(*w.ResetsAt)
-		if c.Source == a.Source && c.Plan == a.Plan && c.Limit == w.Limit && c.Kind == w.Kind && c.WindowMinutes == w.WindowMinutes && d < 2*time.Minute && d > -2*time.Minute {
+		if c.subscriptionRef == ref && c.Source == a.Source && c.Plan == a.Plan && c.Limit == w.Limit && c.Kind == w.Kind && c.WindowMinutes == w.WindowMinutes && d < 2*time.Minute && d > -2*time.Minute {
 			return c
 		}
 	}
