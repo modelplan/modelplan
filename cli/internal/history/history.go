@@ -363,7 +363,7 @@ func config(a *quota.Account) Share {
 	if h == nil {
 		return Share{}
 	}
-	return Share{Model: h.Model, Effort: h.Effort, Fast: (h.FastMode != nil && *h.FastMode) || h.ServiceTier == "fast"}
+	return Share{Model: h.Model, Effort: h.Effort, Fast: h.IsFast()}
 }
 
 func (c *Cycle) spend(s Share, points float64) {

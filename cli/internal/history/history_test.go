@@ -28,13 +28,14 @@ func TestRisesGoToTheConfigurationThatSawThem(t *testing.T) {
 		used         float64
 		at           time.Duration
 	}{
-		{"medium", "", 12, 0},                 // first reading: 12 points before we watched
-		{"medium", "", 20, time.Hour},         // +8 Med
-		{"xhigh", "", 35, 2 * time.Hour},      // +15 XHigh
-		{"xhigh", "", 35, 3 * time.Hour},      // no move
-		{"medium", "", 30, 4 * time.Hour},     // the meter never goes down: ignored
-		{"medium", "fast", 41, 5 * time.Hour}, // +6 Med Fast
-		{"medium", "", 44, 90 * time.Minute},  // older than the last reading: ignored
+		{"medium", "", 12, 0},                     // first reading: 12 points before we watched
+		{"medium", "", 20, time.Hour},             // +8 Med
+		{"xhigh", "", 35, 2 * time.Hour},          // +15 XHigh
+		{"xhigh", "", 35, 3 * time.Hour},          // no move
+		{"medium", "", 30, 4 * time.Hour},         // the meter never goes down: ignored
+		{"medium", "fast", 38, 5 * time.Hour},     // +3 Med Fast
+		{"medium", "priority", 41, 6 * time.Hour}, // +3 in the same Fast share
+		{"medium", "", 44, 90 * time.Minute},      // older than the last reading: ignored
 	}
 	for _, s := range steps {
 		if err := Observe(cache, reading("codex", "gpt-6-sol", s.effort, s.tier, s.used, now.Add(s.at), reset), now.Add(s.at)); err != nil {
