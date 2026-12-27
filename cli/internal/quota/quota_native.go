@@ -908,7 +908,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// subscription); the key itself is read on this Mac, never sent, logged or stored.
 			e.DetectedKeyRef = assignSubscription(p.Cache, zaiKeyBasis, detectedZaiKey(p, x), now)
 		}
-		if e.Status == "ok" && !hasManual && IdentityOff() {
+		if e.Status == "ok" && IdentityOff() && (!hasManual || x.Provider == toolid.OpenCodeGo && e.ManualKeyGeneration == 0) {
 			switch x.Provider {
 			case toolid.OpenCodeGo:
 				s.OpenCodeKeyCheck = newNativeKeyCheck(nativeKeyBasis(x, stampScope), key)

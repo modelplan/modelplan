@@ -212,6 +212,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
 	saved := savedManualKeyProviders(p.Cache)
+	if saved != nil {
+		saved[toolid.OpenCodeGo] = openCodeGoManualPresence(p.Cache, admission, saved[toolid.OpenCodeGo])
+	}
 	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
 		if _, configured := by[provider]; !configured && saved[provider] != "" {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
