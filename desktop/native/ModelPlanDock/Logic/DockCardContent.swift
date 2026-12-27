@@ -70,6 +70,7 @@ public struct DockCardContent:Equatable,Sendable {
     public var teMainRowID: String?
     public var teLegend: TEWidgetCardWords.Legend?
     public var teDimmed = false
+    public var teDimmedHeadline = false
     public var teWrapBasis = false
     public init(subscriptionID:String,revision:UInt64=0,name:String,plan:String="",sourceAndAge:String="",stateLabel:String="",rows:[DockCardRow],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String=""){
         self.cockpitLabel=cockpitLabel;self.cockpitTarget=cockpitTarget

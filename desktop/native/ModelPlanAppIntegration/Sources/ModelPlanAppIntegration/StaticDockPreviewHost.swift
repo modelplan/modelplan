@@ -3051,10 +3051,14 @@ struct DockHelpInteraction: Equatable {
         // #3206: with no plan window that has a value, the engine's headline names the window the sentence speaks of.
         let headline = live.remainingPercent == nil ? input.headline : nil
         let spokenWindowID = headline?.windowID ?? live.selectedWindowID
-        let age = row.cardObservedAt(selectedWindowID: spokenWindowID).map { now.timeIntervalSince($0) >= 600 } ?? false
+        let wallet = row.payAsYouGo ? row.additionalRows.first { $0.id == "credits" && $0.hint == "money" } : nil
+        let observed = wallet == nil ? row.cardObservedAt(selectedWindowID: spokenWindowID)
+            : row.walletObservedAt ?? row.originalObservedAt
+        let age = observed.map { now.timeIntervalSince($0) >= 600 } ?? false
         let stale = age || row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
         let loading = row.cardReadingState == .loading
         let failed = row.cardReadingState == .error || row.cardReadingState == .errorLastGood
+        let showWallet = !failed || (row.cardReadingState == .errorLastGood && row.cardFailureCode == "network")
         let awaitingConsent = model?.subscriptions.contains { $0.id == input.id && $0.source == .denied } == true
         let tape = !stale && !loading && !failed && input.dataState == .fresh ? teTapePreview.flatMap { $0 > now ? $0 : nil } : nil
         let at = tape ?? now
@@ -3102,8 +3106,6 @@ struct DockHelpInteraction: Equatable {
             let name = quotaName(window)
             return name.prefix(1).uppercased() + name.dropFirst()
         }
-        let observed = row.cardObservedAt(selectedWindowID: spokenWindowID)
-        let wallet = row.additionalRows.first { $0.id == "credits" && $0.hint == "money" }
         var mainID = spokenWindowID
         var wrapBasis = false
         let conclusion: String
@@ -3114,6 +3116,15 @@ struct DockHelpInteraction: Equatable {
         } else if loading {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""
+        } else if let wallet, showWallet {
+            conclusion = wallet.value + (english ? " Wallet balance" : " 钱包余额")
+            if stale {
+                let warning = WidgetCardText.lastKnownReading.value(preferences.language)
+                let read = observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
+                reason = [warning, read].compactMap { $0 }.joined(separator: " · ")
+            } else {
+                reason = english ? "Pay as you go · No reset" : "按量付费 · 没有重置"
+            }
         } else if failed {
             let lastOK = observed.flatMap { $0 <= now ? TEWidgetTime.lastRead($0, now: now, chinese: !english) : nil }
             let suffix = lastOK.map { (english ? " · last ok " : " · 上次成功 ") + $0 } ?? ""
@@ -3144,9 +3155,6 @@ struct DockHelpInteraction: Equatable {
                 conclusion = (row.nextStep.isEmpty ? "" : "? ") + row.reason + suffix
                 reason = row.nextStep
             }
-        } else if row.payAsYouGo, let wallet {
-            conclusion = wallet.value + (english ? " Wallet balance" : " 钱包余额")
-            reason = english ? "Pay as you go · No reset" : "按量付费 · 没有重置"
         } else if row.payAsYouGo {
             let payment = english ? "pay as you go" : "按量付费，没有额度"
             conclusion = row.paidToday.map { english ? "Today \($0)" : "今天 \($0)" } ?? payment
@@ -3276,6 +3284,7 @@ struct DockHelpInteraction: Equatable {
             redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
             teTimeMarkers: true, usedUpText: english ? "used" : "用完", neverUsedUp: mayRunOver, at: at)
         content.teDimmed = stale || failed
+        content.teDimmedHeadline = stale && showWallet && wallet != nil && !awaitingConsent && !loading
         content.teWrapBasis = wrapBasis
         if let mainID, let main = content.rows.first(where: { $0.id == "quota:" + mainID }),
            let fraction = main.remainingFraction {

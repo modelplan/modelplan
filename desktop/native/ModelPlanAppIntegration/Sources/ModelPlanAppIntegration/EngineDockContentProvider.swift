@@ -472,7 +472,8 @@ public enum EngineDeadlineFacts {
                     (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                     (date(account.freshUntil).map { context.now >= $0 } ?? false)
                 func reserveDetail(_ detail: String = "") -> String {
-                    [detail, lastKnown ? (english ? "Last known reading" : "上次读数") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    [detail, lastKnown ? WidgetCardText.lastKnownReading.value(english ? .english : .chinese) : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")
                 }
                 switch credits.unit {
                 case "credits":
@@ -595,6 +596,9 @@ public enum EngineDeadlineFacts {
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
+            if presentation.payAsYouGo, let credits = displayableCredits(account, now: context.now), credits.unit == "money" {
+                presentation.walletObservedAt = date(credits.observedAt)
+            }
             if cardState == .error || cardState == .errorLastGood {
                 let code = needsKeychain ? "keychain_unset" : account.lastFailure?.code.rawValue ?? message.0.code.rawValue
                 presentation.cardFailureCode = ReaderCauseTable.canonical(code)
@@ -823,7 +827,7 @@ public enum EngineDeadlineFacts {
         if account.valueState == .retained || row.state != .fresh ||
             (date(row.expiresAt).map { now >= $0 } ?? false) ||
             (date(account.freshUntil).map { now >= $0 } ?? false) {
-            details.append(english ? "Last known reading" : "上次读数")
+            details.append(WidgetCardText.lastKnownReading.value(english ? .english : .chinese))
         }
         return (.init(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备", value: title, detail: details.joined(separator: " · ")),
                 date(facts.earliestExpiresAt))

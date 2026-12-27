@@ -695,7 +695,7 @@ import CryptoKit
                 x += 15
             }
             _ = field("te.conclusion", badge ? String(sentence.dropFirst(2)) : sentence, x: x,
-                      baseline: headline, width: right - x, large: true, colour: style.ink)
+                      baseline: headline, width: right - x, large: true, colour: value.teDimmedHeadline ? style.muted : style.ink)
         }
         var y = headline + 30
         if let basis = value.rows.first(where: { $0.id == "te.basis" })?.value {

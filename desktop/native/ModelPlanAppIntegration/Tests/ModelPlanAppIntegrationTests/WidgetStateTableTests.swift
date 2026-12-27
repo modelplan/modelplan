@@ -269,6 +269,42 @@ import ModelPlanWire
         }
     }
 
+    func testOldAndRetainedWalletsKeepTheWarningAndReadingTime() async throws {
+        for language in languages {
+            let english = language == .english
+            let cases: [(Sub, String)] = [
+                (Sub(name: "Wallet", windows: [], balance: 12.5, walletAge: 600),
+                 english ? "read 10 min ago" : "10 分钟前读到"),
+                (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 1_500, balance: 12.5),
+                 english ? "read 25 min ago" : "25 分钟前读到"),
+                (Sub(name: "Wallet", windows: [], state: "failed", value: "retained", age: 4_800,
+                     failure: "network", balance: 12.5), english ? "last 09:20" : "上次 09:20")
+            ]
+            for (sub, age) in cases {
+                let scene = try await launch([sub], language: language)
+                let content = try card(scene, 0)
+                let heading = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
+                XCTAssertTrue(heading.value.contains("12.50"))
+                XCTAssertTrue(heading.value.hasSuffix(english ? " Wallet balance" : " 钱包余额"))
+                let warning = english ? "Last known reading" : "上次读数"
+                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, warning + " · " + age)
+                XCTAssertTrue(content.teDimmedHeadline)
+                XCTAssertTrue(content.stateLabel.isEmpty)
+                XCTAssertNil(content.teLegend)
+                XCTAssertFalse(content.rows.contains { $0.kind == .reserve || $0.kind == .quota || $0.kind == .extraQuota })
+                let view = DockCardView(frame: .zero)
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                try view.apply(content, style: style)
+                let fields = view.subviews.compactMap { $0 as? NSTextField }
+                let title = try XCTUnwrap(fields.first { $0.stringValue == heading.value })
+                XCTAssertEqual(title.textColor, style.muted)
+                XCTAssertTrue(fields.contains { $0.stringValue == warning + " · " + age })
+            }
+        }
+    }
+
     func testCardsOfOldAndFailedReadings() async throws {
         let healthy = Sub(name: "Alpha", windows: [.init(.week, left: 62, resetIn: 367_200)])
         for language in languages {
@@ -502,6 +538,7 @@ import ModelPlanWire
         var reserveIn: TimeInterval? = nil
         /// A prepaid API account's wallet, in yuan.
         var balance: Double? = nil
+        var walletAge: TimeInterval? = nil
         /// A second account of the row above.
         var sameRow = false
     }
@@ -599,7 +636,8 @@ import ModelPlanWire
             }
             if let balance = sub.balance {
                 account["kind"] = "api"; account["route"] = "api_key_api"
-                account["credits"] = ["balance": balance, "unit": "money", "currency": "CNY"]
+                account["credits"] = ["balance": balance, "unit": "money", "currency": "CNY",
+                                      "observedAt": stamp(-(sub.walletAge ?? sub.age))]
             }
             if sub.sameRow, var previous = rows.popLast() {
                 var accounts = previous["accounts"] as? [[String: Any]] ?? []
