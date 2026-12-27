@@ -74,7 +74,7 @@ extension G1SettingsJourneys {
                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
-    private func picture(_ name: String, deckVisible: Bool = false) throws {
+    private func picture(_ name: String, deckVisible: Bool = false, opacity: CGFloat? = nil) throws {
         let desktop = CGRect(x: target.minX - 48, y: target.minY - 48, width: target.width + 600,
                              height: max(target.height + 96, 760))
         let bitmap = try context(desktop.size)
@@ -97,7 +97,7 @@ extension G1SettingsJourneys {
             bitmap.setAlpha(1)
         }
         if deckVisible {
-            bitmap.setAlpha(panel.alphaValue)
+            bitmap.setAlpha(opacity ?? panel.alphaValue)
             bitmap.draw(deck, in: panel.frame)
             bitmap.setAlpha(1)
         }
@@ -128,14 +128,50 @@ extension G1SettingsJourneys {
         }
     }
 
+    /// The animator sets the window's destination. Read the opacity of the window actually on screen,
+    /// including on the fade-only path where there are no frame changes to observe.
+    private func presentedOpacity() -> CGFloat? {
+        guard panel.isVisible, panel.windowNumber > 0 else { return nil }
+        let id = CGWindowID(panel.windowNumber)
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .optionIncludingWindow], id) as? [[String: Any]]
+        guard let info = list?.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
+              (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true,
+              let alpha = info[kCGWindowAlpha as String] as? NSNumber else { return nil }
+        return CGFloat(alpha.doubleValue)
+    }
+
     private func arrival(_ name: String, reduced: Bool) async throws {
-        try await g1Wait("the Deck in flight") {
-            self.panel.isVisible && self.panel.alphaValue > 0.15 && self.panel.alphaValue < 0.85
+        let start = ContinuousClock.now
+        var sample: CGFloat?
+        var visible = false
+        var displayed = false
+        var minimum: CGFloat = 1
+        var maximum: CGFloat = 0
+        var appKitIntermediate = false
+        var firstVisible: Duration?
+        var firstCompletion: Duration?
+        defer {
+            print("\(name) visible=\(visible) onScreen=\(displayed) alpha=\(minimum)...\(maximum) "
+                + "appKitIntermediate=\(appKitIntermediate) sampled=\(sample != nil) completed=\(arrived) "
+                + "firstVisible=\(String(describing: firstVisible)) firstCompletion=\(String(describing: firstCompletion))")
+        }
+        try await g1Wait("\(name) in flight") {
+            if self.arrived && firstCompletion == nil { firstCompletion = ContinuousClock.now - start }
+            if self.panel.isVisible && firstVisible == nil { firstVisible = ContinuousClock.now - start }
+            appKitIntermediate = appKitIntermediate || (self.panel.isVisible && self.panel.alphaValue > 0.15 && self.panel.alphaValue < 0.85)
+            visible = visible || self.panel.isVisible
+            guard let alpha = self.presentedOpacity() else { return false }
+            displayed = true
+            minimum = min(minimum, alpha)
+            maximum = max(maximum, alpha)
+            guard alpha > 0.15, alpha < 0.85 else { return false }
+            sample = alpha
+            return true
         }
         XCTAssertEqual(cue.outline != nil, reduced)
         if reduced { XCTAssertEqual(panel.frame, target) }
         else { XCTAssertGreaterThan(panel.frame.midX, target.midX) }
-        try picture(name, deckVisible: true)
+        try picture(name, deckVisible: true, opacity: try XCTUnwrap(sample))
         try await g1Wait("the Deck settled") { self.arrived }
         XCTAssertNil(cue.outline)
         XCTAssertEqual(panel.frame, target)
