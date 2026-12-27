@@ -307,13 +307,18 @@ test("#3393: a parent cannot exclude a changed test before its exclusion lands o
   assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
 });
 
+test("#3949: a third layer compares against its direct parent", async () => {
+  const { output } = await runPlan({ file: "docs/a.md", stack: { deep: true } });
+  assert.match(output, /^base=parent:[a-f0-9]{40}$/m);
+  assert.match(output, /^mac=false$/m);
+});
+
 test("#3393: an unproven base stops the plan even for documentation", async () => {
   for (const [reason, expected] of [
     ["undeclared", /base is open PR #3036/],
     ["unreadable", /stack membership could not be established/],
     ["stale", /immediate base disagrees/],
     ["outside", /native stack must target main/],
-    ["deep", /native stack exceeds 2 open layers/],
     ["missing", /cannot prove this head contains current parent #3036/],
     ["diverged", /cannot prove this head contains current parent #3036/],
   ]) {

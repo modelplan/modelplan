@@ -212,6 +212,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
 	saved := savedManualKeyProviders(p.Cache)
+	if saved != nil {
+		saved[toolid.OpenCodeGo] = openCodeGoManualPresence(p.Cache, admission, saved[toolid.OpenCodeGo])
+	}
 	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
 		if _, configured := by[provider]; !configured && saved[provider] != "" {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
@@ -283,7 +286,7 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || saved[x.Provider] != ""
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
-					x.KeySet = openCodeGoStorePresent()
+					x.KeySet = p.openCodeGoStorePresent()
 				}
 			}
 			switch {
