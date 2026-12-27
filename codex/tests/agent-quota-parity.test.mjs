@@ -6,8 +6,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findCli, MIN_CLI, readQuota } from '../quota.mjs';
+import { renderQuota } from '../render.mjs';
 
 const skill = fileURLToPath(new URL('../../skills/model-plan/scripts/quota.py', import.meta.url));
+
+for (const lang of ['zh', 'en']) {
+  test(`reset wording follows the tool row (${lang})`, () => {
+    const row = (id, count) => ({
+      id, state: 'fresh', accounts: [{ route: 'api', valueState: 'current', windows: [], resetCards: { count } }],
+    });
+    const summary = { status: 'ok', rows: [row('zcode', 2), row('codex', 2)] };
+    const lines = renderQuota({ summary }, lang).split('\n').map(line => line.trim());
+    const zcode = lines[lines.indexOf('zcode · fresh') + 2];
+    assert.equal(zcode, lang === 'zh' ? '可用的重置机会 2 次' : '2 reset opportunities available');
+    assert.doesNotMatch(zcode, /Codex|full reset|完整重置/);
+    assert.equal(lines[lines.indexOf('codex · fresh') + 2], lang === 'zh'
+      ? '2 次完整重置可用 · 需在 Codex 中自己兑换'
+      : '2 full reset credit(s) available · redeem them in Codex yourself');
+    if (lang === 'en') {
+      const single = { status: 'ok', rows: [row('zcode', 1)] };
+      assert.match(renderQuota({ summary: single }, lang), /1 reset opportunity available/);
+    }
+  });
+}
 
 for (const location of ['PATH', 'pinned', 'newer on PATH', 'local install']) {
   test(`the same engine summary reaches both agent-facing paths unchanged (${location})`, async () => {
