@@ -903,6 +903,7 @@ do {
         try expect(DockTemporalSample.at(seconds:Double.nan,count:9)==nil && DockTemporalSample.at(seconds:1,count:0)==nil && DockTemporalSample.at(seconds:1,count:9,period:0)==nil,"invalid sample is rejected")
     }
     try runWidgetLogicChecks()
+    try runSystemWidgetChecks()
     try test("P2-48 widget refill replay: one fill of at most 390 ms, direct when it cannot play, once per fact") {
         let t0 = now, window = "week"
         let subscriptionID = fresh("sub-a").id
