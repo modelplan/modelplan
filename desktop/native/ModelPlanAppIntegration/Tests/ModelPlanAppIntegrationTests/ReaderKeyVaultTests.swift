@@ -815,7 +815,7 @@ private actor VaultEngine: EngineClient {
         s.items.block(.denied)
         let reply = await s.backend.set(.zai, key: keyA, region: .global)
         XCTAssertEqual(reply.outcome, .saved)
-        XCTAssertEqual(s.journal.take(), ["read", "read spare", "read spare", "write spare", "read spare", "delete", "readerkey/kept", "exists", "exists"],
+        XCTAssertEqual(s.journal.take(), ["read", "read spare", "read spare", "write spare", "read spare", "delete", "readerkey/kept", "exists", "exists spare"],
                        "the old item goes only after the new one was read back")
         XCTAssertNil(s.items.key("zai"))
         let held = await s.vault.read("zai")
@@ -832,7 +832,7 @@ private actor VaultEngine: EngineClient {
         let s = setup(item: keyB)
         let reply = await s.backend.set(.zai, key: keyA, region: .global)
         XCTAssertEqual(reply.outcome, .saved)
-        XCTAssertEqual(s.journal.take(), ["read", "read spare", "write spare", "read spare", "delete", "readerkey/kept", "exists", "exists"],
+        XCTAssertEqual(s.journal.take(), ["read", "read spare", "write spare", "read spare", "delete", "readerkey/kept", "exists", "exists spare"],
                        "the old item is not written over; it goes after the new one was read back")
         let held = await s.vault.read("zai")
         XCTAssertEqual(held, .key(keyA))
