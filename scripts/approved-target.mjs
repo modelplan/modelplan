@@ -268,7 +268,12 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
     issues: new Map(issues.map((n) => {
       if (failed.has(n)) return [n, failed.get(n)];
       if (read[`i${n}`] === null && missing.has(n)) return [n, null];
-      return complete(n, read[`i${n}`], (node) => node.milestone !== undefined && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy));
+      try {
+        return complete(n, read[`i${n}`], (node) => node.milestone !== undefined && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy));
+      } catch (error) {
+        if (!(error instanceof ReadError)) throw error;
+        return [n, error];
+      }
     })),
   };
 }

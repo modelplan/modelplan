@@ -28,6 +28,30 @@ const product = { test: (title, ...rest) => test(`reads product files: ${title}`
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
+function reportYaml(file) {
+  const text = fs.readFileSync(new URL("../../.github/" + file, import.meta.url), "utf8");
+  const parsed = parseWorkflowYaml(text);
+  assert.ok(parsed.doc, parsed.error);
+  return parsed.doc;
+}
+
+product.test("the feedback form accepts every field in the Swift feedback link", { skip: !HAVE_YAML }, () => {
+  const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FeedbackIssue.swift", import.meta.url), "utf8");
+  const template = swift.match(/static let template = "([^"]+)"/)[1];
+  assert.equal(template, "beta-feedback.yml");
+  const form = reportYaml("ISSUE_TEMPLATE/" + template);
+  const fields = Array.from(swift.matchAll(/Field\(name: "([^"]+)"/g), match => match[1]);
+  assert.deepEqual(fields, ["title", "app", "cli", "macos", "readers", "what-happened", "diagnostics"]);
+  for (const field of fields.slice(1)) {
+    assert.ok(form.body.some(item => item.id === field), field);
+  }
+  assert.deepEqual(form.body.filter(item => item.validations?.required).map(item => item.id), ["area", "what-happened"]);
+  assert.match(form.body.find(item => item.id === "agent").attributes.label, /Plugin or Skill and version .*插件.*版本/);
+  assert.deepEqual(form.labels, ["user-report", "bug"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/data-problem.yml").labels, ["user-report", "data", "area:data"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/feature.yml").labels, ["user-report", "enhancement"]);
+});
+
 test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
   const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
   const step = workflow.doc.jobs.perf.steps.find((item) => item.name === "Build the official cockpit and its pins");

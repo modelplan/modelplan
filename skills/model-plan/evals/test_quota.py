@@ -153,7 +153,7 @@ class ConsentFenceEntry(unittest.TestCase):
         quota.read_bounded, quota.newest_rollouts, quota.scan_rollout = rb, nr, sr
         try:
             with mock.patch.dict(os.environ, {**base, **env}, clear=True), contextlib.redirect_stdout(out):
-                quota.main(["--now", "2026-10-14T10:00:00Z"])
+                quota.legacy_main(["--now", "2026-10-14T10:00:00Z"])
         finally:
             quota.read_bounded, quota.newest_rollouts, quota.scan_rollout = real_read, real_list, real_scan
         r = json.loads(out.getvalue())

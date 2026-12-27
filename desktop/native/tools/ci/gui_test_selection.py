@@ -394,7 +394,8 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
         touched = touched_names(old, old_lines, repo_names) | touched_names(new, new_lines, repo_names)
         if own_target and new:
             own |= suite.owners(path)
-        names |= touched - tests
+        # A test class, including a headless one, can supply a helper to GUI tests.
+        names |= touched
         own |= touched & tests
         print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
     # The closest first, because the step has a time cap: the changed test classes, then a class that names a type few others name.
