@@ -13,6 +13,7 @@ const states = [
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
   'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
   'mixed-history',
+  'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
 ];
 
 test('Models capture registration covers each state exactly once for both finishes and locales', () => {
@@ -32,7 +33,7 @@ test('Models capture registration covers each state exactly once for both finish
   assert.equal(new Set(models.outputs).size, models.outputs.length);
   assert.equal(waiting.outputs.filter(name => name.startsWith('deck-waiting-models-')).length, 4);
 
-  // The Swift harness is copied from trusted main. Its literal image IDs must match the registry.
+  // The Swift harness and registry come from the same head. Their image IDs must match.
   const harness = models.harnessFiles.map(file => readFileSync(new URL(file, root), 'utf8')).join('\n');
   assert.match(harness, /func testHostedDesignCaptureModels2525\(\)/);
   const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"\)/g)].map(match => match[1]);

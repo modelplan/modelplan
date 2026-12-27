@@ -203,7 +203,7 @@ export const MAC_UNAFFECTED = Object.freeze([
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
   /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,
-  /^desktop\/native\/verification\/tests\/[^/]+\.py$/,
+  /^desktop\/native\/verification\/.+\.(py|md)$/,
 ]);
 // What Swift sources, Swift tests and the Mac job's planner read in the folders above, and what those fixtures import.
 // scripts/tests/mac-compile-pr.test.mjs finds the reads and fails when this list differs from them.
@@ -221,7 +221,7 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/cockpit/te-comparison-fixture.mjs",
   "desktop/tests/cockpit/te-edge-fixture.mjs",
   "desktop/tests/shared/alert-sentences.json",
-  "desktop/tests/shared/direct-reset-restart.json",
+  "desktop/tests/shared/deck-quota-figures.js",
   "desktop/tests/shared/glance-scenes.json",
   "desktop/tests/shared/provider-surfaces.json",
   "desktop/tests/shared/reader-causes.json",
@@ -446,7 +446,7 @@ const GATE_PATH = ROUTING_AREAS.find(({ area }) => area === "gates-ci").re;
 const AUDIT_ONLY_GATE_PATHS = [
   /^\.github\/workflows\/(dependency-wake|mac-tail|runner-smoke|train)[^/]*$/i,
   /^scripts\/(ci-pool|train)\/|^scripts\/(approved-target|repair-marks|dependency-wake|workflow-policy|route-selectors|mac-ci-routing|check-source-policy|check-pr-body|check-font-pack|check-porthole-pack|check-visual-pack|check-i18n-pairs|check-swift-test-targets|swift-texts)\.mjs$/i,
-  /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/(pr_open_gate_lint|third-party-notices)\.py$/i,
+  /^scripts\/(mac-ci-routing|step-timeout-baseline|i18n-pairs-allow)\.json$|^scripts\/third-party-notices\.py$/i,
   /^desktop\/native\/tools\/ci\/[^/]+$|^source-policy\.json$/i,
 ];
 const REQUIRED_CHECK_PATHS = new Set([
@@ -466,12 +466,54 @@ const REQUIRED_CHECK_PATHS = new Set([
   "scripts/test-transport-fuzz.sh", "scripts/test-consent-engine.py", "desktop/native/tools/package-neutral.sh",
   "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",
+  "desktop/native/tools/distribution/source_cli.py", // builds the engine that owner packages ship.
   "desktop/native/tools/perf/perf_report.py", // its exit status decides a required train leg
   "tools/u10/package_candidate.py",
   "desktop/native/tools/perf/reader_perf.py", // enforces the nightly reader and engine budgets
 ]);
 export function auditGatePath(path) {
   return !TEST_RE.test(path) && (GATE_PATH.test(path) || AUDIT_ONLY_GATE_PATHS.some((pattern) => pattern.test(path)) || REQUIRED_CHECK_PATHS.has(path));
+}
+// #3594 (#3571 landed over its own "VERDICT: block"): a process change (label process, or the line of the
+// description) that reaches a gate path lands only on a merge of its independent review at the exact head. A block at that
+// head holds every pull request, whatever its label, description or files say by now. The program that marks drafts ready follows the same rule.
+const PROCESS_LINE = /^\W*process change:(?!\W*no\b)/im;
+const REVIEWED_ALWAYS = /^\.github\/(workflows|actions)\/|(^|\/)AGENTS\.md$|(^|\/)rocket-frozen\.json$/;   // also in a test directory
+const REVIEWED_SHIPS = /^desktop\/native\/tools\/(distribution\/|[^/]*(identity|sign|seal|bundle))|^scripts\/(lander\/|[^/]*(release|sign|notar))|^cli\/internal\/releaseguard\/|^cli\/(internal\/cliupdate\/|cmd\/modelplan\/update\.go$)|^install\.sh$|^scripts\/install|(^|\/)(fetch|install)-cli\.sh$|\/AppUpdate\.swift$|^desktop\/native\/ModelPlanCredentialAgent\/tools\//;
+const REVIEWED_EXEMPT = /(^|\/)(tests?|Tests|testdata|fixtures)\/|(^|\/)test_[^/]*$|_test\.go$|\.(test|spec)\.m?[jt]s$/;
+// A renamed or copied file counts by both of its paths (prPaths); a list that is incomplete or gives no old path needs the review.
+export function needsIndependentReview(pr, files, complete = true) {
+  if (!(pr.labels ?? []).some((l) => l?.name === "process") && !PROCESS_LINE.test(pr.body ?? "")) return false;
+  if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
+  return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
+}
+// The last non-empty line outside a code fence. A fence closes only on its own character, at least as long and with nothing
+// behind it (CommonMark), so an example that shows a fence cannot end the one around it.
+function lastUnfencedLine(body) {
+  let fence = null, last = "";
+  for (const l of lines(body)) {
+    const mark = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(l);
+    if (fence) {
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
+    } else if (mark) fence = mark[1];
+    else if (l.trim()) last = l.trimEnd();
+  }
+  return last;
+}
+// What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
+// is "Independent review of <full head>" and nothing more; only its last line outside a code fence is the verdict, and a
+// head named there is this one too. Anything else is no verdict. A block wins.
+export function independentVerdict(items, head) {
+  let said = null;
+  for (const x of items) {
+    if (x.kind !== "comment" || !isTrusted(x.user)) continue;
+    if (lines(x.body)[0].trimEnd() !== `Independent review of ${head}`) continue;
+    const verdict = lastUnfencedLine(x.body), at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(verdict);
+    if (at && at[1] !== head) continue;
+    if (/^VERDICT: block\b/i.test(verdict)) return "block";
+    if (verdict === "VERDICT: merge" || verdict === `VERDICT: merge at ${head}`) said = "merge";
+  }
+  return said;
 }
 export const NORMAL = "normal";
 export const IMPORTANT = "important";
@@ -1496,8 +1538,10 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
 
 export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase }) {
   const head = pr.head.sha;
-  const connectorScope = connectorReviewScope(localScope, files);
-  const highRisk = !connectorScope && codexAutoReview && highRiskLabel(pr.labels);
+  const labelled = codexAutoReview && highRiskLabel(pr.labels);
+  // A labelled mirror needs both reviews even where the connector would decide alone.
+  const connectorScope = connectorReviewScope(localScope, files) && !(labelled && dataSyncRunId(pr));
+  const highRisk = labelled && !connectorScope;
   const gpt = gptLabelled(pr);
   if (gpt) glmTiers = [];
   const stack = admission?.state === SUCCESS ? admission.stack : null;
@@ -1521,6 +1565,10 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     if (unproven) return res(mirror.state === PENDING ? PENDING : FAILURE, `data mirror not proven: ${mirror.why}`);
     dataSync = true;
   }
+  // #3594: read before the fallback filters below drop older items. The process mark decides only whether a merge is required:
+  // label and description can change at the same head, so a block never depends on them.
+  const reviewed = independentVerdict(items, head);
+  const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
   const designDecision = design.touching ? designVerdict(items, head) : "not-required";
   const paths = prPaths(files);
@@ -1597,6 +1645,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
 
   const blocked = [...lanes].filter(([, v]) => v === "block").map(([l]) => l);
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
+  if (independent === "block") return res(FAILURE, say("independent review says block at this head"), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
   if (designMode === "enforce" && design.touching && designDecision !== "pass") return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
 
@@ -1622,6 +1671,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     const choices = tier === 1 ? [...eligible.filter((l) => !SOL_LANES.includes(l)), ...SOL_LANES] : eligible;
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
+  if (independent === "missing") missing.push("an independent review merge at the exact head");
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
@@ -2050,6 +2100,11 @@ export function macCoverState(cover, { workflow, groupSha = null, runId = null, 
   if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
   return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
+export function verifiedMacCover(groupSha, repo) {
+  return (jobs, run) => macCovered(jobs)
+    && macCoverState(run.macCover, { workflow: run.path, groupSha, runId: run.id, repo }).state === SUCCESS;
+}
+
 // Every deferred run of one queue commit must have a verified cover (run.macCover, read by evaluate.mjs).
 export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {}) {
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
@@ -2089,8 +2144,10 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (shared && shared.state !== SUCCESS && ci.state !== FAILURE) ci = shared;
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
-  if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
+  if (ci.state === SUCCESS && (sharedScope || (!train && groupSha))) {
+    const evidence = queueRequiredEvidence(selected, sharedScope, {
+      train: trainMode, hasMacCover: trainMode ? verifiedMacCover(groupSha, repo) : macCovered,
+    });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }
@@ -2128,14 +2185,23 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 // queue base, which may already contain an earlier entry's visual change.
 // The native Linux checks are required on each group SHA. In train mode the
 // desktop native smoke is the only pre-merge Mac job; its scope and job evidence
-// still come from the exact group, independently of the Linux result.
+// still come from the exact group, along with the shared run's required results.
 export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = REPO, now = Date.now() }) {
   const status = ciState([], queueStatuses, { required: [] });
   if (status.state === FAILURE) return status;
   const selected = latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true });
   const layout = queueSmokeLayout(selected, groupSha, now);
   if (layout.state !== SUCCESS) return layout;
-  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true, hasMacCover: verifiedMacCover(groupSha, repo) });
+  const shared = layout.runs.find((run) => run.path === ANCHOR_WORKFLOW && run.sharedRun);
+  if (shared) {
+    for (const name of Object.values(resultNames)) {
+      const jobs = shared.jobs.filter((job) => job.name === name);
+      if (jobs.length > 1) evidence.unexpected.push(`multiple ${name} jobs`);
+      else if (!jobs.length || jobs[0].status !== "completed") evidence.missing.push(`waiting for ${name}`);
+      else if (jobs[0].conclusion !== "success") evidence.unexpected.push(`${name} must succeed`);
+    }
+  }
   if (evidence.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
   if (layout.smokeRetry) return layout.smokeRetry;
   const desktop = layout.runs.find((run) => run.path === DESKTOP_WORKFLOW);

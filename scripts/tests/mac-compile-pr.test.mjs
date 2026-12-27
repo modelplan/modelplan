@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
-import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, macAffected, needsCompile, needsMac } from "../merge-gates/rules.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -34,6 +34,35 @@ test("#3032: no Mac only when every changed file is provably unaffected", () => 
     assert.equal(macAffected(file), true, file);
     assert.equal(ask(["docs/a.md", file]).mac, true, file);
   }
+});
+
+test("#3675: verification Python and Markdown need no Mac build or status, but a Swift change beside them does", () => {
+  const verification = "desktop/native/verification/";
+  const paths = ["walkthrough/walkthrough.py", "tests/test_walkthrough.py", "walkthrough/WALKTHROUGH.md"]
+    .map((file) => verification + file);
+  const head = "a".repeat(40);
+  const user = { login: "guanbear", id: 11829005 };
+  const repo = { full_name: "modelplan/modelplan" };
+  const pr = pull({ number: 7, state: "open", user, head: { sha: head, ref: "feature/x", repo }, base: { ref: "main", repo } });
+  const gate = (changed) => evaluatePr({
+    pr, files: changed.map((filename) => ({ filename })), statuses: [],
+    items: feed([{ user, body: `VERDICT: merge @ ${head} (macrev)`, created_at: "2026-12-26T16:30:00Z" }]),
+    runs: [{ path: ".github/workflows/ci.yml", event: "pull_request", head_sha: head, head_repository: repo,
+      head_branch: pr.head.ref, pull_requests: [{ number: pr.number }], status: "completed", conclusion: "success" }],
+    conf: parseDesignConf(read("scripts/merge-gates/design-paths.conf")),
+  });
+
+  assert.equal(ask(paths).mac, false);
+  const verdict = gate(paths);
+  assert.equal(verdict.state, "success", verdict.why);
+  const withSwift = [...paths, verification + "walkthrough/walkthrough_input.swift"];
+  assert.equal(ask(withSwift).mac, true);
+  assert.match(gate(withSwift).why, /^waiting for mac-compile at this head/);
+
+  for (const file of ["test_observation.py", "feature-map.md", "bin/deep/test.py", "bin/deep/notes.md"])
+    assert.equal(macAffected(verification + file), false, file);
+  for (const file of ["bin/run.sh", "walkthrough/steps.json", "walkthrough/notes.md.swift"])
+    assert.equal(ask([...paths, verification + file]).mac, true, file);
 });
 
 test("#3032 review 2: the web cockpit alone takes no Mac, for the planner and the gate alike; a declared capture does", () => {
@@ -71,7 +100,10 @@ test("#3032: a repository file that a Swift source or the Mac job's planner read
       if (!path.includes("/")) continue;
       const hits = files.has(path) ? [path] : tracked.filter((f) => f.endsWith("/" + path));
       // The planner runs on Linux; of what it reads, only a file in the watched folders shapes the Mac job.
-      for (const file of hits) if (!file.endsWith(".md") && (source.endsWith(".swift") || WATCHED.test(file))) named.add(file);
+      for (const file of hits) {
+        if (file.endsWith(".md") && !file.startsWith("desktop/native/verification/")) continue;
+        if (source.endsWith(".swift") || WATCHED.test(file)) named.add(file);
+      }
       for (const dir of dirs) if ((dir === path || dir.endsWith("/" + path)) && WATCHED.test(dir + "/")) folders.push(`${source}: ${literal}`);
     }
   }
@@ -199,11 +231,11 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   const capturing = steps.slice(at).filter((s) => s.id === "captures" || s.id === "capture" || s.uses?.startsWith("actions/upload-artifact@"));
   assert.equal(capturing.length, 4, "declaration, capture and both uploads");
   for (const step of capturing) assert.equal(step["continue-on-error"], true, step.name ?? step.id ?? step.uses);
-  assert.ok(steps.slice(0, at).every((s) => s["continue-on-error"] === undefined), "compile, checks and tests block");
+  assert.ok(steps.slice(0, steps.findIndex((s) => s.id === "capture")).every((s) => s.id === "captures" || s["continue-on-error"] === undefined), "compile, checks and tests block");
   const own = capturing.reduce((sum, s) => sum + Number(s["timeout-minutes"]), 0);
   const [, with_, without] = /inputs\.captures == 'true' && (\d+) \|\| (\d+)/.exec(jobs.build["timeout-minutes"]);
   assert.ok(Number(without) === 90 && own <= Number(with_) - 90, `captures (${own} min) fit on top of the 90`);
-  assert.match(steps[at].run, /date \+%s\) - STARTED\)\) -le 5400/, "captures start only within the 90 minutes");
+  assert.match(steps.find((s) => s.id === "capture").run, /date \+%s\) - STARTED\)\) -le 5400/, "captures start only within the 90 minutes");
   assert.equal(steps.find((s) => s.name === CAPTURES_DONE_STEP).if, "${{ !cancelled() && steps.keep.outcome == 'success' }}");
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
@@ -314,7 +346,7 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   const step = steps.find((s) => s.id === "gui");
   assert.match(step.run, /bash desktop\/native\/tools\/ci\/pr-gui-classes\.sh$/m);
   assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
-  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "captures"));
+  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "capture"));
   assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
   // The app compiles the pins in, and the tests start this CLI: both are made before the build, and none may fail quietly.
   const at = (name) => steps.findIndex((s) => s.name === name);

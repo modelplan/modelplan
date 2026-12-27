@@ -10,6 +10,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ReadSchedulePath is where the engine's read schedule keeps a provider's failure count (P2-30,
@@ -73,6 +74,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 	if !ok || !consent.ValidScope(scope) {
 		return errors.New("invalid scope")
 	}
+	if path == "local_history"+consent.QuotaOnlySuffix {
+		return forgetTool(p, tool, false, false, consent.Local, scope)
+	}
 	if path == "local_history" {
 		return forgetLocalHistory(p, tool)
 	}
@@ -115,7 +119,7 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := forgetCodexSavedLoginReading(p.Cache); err != nil {
 			return err
 		}
-		return filterQuotaHistoryLedgers(observed, savedLoginHistoryRow)
+		return eraseCodexHistory(observed, scope)
 	}
 	if known && d.Requires != "" {
 		// An extension scope stores nothing: its refreshed token lives only in memory and is
@@ -152,7 +156,7 @@ func forgetLocalHistory(p Paths, tool string) error {
 	}
 	var release func()
 	var ok bool
-	if tool == "claude" {
+	if tool == "claude" || tool == toolid.Codex {
 		release, ok = lockQuotaHistoryForCleanup(p.Cache, true)
 	} else {
 		release, ok = speed.LockLedgersForCleanup(p.Cache)
@@ -193,6 +197,9 @@ func forgetLocalHistory(p Paths, tool string) error {
 		}
 		return filterQuotaHistoryLedgers(observed, claudeLocalHistoryRow)
 	}
+	if tool == toolid.Codex {
+		return eraseCodexHistory(observed, consent.ScopeCodexLocalHistory)
+	}
 	return nil
 }
 
@@ -206,7 +213,7 @@ func forgetLocalSpeedLedgers(p Paths, tool string) error {
 	if err := speed.ForgetAccountingLocked(cache, tool); err != nil {
 		return err
 	}
-	legacy := speed.LegacyCursorSources(cache, ledgerLogRoots(p))
+	legacy := speed.LegacyCursorSources(cache)
 	for _, name := range []string{"speed.json", "perf.json", "daily-long.json", "imported.json"} {
 		if err := filterCachedSource(filepath.Join(observed, name), name, tool, true, legacy); err != nil {
 			return err

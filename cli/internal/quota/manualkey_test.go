@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Synthetic keys only. Never a real one.
@@ -100,6 +102,268 @@ func TestManualKeyFileIs0600AndHoldsOneEntryPerProvider(t *testing.T) {
 	}
 	if err := RemoveManualKey(dir, "zai"); err != nil {
 		t.Fatal("removing an absent key succeeds")
+	}
+}
+
+func TestManualKeyPresenceWithoutConsent(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("OPENCODE_API_KEY", "")
+	d529Set(t, nil, nil)
+	dir := t.TempDir()
+	for _, provider := range []string{deepseekVendor, "opencodego"} {
+		if err := SetManualKey(dir, provider, fakeOtherKey, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(ManualKeyPath(dir), 0); err != nil {
+		t.Fatal(err)
+	}
+	read := readManualKeyFile
+	t.Cleanup(func() { readManualKeyFile = read })
+	readManualKeyFile = func(string, int64) ([]byte, string) {
+		t.Error("presence check tried to open the key file")
+		return nil, "unreadable"
+	}
+	p := ProductionPaths(dir, "1.0.0")
+	t.Run("Selections", func(t *testing.T) {
+		selections, err := Selections(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]bool{}
+		for _, x := range selections {
+			if x.Origin == "manual-key" && x.KeySet && x.Blocked == "reader-consent-or-privacy" {
+				found[x.Provider] = true
+			}
+		}
+		if !found[deepseekVendor] || !found["opencodego"] || found["zai"] {
+			t.Fatalf("saved selections = %v", found)
+		}
+	})
+	t.Run("ReaderDiagnostics", func(t *testing.T) {
+		rows := ReaderDiagnostics(p, time.Now())
+		if row := diagnosticRow(t, rows, deepseekVendor); row.Detected != "yes" || row.Admitted != "no" {
+			t.Fatalf("DeepSeek = %+v", row)
+		}
+	})
+	t.Run("OpenCodeGoRouteDiagnostics", func(t *testing.T) {
+		if route := OpenCodeGoRouteDiagnostics(p)[0]; route.Presence != "present" || route.Admitted {
+			t.Fatalf("OpenCode Go = %+v", route)
+		}
+	})
+}
+
+func TestManualKeyProviderRecord(t *testing.T) {
+	dir := t.TempDir()
+	record := filepath.Join(dir, "observed", "manual-key-providers.json")
+	check := func(want string) {
+		t.Helper()
+		b, err := os.ReadFile(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(string(b)) != want {
+			t.Fatal("expected only the saved provider names")
+		}
+	}
+	if err := SetManualKey(dir, "zai", fakeZaiKey, "china"); err != nil {
+		t.Fatal(err)
+	}
+	check(`["zai"]`)
+	if err := SetManualKey(dir, "opencodego", fakeGoKey, ""); err != nil {
+		t.Fatal(err)
+	}
+	check(`["opencodego","zai"]`)
+	if err := SetManualKey(dir, "zai", fakeOtherKey, "global"); err != nil {
+		t.Fatal(err)
+	}
+	check(`["opencodego","zai"]`)
+	if err := RemoveManualKey(dir, "zai"); err != nil {
+		t.Fatal(err)
+	}
+	check(`["opencodego"]`)
+	if err := RemoveManualKey(dir, "opencodego"); err != nil {
+		t.Fatal(err)
+	}
+	check(`[]`)
+}
+
+func TestManualKeyRecordFailureKeepsSavedKey(t *testing.T) {
+	dir := t.TempDir()
+	if err := SetManualKey(dir, "zai", fakeZaiKey, "global"); err != nil {
+		t.Fatal(err)
+	}
+	path := manualKeyProvidersPath(dir)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetManualKey(dir, "opencodego", fakeGoKey, ""); err == nil {
+		t.Fatal("saved without a provider record")
+	}
+	if err := RemoveManualKey(dir, "zai"); err == nil {
+		t.Fatal("removed without updating the provider record")
+	}
+	if key, ok := loadManualKey(dir, "zai"); !ok || key.Key != fakeZaiKey {
+		t.Fatal("lost the original key")
+	}
+	if _, ok := loadManualKey(dir, "opencodego"); ok {
+		t.Fatal("saved the second key")
+	}
+}
+
+func TestManualKeyPresenceBeforeProviderRecord(t *testing.T) {
+	dir := t.TempDir()
+	// The old writer saved a generation alongside the first key.
+	if err := os.Mkdir(filepath.Join(dir, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"deepseek":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ManualKeyPath(dir), []byte(`{"schemaVersion":1,"providers":{"deepseek":{"key":"synthetic-key"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ManualKeyPath(dir), 0); err != nil {
+		t.Fatal(err)
+	}
+	if !ManualKeyPresent(dir, deepseekVendor) || ManualKeyPresent(dir, "zai") {
+		t.Fatal("lost the saved account on upgrade")
+	}
+}
+
+func TestLegacyProfileWithoutDeepSeek(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"zai":2,"opencodego":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ManualKeyPath(dir), []byte(`{"schemaVersion":1,"providers":{"zai":{"key":"synthetic-glm","region":"global"},"opencodego":{"key":"synthetic-go"}}}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	if ManualKeyPresence(dir, deepseekVendor) != "" || ManualKeyPresent(dir, deepseekVendor) {
+		t.Fatal("a different provider's history must not imply a DeepSeek key")
+	}
+}
+
+func TestMixedLegacyManualKeyPresence(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deepseek bool
+	}{
+		{"replaced", true},
+		{"removed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("DEEPSEEK_API_KEY", "")
+			d529Set(t, nil, nil)
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "observed"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			// Both histories have identical counters. Only an authorized read
+			// can distinguish a replacement from a removal.
+			if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"deepseek":2,"zai":1}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			entries := map[string]ManualKey{zaiVendor: {Key: fakeZaiKey, Region: "global"}}
+			if tc.deepseek {
+				entries[deepseekVendor] = ManualKey{Key: fakeDeepSeekKey}
+			}
+			data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: entries})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(ManualKeyPath(dir), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			read := readManualKeyFile
+			t.Cleanup(func() { readManualKeyFile = read })
+			denyRead := func(string, int64) ([]byte, string) {
+				t.Fatal("presence check opened the credential file")
+				return nil, "unreadable"
+			}
+			readManualKeyFile = denyRead
+			p := Paths{Cache: dir}
+			if !ManualKeyPresent(dir, deepseekVendor) || !ManualKeyPresent(dir, zaiVendor) {
+				t.Fatal("lost a possible saved provider")
+			}
+			ss, err := Selections(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, x := range ss {
+				if x.Provider == deepseekVendor {
+					found = x.Origin == "manual-key" && x.Blocked != "no-key" && strings.Contains(x.Read, "migration")
+				}
+			}
+			if !found {
+				t.Fatal("expected a saved selection pending migration")
+			}
+			if row := diagnosticRow(t, ReaderDiagnostics(p, time.Now()), deepseekVendor); row.Detected != ManualKeyMigrationNeeded {
+				t.Fatal("diagnostics must distinguish a pending migration from a missing key")
+			}
+			if _, err := os.Stat(manualKeyProvidersPath(dir)); !os.IsNotExist(err) {
+				t.Fatal("presence checks must not publish guesses")
+			}
+			// The next explicit write records the exact names for both histories.
+			readManualKeyFile = read
+			if err := SetManualKey(dir, zaiVendor, fakeOtherKey, "global"); err != nil {
+				t.Fatal(err)
+			}
+			readManualKeyFile = denyRead
+			if ManualKeyPresent(dir, deepseekVendor) != tc.deepseek || !ManualKeyPresent(dir, zaiVendor) ||
+				ManualKeyPresence(dir, deepseekVendor) == ManualKeyMigrationNeeded {
+				t.Fatal("incorrect provider record after migration")
+			}
+		})
+	}
+}
+
+func TestMixedLegacyOpenCodeGoKeyRoute(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	d529Set(t, nil, nil)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"opencodego":2,"zai":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: map[string]ManualKey{
+		zaiVendor: {Key: fakeZaiKey, Region: "global"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ManualKeyPath(dir), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	read := readManualKeyFile
+	t.Cleanup(func() { readManualKeyFile = read })
+	readManualKeyFile = func(string, int64) ([]byte, string) {
+		t.Fatal("route diagnostics opened the saved key file")
+		return nil, "unreadable"
+	}
+	p := ProductionPaths(dir, "1.0.0")
+	scope := consent.ScopeOpenCodeGoAccountUsageAPIKey
+	// Settings offers the key scope only for this exact undecided route.
+	want := ReaderRouteDiagnostic{Route: "api-key", Scope: scope, Consent: "unset", Presence: "present", Reason: "consent_required"}
+	if got := OpenCodeGoRouteDiagnostics(p)[0]; got != want {
+		t.Errorf("undecided key route = %+v, want %+v", got, want)
+	}
+	d529Set(t, []string{scope}, nil)
+	want.Consent, want.Presence, want.Reason = "granted", "unknown", "not_admitted"
+	if got := OpenCodeGoRouteDiagnostics(p)[0]; got != want {
+		t.Errorf("granted key route = %+v, want %+v", got, want)
 	}
 }
 

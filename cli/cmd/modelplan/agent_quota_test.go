@@ -2,8 +2,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -14,6 +16,78 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
+
+type stalledQuotaOutput struct {
+	bytes.Buffer
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (w *stalledQuotaOutput) Write(p []byte) (int, error) {
+	if w.Len() == 0 {
+		close(w.started)
+		<-w.resume
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestAgentQuotaBlockedOutputAllowsWithdrawal(t *testing.T) {
+	const helper = "MODELPLAN_TEST_AGENT_QUOTA_WITHDRAW"
+	if os.Getenv(helper) == "1" {
+		s, err := consent.Load(consent.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !s.AllowsScope(consent.ScopeCodexLocalHistory, consent.Passive) {
+			t.Fatal("expected an active permission before withdrawal")
+		}
+		_, err = consent.ApplyGrant(consent.Path(), consent.Grant{
+			RequestID: "withdraw", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+			ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexLocalHistory},
+		}, consent.GrantHooks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	isolateHome(t)
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "codex", true, "", "", time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := &stalledQuotaOutput{started: make(chan struct{}), resume: make(chan struct{})}
+	done := make(chan int, 1)
+	go func() { done <- agentQuotaCmd(out) }()
+	select {
+	case <-out.started:
+	case <-time.After(10 * time.Second):
+		close(out.resume)
+		t.Fatal("agent-quota never started writing")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAgentQuotaBlockedOutputAllowsWithdrawal$")
+	cmd.Env = append(os.Environ(), helper+"=1")
+	log, err := cmd.CombinedOutput()
+	close(out.resume)
+	code := <-done
+	if err != nil {
+		t.Fatalf("withdrawal while output blocked: %v: %s", err, log)
+	}
+	s, err := consent.Load(consent.Path())
+	if err != nil || !s.ScopeDenied(consent.ScopeCodexLocalHistory) {
+		t.Fatalf("withdrawal not stored: %v", err)
+	}
+	if !json.Valid(out.Bytes()) {
+		t.Fatal("expected the stalled JSON body to finish")
+	}
+	if code == 0 || bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+		t.Fatal("agent-quota completed the old response after withdrawal")
+	}
+}
 
 func TestAgentQuotaPreservesEngineFacts(t *testing.T) {
 	now := time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
@@ -59,6 +133,54 @@ func TestAgentQuotaPreservesEngineFacts(t *testing.T) {
 	raw, err := json.Marshal(unavailableAgentQuota())
 	if err != nil || string(raw) != `{"schemaVersion":1,"status":"unavailable","reason":"engine_unavailable","rows":[]}` {
 		t.Fatalf("unavailable: %s, %v", raw, err)
+	}
+}
+
+func TestAgentQuotaZCodeAccountSwitchLeavesStateUnchanged(t *testing.T) {
+	home, cache, put := b11RouteHome(t, "zcode.signin", "global", time.Now().UTC())
+	if _, err := os.Stat(consent.Path() + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	stamp := filepath.Join(cache, "observed", "zcode-login.json")
+	if _, err := os.Stat(stamp); err != nil {
+		t.Fatal(err)
+	}
+	// Switch accounts after the writable projection saved the first stamp.
+	secret := os.Getenv("ZCODE_CREDENTIAL_SECRET")
+	store, err := json.Marshal(map[string]string{
+		"oauth:zai:user_info": b11Seal(t, `{"user_id":"second-user"}`, secret),
+		"account-provider:coding-plan:account:zai-individual-coding-plan:account:second-user:api-key": b11Seal(t, "synthetic-canary", secret),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(filepath.Join(quota.ZCodeLoginDir(home), "credentials.json"), string(store))
+	before := tree(t, home)
+	code, out, _ := consentRun([]string{"agent-quota", "--json"}, "")
+	var summary agentQuotaSummary
+	if code != 0 || json.Unmarshal([]byte(out), &summary) != nil || summary.Status != "ok" {
+		t.Fatalf("summary unavailable: %s", out)
+	}
+	after := tree(t, home)
+	if before[stamp] != after[stamp] {
+		t.Error("agent-quota changed observed/zcode-login.json")
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Error("agent-quota changed the state tree")
+	}
+	for _, row := range summary.Rows {
+		if row.ID == "zai" {
+			for _, account := range row.Accounts {
+				if len(account.Windows) != 0 {
+					t.Error("agent-quota returned the previous account's quota")
+				}
+			}
+		}
+	}
+	// The next writable projection must still notice and persist the account change.
+	quota.ProductionPathsWithAdmission(cache, version, consent.Capture())
+	if tree(t, home)[stamp] == before[stamp] {
+		t.Error("writable projection did not save the new stamp")
 	}
 }
 

@@ -76,7 +76,11 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 			// Quota cache fill takes priority over optional local-history sweeps.
 			// Gemini/Qwen keep their existing desktop feed; only explicitly
 			// admitted sources prime the shared incremental adapter.
-			histories := localusage.ProductionHistories(home, st.Dir, false, time.Now())
+			historyCtx := context.Background()
+			if scheduled {
+				historyCtx = localusage.OwnRead(historyCtx)
+			}
+			histories := localusage.RefreshProductionHistories(historyCtx, home, st.Dir, false, time.Now())
 			if err != nil && len(histories) == 0 {
 				if !quiet {
 					fmt.Fprintln(stderr, "connections:", err)

@@ -1072,7 +1072,7 @@ func agReadRows(ctx context.Context, tx *sql.Tx, query string) ([]agRow, error) 
 }
 
 // agReadDatabase returns the usage events of one conversation database. Errors are fixed
-// reason codes; dropped counts usage records that had no timestamp at all.
+// reason codes; dropped counts usage without a usable time or a provably distinct call.
 func agReadDatabase(ctx context.Context, path string, labels map[string]string) (events []agEvent, dropped int, err error) {
 	if err = safePath(path, false); err != nil {
 		return nil, 0, errors.New("file_unreadable")
@@ -1209,15 +1209,35 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			seed(s.ts, []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}, allUsages(s.usage, s.retries))
 		}
 	}
+	// A generation can cover a step by index or by any identity of any
+	// attempt. Collect these even when the generation has no timestamp.
+	generationKeys := make(map[string]bool)
+	allResponsesKnown := true
 	for i, g := range gens {
+		ids := agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
+		usages := allUsages(g.usage, g.retries)
 		if g.ts > 0 {
-			seed(g.ts, agGenerationIdentities(session, genRows[i].idx, g.stepIdx), allUsages(g.usage, g.retries))
+			seed(g.ts, ids, usages)
+		}
+		for _, id := range ids {
+			generationKeys[id] = true
+		}
+		for _, u := range usages {
+			if !u.tokenBearing() {
+				continue
+			}
+			if u.responseID == "" {
+				allResponsesKnown = false
+			}
+			for _, id := range u.identityKeys() {
+				generationKeys[id] = true
+			}
 		}
 	}
 	for i, s := range steps {
-		// Typed ordinary steps mirror generations. Their timestamps still
-		// seed the generation lookup above (Tokei c5ec554, usage.30s.py:7810).
-		if typed && !stepRows[i].compaction {
+		stepID := "step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)
+		linked := generationKeys[stepID]
+		if typed && linked && !stepRows[i].compaction {
 			continue
 		}
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
@@ -1232,17 +1252,36 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
-		if s.usage != nil {
-			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}
-			if agAppend(&events, idTS, *s.usage, c) {
+		unlinked := len(gens) > 0 && !linked && !stepRows[i].compaction
+		appendStep := func(u agUsage, fallback []string) {
+			if unlinked && u.tokenBearing() {
+				// Legacy mirrors must reach agDedupe to merge counter maxima
+				// and aliases. Typed databases leave mirrors to the generation.
+				mirror := u.responseID != "" && generationKeys["response:"+u.responseID]
+				if typed && mirror {
+					return
+				}
+				if !mirror {
+					// Only a distinct response proves another call.
+					shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool {
+						return generationKeys[id]
+					})
+					if !allResponsesKnown || u.responseID == "" || shared {
+						dropped++
+						return
+					}
+				}
+			}
+			c.fallback = fallback
+			if agAppend(&events, idTS, u, c) {
 				dropped++
 			}
 		}
+		if s.usage != nil {
+			appendStep(*s.usage, []string{stepID})
+		}
 		for n, r := range s.retries {
-			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
-			if agAppend(&events, idTS, r, c) {
-				dropped++
-			}
+			appendStep(r, agRetryIdentity("step", session, stepRows[i].idx, n))
 		}
 	}
 	var current string

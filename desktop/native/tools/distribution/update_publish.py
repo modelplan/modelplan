@@ -9,14 +9,14 @@ Runs only in the feed job of .github/workflows/macos-release.yml (environment ma
 
 In that workflow's candidate job, before anything is built (#3059):
 
-  check-build  the build number of the commit to release must be higher than every build the channel's own live feed offers
+  check-build  the build number of the commit to release must be higher than the channel's highest published build
 
 Uploading to the update host is manual for now (CR-1796701374). Before any write to the bucket the owner runs, on
 their own Mac:
 
   check-upload  the draft files must be byte for byte the files of the owner-approved release run's own artifact
                 (--run-id; R1393-5): a draft editor can replace draft files, SHA256SUMS and the release body together,
-                but not a finished run's artifact. Every feed it would replace must hold only older builds (R1393-8); a
+                but not a finished run's artifact. It checks the highest published build of each target feed (R1393-8); a
                 beta release replaces appcast-beta.xml only, so the stable offer stays (R1393-9). It prints the upload
                 order: archive first, then the feeds. It writes nothing to the update host. D770: a stable release
                 (appcast.xml) is refused unless the archive's own Info.plist keeps the cockpit entry closed; only the
@@ -146,6 +146,16 @@ def archive_cockpit_entry(archive):
     return info.get('ModelPlanCockpitEntryEnabled') if isinstance(info, dict) else None
 
 
+def compare_live_build(feeds, name, url, live, build):
+    """Return the highest published build and whether the candidate is higher."""
+    try:
+        rss = feeds.parse_feed(live, url)
+    except (ValueError, feeds.ET.ParseError) as error:
+        raise PublishError(f'the live {name} is not a valid feed: {error}') from None
+    highest = rss.find('channel').findtext(feeds.HIGHEST_BUILD)
+    return highest, highest is None or build > feeds.build_version(highest)
+
+
 def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DOWNLOAD_BASE, first_publication=()):
     """The ordered uploads for a reviewed draft, or PublishError before anything is written.
 
@@ -207,22 +217,17 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
             if name not in first_publication:
                 raise PublishError(f'{url} could not be read; pass --first-publication {name} only if it was never published')
         else:
-            try:
-                live_builds = [each.findtext(f'{{{feeds.NS}}}version') for each in feeds.items(feeds.parse_feed(live, url))]
-                newest = max(live_builds, key=feeds.build_version, default=None)
-            except (ValueError, feeds.ET.ParseError) as error:
-                raise PublishError(f'the live {name} is not a valid feed: {error}') from None
-            # R1393-8: never replace a feed that already offers this build or a newer one.
-            if newest is not None and feeds.build_version(newest) >= build:
+            newest, higher = compare_live_build(feeds, name, url, live, build)
+            if not higher:
                 if index == 0:
-                    raise PublishError(f'the live {name} already offers build {newest}, newer than or equal to this draft')
-                continue  # A stable release older than the live beta leaves the beta feed alone.
+                    raise PublishError(f'the live {name} records build {newest}, newer than or equal to this draft')
+                continue  # A stable release can only replace beta if it advances that feed too.
         plan.append({'file': draft / name, 'key': f'macos/{name}', 'url': url, 'contentType': CONTENT_TYPES['xml']})
     return plan
 
 
 def check_build(build, channel, fetch_live, *, feed=FEED_URL):
-    """#3059: the newest build the channel's own live feed offers (None without one), or PublishError unless build is higher.
+    """#3059: the highest build published on the channel (None without one), or PublishError unless build is higher.
 
     Only the channel's own feed counts, as in check_upload: a stable release may repeat or trail the live beta's number.
     A feed the host does not have passes here; check_upload still wants --first-publication for it."""
@@ -231,13 +236,9 @@ def check_build(build, channel, fetch_live, *, feed=FEED_URL):
     live = fetch_live(url)
     if live is None:
         return None
-    try:
-        live_builds = [each.findtext(f'{{{feeds.NS}}}version') for each in feeds.items(feeds.parse_feed(live, url))]
-        newest = max(live_builds, key=feeds.build_version, default=None)
-    except (ValueError, feeds.ET.ParseError) as error:
-        raise PublishError(f'the live {name} is not a valid feed: {error}') from None
-    if newest is not None and feeds.build_version(str(build)) <= feeds.build_version(newest):
-        raise PublishError(f'build {build} is not higher than build {newest}, which the live {name} already offers')
+    newest, higher = compare_live_build(feeds, name, url, live, feeds.build_version(str(build)))
+    if not higher:
+        raise PublishError(f'build {build} is not higher than build {newest}, recorded in the live {name}')
     return newest
 
 

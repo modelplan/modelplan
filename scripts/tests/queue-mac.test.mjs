@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as Q from "../merge-gates/queue-mac.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
+import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -371,7 +373,11 @@ test("TRAIN_REQUIRED covers every required merge-group job with its scope gate",
       if (wf === Q.TRAIN_REQUIRED[0].workflow && R.QUEUE_WORKFLOWS.includes(`.github/workflows/${key}.yml`)) continue;
       if (key === "queue-reuse") { assert.ok(!ifOf(lines).includes("merge_group"), "the draft proof never starts in a group"); continue; }
       if (key === Q.SHARED_SCOPE_JOB) { assert.equal(ifOf(lines), "    if: ${{ github.event_name == 'merge_group' }}"); continue; }
-      const cond = ifOf(lines);
+      // The exact push guard is true on every merge group, regardless of the train switch or caller.
+      const guard = ifOf(lines);
+      const repoPushGuard = wf === REPO_CHECKS && key === "checks" &&
+        guard === "    if: ${{ " + PUSH_SKIP + " }}" && PUSH_SKIP.startsWith("(github.event_name != 'push' || ");
+      const cond = repoPushGuard ? "" : guard;
       // WP3.1: a job gated only by its scope output runs on every event, so a merge group starts it too.
       const inGroup = !cond || cond === "    if: ${{ !inputs.queue_run }}" || groupOnly.test(cond) || /needs\.[a-z-]+\.outputs\.[a-z_]+ == 'true'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond) || /github\.event_name != 'pull_request'/.test(cond) && !/github\.event_name == '(workflow_dispatch|pull_request|schedule)'/.test(cond);
       if (train.has(key) || !inGroup) { assert.ok(!required.has(key), `${wf} ${key}: listed but not a required group job`); continue; }
@@ -639,19 +645,63 @@ const sharedJob = (c) => c.queueRuns.find((r) => r.path === CI).jobs.find((j) =>
 const mutateFamily = (c, path, fn) => { const run = c.queueRuns.find((r) => r.path === path); fn(run); };
 const TF = ".github/workflows/transport-fuzz.yml";
 
+test("#3658 switching to train cannot waive a legacy group's skipped distribution build", () => {
+  const c = sharedCommit();
+  mutateFamily(c, ".github/workflows/macos-distribution.yml", (r) => {
+    r.jobs.find((j) => j.name === "neutral-build").conclusion = "skipped";
+  });
+  for (const hostedExempt of [false, true]) {
+    const verdict = group(c, { mode: "train", prResult: { ...okPr, hostedExempt } });
+    assert.equal(verdict.state, R.FAILURE);
+    assert.match(verdict.why, /neutral-build must succeed/);
+  }
+});
+
+for (const status of ["queued", "in_progress"]) {
+  test(`#3658 switching to train keeps a legacy group's ${status} distribution build pending`, () => {
+    const c = bindJobs(reusableGroup());
+    const [run] = c.queueRuns;
+    const build = run.jobs.find((j) => j.name === "macos-distribution / neutral-build");
+    Object.assign(run, { status: "in_progress", conclusion: null });
+    Object.assign(build, { status, conclusion: null });
+    const verdict = group(c, { mode: "train", mac: smokeVerdict(c) });
+    assert.equal(verdict.state, R.PENDING, verdict.why);
+    assert.match(verdict.why, /neutral-build/);
+
+    run.jobs.push({ ...build, id: jid++ });
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "duplicate builds");
+    run.jobs.pop();
+    Object.assign(build, LINUX);
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "wrong runner");
+    Object.assign(build, HOSTED_MAC, { status: "completed", conclusion: "failure" });
+    Object.assign(run, { status: "completed", conclusion: "failure" });
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "failed build");
+    build.conclusion = run.conclusion = "success";
+    assert.equal(smokeVerdict(c).state, R.SUCCESS, "successful build");
+  });
+}
+
 test("#2331 legacy shared distribution scope requires a real build or verified covering evidence", () => {
   const path = ".github/workflows/macos-distribution.yml";
   const c = sharedCommit();
   mutateFamily(c, path, (r) => { r.jobs = r.jobs.filter((j) => j.name !== "neutral-build"); });
   assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE);
-  assert.equal(group(c, { mode: "train" }).state, R.SUCCESS);
+  assert.equal(group(c, { mode: "train" }).state, R.FAILURE);
+  const train = sharedCommit(G, 7, { [`${DESKTOP}:train`]: true });
+  mutateFamily(train, path, (r) => { r.jobs = r.jobs.filter((j) => j.name !== "neutral-build"); });
+  assert.equal(group(train, { mode: "train" }).state, R.SUCCESS);
   mutateFamily(c, path, (r) => { r.jobs[0].steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }]; });
   assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE, "a defer marker alone cannot cover");
+  assert.equal(group(c, { mode: "train" }).state, R.FAILURE, "train also requires proof of the cover");
   mutateFamily(c, path, (r) => {
     const jobs = [job("mac-tail / defer", "success", LINUX, "completed", { steps: [{ name: R.MAC_RAN_STEP, conclusion: "success" }] }), job("neutral-build", "success", HOSTED_MAC)];
     r.macCover = { run: qrun(path, jobs, { sha: M1, pr: 8 }), jobs, contains: true };
   });
   assert.equal(group(c, { mode: "legacy" }).state, R.SUCCESS, "verified later build covers the group");
+  assert.equal(group(c, { mode: "train" }).state, R.SUCCESS, "the verified cover survives a mode switch");
+  mutateFamily(c, path, (r) => { r.macCover.contains = false; });
+  assert.equal(group(c, { mode: "train" }).state, R.FAILURE, "an unrelated group cannot cover");
+  assert.equal(smokeVerdict(bindJobs(c)).state, R.FAILURE, "the fast path also checks containment");
 });
 
 // The job list GitHub recorded for merge group 7291445f (#2844, ci.yml run 51335768374): the first group in the shared layout,
@@ -780,6 +830,7 @@ test("#2296 production job reader loads shared evidence and every family on the 
 // separate workflow runs for each family. These are the real names from the root jobs API.
 function reusableGroup(c = sharedCommit()) {
   const root = c.queueRuns.find((r) => r.path === CI);
+  root.jobs.push(...Object.values(resultNames).map((name) => job(name)));
   const families = c.queueRuns.filter((r) => r !== root);
   for (const r of families) {
     const prefix = r.path.slice(".github/workflows/".length, -4);

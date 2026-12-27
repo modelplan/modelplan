@@ -71,7 +71,18 @@ func (s Style) History(w io.Writer, l history.Ledger, d *digest.Digest, file str
 		if g.kind == "five_hour" {
 			var n, full int
 			var sum float64
-			for _, c := range cs {
+			// Pick the last observed cycle before checking expiry. An earlier reset
+			// must not bring a previous account back into view.
+			latest := cs[0]
+			tied := false
+			for i, c := range cs {
+				if c.ObservedAt().After(latest.ObservedAt()) {
+					latest = c
+					tied = false
+				} else if i > 0 && c.ObservedAt().Equal(latest.ObservedAt()) && !c.SameAccount(latest) {
+					// Simultaneous readings do not identify a single current account.
+					tied = true
+				}
 				if c.Done(now) {
 					n, sum = n+1, sum+c.LastUsed
 					if c.HitLimit {
@@ -82,8 +93,8 @@ func (s Style) History(w io.Writer, l history.Ledger, d *digest.Digest, file str
 			if n > 0 {
 				fmt.Fprintf(w, "  %s\n", fmt.Sprintf(t.Summary, int(now.Sub(cs[len(cs)-1].ResetsAt).Hours()/24)+1, n, sum/float64(n), full))
 			}
-			if c := cs[0]; !c.Done(now) {
-				fmt.Fprintf(w, "  %s\n", s.cycleLine(c, d, now))
+			if !tied && !latest.Done(now) {
+				fmt.Fprintf(w, "  %s\n", s.cycleLine(latest, d, now))
 			}
 			continue
 		}

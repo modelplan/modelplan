@@ -13,8 +13,8 @@ import ModelPlanWire
 /// are read from the table. A table may go ahead of the code: a row whose code_differs ends in "[differs: native]" must
 /// then fail in one of its comparisons, and a test that meets such a row in full is red until the tag is deleted. The
 /// table is the only place that says so (#3357). A new row without a scene here says "no scene yet" in code_differs.
-/// There is no native Glance face on main (the Glance window hosts the web page), so glance.json is covered by the
-/// browser spec te-glance-states.spec.mjs. Headless: no window.
+/// The Glance's table, glance.json, is not judged here: TEGlanceFaceTests draws the native face over the scenes its rows
+/// name (desktop/tests/shared/glance-scenes.json). Headless: no window.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
     /// Wednesday 2037-12-23 10:40 local time, so the table's clock texts and weekdays are true.
@@ -55,6 +55,7 @@ import ModelPlanWire
         "card-permission-keychain": "the sentence is the engine's reason text; a fixture would feed the words it checks",
         "card-announced-reset": "needs a publication-backed reset event",
         "card-confirmed-reset": "the table gives a time placeholder",
+        "card-reset-on-account": "the table gives a time placeholder; DesignCapture3051 checks the rendered words",
         "card-long-names": "truncation is pixels; the table gives a name placeholder",
         "strip-rest": "width and motion need a window",
         "strip-hover": "pointer dwell needs a window",

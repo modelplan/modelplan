@@ -81,22 +81,43 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - name: Take the scripts and the capture harness from main
+      - name: Take the scripts from main
         # The same checkout: main is fetched as data (the partition reads its exclusions through origin/main).
         run: |
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
           git fetch -q --no-tags --depth=1 origin main
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive origin/main -- scripts desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$trusted"
+          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json | tar -x -C "$trusted"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive HEAD -- scripts | tar -x -C "$trusted"
           { echo "TRUSTED=$trusted"
-            echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"
-            echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$(git rev-parse origin/main)"; } >> "$GITHUB_ENV"
+            echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"; } >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
+      # Plan before building. The parser is main's, and only the head supplies scenes and their code.
+      - name: Read the Design-captures declaration
+        id: captures
+        if: ${{ inputs.captures == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The body is read from the API at run time, never from the PR's checkout.
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          export PR_BODY
+          # Changed names are used only to check for a missing declaration.
+          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
+          SCENES="$RUNNER_TEMP/own-scenes"
+          mkdir -p "$SCENES"
+          git archive HEAD -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
+          echo "SCENES=$SCENES" >> "$GITHUB_ENV"
+          echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
+          list=desktop/native/tools/ci/design-capture-registry.json
+          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "$TRUSTED/$list"
       - name: Record OS and selected toolchain
         run: |
           export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
@@ -226,28 +247,10 @@ jobs:
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
-      # Design captures (docs/design-captures.md): the registry, the parser, the harness files and the verifier are main's.
-      # They are a report: none of these steps fails the job, and each has its own time limit.
-      - name: Read the Design-captures declaration
-        id: captures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.captures == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Captures start only within the 90 minutes of compile and tests, so their own 35 fit into the job's limit.
-          [ $(($(date +%s) - STARTED)) -le 5400 ] || { echo "::error::no time left for captures"; exit 1; }
-          # The body is read from the API at run time, never from the PR's checkout.
-          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
-          export PR_BODY
-          # The changed files show whether a declaration is missing. Only their names are read.
-          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
-          node "$TRUSTED/scripts/design-captures-plan.mjs" "$TRUSTED/desktop/native/tools/ci/design-capture-registry.json"
+      # Design captures are a report with their own time limits (docs/design-captures.md).
       - name: Capture the declared scenarios
         id: capture
-        if: ${{ !cancelled() && steps.captures.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 23
         env:
@@ -255,6 +258,8 @@ jobs:
           MODELPLAN_DESIGN_CAPTURE_SHA: ${{ inputs.sha }}
           MODELPLAN_DESIGN_CAPTURE_PR: ${{ inputs.pr }}
         run: |
+          # Start within the 90 minutes of compile and tests so captures fit the job's limit.
+          [ $(($(date +%s) - STARTED)) -le 5400 ] || { echo "::error::no time left for captures"; exit 1; }
           # Every failure is one error annotation that names the scenario and the first cause in the command's output.
           fail() {
             local reason="${1//\%/%25}"
@@ -269,12 +274,12 @@ jobs:
             log="$RUNNER_TEMP/design-capture-$id.log"
             export MODELPLAN_DESIGN_CAPTURE_OUT="$RUNNER_TEMP/design-captures/$id"
             mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT"
-            # Every scenario starts from the PR's own test target, then gets its trusted harness files.
+            # Every scenario starts from the PR's own test target, then gets its harness files.
             tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
             git checkout -q -- "$tests"
             git clean -fdq -- "$tests"
             while IFS= read -r file; do
-              cp "$TRUSTED/$file" "$tests/$(basename "$file")"
+              cp "$SCENES/$file" "$tests/$(basename "$file")"
             done < <(jq -r '.harnessFiles[]' <<< "$s")
             if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
               npm ci --prefix desktop/cockpit --ignore-scripts || fail "npm ci of the cockpit failed"
@@ -295,7 +300,7 @@ jobs:
               fail "${reason:-swift test failed; see the log of this step}"
             fi
             verifier=$(jq -r '.verifier // empty' <<< "$s")
-            if [ -n "$verifier" ] && ! python3 "$TRUSTED/$verifier" 2>&1 | tee "$log"; then
+            if [ -n "$verifier" ] && ! python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
               fail "verifier: $(tail -n 1 "$log")"
             fi
             while IFS= read -r out; do

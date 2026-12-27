@@ -99,6 +99,32 @@ func TestNeverReadToolPausesAfterFiveFailedReads(t *testing.T) {
 	}
 }
 
+func TestHiddenNeverReadToolPausesAfterFiveFailures(t *testing.T) {
+	k := newNeverReadKiro(t)
+	if k.read(hiding(k.p.Cache, "kiro#runtime_rpc")) {
+		t.Fatal("the hidden member started kiro-cli")
+	}
+	if got := k.automaticReads(FirstReadLimit + 1); got != FirstReadLimit {
+		t.Fatalf("automatic reads after showing the member = %d, want %d", got, FirstReadLimit)
+	}
+	if !FirstReadPaused(k.p, "kiro") {
+		t.Fatal("five failures after showing the member did not pause the tool")
+	}
+}
+
+func TestIdentityOnlyReaderEntryDoesNotCountAsPastReading(t *testing.T) {
+	cache := t.TempDir()
+	out := hiddenOutcome(readerContext{Now: firstReadNow}, "grok", nil, readerMetadata{})
+	state := &readerState{SchemaVersion: 1, Provider: "grok", Entries: []readerEntry{out.Entry}}
+	if err := saveReaderState(cache, state); err != nil {
+		t.Fatal(err)
+	}
+	keepPastReading(cache, state.Provider)
+	if loadFirstRead(cache, state.Provider).Read {
+		t.Fatal("a hidden account counted as a usage reading")
+	}
+}
+
 func TestPausedToolIsReadWhenTheUserAsks(t *testing.T) {
 	k := newNeverReadKiro(t)
 	k.automaticReads(5)

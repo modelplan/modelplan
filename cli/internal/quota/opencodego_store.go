@@ -189,9 +189,9 @@ func openCodeGoSource(p Paths, keyEnv string) string {
 	admission := admissionFor(p)
 	state, mode := admission.State(), admission.Mode()
 	keyAllowed := openCodeGoKeyScopeAllowed(state, mode)
-	if _, pasted, err := loadManualKeyChecked(p.Cache, "opencodego"); err != nil {
-		return ""
-	} else if pasted {
+	// Route diagnostics also call this before consent. The refresh checks the
+	// actual file for errors and loads the key at the credential stage.
+	if ManualKeyPresent(p.Cache, "opencodego") {
 		if keyAllowed {
 			return openCodeGoFromManual
 		}
@@ -279,28 +279,53 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 	return e, key
 }
 
-// A stored answer can survive a restart, but its key can change outside
-// ModelPlan. Compare the existing reference under the selected scope without
-// allocating a new one. Only the store route may open the store.
-func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry) bool {
+// A fresh salt per reading lets us verify the request key after restart
+// without creating a subscription or a stable identifier across readings.
+type nativeKeyCheck struct {
+	Salt   []byte `json:"salt"`
+	Digest string `json:"digest"`
+}
+
+func newNativeKeyCheck(basis, key string) *nativeKeyCheck {
+	salt := randomBytes(32)
+	if salt == nil {
+		return nil
+	}
+	return &nativeKeyCheck{Salt: salt, Digest: keyedReaderHash(salt, basis, strings.TrimSpace(key))}
+}
+
+func (check *nativeKeyCheck) matchesReading(e codexbarEntry, basis, key string) bool {
+	return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0 &&
+		strings.TrimSpace(key) != "" && check != nil && len(check.Salt) == 32 &&
+		check.Digest == keyedReaderHash(check.Salt, basis, strings.TrimSpace(key))
+}
+
+// Only the store route may open the store. Compare existing references without
+// allocating one, including when a reading survives a restart.
+func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *nativeKeyCheck) bool {
+	var key, basis string
 	switch openCodeGoSource(p, x.KeyEnv) {
 	case openCodeGoFromManual:
 		return pastedKeyReading(p.Cache, x.Provider, e)
 	case openCodeGoFromEnv:
-		if e.SubscriptionRef == "" || IdentityOff() {
-			return false
-		}
-		return lookupSubscription(p.Cache, nativeIdentityBasis(x), nativeDetectedKey(p, x)) == e.SubscriptionRef
+		key, basis = nativeDetectedKey(p, x), nativeIdentityBasis(x)
 	case openCodeGoFromStore:
-		if e.SubscriptionRef == "" || IdentityOff() {
-			return false
-		}
 		live := openCodeGoStoreLive(admissionFor(p).Fence())
 		if !live() {
 			return false
 		}
-		key := readOpenCodeGoStoredKey()
-		return live() && lookupSubscription(p.Cache, openCodeStoreIdentityBasis, key) == e.SubscriptionRef
+		key, basis = readOpenCodeGoStoredKey(), openCodeStoreIdentityBasis
+		if !live() {
+			return false
+		}
+	default:
+		return false
 	}
-	return false
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	if IdentityOff() {
+		return check.matchesReading(e, basis, key)
+	}
+	return e.SubscriptionRef != "" && lookupSubscription(p.Cache, basis, key) == e.SubscriptionRef
 }

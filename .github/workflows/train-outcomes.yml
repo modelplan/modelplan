@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Publish daily rates
+      - name: Publish daily rates and rolling seven-day counts
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/outcomes.mjs

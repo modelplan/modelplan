@@ -22,7 +22,8 @@ import { MAIN_REF as MAIN, commitReader, completeList, openPulls, readStackAdmis
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
+import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope, sharedQueueScope } from "./queue-mac.mjs";
+import { verifiedMacCover } from "./rules.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, lostPending, pendingPulls, picksNotice, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
@@ -481,7 +482,8 @@ class UnreadPatch extends Error {
 async function comparisonAtPrHead(pr) {
   const head = pr.head.sha;
   // #2966: GitHub keeps base.sha from an earlier moment. Against it, a head that merged main lists main's files and hides one
-  // put back to its state there. A stack layer keeps its base.sha: the admission proves it is the parent's live head.
+  // put back to its state there. Its changed_files is as old, so it says nothing about this list, which is always complete.
+  // A stack layer keeps its base.sha: the admission proves it is the parent's live head.
   if (pr.base.ref === "main") refreshMain();
   const base = !G.ensure(cwd, head) ? null : pr.base.ref === "main" ? G.mergeBase(cwd, MAIN, head) : pr.base.sha;
   if (base === head || !G.ensure(cwd, base)) throw new Error("PR comparison commits unavailable");
@@ -590,7 +592,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
-  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -696,13 +698,28 @@ async function readQueueCommit(sha, macExempt, requireProducerJobs) {
   const desktopJobs = desktop?.jobs ?? null;
   await readHostedRetries(nativeSmokeOnly ? selected.filter((run) => run === smokeRun(selected)) : selected);
   const layout = queueFamilyRuns(selected);
+  if (queueMac === TRAIN && !layout.problem) {
+    const decisions = sharedQueueScope(layout.runs, sha)?.decisions;
+    const workflow = ".github/workflows/macos-distribution.yml";
+    if (decisions?.get(`${DESKTOP_WORKFLOW}:train`) === false && decisions.get(`${workflow}:run`) === true) {
+      const distribution = layout.runs.find((run) => run.path === workflow);
+      if (macCovered(distribution?.jobs)) {
+        // The smoke and producer checks project the original CI run into families again.
+        const source = selected.find((run) => run.id === distribution.id);
+        distribution.macCover = await readMacCover(sha, distribution, workflow);
+        source.macCover = distribution.macCover;
+      }
+    }
+  }
   if (nativeSmokeOnly) return { queueRuns: layout.problem ? selected : layout.runs, scopeRuns: selected, queueStatuses: combined.statuses };
   const familyRuns = !layout.problem && layout.runs.some((r) => r.sharedFamily) ? layout.runs : queueRuns;
   const desktopFamily = familyRuns.find((r) => r.sharedFamily && r.path === DESKTOP_WORKFLOW) ?? desktop;
   const familyDesktopJobs = desktopFamily?.jobs ?? desktopJobs;
   const guiCover = familyDesktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, familyDesktopJobs) : null;
   if (queueMac !== TRAIN) await readMacCovers(sha, familyRuns);
-  return { queueRuns: familyRuns, scopeRuns: requireProducerJobs ? selected : undefined, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs: familyDesktopJobs, guiCover, desktopRunId: desktopFamily?.id ?? null };
+  // Legacy covers are attached to the family views, not the original shared CI run.
+  const scopeRuns = queueMac === TRAIN ? selected : layout.runs;
+  return { queueRuns: familyRuns, scopeRuns: requireProducerJobs ? scopeRuns : undefined, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs: familyDesktopJobs, guiCover, desktopRunId: desktopFamily?.id ?? null };
 }
 
 const QUEUE_BRANCH = "gh-readonly-queue/main/";
@@ -777,20 +794,27 @@ async function refreshGroupAndLater(groupSha, { completion = false } = {}) {
   await evaluateStack([groupSha, ...later].filter((sha) => !refreshed.has(sha)));
 }
 
-// #2425: whether a workflow completion at this commit can be answered without an evaluation, because another required workflow
-// still runs whose completion wakes the gate again. That run is read by its id: a list can show a run as unfinished for a moment
-// after it ended, and its own wake may be the one served here. Only a commit without a success or a failure waits. Whatever
-// cannot be read is evaluated. A run that ended meanwhile is kept for the evaluation, whose own list may be as old, and the next
-// unfinished run is asked about: several can end at once, and the wake of each may be served here. The answer "waits" holds for the whole run: it was read after the wakes were listed.
+// #2425: only a commit without a success or failure can wait for another required workflow to finish.
+// #2925: a completion can wake the gate before the list shows it. Check that run first, even if
+// another required run is still open. Keep confirmed completions for the evaluation's own list.
 const waitingCommits = new Set();
+let completionRun;
 async function waitsForRequired(sha, scope) {
   if (waitingCommits.has(sha)) return true;
   try {
     // The same requests as headGroupWaits and the evaluation of a PR head make, so a repeated one is free (github.mjs etags).
     const { items, complete } = await gh.pages(`/actions/runs?head_sha=${sha}${scope === groupRuns ? "&event=merge_group" : ""}`, "workflow_runs", 500);
+    if (!complete) return false;
+    const applies = scope(repo, sha);
     let runs = items, open;
+    if (completionRun?.head_sha === sha) {
+      // Only reorder the latest runs. An older wake must not displace a newer run of the same workflow.
+      const latest = latestRuns(items, applies, { keepCancelled: true });
+      const index = latest.findIndex((run) => run.id === completionRun.id);
+      if (index > 0) runs = [latest[index], ...items.filter((run) => run.id !== completionRun.id)];
+    }
     for (;;) {
-      open = complete ? unfinishedRequired(runs, scope(repo, sha)) : null;
+      open = unfinishedRequired(runs, applies);
       if (!open) return false;
       const live = await gh.get(`/actions/runs/${open.id}`);
       if (live?.id !== open.id || live.head_sha !== sha || typeof live.status !== "string") return false;
@@ -1094,7 +1118,10 @@ async function groupResultOnce(groupSha, reads) {
   // The native smoke follows this candidate's own diff, against the queue entry below it.
   const ownDiff = requireProducerJobs ? G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", G.parents(cwd, groupSha)[0], groupSha], { allowFail: true }) : "";
   const { scopeRuns, ...own } = await readQueueCommit(groupSha, macExempt, requireProducerJobs);
-  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null }) : null;
+  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, {
+    allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null,
+    hasMacCover: verifiedMacCover(groupSha, repo),
+  }) : null;
   const visual = await readQueueVisual(groupSha, own.queueRuns);
   // Earlier entries report their own required CI and Mac results. Re-read only
   // their visual evidence: a comparison for this group cannot show their changes.
@@ -1256,8 +1283,9 @@ async function voidUnapprovedDesign(number) {
   if (!ready(pr)) return;
   const comparison = await comparisonAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
   const files = comparison?.files;
-  if (!designTouch(files, conf, files?.length === pr.changed_files).touching) return;
-  if (designVerdict(feed(await gh.all(`/issues/${number}/comments`), []), pr.head.sha) === "pass") return;
+  if (!designTouch(files, conf).touching) return;
+  const comments = await gh.pages(`/issues/${number}/comments`, null, 3000);
+  if (comments.complete && designVerdict(feed(comments.items, []), pr.head.sha) === "pass") return;
   const combined = await gh.get(`/commits/${pr.head.sha}/status`);
   if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
   const gate = gateStatus(combined.statuses);
@@ -1382,6 +1410,7 @@ async function fromEvent() {
     return;
   }
   const wr = name === "workflow_run" ? ev.workflow_run : null;
+  if (ev.action === "completed") completionRun = wr;
   const path = String(wr?.path ?? "").split("@")[0];
   const inQueue = wr?.event === "merge_group" && queueRunScope(repo)(wr);
   if (wr?.event === "merge_group" && !inQueue) log({ skipped: `queue branch ${wr.head_branch}` });

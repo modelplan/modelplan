@@ -9,8 +9,6 @@ import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
-import ModelPlanEngineClient
-import ModelPlanEngineStore
 import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
@@ -141,7 +139,7 @@ import ModelPlanWire
         for finish in Self.finishes {
             let desk = Desk(), clock = StripClock()
             try await withRows(rows, count: Tile.marked.count, wall: wall, appearance: finish.appearance, autoHide: true,
-                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock in
+                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock, _ in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
                 let strip = try dock.prepareSliver(size: frame.size)
@@ -183,7 +181,7 @@ import ModelPlanWire
                     for (locale, language) in Self.locales {
                         try await withRows(rows, count: tiles.count, wall: wall, appearance: finish.appearance, size: size,
                                            language: language, finished: { try self.finished(tiles, rows, back: "1.2") },
-                                           desk: Desk()) { dock in
+                                           desk: Desk()) { dock, _ in
                             // The pictures are evidence only when the widget holds the states they are taken for.
                             let readings = dock.dockView.presentedReadingsForChecks.values
                             if tiles.contains(.runsOut) {
@@ -203,7 +201,7 @@ import ModelPlanWire
             for (locale, language) in Self.locales {
                 try await withRows(rows, count: Tile.three.count, wall: wall, appearance: .night, size: size,
                                    language: language, finished: { try self.finished(Tile.three, rows, back: "5.9") },
-                                   previewed: { try self.finished(Tile.three, rows, back: "5.8") }, desk: Desk()) { dock in
+                                   previewed: { try self.finished(Tile.three, rows, back: "5.8") }, desk: Desk()) { dock, _ in
                     // The app asks the engine after the rows arrive.
                     let time = language == .chinese ? "5.9天" : "5.9d"
                     for _ in 0..<500 where !words(ref, dock).contains(time) { try await Task.sleep(for: .milliseconds(10)) }
@@ -217,6 +215,60 @@ import ModelPlanWire
                     XCTAssertTrue(words(ref, dock).contains(later), "The preview never showed the time from its instant")
                     try write(try draw(dock.dockView, scale: 2),
                               to: out.appendingPathComponent("widget-face-preview-black-\(sizeName)-\(locale).png"))
+                }
+            }
+        }
+    }
+
+    /// #3768: supply the three pictures directly. TEEngineSurfacesTests exercises the order of the answers.
+    func testHostedDesignCaptureHeldPreview() async throws {
+        let out = try output()
+        let ref = String(format: "%016x", 1)
+        let noon = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z"))
+        let instant = noon.addingTimeInterval(3600)
+        let later = try WireTimestamp(ISO8601DateFormatter().string(from: instant))
+        let rows = try syntheticRows([.normal], base: noon, heldPreview: true)
+        XCTAssertEqual(rows.projection.rows.first?.accounts.first?.windows.first?.remainingPercent, 60)
+        XCTAssertEqual(rows.projection.forecasts?.first?.runsOutAt?.rawValue, "2026-12-24T15:00:00Z")
+        let preview = try engineWidget([engineTile(ref, .normal, label: ("周", "wk"), value: ("40", "40"),
+            unit: ("%", "%"), reset: ("4天后", "in 4d"), lit: 5, spoken: ("later", "later"))], at: later)
+        let old = try engineWidget([engineTile(ref, .kept, label: ("旧", "old"), value: ("60", "60"),
+            unit: ("%", "%"), lit: 8, spoken: ("old", "old"))])
+        for (finish, appearance) in Self.finishes {
+            for (locale, language) in Self.locales {
+                for (sizeName, size) in Self.sizes {
+                    try await withRows(rows, count: 1, wall: noon, appearance: appearance, size: size,
+                                       language: language, finished: { old }, desk: Desk()) { dock, _ in
+                        let view = dock.dockView
+                        #if DEBUG
+                        dock.teStatedRowsForChecks = nil
+                        #endif
+                        @MainActor func save(_ state: String) throws {
+                            let file = "widget-held-preview-\(state)-\(finish)-\(locale)-\(sizeName).png"
+                            try write(try draw(view, scale: 2), to: out.appendingPathComponent(file))
+                        }
+                        dock.teSurface = { at in at == instant ? preview.widget : old.widget }
+                        dock.setTETapePreview(instant)
+                        XCTAssertEqual(view.teTapeTimeForChecks, instant)
+                        XCTAssertNotNil(view.presentedReadingsForChecks[ref])
+                        XCTAssertEqual(view.teTilesForChecks.first?.cells, 5)
+                        XCTAssertTrue(words(ref, dock).contains("40%"))
+                        try save("before")
+                        dock.teSurface = { _ in old.widget }
+                        dock.refreshDockContent()
+                        XCTAssertEqual(view.teTapeTimeForChecks, instant)
+                        XCTAssertNotNil(view.presentedReadingsForChecks[ref])
+                        XCTAssertEqual(view.teTilesForChecks.first?.spoken, "old")
+                        let kept = words(ref, dock)
+                        XCTAssertTrue(kept.contains("60%"))
+                        XCTAssertTrue(kept.contains(language == .chinese ? "旧" : "old"))
+                        try save("refreshed")
+
+                        dock.setTETapePreview(nil)
+                        XCTAssertNil(view.teTapeTimeForChecks)
+                        XCTAssertEqual(words(ref, dock), kept)
+                        try save("dropped")
+                    }
                 }
             }
         }
@@ -308,7 +360,7 @@ import ModelPlanWire
                           size: SettingsSize = .medium, language: SettingsLanguage = .english, autoHide: Bool = false,
                           clock: StripClock? = nil, finished: (() throws -> WireSurfaces)? = nil,
                           previewed: (() throws -> WireSurfaces)? = nil, desk: Desk,
-                          _ body: @MainActor (StaticDockPreviewHost) async throws -> Void) async throws {
+                          _ body: @MainActor (StaticDockPreviewHost, EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -346,7 +398,7 @@ import ModelPlanWire
         if shown != count {
             XCTFail("The widget drew \(shown) of \(count) subscriptions")
         } else {
-            do { try await body(dock) } catch { failure = error }
+            do { try await body(dock, app) } catch { failure = error }
         }
         dock.close()
         await app.composition.stop()
@@ -363,7 +415,7 @@ import ModelPlanWire
     /// Synthetic engine rows: one row per provider of the public fixture, except that `secondPlan` is a second account
     /// of the row before it. `unreadable` and `signedOut` use the one kind of subscription the widget keeps without any
     /// reading, so only one of them fits in a set.
-    private func syntheticRows(_ tiles: [Tile], base: Date, usedUpHours: Double = 26.5) throws -> WireRowsSnapshot {
+    private func syntheticRows(_ tiles: [Tile], base: Date, usedUpHours: Double = 26.5, heldPreview: Bool = false) throws -> WireRowsSnapshot {
         let descriptors = try XCTUnwrap(object("schema/app-cli/provider-descriptors.json") as? [String: Any])
         let scopes = try XCTUnwrap(descriptors["scopes"] as? [[String: Any]])
         let placeholder = try XCTUnwrap(scopes.first { $0["id"] as? String == "zai.account_usage.api_key" }?["owner"] as? String)
@@ -416,7 +468,9 @@ import ModelPlanWire
                 window(role, remaining: remaining, hours: hours, observed: observed, current: tile != .stale)
             }
             switch tile {
-            case .normal: account["windows"] = [read("session", 71, 3.5), read("weekly", 58, 100)]
+            case .normal:
+                account["windows"] = heldPreview ? [read("weekly", 60, 100)] : [read("session", 71, 3.5), read("weekly", 58, 100)]
+                if heldPreview { account["freshUntil"] = stamp(base.addingTimeInterval(600)) }
             case .secondPlan: account["windows"] = [read("weekly", 82, 130)]
             case .runsOut: account["windows"] = [read("weekly", 34, 100)]
             case .usedUp: account["windows"] = [read("weekly", 0, usedUpHours)]
@@ -465,6 +519,11 @@ import ModelPlanWire
                                   "runsOutAt": stamp(base.addingTimeInterval(86_400)), "pace": "tight",
                                   "basis": "recent-rate", "observedAt": stamp(observed)])
             default: break
+            }
+            if heldPreview {
+                forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",
+                                  "runsOutAt": stamp(base.addingTimeInterval(3 * 3600)), "pace": "tight",
+                                  "basis": "recent-rate", "observedAt": stamp(observed)])
             }
             row["accounts"] = [account]
             rows.append(row)

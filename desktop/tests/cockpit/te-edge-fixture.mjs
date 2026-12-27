@@ -21,6 +21,107 @@ const countOnlyTools = [
 export const countTools = { first: countOnlyTools[0].name, noticed: countOnlyTools[2].name, model: 'Qwen 3.6 Plus' };
 const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
 
+// #3293: records that match no account. Each state names the keys the native capture presses and what the page must then
+// show. The browser test runs the same words without a Mac.
+const all = selector => `document.querySelectorAll('${selector}').length`;
+const shownColumns = (unconfirmed, own) => `${all('[data-role=te-usage-unconfirmed]')} === ${unconfirmed} && ` +
+  `${all('[data-role=te-usage-bar]')} === ${own} && ${all('[data-role=te-usage-key]')} === 1`;
+const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
+  `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
+export const unconfirmedScenes = {
+  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6) },
+  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) },
+  'usage-unconfirmed-all': { keys: ['key-page-usage'],
+    shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
+  'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
+  'where-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
+  'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+  'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(0, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+};
+
+/** Codex and Claude Code over the seven days the Deck opens on. A record's `days` are thousands of tokens, today last. */
+function unconfirmedRecords(data, scenario, at, seed) {
+  data.projection.rows = data.projection.rows.slice(0, 2);
+  data.subscriptions = data.subscriptions.slice(0, 2);
+  const tools = data.projection.rows.map((row, index) => ({ source: row.id, ref: data.subscriptions[index].subscriptionRef }));
+  const [codex, claude] = tools;
+  const onToday = thousands => [0, 0, 0, 0, 0, 0, thousands];
+  const bound = (tool, sessions, days) => ({ ...tool, state: 'bound', sessions, days });
+  const unbound = ({ source }, sessions, days, reason) => ({ source, ref: null, state: 'unbound', sessions, days, ...reason && { reason } });
+  const own = [500, 500, 5000, 0, 3300, 1200, 800];
+  const records = {
+    'usage-unconfirmed-mixed': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'signed_out_at_read')],
+    'usage-unconfirmed-only': [unbound(codex, 2, [300, 2000, 1000, 3000, 3000, 0, 400], 'signed_out_at_read')],
+    // Background review runs and imports belong to no listed session.
+    'usage-unconfirmed-all': [bound(codex, 2, own), bound(claude, 1, [1000, 0, 2000, 1500, 0, 2500, 600]),
+      unbound(codex, 0, [400, 0, 300, 0, 500, 0, 200]), unbound(claude, 0, [2000, 1500, 0, 0, 1000, 0, 0], 'imported_without_session')],
+    'where-unconfirmed-only': [unbound(codex, 3, onToday(900), 'signed_out_at_read')],
+    'where-unconfirmed-mixed': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
+    'where-unconfirmed-full-sessions': [bound(codex, 4, onToday(1000)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
+    'where-unconfirmed-full-records': [bound(codex, 4, onToday(1000)), unbound(codex, 0, onToday(500), 'imported_without_session')],
+  }[scenario];
+  const sum = list => list.reduce((total, count) => total + count, 0);
+  const used = record => sum(record.days) * 1000;
+  const mine = ref => records.filter(record => record.ref === ref);
+  const day = index => at(-(6 - index) * 24 * 60);
+  const price = count => ({ pricedTokens: count, unpricedTokens: 0, estimatedUsd: count / 1_000_000 });
+
+  // Where: the account's sessions and those without one, each in its own project. The first unconfirmed one runs.
+  const listed = !scenario.startsWith('where-') ? [] : scenario === 'where-unconfirmed-only' ?
+    [[null, 'Workshop', 500, true], [null, 'Field notes', 300], [null, 'Atlas', 100]] :
+    [[codex.ref, 'Workshop', 450], [codex.ref, 'Field notes', 250], [null, 'Atlas', 350, true], [null, 'Orchard', 150]];
+  if (scenario.startsWith('where-unconfirmed-full-')) {
+    listed.splice(2, scenario === 'where-unconfirmed-full-records' ? 2 : 0,
+      [codex.ref, 'Studio', 200], [codex.ref, 'Library', 100]);
+  }
+  const sessions = listed.map(([ref, project, thousands, running = false], index) => ({ ...seed, title: null,
+    sessionRef: (400 + index).toString(16).padStart(16, '0'), subscriptionRef: ref, source: codex.source,
+    projectRef: 'p' + (index + 1), projectLabel: project, running, firstObservedAt: at(-90 - index),
+    lastObservedAt: at(running ? -1 : -30 - index), tokens: tokens(thousands * 1000),
+    share: thousands / sum(listed.map(session => session[2])) }));
+
+  // Usage: the account's own models, four of them, so the list above the chart is full.
+  const scopes = tools.filter(tool => mine(tool.ref).length).map(tool => {
+    const [record] = mine(tool.ref);
+    const total = used(record);
+    const projects = sessions.filter(session => session.subscriptionRef === tool.ref)
+      .map(session => ({ kind: session.projectKind, label: session.projectLabel, tokens: session.tokens.total, sessions: 1 }));
+    const models = [['model-a'], ['model-b'], ['unknown', unpublishedNames[0]], ['unknown', unpublishedNames[1]]]
+      .map(([model, modelDisplay], index) => ({ model, ...modelDisplay && { modelDisplay }, effort: null,
+        lastObservedAt: at(-30 - index), tokens: total * [4, 3, 2, 1][index] / 10 }));
+    return { subscriptionRef: tool.ref, sessionCount: record.sessions, projects, otherProjects: 0, models };
+  });
+
+  const total = sum(records.map(used));
+  const window = { ...data.history.usage.today, tokens: tokens(total), costUsd: total / 1_000_000, costState: 'priced',
+    sessions, sessionCount: sum(records.map(record => record.sessions)), projects: [], projectCount: 0,
+    subscriptionProjects: scopes,
+    bindings: records.map(record => ({ source: record.source, subscriptionRef: record.ref, state: record.state,
+      ...record.reason && { reason: record.reason }, sessions: record.sessions, tokens: tokens(used(record)),
+      pricedTokens: used(record), costUsd: used(record) / 1_000_000, slots: record.days.map(thousands => thousands * 1000) })) };
+  data.history.usage.today = data.history.usage.recent7d = data.history.usage.recent30d = window;
+
+  // The time buckets are per source, with or without an account.
+  data.history.cost.daily = tools.flatMap(({ source }) => Array.from({ length: 7 }, (_, index) => ({ source, index,
+    count: sum(records.filter(record => record.source === source).map(record => record.days[index])) * 1000 })))
+    .filter(bucket => bucket.count).map(({ source, index, count }) => ({ at: day(index).slice(0, 10), source, ...price(count) }));
+  data.history.cost.hourly = [];
+  const models = tools.map(({ source }, index) => ({ model: index ? 'model-b' : 'model-a', source,
+    ...price(sum(records.filter(record => record.source === source).map(used))) })).filter(entry => entry.pricedTokens);
+  data.history.cost.models = { today: models, recent7d: models, recent30d: models };
+
+  // The engine's per-account figure counts linked records only.
+  data.history.sources = tools.map(tool => tool.source);
+  data.history.subscriptions = data.history.subscriptions.filter(entry => tools.some(tool => tool.ref === entry.subscriptionRef))
+    .map(entry => {
+      const measured = { state: 'measured', tokens: sum(mine(entry.subscriptionRef).map(used)), unit: 'total' };
+      return { ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } };
+    });
+}
+
 const countSource = ({ id, measure, availability, models }, subscriptionRef) => {
   // The longer ranges hold more than today, so a wrong range shows.
   const window = factor => ({ measure, tokens: models.reduce((sum, [, count]) => sum + count, 0) * factor,
@@ -38,7 +139,47 @@ function withoutLedger(data) {
   data.history.cost.hourly = data.history.cost.daily = [];
 }
 
+/**
+ * #3621: Codex and Claude Code both had local history and Claude Code was removed, as the engine then publishes it
+ * (TestRemoveSubscriptionKeepsLocalUsage): its row waits in Settings with no account and no usage section holds
+ * anything of it. Every total is the sum of the kept tool's two sessions.
+ */
+function afterRemove(clock) {
+  const data = teEdgeFixture('deck', clock);
+  const [kept, removed] = data.projection.rows;
+  const { subscriptionRef } = kept.accounts[0];
+  data.projection.rows = [kept, { id: removed.id, kind: removed.kind, order: removed.order, name: removed.name,
+    vendorKey: removed.vendorKey, surfaces: ['settings'], consent: 'denied', state: 'needs_consent',
+    reason: { code: 'consent_denied', text: { en: 'Reader consent is denied', zh: '读取授权已拒绝' } },
+    nextStep: { action: 'open_settings_consent', text: { en: 'Open reading settings', zh: '打开读取设置' } },
+    expiresAt: null, stateAfterExpiry: null, accounts: [] }];
+  data.subscriptions = data.subscriptions.filter(member => member.subscriptionRef === subscriptionRef);
+  const { history } = data;
+  const { today } = history.usage;
+  const [first] = today.sessions;
+  const used = [['model-a', 8000], ['model-b', 4000]];
+  const total = used.reduce((sum, [, count]) => sum + count, 0);
+  today.sessions = used.map(([model, count], index) => ({ ...first, title: `Session ${index + 1}`,
+    sessionRef: (100 + index).toString(16).padStart(16, '0'), model, tokens: tokens(count), share: count / total }));
+  Object.assign(today, { sessionCount: used.length, tokens: tokens(total) });
+  today.projects = [{ ...today.projects[0], tokens: tokens(total), sessions: used.length, sources: [kept.id],
+    subscriptionRefs: [subscriptionRef] }];
+  const priced = (model, count) => ({ model, source: kept.id, pricedTokens: count, unpricedTokens: 0, estimatedUsd: count / 1e6 });
+  const models = used.map(([model, count]) => priced(model, count));
+  history.cost.models = { today: models, recent7d: models, recent30d: models };
+  const { model, ...sum } = priced(null, total);
+  history.cost.hourly = [{ at: new Date(Date.parse(clock) - 30 * 60_000).toISOString(), ...sum }];
+  history.cost.daily = [{ at: data.calculatedOn, ...sum }];
+  history.sources = [kept.id];
+  const measured = { state: 'measured', tokens: total, unit: 'total' };
+  history.subscriptions = history.subscriptions.filter(entry => entry.subscriptionRef === subscriptionRef)
+    .map(entry => ({ ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } }));
+  data.details.recentSessions = data.details.recentSessions.map((session, index) => ({ ...session, totalTokens: used[index][1] }));
+  return data;
+}
+
 export function teEdgeFixture(scenario, clock = edgeClock) {
+  if (scenario === 'after-remove') return afterRemove(clock);
   const data = mutators.rich(scenes['edge-base']().data);
   const now = Date.parse(clock);
   const at = minutes => new Date(now + minutes * 60_000).toISOString();
@@ -64,7 +205,27 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
+  if (scenario === 'alerts-keychain-busy') {
+    const code = 'keychain_temporarily_unavailable';
+    const account = row.accounts[0];
+    const observedAt = at(-1440);
+    Object.assign(row, {
+      name: { en: 'Aurora Frontier Research Preview Extended', zh: '极光前沿研究预览扩展版订阅' },
+      state: 'stale', reason: { ...row.reason, code, lastCause: code }, expiresAt: null, stateAfterExpiry: null,
+    });
+    Object.assign(account, {
+      valueState: 'retained', observedAt, freshUntil: null, lastFailure: { code, at: at(-2) },
+      activity: [], credits: null, resetCards: { state: 'unknown', count: null, truncated: false, sources: [] },
+    });
+    account.windows = account.windows.filter(window => window.role === 'weekly');
+    for (const window of account.windows) Object.assign(window, { observedAt, current: false });
+    data.projection.rows = [row];
+    data.subscriptions = [{ subscriptionRef: ref, accounts: [{ tool: row.id, account: structuredClone(account) }] }];
+    data.details.subscriptions = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
+  } else if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
     const notices = scenario === 'where-notices';
     const capped = scenario === 'where-other-sessions';
     today.sessions = Array.from({ length: notices || capped ? 6 : 8 }, (_, index) => makeSession(index, notices && index >= 3 ? null : ref));
@@ -82,6 +243,9 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
           state: 'unbound', reason, sessions: 1, tokens: tokens((5 - index) * 1000), pricedTokens: 0, costUsd: null })),
       ];
     }
+  } else if (Object.hasOwn(unconfirmedScenes, scenario)) {
+    unconfirmedRecords(data, scenario, at, makeSession(0));
+    return withQuotaDisplay(data);
   } else if (scenario === 'usage-unpublished') {
     // As the engine reports it: an unpublished model has the id "unknown" and its readable name in modelDisplay.
     const used = [{ model: 'model-a' }, ...unpublishedNames.map(modelDisplay => ({ model: 'unknown', modelDisplay }))];
@@ -275,6 +439,6 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools :
-    process.argv[2] === 'count-tools' ? countTools : teEdgeFixture(process.argv[2], process.argv[3])));
+  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : process.argv[2] === 'count-tools' ? countTools :
+    process.argv[2] === 'unconfirmed-scenes' ? unconfirmedScenes : teEdgeFixture(process.argv[2], process.argv[3])));
 }

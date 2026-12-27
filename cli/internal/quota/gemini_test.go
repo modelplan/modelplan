@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 var geminiNow = time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
@@ -445,5 +447,18 @@ func TestGeminiQuotaWithdrawnBeforeReply(t *testing.T) {
 	}
 	if ref := lookupSubscription(p.Cache, "gemini-cli-account-project", "synthetic-google-subject\x00synthetic-project-001"); ref != "" {
 		t.Fatal("withdrawn quota reply left a lasting reference")
+	}
+}
+
+func TestGeminiDoesNotSaveQuotaWithoutReference(t *testing.T) {
+	p := geminiTestPaths(t)
+	mode := "ok"
+	var paths []string
+	geminiServer(t, &mode, &paths)
+	grant := p.ReaderAccess.Grants["gemini"]
+	grant.Publish = func(func() error) error { return consent.ErrBusy }
+	out := collectGemini(context.Background(), nativeClient, readerContext{Paths: p, Grant: grant, Profile: grant.Profiles[0], Now: geminiNow})
+	if len(paths) != 2 || out.Entry.Status != "unavailable" || out.Entry.Account != nil {
+		t.Fatalf("expected failure after quota without a reference: %v, %+v", paths, out)
 	}
 }

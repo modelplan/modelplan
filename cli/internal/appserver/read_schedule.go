@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -38,6 +39,20 @@ type failureRecord struct {
 	// Recovering: the newest result was a temporary Keychain failure inside its retry window. It
 	// is no failed read of the provider, so it starts no streak; the last reading stays.
 	Recovering bool `json:"recovering,omitempty"`
+}
+
+// ObserveNetwork lets a completed answer end a failure back-off. Only a system
+// return can also lift a first-read pause or release a hold from a loss report.
+func (s *RefreshScheduler) ObserveNetwork(ctx context.Context) context.Context {
+	return netproxy.WithAnswerObserver(ctx, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		at := s.now()
+		if last := s.networkAnsweredAt.Load(); last == nil || at.After(*last) {
+			s.networkAnsweredAt.Store(&at)
+			s.wakeAutomatic()
+		}
+	})
 }
 
 // Signal applies one report from the app. It may arrive with the handshake or later.
@@ -102,6 +117,10 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 			clear(s.unlockEnds)
 		}
 	}
+	s.wakeAutomatic()
+}
+
+func (s *RefreshScheduler) wakeAutomatic() {
 	select {
 	case s.autoWake <- struct{}{}:
 	default:
@@ -169,7 +188,7 @@ func (s *RefreshScheduler) UserRead(ctx context.Context, paths quota.Paths, scop
 }
 func (s *RefreshScheduler) settled(ctx context.Context, paths quota.Paths, scope string, read func(context.Context, time.Time) error, settle func(refreshOutcome, bool)) error {
 	started := s.now()
-	err := read(ctx, started)
+	err := read(s.ObserveNetwork(ctx), started)
 	settle(s.readOutcome(paths, scope, started, err), s.ctx.Err() != nil || ctx.Err() != nil)
 	return err
 }

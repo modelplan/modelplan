@@ -4,6 +4,7 @@ import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 @testable import ModelPlanSettings
+import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -59,7 +60,10 @@ private struct G1WaitTimedOut: Error {}
         let locale = "en-US"
         NSApplication.shared.setActivationPolicy(.regular)
         let app = try await entry(locale: locale)
+        app.settingsHost.opensNewWindow = true
         let window = try await settings(app, pane: "general")
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(frame.selectedSection, "section-general")
         window.appearance = NSAppearance(named: .aqua)
         window.center()
         let image = try await capture.capture(window, scenario: "settings-general", locale: locale)
@@ -105,6 +109,8 @@ private struct G1WaitTimedOut: Error {}
         if let automaticUpdates { try await store.update { $0.automaticUpdates = automaticUpdates } }
         if let captureSkin { try await store.update { $0.skin = captureSkin; $0.theme = captureSkin == .teBlack ? .night : .day } }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"), edition: captureSkin == nil ? .current : .official, makeClient: { _, target in G1SettingsEngine(store: target, rows: rows, facts: facts) }, activateSettings: {})
+        // The synthetic capture bundle has no package marker. Select the same entry as the TE capture.
+        app.usesPackagedTEDeck = captureSkin != nil
         app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
         addTeardownBlock { @MainActor in await app.composition.stop() }
         app.updateService = updateService

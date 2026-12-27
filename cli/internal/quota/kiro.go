@@ -88,6 +88,8 @@ func (e codexbarEntry) kiroExit(provider string) *rows.KiroExit {
 	return exit
 }
 
+var errKiroHidden = errors.New("Kiro hidden during initialize")
+
 func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
 	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 	adapter := kiroAdapter{}
@@ -98,6 +100,9 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 		return e
 	}
 	raw, err := askKiro(ctx, bin)
+	if errors.Is(err, errKiroHidden) {
+		return codexbarEntry{Status: "ok", Withheld: true}
+	}
 	if err != nil {
 		e.Error = err.Error()
 		e.ErrorCode = errorCode(err)
@@ -276,6 +281,10 @@ func askKiroOnce(ctx context.Context, bin string, args []string, initialized *bo
 		return nil, err
 	}
 	*initialized = true
+	// The app can replace the do-not-read list while Kiro answers initialize.
+	if hiddenAccountsOf(ctx).unverified(kiroAdapter{}.Vendor()) {
+		return nil, errKiroHidden
+	}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "_kiro/account/getUsage", "params": map[string]any{}}); err != nil {
 		return nil, err
 	}
@@ -540,10 +549,11 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 			continue
 		}
 		// A pool's usage counts overage too; the plan window shows the plan alone, the overage its own window.
-		var overage float64
-		if o := b.CurrentOverages.v; o != nil && finiteF(*o) && *o > 0 && *o <= used {
-			overage = *o
-			used -= overage
+		overage := b.CurrentOverages.v
+		if overage != nil && finiteF(*overage) && *overage >= 0 && *overage <= used {
+			used -= *overage
+		} else {
+			overage = nil
 		}
 		appendWindow := func(w Window) {
 			seen[w.Limit]++
@@ -557,8 +567,8 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 			appendWindow(Window{Kind: "monthly", Limit: name, UsedPercent: &pct, ResetsAt: reset, ResetMode: "fixed", ObservedAt: now.UTC()})
 		}
 		add(kiroPoolName(b), used, limit, poolReset(b))
-		if c := b.OverageCap.v; c != nil && finiteF(*c) && *c > 0 && !kiroOverageOff(payload) {
-			add("Overage", overage, *c, poolReset(b))
+		if c := b.OverageCap.v; overage != nil && c != nil && finiteF(*c) && *c > 0 && !kiroOverageOff(payload) {
+			add("Overage", *overage, *c, poolReset(b))
 		}
 		for _, g := range b.Bonuses {
 			if w, ok := g.window(now); ok {

@@ -273,10 +273,17 @@ func managedDue(p Paths, provider string, now time.Time) bool {
 	}
 	g, _ := readerAllowed(p, provider)
 	early := s.retryEarly(p, provider, g, now)
-	if !early && firstReadPaused(p.Cache, provider) && !s.signedInSince(p, provider, g) {
+	if firstReadPaused(p.Cache, provider) && !s.pauseEnded(p, provider, g) {
 		return false
 	}
 	return (early || !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)) && nativeReaders[provider].budgetDue(p.Cache, now) && xSubscriptionDue(p.Cache, provider, now)
+}
+
+// An answer from another request ends a back-off (#3584) but cannot lift the pause (#3669).
+func (s *readerState) pauseEnded(p Paths, provider string, g ReaderGrant) bool {
+	p.NetworkAnsweredAt = time.Time{}
+	_, early := s.earlyAt(p, provider, g)
+	return early || s.signedInSince(p, provider, g)
 }
 
 // retryEarly (G3-103): after failed reads the back-off grows to an hour, and a user who signs in
@@ -573,9 +580,9 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	origState := cloneReaderState(s)
 	due := !now.Before(s.deadline(p, now)) && readerAttemptDue(p.Cache, provider, now)
 	early := !due && !localBackoffSpent && s.retryEarly(p, provider, g, now)
-	// #3001: paused automatic reading still runs for the user and for a new sign-in or grant.
+	// #3001: the user can still request a read while automatic reading is paused.
 	keepPastReading(p.Cache, provider)
-	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.retryEarly(p, provider, g, now) && !s.signedInSince(p, provider, g) {
+	if !askedByUser(ctx) && !localBackoffSpent && firstReadPaused(p.Cache, provider) && !s.pauseEnded(p, provider, g) {
 		due, early = false, false
 	}
 	if s.unlockedSince(p) {
@@ -759,7 +766,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
 	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
 		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
-		old := displayReading{plan: previous.Metadata.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
+		old := displayReading{plan: previous.Account.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
 		attempt := displayAttempt{plan: e.Metadata.Plan, ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
 		e.Account.Windows = reading.windows
@@ -875,8 +882,12 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		// D943: before the state that says the login or grant changed, so no later read finds the old references.
 		// A read that succeeds says nothing of a change, so the account it names is compared with the one before.
 		otherAccount := e.Status == "ok" && previous.Metadata.AccountKey != "" && previous.Metadata.AccountKey != e.Metadata.AccountKey
-		if e.LoginChanged || e.GenerationChanged || otherAccount {
-			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider)); err != nil {
+		if generationChanged || e.GenerationChanged || e.LoginChanged || otherAccount {
+			locator := ""
+			if !generationChanged && !e.GenerationChanged {
+				locator = readerProfileLocator(p.Cache, provider, profileKey)
+			}
+			if err := forgetReadBeforeAccounts(p.Cache, rows.CanonicalTool(provider), locator); err != nil {
 				return err
 			}
 		}
@@ -1185,7 +1196,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
@@ -1241,6 +1252,14 @@ func managedReadingRetained(e readerEntry) bool {
 // admission, and a missing store alone is not evidence of a replacement login.
 func visibleReaderEntries(p Paths, provider string, state *readerState) []readerEntry {
 	entries := state.Entries
+	if provider == toolid.Gemini {
+		if project := configuredGeminiProject(); project != "" {
+			scope := lookupReaderHash(p.Cache, "gemini:project", project)
+			entries = slices.DeleteFunc(entries, func(e readerEntry) bool {
+				return e.Account != nil && (scope == "" || e.Metadata.ScopeKey != scope)
+			})
+		}
+	}
 	if p.ReaderAccess == nil || len(entries) == 0 {
 		return entries
 	}

@@ -13,10 +13,12 @@ import ModelPlanWire
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
     private var structure: [[String]] = []
+    private let onShown: () -> Void
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, onShown: @escaping () -> Void = {}) {
         self.editor = editor
         self.finish = finish
+        self.onShown = onShown
         page = TESettingsPage(finish: finish)
         super.init()
         observer = editor.observeChanges { [weak self] in self?.refresh() }
@@ -29,11 +31,37 @@ import ModelPlanWire
         }
     }
 
+    func shown() { onShown() }
+
+    /// Only fixed labels and counts cross into Settings. Records without sessions contribute no row.
+    static func sessionCounts(_ bindings: [WireCockpitUsageBinding]) -> [String: [String: Int]] {
+        let providers = GeneratedProviders.catalogue.providers
+        var result: [String: [String: Int]] = [:]
+        for binding in bindings where binding.subscriptionRef == nil && binding.sessions > 0 {
+            guard let provider = providers.first(where: { $0.historySources.contains(binding.source) }) else { continue }
+            let tool = provider.en
+            let reason: String
+            switch binding.reason {
+            case .signedOutAtRead: reason = "signed_out_at_read"
+            case .beforeCutoff: reason = "before_cutoff"
+            case .twoAccounts: reason = "two_accounts"
+            case .importedWithoutSession: reason = "imported_without_session"
+            default: reason = "other"
+            }
+            result[tool, default: [:]][reason, default: 0] += binding.sessions
+        }
+        return result
+    }
+
+    private static func signedOutTitle(_ t: TESettingsText) -> String {
+        t("未登录", "Signed out")
+    }
+
     /// The name already has a column. Use short labels only in this table, keeping shared help copy intact.
     static func shortReason(_ code: String, tool: String, text t: TESettingsText) -> String? {
         switch ReaderCauseTable.canonical(code) {
         case "login_expired": return t("登录过期", "Login expired")
-        case "not_signed_in": return t("未登录", "Signed out")
+        case "not_signed_in": return signedOutTitle(t)
         case "not_found": return t("未找到命令", "Not found")
         case "runtime_missing": return tool == SettingsConnectionTool.antigravity.rawValue ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
         case "timeout": return t("读取超时", "Timed out")
@@ -115,7 +143,7 @@ import ModelPlanWire
     /// Refresh entries are display strings. Admit only known labels and a clock time before drawing the table.
     private static func safeAttempt(_ attempt: SettingsRefreshAttempt, language: SettingsLanguage) -> [String]? {
         let t = TESettingsText(english: language == .english)
-        // The app's own entries carry a moment and fixed wordings (counts and reasons only), for all subscriptions at once.
+        // The app's own entries carry a moment and fixed wordings (counts and reasons only).
         if let at = attempt.at, let result = attempt.result {
             return [t("刷新", "Refresh"), result.value(language), readTime(at)]
         }
@@ -156,7 +184,20 @@ import ModelPlanWire
                     Self.state(sub, hidden: hidden, language: p.language), last, sub.vendor, sub.tool]
         }
         let attempts = Array((c.refreshHistory ?? []).compactMap { Self.safeAttempt($0, language: p.language) }.suffix(12).reversed())
-        let key = [[p.language.rawValue, summary]] + values + attempts
+        let reasons = [
+            ("signed_out_at_read", t("读取时未验证", "Unverified at read")),
+            ("before_cutoff", t("验证前", "Before verification")),
+            ("two_accounts", t("两个账号", "Two accounts")),
+            ("imported_without_session", t("无会话编号", "Missing session ID")),
+            ("other", t("其他", "Other")),
+        ]
+        let counts = c.unconfirmedSessions.keys.sorted().flatMap { tool in
+            reasons.compactMap { reason, label -> [String]? in
+                guard let number = c.unconfirmedSessions[tool]?[reason] else { return nil }
+                return [tool, label, String(number)]
+            }
+        }
+        let key = [[p.language.rawValue, summary]] + values + attempts + counts
         guard key != structure else { return }
         structure = key
         let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
@@ -184,6 +225,12 @@ import ModelPlanWire
             .init(id: "readers", title: t("订阅读取", "READINGS"),
                   content: TEWindowTable(heading: readerHeading, detail: summary, rows: readerRows, history: false, finish: finish)),
         ]
+        if !counts.isEmpty {
+            let rows = counts.map { TEWindowTable.Row(name: $0[0], status: $0[1], time: $0[2]) }
+            groups.append(.init(id: "unconfirmed", title: t("没对上账号", "SESSIONS WITHOUT AN ACCOUNT"),
+                                content: TEWindowTable(heading: t("近 30 天会话数", "Sessions in the last 30 days"),
+                                                       rows: rows, history: true, finish: finish)))
+        }
         if !history.isEmpty {
             groups.append(.init(id: "history", title: t("最近刷新", "RECENT REFRESHES"),
                                 content: TEWindowTable(heading: historyHeading, rows: history, history: true, finish: finish)))
@@ -194,7 +241,7 @@ import ModelPlanWire
                 help("keychain", t("钥匙串", "Keychain"),
                      t("Claude Code 的登录存在钥匙串里，macOS 会问一次，选“始终允许”",
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
-                help("signin", t("登录过期", "Signed out"), t("在那个工具里重新登录，再到订阅管理里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
+                help("signin", Self.signedOutTitle(t), t("在那个工具里重新登录，再到订阅管理里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
             ]),
             .init(id: "foot", content: TEWindowFooter(
                 t("想发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),

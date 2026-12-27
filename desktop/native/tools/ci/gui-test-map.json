@@ -78,6 +78,8 @@
           "CardWindowOrderTests",
           "CommunityCockpitEntryTests",
           "D166ResetCreditTests",
+          "D3494ResetArrivalTests",
+          "D3515ResetArrivalCaptureTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D466CalendarWidgetTests",
@@ -199,6 +201,7 @@
           "CommunityCockpitEntryTests",
           "CrashLaunchHookJourneyTests",
           "CredentialNormalEntryTests",
+          "D3494ResetArrivalTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
@@ -277,6 +280,8 @@
           "CredentialNormalEntryTests",
           "D166ResetCreditTests",
           "D238LaterInstalledToolTests",
+          "D3494ResetArrivalTests",
+          "D3515ResetArrivalCaptureTests",
           "D377StatusAutoDisplayTests",
           "D41KeychainJourneyTests",
           "D65ZeroQuotaTests",
@@ -426,6 +431,7 @@
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
           "CredentialNormalEntryTests",
+          "D3515ResetArrivalCaptureTests",
           "DeckLightDragTests",
           "DockPulsePlacementNormalEntryTests",
           "DockRingCarryOrderTests",
@@ -611,8 +617,7 @@
     {
       "area": "te-glance",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule,TEGlanceNativeContent,TEGlanceInteraction,TEGlanceMount}.swift",
-        "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEGlancePage.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{TEGlanceWindow,TEGlanceGeometry,TEAppearanceRule,TEGlanceNativeContent,TEGlanceInteraction,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [

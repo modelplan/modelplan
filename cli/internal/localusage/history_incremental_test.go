@@ -458,3 +458,135 @@ func TestHistoryGrokContradictoryScopeStaysExcludedAfterDisappearance(t *testing
 		})
 	}
 }
+
+func TestQwenHistoryAcrossFiles(t *testing.T) {
+	const tool = "qwen"
+	keyed := qwenHistoryLine("shared", 100)
+	unkeyed := qwenUnkeyedLine("2026-10-23T10:00:01Z", "10")
+	for _, mode := range []string{"fresh", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
+			dir := filepath.Join(root, "projects", "p", "chats")
+			original, fork := filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "b.jsonl")
+			fixtureFile(t, original, keyed+unkeyed)
+			fixtureFile(t, fork, strings.Replace(keyed, "private-session-canary", "fork", 1)+unkeyed)
+			now := testNow
+			refresh := func(want int64) HistoryResult {
+				t.Helper()
+				r := RefreshHistory(context.Background(), tool, root, cache, a, now)
+				now = now.Add(time.Hour)
+				if len(r.Rows) != 1 || r.Rows[0].Input == nil {
+					t.Fatalf("missing input in rows %+v", r.Rows)
+				}
+				if got := *r.Rows[0].Input; got != want {
+					t.Fatalf("input = %d, want %d", got, want)
+				}
+				return r
+			}
+			if mode == "legacy" {
+				// Reproduce the v1 cache with both cursors at EOF and one key per file.
+				RefreshHistory(context.Background(), tool, root, cache, a, now)
+				now = now.Add(time.Hour)
+				s := historyReadState(cache, tool, a)
+				s.QwenDecoder = 1
+				clear(s.Entries)
+				rows, err := decodeHistory(tool, []byte(keyed+unkeyed), true, &historyDecodeState{})
+				if err != nil || len(rows) != 2 {
+					t.Fatal(rows, err)
+				}
+				for _, name := range []string{"a.jsonl", "b.jsonl"} {
+					rel := filepath.Join("projects", "p", "chats", name)
+					file := historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, rel)
+					for _, row := range rows {
+						id := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/"+tool, historySession(tool, rel)+"\x00"+row.ID)
+						s.Entries[id] = historyStored{File: file, At: row.At, Model: row.Model, CapturedAt: testNow, HistoryCounts: row.Counts}
+					}
+				}
+				if len(s.Entries) != 4 || !historySave(historyPath(cache, tool, a), s) {
+					t.Fatal("seed legacy cache")
+				}
+			}
+			refresh(110)
+			if r := refresh(110); r.BytesRead != 0 {
+				t.Fatal("unchanged files reread", r.BytesRead)
+			}
+			fixtureFile(t, fork, qwenHistoryLine("new", 5))
+			refresh(115)
+			fixtureFile(t, fork, keyed+unkeyed)
+			refresh(115)
+			if err := os.Remove(fork); err != nil {
+				t.Fatal(err)
+			}
+			refresh(115)
+		})
+	}
+}
+
+func TestGeminiHistoryKeepsSessionKeys(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"session-a.json", "session-b.json"} {
+		fixtureFile(t, filepath.Join(root, "tmp", "p", "chats", name), sessionJSON(messageOne))
+	}
+	r := RefreshHistory(context.Background(), "gemini", root, t.TempDir(), historyTestAccess(t), testNow)
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 200 {
+		t.Fatal(r.Rows)
+	}
+}
+
+func TestQwenHistoryManySharedResponses(t *testing.T) {
+	root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
+	var body strings.Builder
+	for i := 0; i < 1000; i++ {
+		body.WriteString(qwenHistoryLine(fmt.Sprintf("00000000-0000-4000-8000-%012d", i), 1))
+	}
+	dir := filepath.Join(root, "projects", "p", "chats")
+	for i := 0; i < 130; i++ {
+		fixtureFile(t, filepath.Join(dir, fmt.Sprintf("session-%03d.jsonl", i)), body.String())
+	}
+	r := RefreshHistory(context.Background(), "qwen", root, cache, a, testNow)
+	s := historyReadState(cache, "qwen", a)
+	if len(s.Files) != 130 || len(s.Entries) != 1000 {
+		t.Fatalf("saved %d files and %d entries after refresh (%s)", len(s.Files), len(s.Entries), r.Availability)
+	}
+	for _, entry := range s.Entries {
+		if len(entry.QwenCopies) != 129 {
+			t.Fatalf("restored %d copies, want 129", len(entry.QwenCopies))
+		}
+	}
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 1000 {
+		t.Fatal(r.Rows)
+	}
+}
+
+func TestQwenHistorySharedSnapshotRewrite(t *testing.T) {
+	root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
+	dir := filepath.Join(root, "projects", "p", "chats")
+	paths := []string{"session-a.json", "session-b.json", "session-c.json"}
+	for _, name := range paths {
+		fixtureFile(t, filepath.Join(dir, name), sessionJSON(messageOne))
+	}
+	r := RefreshHistory(context.Background(), "qwen", root, cache, a, testNow)
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 100 {
+		t.Fatal(r.Rows)
+	}
+	// Rewrite the snapshot listed on the stored row, leaving the others untouched.
+	for _, entry := range historyReadState(cache, "qwen", a).Entries {
+		for _, name := range paths {
+			rel := filepath.Join("projects", "p", "chats", name)
+			if entry.File == historyHash(a.Key, "history/path/"+a.ProfileRef+"/qwen", rel) {
+				fixtureFile(t, filepath.Join(dir, name), sessionJSON(""))
+			}
+		}
+	}
+	r = RefreshHistory(context.Background(), "qwen", root, cache, a, testNow.Add(time.Hour))
+	if len(r.Rows) != 1 || r.Rows[0].Input == nil || *r.Rows[0].Input != 100 {
+		t.Fatal(r.Rows)
+	}
+	for _, name := range paths {
+		fixtureFile(t, filepath.Join(dir, name), sessionJSON(""))
+	}
+	r = RefreshHistory(context.Background(), "qwen", root, cache, a, testNow.Add(2*time.Hour))
+	if len(r.Rows) != 0 {
+		t.Fatal(r.Rows)
+	}
+}
