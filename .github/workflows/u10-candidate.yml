@@ -153,7 +153,7 @@ jobs:
     uses: ./.github/workflows/mac-tail.yml
     with:
       workflow: .github/workflows/u10-candidate.yml
-      paths: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/u10-candidate\.yml$)
+      paths: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/(u10-candidate|macos-(release|distribution|publication-check|update)|desktop|repo-checks|trusted-mac)\.yml$|source-policy\.json$|scripts/(check-source-policy|check-visual-pack|check-font-pack|check-porthole-pack|visual-pack-format|workflow-policy|dialog-policy|quota-colour)\.mjs$|scripts/step-timeout-baseline\.json$|cli/internal/render/quota_colour_generated\.go$|AGENTS\.md$|CLAUDE\.md$|data/manifest\.json$|reader/(manifest\.json|LICENSE|public-reader\.d\.mts|public-reader\.mjs)$|LICENSES/LicenseRef-ModelPlan-Visuals-1\.0\.txt$|codex/ui/kit/.*$|docs/assets/.*$)
 
   candidate:
     if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.mac-tail.outputs.mac == 'true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event_name != 'pull_request' && !startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on') }}

@@ -21,6 +21,7 @@ import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 import { prGuiState, SUCCESS } from "../merge-gates/rules.mjs";
 import { matches, pathList } from "../ci-ok/queue-scope.mjs";
+import { watchedBy } from "../merge-gates/mac-tail.mjs";
 
 // #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
 const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
@@ -1354,7 +1355,7 @@ test("native-headless builds once into one scratch path and starts SwiftPM only 
 });
 
 const WF_DIR = new URL("../../.github/workflows/", import.meta.url);
-product.test("#3876: U10 push and queue scopes cover the contracts inputs", { skip: !HAVE_YAML }, () => {
+product.test("#3876: U10 push and queue scopes cover the contracts inputs", { skip: !HAVE_YAML }, (t) => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
   const workflow = read(".github/workflows/u10-candidate.yml");
@@ -1395,22 +1396,65 @@ product.test("#3876: U10 push and queue scopes cover the contracts inputs", { sk
   }
   assert.ok(inputs.has(MACOS_RELEASE_PATH));
   inputs.add(".github/workflows/u10-candidate.yml");
+  const onPush = (file) => push.some((pattern) => path.matchesGlob(file, pattern));
+  const watched = watchedBy(doc.jobs["mac-tail"].with.paths);
   for (const file of inputs) {
-    assert.ok(push.some((pattern) => path.matchesGlob(file, pattern)), "push misses " + file);
+    assert.ok(onPush(file), "push misses " + file);
     assert.ok(matches(queue, file + "\0"), "QUEUE_PATHS misses " + file);
+    assert.ok(watched([file]), "mac-tail misses " + file);
   }
+  // Run the shipped PR step so Git applies its Markdown exclusion to the actual diff.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "u10-scope-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid",
+    "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
+  git("init", "-q");
+  git("commit", "-qm", "base", "--allow-empty");
+  const scope = doc.jobs["queue-scope"].steps.find((step) => step.id === "scope");
+  const prScope = (file) => {
+    const target = path.join(dir, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, "change");
+    git("add", "--", file);
+    git("commit", "-qm", "change");
+    const output = path.join(dir, "output");
+    fs.writeFileSync(output, "");
+    execFileSync("bash", ["-c", scope.run], { cwd: dir, env: { ...process.env, BASE: "HEAD^1",
+      EVENT: "pull_request", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: output, RUNNER_TEMP: dir, QUEUE_PATHS: queue } });
+    const decision = fs.readFileSync(output, "utf8").trim();
+    assert.match(decision, /^run=(true|false)$/, file);
+    return decision.slice("run=".length);
+  };
   const condition = doc.jobs.contracts.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "")
     .replace("needs.queue-scope", 'needs["queue-scope"]');
   const runs = new Function("github", "needs", "inputs", "cancelled", "failure", "return " + condition);
   const enabled = (event_name, file) => {
-    const run = String(matches(queue, file + "\0"));
     const shared = event_name === "merge_group";
+    const run = shared ? String(matches(queue, file + "\0")) : prScope(file);
     return runs({ event_name }, { "queue-scope": { outputs: { run: shared ? "" : run } } },
       { queue_run: shared ? run : "" }, () => false, () => false);
   };
   for (const event of ["pull_request", "merge_group"]) {
     assert.equal(enabled(event, MACOS_RELEASE_PATH), true, event);
     assert.equal(enabled(event, "docs/unrelated.txt"), false, event);
+  }
+  for (const file of ["AGENTS.md", "CLAUDE.md"]) {
+    assert.equal(enabled("pull_request", file), false, file);
+    assert.equal(enabled("merge_group", file), true, file);
+  }
+
+  // Single-entry windows with the train disabled. A main push needs the same packaging proof.
+  const candidate = doc.jobs.candidate.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+    .replace("needs.mac-tail", 'needs["mac-tail"]');
+  const packages = new Function("github", "needs", "vars", "cancelled", "failure", "startsWith", "return " + candidate);
+  for (const [file, expected] of [[MACOS_RELEASE_PATH, true], ["desktop/native/Package.swift", true],
+    ["docs/unrelated.txt", false]]) {
+    const runsCandidate = (event_name) => packages({ event_name, workflow_ref: "modelplan/modelplan/.github/workflows/" +
+      (event_name === "push" ? "u10-candidate.yml@refs/heads/main" : "ci.yml@refs/heads/gh-readonly-queue/main/pr-1") },
+      { "mac-tail": { outputs: { mac: String(watched([file])) } } }, { MAIN_TRAIN: "off", QUEUE_MAC_MODE: "legacy" },
+      () => false, () => false, (value, prefix) => value.startsWith(prefix));
+    assert.equal(onPush(file) && runsCandidate("push"), expected, "main packaging for " + file);
+    assert.equal(runsCandidate("merge_group"), expected, "queue packaging for " + file);
   }
 });
 
