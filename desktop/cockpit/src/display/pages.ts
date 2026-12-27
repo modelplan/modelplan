@@ -36,7 +36,7 @@ export function displayPages(data?: WireCockpitData) {
   const deliveredAt = countedDay(data?.calculatedOn);
   return {
     deliveredAt,
-    remainingCurve: (row: QuotaRow, now: number, choice?: string) => remainingCurve(data, row, now, choice),
+    remainingCurve: (row: QuotaRow, now: number, choice?: string, cycle?: number) => remainingCurve(data, row, now, choice, cycle),
     tape: tapeInputs(data ?? {}),
     summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
     localHistory: data?.history?.coverage === 'local-history',

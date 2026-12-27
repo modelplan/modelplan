@@ -20,6 +20,10 @@ export function deckClickFixture(state, clock = edgeClock) {
       source: row.id, subscriptionRef: account.subscriptionRef, windowId: w.id, resetsAt: w.resetsAt,
       points: [{ at: Math.floor(Date.parse(clock) / 1000) - 60, remaining: w.remainingPercent }],
     }));
+    const week = fixture.data.history.remainingCurves[1];
+    const previous = Date.parse(week.resetsAt) - 7 * 86400_000;
+    fixture.data.history.remainingCurves.push({ ...week, resetsAt: new Date(previous).toISOString(),
+      points: [{ at: Math.floor(previous / 1000) - 60, remaining: 8 }] });
     return fixture;
   }
   if (state === 'empty') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };

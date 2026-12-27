@@ -59,6 +59,7 @@
   ],
   "rows": [
     {"element": "quota-curve", "event": "click", "target": "lcd", "scenes": "quota/tool-1/ready\\+curve", "visibleChange": "The five-hour curve replaces the week", "expect": {"curve": "five"}},
+    {"element": "quota-curve#3", "event": "click", "target": "lcd", "scenes": "quota/tool-1/ready\\+curve", "visibleChange": "The previous week replaces the current week", "expect": {"cycle": "past"}},
     {"element": "quota-curve#2", "event": "click", "target": "lcd", "scenes": "quota/tool-1/ready\\+curve", "visibleChange": "None: the week is already selected"},
     {"element": "key-close", "event": "commit", "target": "key-close", "scenes": "(?!alerts/|.*\\+alerts).*", "visibleChange": "The Deck closes", "expect": {"host": "close"}},
     {"element": "key-all", "event": "commit", "target": "key-all", "scenes": "(quota|usage|where)/tool-./(ready|stale|failed|format)(\\+.*)?", "visibleChange": "All subscriptions selected", "expect": {"tool": "All 5", "lamp:key-all": "orange"}},

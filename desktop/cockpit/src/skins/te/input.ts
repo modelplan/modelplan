@@ -216,7 +216,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   else if (action === 'quota-curve' && selected && button) {
     const id = button.dataset.window;
     if (!id || c.screenPage !== 0 || !selected.windows.some(w => w.wire.id === id)) return;
-    c.curveWindow = { row: selected.id, id };
+    c.curveWindow = { row: selected.id, id, cycle: Number(button.dataset.cycle) || undefined };
     c.refresh();
     focusElement(c, c.top.querySelector<HTMLButtonElement>('[data-act=quota-curve][aria-pressed=true]'));
     return;

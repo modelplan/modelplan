@@ -31,8 +31,8 @@ return lamps;`;
 
 /** SHA-256 of the native test fixtures that deck-click-list.spec.mjs runs. */
 export const deckClickFixtureHashes = {
-  'deck-click-list.json': '7cdebd3f801bdae562712c33a2d3568917ef0d8fdf4c627ea88e318178da66dc',
-  'deck-lcd-probe.js': 'bdad667d974ceed90c346eb3abf6f18ae8510191adee66561979cfed20c25256',
+  'deck-click-list.json': '802c4f33022603a8492c9b47b8070386ca3901b166ffb455a65c8f4906b5a08f',
+  'deck-lcd-probe.js': 'e3ce0624d72b2512fde0b75842b39d010d689432882b93cd8cedc2d1149f67f6',
 };
 
 /** SHA-256 of verification/walkthrough/seed-acceptance.json, which acceptance-fixture.mjs reads for the browser specs. */

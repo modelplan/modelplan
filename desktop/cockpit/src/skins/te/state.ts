@@ -48,7 +48,7 @@ export interface TE extends TapeState {
   active: boolean;
   page: number;
   scope: string;
-  curveWindow?: { row: string; id: string };
+  curveWindow?: { row: string; id: string; cycle?: number };
   alerts: boolean;
   lastReminderGlow?: number;
   wokeAt?: number;

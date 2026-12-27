@@ -115,10 +115,14 @@ func (c PercentCycle) valid() bool {
 
 // Matches tolerates clock jitter while keeping distinct windows separate.
 func (c PercentCycle) Matches(r PercentCycle) bool {
+	return c.SameMeter(r) && c.ResetsAt.Sub(r.ResetsAt).Abs() <= 2*time.Minute
+}
+
+// SameMeter keeps the grant boundary even when looking back across resets.
+func (c PercentCycle) SameMeter(r PercentCycle) bool {
 	return c.SubscriptionRef == r.SubscriptionRef && c.Source == r.Source && c.Plan == r.Plan &&
 		c.Pool == r.Pool && c.Limit == r.Limit && c.Kind == r.Kind && c.WindowMinutes == r.WindowMinutes &&
-		c.StoreEpoch == r.StoreEpoch && c.Revoked == r.Revoked && slices.Equal(c.Feeds, r.Feeds) &&
-		c.ResetsAt.Sub(r.ResetsAt).Abs() <= 2*time.Minute
+		c.StoreEpoch == r.StoreEpoch && c.Revoked == r.Revoked && slices.Equal(c.Feeds, r.Feeds)
 }
 
 // The caller holds the reader and consent publication locks. Take the ledger

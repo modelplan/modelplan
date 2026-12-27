@@ -18,6 +18,7 @@ import (
 func remainingCurves(ledger history.PercentLedger, report quota.Report, groups map[string][]wire.CockpitAccount,
 	admission consent.Admission, scopes []string, now time.Time) []wire.CockpitRemainingCurve {
 	var out []wire.CockpitRemainingCurve
+	var meters []history.PercentCycle
 	budget := 24000 // bound the contribution to the shared cockpit frame
 	for _, account := range report.Accounts {
 		for _, w := range account.Windows {
@@ -39,12 +40,38 @@ func remainingCurves(ledger history.PercentLedger, report quota.Report, groups m
 				}
 				points := remainingPoints(cycle.Points, key, w.ObservedAt, min(budget, 10000))
 				if len(points) != 0 {
+					meters = append(meters, key)
 					out = append(out, wire.CockpitRemainingCurve{Source: tool, SubscriptionRef: key.SubscriptionRef,
 						WindowID: id, ResetsAt: key.ResetsAt, Points: points})
 					budget -= len(points)
 				}
 				break
 			}
+		}
+	}
+	// Give current windows the frame budget first. Visit closed cycles
+	// newest first and omit an older cycle if it no longer fits in full.
+	counts := make([]int, len(meters))
+	for _, cycle := range slices.Backward(ledger.Cycles) {
+		if len(out) == 64 || budget == 0 {
+			break
+		}
+		if cycle.ResetsAt.After(now) || len(cycle.Points) > min(10000, budget) {
+			continue
+		}
+		for i, meter := range meters {
+			if counts[i] == 10 || !cycle.SameMeter(meter) || cycle.Matches(meter) {
+				continue
+			}
+			past := out[i]
+			past.ResetsAt = cycle.ResetsAt
+			past.Points = remainingPoints(cycle.Points, cycle, cycle.ResetsAt, len(cycle.Points))
+			if len(past.Points) > 0 {
+				out = append(out, past)
+				budget -= len(past.Points)
+				counts[i]++
+			}
+			break
 		}
 	}
 	return out

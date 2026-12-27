@@ -45,6 +45,29 @@ test('other cycles, sources, subscriptions and kept readings never fill the sele
   assert.equal(displayPages({ ...data, details: { forecasts: [older] } }).remainingCurve(row, now).end, undefined);
 });
 
+test('closed cycles have their own time axis, no current forecast, and a path back', () => {
+  const prior = reset - 5 * 3600_000;
+  const older = prior - 5 * 3600_000;
+  const past = { ...series, resetsAt: new Date(prior).toISOString(), points: [point(300, 11)] };
+  const model = displayPages({ ...data, history: { remainingCurves: [
+    { ...past, resetsAt: new Date(older).toISOString(), points: [point(600, 2)] }, series, past,
+  ] } });
+  assert.equal(model.remainingCurve(row, now).previous, prior);
+  const priorView = model.remainingCurve(row, now, 'short', prior);
+  assert.equal(priorView.previous, older);
+  assert.equal(priorView.next, 0);
+  assert.equal(priorView.end, undefined);
+  assert.equal(priorView.samples[0].x, 80);
+  assert.equal(priorView.samples[0].remaining, 11);
+  assert.equal(model.remainingCurve(row, now, 'short', older).next, prior);
+  assert.equal(model.remainingCurve(row, now, 'short', 0).rest, 30);
+  const c = { model, curveWindow: { row: ref, id: 'short', cycle: prior }, appearance: { locale: 'en' }, local: label => label.en };
+  const html = remainingCurveHTML(c, row, now);
+  assert.match(html, /Next cycle/);
+  assert.match(html, /Reset · [^<]*\d{2}:\d{2}/);
+  assert.doesNotMatch(html, /30%|>Now</);
+});
+
 test('the strip marks only live local hours with one verified binding', () => {
   const other = 'fedcba9876543210';
   const binding = { subscriptionRef: ref, sources: [{ source: 'local' }] };

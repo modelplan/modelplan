@@ -43,6 +43,22 @@ func TestRemainingCurves(t *testing.T) {
 	quota.AppendReportRows(&in, report, false)
 	account := wire.Project(rows.Build(in)).Rows[0].Accounts[0]
 	groups := map[string][]wire.CockpitAccount{ref: {{Tool: "codex", Account: account}}}
+	t.Run("closed cycles newest first under the current grant", func(t *testing.T) {
+		var ledger history.PercentLedger
+		for i := 12; i >= 1; i-- {
+			cycle := key
+			cycle.ResetsAt = reset.Add(-time.Duration(i) * 5 * time.Hour)
+			cycle.Points = []history.PercentPoint{{At: cycle.ResetsAt.Unix() - 60, Used: float64(i)}}
+			ledger.Cycles = append(ledger.Cycles, cycle)
+		}
+		ledger.Cycles[11].Revoked++
+		ledger.Cycles[10].Pool = "another"
+		ledger.Cycles = append(ledger.Cycles, key)
+		got := remainingCurves(ledger, report, groups, a, []string{scope}, now)
+		if len(got) != 11 || !got[0].ResetsAt.Equal(reset) || got[1].Points[0].Remaining != 97 || got[10].Points[0].Remaining != 88 {
+			t.Fatalf("cycles = %+v", got)
+		}
+	})
 	cache := t.TempDir()
 	if err := history.Observe(cache, report, now); err != nil {
 		t.Fatal(err)

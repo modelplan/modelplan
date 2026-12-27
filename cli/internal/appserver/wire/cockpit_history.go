@@ -26,7 +26,7 @@ type CockpitHistory struct {
 	// Cycles holds up to ten newest closed cycles per window, oldest first, under a subscription only through the
 	// source's one current binding. Points are observed on this device and unattributed.
 	Cycles []CockpitCycleGroup `json:"cycles" schema:"maxItems=64"`
-	// Only observed readings of the current, verified window. Forecasts stay in CockpitForecast.
+	// Observations from verified windows, current cycles first. Forecasts stay in CockpitForecast.
 	RemainingCurves []CockpitRemainingCurve `json:"remainingCurves,omitempty" null:"forbidden" schema:"maxItems=64"`
 	// Cost is ≈cost at public API list prices (WP-06), present only when the verified
 	// publication carries prices (client-v1.6). See CockpitCost.
