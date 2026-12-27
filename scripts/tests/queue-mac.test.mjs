@@ -259,7 +259,7 @@ test("macrevb-1541-1: a train verdict needs every expected Linux job listed, and
     ["cli skipped while checks and codex ran", { over: { ...macQueued, cli: skip } }, R.FAILURE],
     ["queue-reuse skipped", { over: { ...macQueued, "queue-reuse": skip, cli: skip, codex: skip, "ci.yml:checks": skip } }, R.FAILURE],
     ["queue-reuse missing", { drop: ["queue-reuse"], over: macQueued }, R.PENDING],
-    ["cli, codex and checks all skipped by a queue-reuse that recorded run=false (tree reuse)", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip, "queue-reuse": () => ({ steps: decided({ run: false }) }) } }, R.SUCCESS],
+    ["cli, codex and checks all skipped by a queue-reuse that recorded run=false", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip, "queue-reuse": () => ({ steps: decided({ run: false }) }) } }, R.FAILURE],
     ["cli, codex and checks all skipped together although queue-reuse recorded run=true", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip } }, R.FAILURE],
     ["cli, codex and checks all skipped, queue-reuse recorded no decision (older candidate)", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip, "queue-reuse": () => ({ steps: [] }) } }, R.PENDING],
     ["queue-reuse recorded both decisions", { over: { ...macQueued, cli: skip, codex: skip, "ci.yml:checks": skip, "queue-reuse": () => ({ steps: decided({ run: true }).concat(decided({ run: false })) }) } }, R.FAILURE],
@@ -534,11 +534,11 @@ test("macrevb-1541-1 replay: transport-fuzz's real scope step decides run=true o
   const failed = group(replay(watched));
   assert.equal(failed.state, R.FAILURE, failed.why);
   assert.match(failed.why, /linux skipped although queue-scope decided run=true/);
-  // The same real step on an unwatched change records run=false: the skipped linux job is that decision and passes.
+  // The older local scope step still records run=false on an unwatched change.
   const unwatched = realScope(TF, "queue-scope", "scope", [["docs/other.txt", "changed"]]);
   assert.equal(unwatched.outputs.run, "false");
   assert.deepEqual(unwatched.steps.map((x) => x.name), [Q.SCOPE_DECISION("run", false)]);
-  assert.equal(group(replay(unwatched)).state, R.SUCCESS);
+  assert.equal(group(replay(unwatched)).state, R.FAILURE);
 });
 
 test("every scope job behind a TRAIN_REQUIRED gate records each output it decides, from its own scope step", () => {
@@ -587,9 +587,8 @@ test("macrevb-1541-1 round 4 (production reader): a completed green transport-fu
     assert.equal(result.state, R.FAILURE, result.why);
     assert.match(result.why, /linux skipped although queue-scope decided run=true/);
   }
-  // The recorded false decision (unwatched change) is the only exemption.
   const unwatched = realScope(TF, "queue-scope", "scope", [["docs/other.txt", "changed"]]);
-  assert.equal((await readerGroup({ scopeSteps: unwatched.steps })).result.state, R.SUCCESS);
+  assert.equal((await readerGroup({ scopeSteps: unwatched.steps })).result.state, R.FAILURE);
   // Both modes need the family scope jobs during the compatibility rollout.
   const legacy = await readerGroup({ scopeSteps: watched.steps, mode: "legacy" });
   assert.equal(legacy.fetched.length, R.QUEUE_WORKFLOWS.length - 1);
@@ -764,9 +763,15 @@ test("#2296 accepts complete local and shared scope evidence, including old and 
     assert.equal(group(c, { mode }).state, R.SUCCESS, group(c, { mode }).why);
     assert.equal(group(c, { mode, members: [commit({ sha: M1, pr: 6 })] }).state, R.SUCCESS);
     assert.equal(group(commit(), { mode, members: [sharedCommit(M1, 6)] }).state, R.SUCCESS);
-    const skip = sharedCommit(G, 7, { [`${TF}:run`]: false });
-    mutateFamily(skip, TF, (r) => { r.jobs.find((j) => j.name === "linux").conclusion = "skipped"; });
-    assert.equal(group(skip, { mode }).state, R.SUCCESS, group(skip, { mode }).why);
+  }
+});
+
+test("#3884 every result family must record run=true in the shared layout", () => {
+  for (const path of Object.keys(resultNames)) {
+    const c = sharedCommit(G, 7, { [`${path}:run`]: false });
+    const verdict = Q.sharedQueueScope(c.queueRuns, G);
+    assert.equal(verdict.state, R.FAILURE, path);
+    assert.match(verdict.why, /run=false/, path);
   }
 });
 
@@ -958,7 +963,7 @@ test("#2312 only exact-attempt jobs and complete in-scope shards count in either
     bindJobs(c);
     for (const judge of [smokeVerdict, producerVerdict]) assert.equal(judge(c).state, R.SUCCESS, judge(c).why);
     run.jobs = run.jobs.filter((j) => j !== shard);
-    for (const judge of [smokeVerdict, producerVerdict]) assert.notEqual(judge(c).state, R.SUCCESS, "missing shard on current attempt");
+    for (const judge of [smokeVerdict, producerVerdict]) assert.equal(judge(c).state, R.FAILURE, "missing shard on current attempt");
     run.jobs.push(shard);
     shard.head_sha = BASE;
     for (const judge of [smokeVerdict, producerVerdict]) assert.notEqual(judge(c).state, R.SUCCESS, "job from a different SHA");
@@ -1030,7 +1035,7 @@ test("#2844 a changed producer cannot scope the native smoke out of a native cha
   }
 });
 
-test("#2312 a scope decision cannot exempt required jobs when producer policy changed", () => {
+test("#3884 a recorded false cannot exempt Linux even when the producer is unchanged", () => {
   for (const make of scopeLayouts) {
     const c = bindJobs(make());
     const linux = familyJob(c, TF, "linux");
@@ -1039,7 +1044,14 @@ test("#2312 a scope decision cannot exempt required jobs when producer policy ch
       ? familyJob(c, TF, "queue-scope").steps.find((s) => s.name === Q.SCOPE_DECISION("run", true))
       : sharedJob(c).steps.find((s) => s.name === Q.SHARED_SCOPE_DECISION(TF, "run", true));
     decision.name = make === localCompatibilityGroup ? Q.SCOPE_DECISION("run", false) : Q.SHARED_SCOPE_DECISION(TF, "run", false);
-    assert.equal(smokeVerdict(c).state, R.SUCCESS, "unmodified producer may scope out Linux");
-    assert.equal(producerVerdict(c).state, R.FAILURE, "producer changes force Linux to run");
+    for (const judge of [smokeVerdict, producerVerdict]) {
+      assert.equal(judge(c).state, R.FAILURE, make.name);
+      assert.match(judge(c).why, /transport-fuzz.*run=false/);
+    }
+    linux.conclusion = "success";
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "a green job cannot override run=false");
+    decision.name = make === localCompatibilityGroup ? Q.SCOPE_DECISION("run", true) : Q.SHARED_SCOPE_DECISION(TF, "run", true);
+    linux.conclusion = "skipped";
+    for (const judge of [smokeVerdict, producerVerdict]) assert.equal(judge(c).state, R.FAILURE, "skipped required job");
   }
 });
