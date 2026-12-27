@@ -176,7 +176,8 @@ test("the widget scenarios name tests of their harness, and every picture those 
   assert.equal(p.npm, false);
   const [timeout, lamp, float] = p.scenarios;
   for (const s of p.scenarios) {
-    assert.equal(s.harnessFiles.length, 1);
+    const shared = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift";
+    assert.deepEqual(s.harnessFiles.slice(1), s === timeout ? [] : [shared]);
     const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
     const [type, method] = s.filter.split("/");
     assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
@@ -198,7 +199,7 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift";
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   for (const s of p.scenarios) {
-    assert.deepEqual(s.harnessFiles, [file]);
+    assert.deepEqual(s.harnessFiles, [file, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
     assert.deepEqual(s.swiftFlags, []);
     const [type, method] = s.filter.split("/");
     assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
@@ -245,7 +246,7 @@ test("the widget state scenario names a test of its harness, and every picture t
   assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
   // The scene names are read from the harness, so a scene added there without its pictures listed fails here.
   const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
-  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \[/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
+  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
@@ -513,7 +514,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const [scenario] = p.scenarios;
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3151.swift";
   const drawing = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift";
-  assert.deepEqual(scenario.harnessFiles, [file, drawing]);
+  assert.deepEqual(scenario.harnessFiles, [file, drawing, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
   assert.ok(source.includes("settings-subs-wallet-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));

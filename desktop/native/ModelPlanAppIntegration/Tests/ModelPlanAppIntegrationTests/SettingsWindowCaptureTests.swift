@@ -85,10 +85,11 @@ private actor SettingsSceneEngine: EngineClient {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], path)
     }
 
-    /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
+    /// The current or wallet scene's rows in the captured snapshot's envelope, and the notification scenes.
     private func engineScenes(wallet: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
+        let name = try WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
+        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == name }, name)
         let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])

@@ -509,7 +509,8 @@
     "2776-te-widget-lamp": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2776WidgetLamp",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [
         "-DMODELPLAN_WIDGET_UNREAD"
@@ -534,7 +535,8 @@
     "2794-te-widget-float": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2794WidgetFloat",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,
@@ -658,7 +660,8 @@
     "2848-te-widget-strip": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2848WidgetStrip",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,
@@ -685,7 +688,8 @@
     "2088-te-widget-face": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2088WidgetFace",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,
@@ -857,10 +861,10 @@
         "glance-face-four-silver-zh.png",
         "glance-face-four-black-en.png",
         "glance-face-four-black-zh.png",
-        "glance-face-five-silver-en.png",
-        "glance-face-five-silver-zh.png",
-        "glance-face-five-black-en.png",
-        "glance-face-five-black-zh.png",
+        "glance-face-six-silver-en.png",
+        "glance-face-six-silver-zh.png",
+        "glance-face-six-black-en.png",
+        "glance-face-six-black-zh.png",
         "glance-face-eight-silver-en.png",
         "glance-face-eight-silver-zh.png",
         "glance-face-eight-black-en.png",
@@ -1608,7 +1612,8 @@
       "filter": "DesignCapture3151/testHostedDesignCapture3151SettingsWindow",
       "harnessFiles": [
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture3151.swift",
-        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,
