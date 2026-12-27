@@ -67,8 +67,8 @@ func (e Env) openCodeDataDir() string {
 	return filepath.Join(e.Home, ".local", "share", "opencode")
 }
 
-// OpenCodeGoStorePresent: an active opencode-go row in opencode.db's credential table, or an
-// "opencode-go" entry in the legacy auth.json. Existence only; no value is read.
+// OpenCodeGoStorePresent checks for an active entry, or just a possible store
+// file when the caller is limited to filesystem metadata.
 func (e Env) OpenCodeGoStorePresent() bool {
 	dir := e.openCodeDataDir()
 	if dir == "" {
@@ -83,11 +83,26 @@ func (e Env) OpenCodeGoStorePresent() bool {
 	case e.OpenCodeDB != "":
 		db = filepath.Join(dir, e.OpenCodeDB)
 	}
+	auth := filepath.Join(dir, "auth.json")
+	if e.OpenCodeStoreFilesOnly {
+		for _, path := range []string{db, auth} {
+			if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+				return true
+			}
+		}
+		return false
+	}
+	if OpenCodeStoreProbeHook != nil {
+		OpenCodeStoreProbeHook()
+	}
 	if db != "" && openCodeDBHasGoEntry(db) {
 		return true
 	}
-	return authFileHasKey(filepath.Join(dir, "auth.json"), "opencode-go")
+	return authFileHasKey(auth, "opencode-go")
 }
+
+// OpenCodeStoreProbeHook counts entry probes that can open a credential store in tests.
+var OpenCodeStoreProbeHook func()
 
 // OpenCodeDBCopyHook, when set (tests only), runs after the database file is copied and before its sidecars are.
 var OpenCodeDBCopyHook func()
