@@ -487,31 +487,24 @@ export function needsIndependentReview(pr, files, complete = true) {
   if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
   return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
 }
-// The last non-empty line outside a code fence. A fence closes only on its own character, at least as long and with nothing
-// behind it (CommonMark), so an example that shows a fence cannot end the one around it.
-function lastUnfencedLine(body) {
-  let fence = null, last = "";
-  for (const l of lines(body)) {
-    const mark = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(l);
-    if (fence) {
-      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
-    } else if (mark) fence = mark[1];
-    else if (l.trim()) last = l.trimEnd();
-  }
-  return last;
-}
-// What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
-// is "Independent review of <full head>" and nothing more; only its last line outside a code fence is the verdict, and a
-// head named there is this one too. Anything else is no verdict. A block wins.
-export function independentVerdict(items, head) {
+// #3973: a block anywhere holds the head, even in an example. A merge needs a
+// final bare verdict and no fence lines. The gate can ask why a merge was skipped.
+export function independentVerdict(items, head, fencedMerge = null) {
   let said = null;
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
-    if (lines(x.body)[0].trimEnd() !== `Independent review of ${head}`) continue;
-    const verdict = lastUnfencedLine(x.body), at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(verdict);
-    if (at && at[1] !== head) continue;
-    if (/^VERDICT: block\b/i.test(verdict)) return "block";
-    if (verdict === "VERDICT: merge" || verdict === `VERDICT: merge at ${head}`) said = "merge";
+    const review = lines(x.body);
+    if (review[0].trimEnd() !== `Independent review of ${head}`) continue;
+    let hasFence = false, last = "";
+    for (const line of review) {
+      if (line.trim()) last = line.trimEnd();
+      const plain = line.replace(/^(?:[\s>*_+-]|\d+\.|`(?!``))+/, "");
+      if (/^(?:`{3,}|~{3,})/.test(plain)) hasFence = true;
+      const block = /^VERDICT: block\b(?: at\b\W*([0-9a-f]*))?/i.exec(plain);
+      if (block && (block[1] === undefined || block[1] === head)) return "block";
+    }
+    if (last === "VERDICT: merge" || last === `VERDICT: merge at ${head}`)
+      said = hasFence ? said ?? fencedMerge : "merge";
   }
   return said;
 }
@@ -1567,7 +1560,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   }
   // #3594: read before the fallback filters below drop older items. The process mark decides only whether a merge is required:
   // label and description can change at the same head, so a block never depends on them.
-  const reviewed = independentVerdict(items, head);
+  const reviewed = independentVerdict(items, head, "fenced");
   const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
   const designDecision = design.touching ? designVerdict(items, head) : "not-required";
@@ -1672,6 +1665,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
   if (independent === "missing") missing.push("an independent review merge at the exact head");
+  if (independent === "fenced") missing.push("an independent review merge (the review contains a code block; post it again without one)");
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
@@ -2100,6 +2094,11 @@ export function macCoverState(cover, { workflow, groupSha = null, runId = null, 
   if (s.state !== SUCCESS) return no(`run ${r.id}: ${s.why}`);
   return { state: SUCCESS, why: `macOS legs of ${workflow} covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
+export function verifiedMacCover(groupSha, repo) {
+  return (jobs, run) => macCovered(jobs)
+    && macCoverState(run.macCover, { workflow: run.path, groupSha, runId: run.id, repo }).state === SUCCESS;
+}
+
 // Every deferred run of one queue commit must have a verified cover (run.macCover, read by evaluate.mjs).
 export function macCoversState(queueRuns, { groupSha = null, repo = REPO } = {}) {
   for (const r of latestRuns(queueRuns, queueRunScope(repo))) {
@@ -2139,8 +2138,10 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (shared && shared.state !== SUCCESS && ci.state !== FAILURE) ci = shared;
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
-  if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
-    const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
+  if (ci.state === SUCCESS && (sharedScope || (!train && groupSha))) {
+    const evidence = queueRequiredEvidence(selected, sharedScope, {
+      train: trainMode, hasMacCover: trainMode ? verifiedMacCover(groupSha, repo) : macCovered,
+    });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
   }
@@ -2178,14 +2179,23 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 // queue base, which may already contain an earlier entry's visual change.
 // The native Linux checks are required on each group SHA. In train mode the
 // desktop native smoke is the only pre-merge Mac job; its scope and job evidence
-// still come from the exact group, independently of the Linux result.
+// still come from the exact group, along with the shared run's required results.
 export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = REPO, now = Date.now() }) {
   const status = ciState([], queueStatuses, { required: [] });
   if (status.state === FAILURE) return status;
   const selected = latestRuns(queueRuns, queueRunScope(repo), { keepCancelled: true });
   const layout = queueSmokeLayout(selected, groupSha, now);
   if (layout.state !== SUCCESS) return layout;
-  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true, hasMacCover: verifiedMacCover(groupSha, repo) });
+  const shared = layout.runs.find((run) => run.path === ANCHOR_WORKFLOW && run.sharedRun);
+  if (shared) {
+    for (const name of Object.values(resultNames)) {
+      const jobs = shared.jobs.filter((job) => job.name === name);
+      if (jobs.length > 1) evidence.unexpected.push(`multiple ${name} jobs`);
+      else if (!jobs.length || jobs[0].status !== "completed") evidence.missing.push(`waiting for ${name}`);
+      else if (jobs[0].conclusion !== "success") evidence.unexpected.push(`${name} must succeed`);
+    }
+  }
   if (evidence.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
   if (layout.smokeRetry) return layout.smokeRetry;
   const desktop = layout.runs.find((run) => run.path === DESKTOP_WORKFLOW);

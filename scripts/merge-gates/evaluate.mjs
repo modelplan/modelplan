@@ -22,7 +22,8 @@ import { EVALUATION_BUDGET, MAIN_REF as MAIN, commitReader, completeList, openPu
 import { isTestFile } from "./decision-tests.mjs";
 import { canHaveCapacityMiss, readHostedRetry } from "./hosted-retry.mjs";
 import { HOSTED_WORKFLOWS, touchesWorkflows } from "./hosted.mjs";
-import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope } from "./queue-mac.mjs";
+import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, queueRunSources, smokeRun, memberVisualRuns, SHARED_SCOPE_OUTPUTS, producerJobsState, touchesProducerScope, sharedQueueScope } from "./queue-mac.mjs";
+import { verifiedMacCover } from "./rules.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, lostPending, pendingPulls, picksNotice, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
@@ -700,13 +701,28 @@ async function readQueueCommit(sha, macExempt, requireProducerJobs) {
   const desktopJobs = desktop?.jobs ?? null;
   await readHostedRetries(nativeSmokeOnly ? selected.filter((run) => run === smokeRun(selected)) : selected);
   const layout = queueFamilyRuns(selected);
+  if (queueMac === TRAIN && !layout.problem) {
+    const decisions = sharedQueueScope(layout.runs, sha)?.decisions;
+    const workflow = ".github/workflows/macos-distribution.yml";
+    if (decisions?.get(`${DESKTOP_WORKFLOW}:train`) === false && decisions.get(`${workflow}:run`) === true) {
+      const distribution = layout.runs.find((run) => run.path === workflow);
+      if (macCovered(distribution?.jobs)) {
+        // The smoke and producer checks project the original CI run into families again.
+        const source = selected.find((run) => run.id === distribution.id);
+        distribution.macCover = await readMacCover(sha, distribution, workflow);
+        source.macCover = distribution.macCover;
+      }
+    }
+  }
   if (nativeSmokeOnly) return { queueRuns: layout.problem ? selected : layout.runs, scopeRuns: selected, queueStatuses: combined.statuses };
   const familyRuns = !layout.problem && layout.runs.some((r) => r.sharedFamily) ? layout.runs : queueRuns;
   const desktopFamily = familyRuns.find((r) => r.sharedFamily && r.path === DESKTOP_WORKFLOW) ?? desktop;
   const familyDesktopJobs = desktopFamily?.jobs ?? desktopJobs;
   const guiCover = familyDesktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, familyDesktopJobs) : null;
   if (queueMac !== TRAIN) await readMacCovers(sha, familyRuns);
-  return { queueRuns: familyRuns, scopeRuns: requireProducerJobs ? selected : undefined, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs: familyDesktopJobs, guiCover, desktopRunId: desktopFamily?.id ?? null };
+  // Legacy covers are attached to the family views, not the original shared CI run.
+  const scopeRuns = queueMac === TRAIN ? selected : layout.runs;
+  return { queueRuns: familyRuns, scopeRuns: requireProducerJobs ? scopeRuns : undefined, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs: familyDesktopJobs, guiCover, desktopRunId: desktopFamily?.id ?? null };
 }
 
 const QUEUE_BRANCH = "gh-readonly-queue/main/";
@@ -1105,7 +1121,10 @@ async function groupResultOnce(groupSha, reads) {
   // The native smoke follows this candidate's own diff, against the queue entry below it.
   const ownDiff = requireProducerJobs ? G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", G.parents(cwd, groupSha)[0], groupSha], { allowFail: true }) : "";
   const { scopeRuns, ...own } = await readQueueCommit(groupSha, macExempt, requireProducerJobs);
-  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, { allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null }) : null;
+  const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, {
+    allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null,
+    hasMacCover: verifiedMacCover(groupSha, repo),
+  }) : null;
   const visual = await readQueueVisual(groupSha, own.queueRuns);
   // Earlier entries report their own required CI and Mac results. Re-read only
   // their visual evidence: a comparison for this group cannot show their changes.
