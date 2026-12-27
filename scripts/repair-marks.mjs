@@ -3,12 +3,12 @@
 // #3094: an expected failure in a state table names its repair ("#<n>"). The change that makes the repair has to take the
 // mark out, or main goes red when both have landed. The `checks` job of repo-checks.yml runs this on the checked-out tree:
 //   node scripts/repair-marks.mjs <event file>
-// A pull_request event refuses marks naming the pull request or an issue its body closes. A merge_group event carries no
-// body, so it refuses marks naming the pull request of the group's ref only.
+// Both events refuse marks naming a pull request or an issue its body closes. A merge group needs the bodies from GitHub.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { groupMembers, readBatch } from "./approved-target.mjs";
 
 // Where marks live, and how each kind of file writes one.
 const SOURCES = [
@@ -55,10 +55,18 @@ export function marksNaming(root, numbers) {
   return found;
 }
 
-function main() {
+async function main() {
   const event = JSON.parse(readFileSync(process.argv[2], "utf8"));
   const numbers = ownNumbers(event);
-  const found = marksNaming(process.cwd(), numbers);
+  if (event.merge_group) {
+    const repo = event.repository.full_name;
+    const members = groupMembers(event, repo);
+    const { pulls } = await readBatch({ pulls: members.map(({ number }) => number) }, process.env);
+    for (const { number, body } of pulls.values()) {
+      numbers.push(number, ...closedIssues(body, repo));
+    }
+  }
+  const found = marksNaming(process.cwd(), [...new Set(numbers)]);
   if (!found.length) {
     console.log(`Repair marks: none names ${numbers.map((n) => `#${n}`).join(", ")}.`);
     return;
@@ -73,4 +81,4 @@ function main() {
   process.exitCode = 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

@@ -24,7 +24,7 @@ export const teModelWords = {
     ladder: "Effort ladder", wireframe: "3D effort ladder", costAxis: "Cost →", ability: "Ability ↑",
     speed: "Speed ↗", noSpeed: "no speed", empty: "No published tiers for models used in this range",
     noModels: "No models used in this range", noChart: "No chart data for these tiers",
-    compareOnly: "compare only, nothing changes", nowMark: "Now ", vs: "vs ",
+    compareOnly: "compare only, nothing changes", nowMark: "now ", vs: "vs ",
     captions: ["coding score", "API $/task", "by time/task"],
     chartName: (kind: string, model: string, shown: string, recommended: string) => kind + ' · ' + model + (shown ? ' · showing ' + shown : '') + (recommended ? ' · recommended ' + recommended : ''),
     current: "Now ", view3D: "3D", ladderLegend: "Ability × relative cost",
