@@ -9,7 +9,8 @@
         "2417-settings-alerts",
         "3151-te-settings-window",
         "3593-te-kiro-format",
-        "3621-te-remove-subscription"
+        "3621-te-remove-subscription",
+        "settings-about-native"
       ]
     },
     {
@@ -184,7 +185,23 @@
         "diagnostics-silver-en-US.png",
         "diagnostics-silver-zh-CN.png",
         "diagnostics-black-en-US.png",
-        "diagnostics-black-zh-CN.png"
+        "diagnostics-black-zh-CN.png",
+        "about-automatic-off-current-silver-en-US.png",
+        "about-automatic-off-current-silver-zh-CN.png",
+        "about-automatic-off-current-black-en-US.png",
+        "about-automatic-off-current-black-zh-CN.png",
+        "about-automatic-off-failed-silver-en-US.png",
+        "about-automatic-off-failed-silver-zh-CN.png",
+        "about-automatic-off-failed-black-en-US.png",
+        "about-automatic-off-failed-black-zh-CN.png",
+        "diagnostics-deck-refresh-all-silver-en-US.png",
+        "diagnostics-deck-refresh-all-silver-zh-CN.png",
+        "diagnostics-deck-refresh-all-black-en-US.png",
+        "diagnostics-deck-refresh-all-black-zh-CN.png",
+        "diagnostics-single-refresh-silver-en-US.png",
+        "diagnostics-single-refresh-silver-zh-CN.png",
+        "diagnostics-single-refresh-black-en-US.png",
+        "diagnostics-single-refresh-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
@@ -766,6 +783,10 @@
         "glance-face-four-silver-zh.png",
         "glance-face-four-black-en.png",
         "glance-face-four-black-zh.png",
+        "glance-face-five-silver-en.png",
+        "glance-face-five-silver-zh.png",
+        "glance-face-five-black-en.png",
+        "glance-face-five-black-zh.png",
         "glance-face-eight-silver-en.png",
         "glance-face-eight-silver-zh.png",
         "glance-face-eight-black-en.png",
@@ -822,10 +843,18 @@
         "glance-face-all-kept-silver-zh.png",
         "glance-face-all-kept-black-en.png",
         "glance-face-all-kept-black-zh.png",
+        "glance-face-all-kept-tooltip-silver-en.png",
+        "glance-face-all-kept-tooltip-silver-zh.png",
+        "glance-face-all-kept-tooltip-black-en.png",
+        "glance-face-all-kept-tooltip-black-zh.png",
         "glance-face-peak-one-silver-en.png",
         "glance-face-peak-one-silver-zh.png",
         "glance-face-peak-one-black-en.png",
         "glance-face-peak-one-black-zh.png",
+        "glance-face-peak-one-tooltip-silver-en.png",
+        "glance-face-peak-one-tooltip-silver-zh.png",
+        "glance-face-peak-one-tooltip-black-en.png",
+        "glance-face-peak-one-tooltip-black-zh.png",
         "glance-face-peak-many-silver-en.png",
         "glance-face-peak-many-silver-zh.png",
         "glance-face-peak-many-black-en.png",
@@ -842,6 +871,10 @@
         "glance-face-empty-silver-zh.png",
         "glance-face-empty-black-en.png",
         "glance-face-empty-black-zh.png",
+        "glance-face-empty-tooltip-silver-en.png",
+        "glance-face-empty-tooltip-silver-zh.png",
+        "glance-face-empty-tooltip-black-en.png",
+        "glance-face-empty-tooltip-black-zh.png",
         "glance-face-reading-silver-en.png",
         "glance-face-reading-silver-zh.png",
         "glance-face-reading-black-en.png",
@@ -909,7 +942,23 @@
         "glance-face-kept-keychain-day-window-silver-en.png",
         "glance-face-kept-keychain-day-window-silver-zh.png",
         "glance-face-kept-keychain-day-window-black-en.png",
-        "glance-face-kept-keychain-day-window-black-zh.png"
+        "glance-face-kept-keychain-day-window-black-zh.png",
+        "glance-face-deck-top-right-silver-en.png",
+        "glance-face-deck-top-right-silver-zh.png",
+        "glance-face-deck-top-right-black-en.png",
+        "glance-face-deck-top-right-black-zh.png",
+        "glance-face-deck-bottom-right-silver-en.png",
+        "glance-face-deck-bottom-right-silver-zh.png",
+        "glance-face-deck-bottom-right-black-en.png",
+        "glance-face-deck-bottom-right-black-zh.png",
+        "glance-face-deck-top-left-silver-en.png",
+        "glance-face-deck-top-left-silver-zh.png",
+        "glance-face-deck-top-left-black-en.png",
+        "glance-face-deck-top-left-black-zh.png",
+        "glance-face-deck-bottom-left-silver-en.png",
+        "glance-face-deck-bottom-left-silver-zh.png",
+        "glance-face-deck-bottom-left-black-en.png",
+        "glance-face-deck-bottom-left-black-zh.png"
       ],
       "verifier": null
     },
@@ -2042,6 +2091,35 @@
         "deck-unsubscribed-counts-only-where-black-zh-CN.png"
       ],
       "verifier": null
+    },
+    "settings-about-native": {
+      "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsAboutNative",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": false,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "about-automatic-off-current-silver-en-US.png",
+        "about-automatic-off-current-silver-zh-CN.png",
+        "about-automatic-off-current-black-en-US.png",
+        "about-automatic-off-current-black-zh-CN.png",
+        "about-automatic-off-failed-silver-en-US.png",
+        "about-automatic-off-failed-silver-zh-CN.png",
+        "about-automatic-off-failed-black-en-US.png",
+        "about-automatic-off-failed-black-zh-CN.png",
+        "about-automatic-off-available-silver-en-US.png",
+        "about-automatic-off-available-silver-zh-CN.png",
+        "about-automatic-off-available-black-en-US.png",
+        "about-automatic-off-available-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     }
   }
 }
