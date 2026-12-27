@@ -62,6 +62,16 @@ test('the three surfaces use one menu definition and the former lists and labels
   assert.doesNotMatch(native(app + 'SurfaceMenu.swift'), /SettingsText\(/);
 });
 
+test('the Deck only supplies an Open Glance action while the host is available (#3303)', () => {
+  const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const factory = native(app + 'CommunityCockpitApplicationFactory.swift');
+  const host = native(app + 'EngineDockMenuApplication.swift');
+  assert.match(factory, /owner\.canOpenGlance = .*application\?\.canOpenGlanceFromDeck/);
+  assert.match(factory, /\.openGlance: canOpenGlance\(\) \? \{[\s\S]*?openGlance\?\(\)[\s\S]*?\} : nil,/);
+  assert.match(host, /var canOpenGlanceFromDeck: Bool \{\s*[^}]*teGlance != nil/);
+  assert.match(host, /func openGlanceFromDeck\(\) \{\s*guard canOpenGlanceFromDeck else/);
+});
+
 test('a changed acceptance seed reaches the browser specs through its hash', () => {
   const text = native('verification/walkthrough/seed-acceptance.json');
   assert.equal(createHash('sha256').update(text).digest('hex'), acceptanceSeedHash, 'seed-acceptance.json changed: update its hash in native-values.mjs');

@@ -167,6 +167,9 @@ extension CommunityCockpitEntryTests {
     /// are the monitor's own entry points (`localPress`, `widgetPointer`, `outsidePress`).
     @MainActor func testAPressElsewhereLeavesTheDeckOpenAndTheWidgetMarkClosesIt() async throws {
         try await withComposedCockpit(edition: .official) { entry, page, _ in
+            XCTAssertNotNil(entry.teGlance)
+            let menu = try XCTUnwrap(page.contextMenuProvider?())
+            XCTAssertTrue(try XCTUnwrap(menu.items.first { $0.title == "Open Glance" }).isEnabled)
             entry.teEntry.doubleClickMs = { 0 }
             page.verificationIgnoreDesktopOcclusion = true
             let window = try XCTUnwrap(page.window)
@@ -307,10 +310,13 @@ extension CommunityCockpitEntryTests {
 
     /// CKP-SHELL-28: the right-click menu of the composed cockpit and what each item does.
     @MainActor func testShell28CockpitRightClickMenuItemsAndActions() async throws {
-        try await withComposedCockpit { entry, page, settings in
+        try await withComposedCockpit(edition: .neutral) { entry, page, settings in
             let window = try XCTUnwrap(page.window)
             let menu = try XCTUnwrap(page.contextMenuProvider?(), "the composed cockpit supplies its own right-click menu")
             XCTAssertEqual(titles(menu), ["Open Glance", "Close", "—", "Settings…", "Help…"])
+            XCTAssertNil(entry.teGlance)
+            XCTAssertFalse(menu.items[0].isEnabled, "Open Glance requires a live Glance host")
+            XCTAssertNil(menu.items[0].action)
             let sizes = try XCTUnwrap(entry.composition.dock.menu().items[0].submenu)
             XCTAssertEqual(sizes.items.map(\.title), ["Small", "Medium", "Large"])
             XCTAssertEqual(sizes.items.map(\.state), [.off, .on, .off], "the stored size (Medium by default) is checked")

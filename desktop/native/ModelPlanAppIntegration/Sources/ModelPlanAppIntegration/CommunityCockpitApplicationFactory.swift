@@ -308,6 +308,7 @@ import ModelPlanTEWindowLayout
         owner.retryReadings = { [weak application] in application?.refreshRows() }
         owner.feedback = { [weak application, weak owner] in application?.openFeedback(from: owner?.currentPage?.window) }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
+        owner.canOpenGlance = { [weak application] in application?.canOpenGlanceFromDeck == true }
         owner.openGlance = { [weak application] in application?.openGlanceFromDeck() }
         // macrevb-1096-9 (D324/D327): only the installed app samples this Mac. It asks for the resource plugin
         // (`installsResourcePlugin`, ModelPlanCommunityApp); every test or fixture app, with or without the SPI flag and
@@ -428,6 +429,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
+    var canOpenGlance: () -> Bool = { false }
     var openGlance: (() -> Void)?
     weak var currentPage: CockpitWindowController?
     /// Spec item 2: the app's single system-signal source, read when a page is made (nil keeps the page's own).
@@ -443,9 +445,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         component.retainWithMenu()
         let surface = SurfaceMenu.deck(moved: page.isAwayFromMark)
         component.replace(with: surface.items(language: appearance.locale == .en ? .english : .chinese, actions: [
-            .openGlance: { [weak self, weak page] in
+            .openGlance: canOpenGlance() ? { [weak self, weak page] in
                 if page?.deckInputOwned == false { self?.openGlance?() }
-            },
+            } : nil,
             .putBack: { [weak page] in page?.resetPosition() },
             .close: { [weak page] in page?.requestClose() },
             .settings: { [weak self, weak page] in

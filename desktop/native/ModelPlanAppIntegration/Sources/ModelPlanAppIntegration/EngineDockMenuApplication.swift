@@ -1884,8 +1884,11 @@ struct StatusNoticePresentation {
         teEntry.handle(subscriptionID.map(TEEntry.widgetTile) ?? .widgetTopKey, display: teDisplay(at: point), point: point)
         return true
     }
+    var canOpenGlanceFromDeck: Bool {
+        !terminating && !lifecyclePaused && teGlance != nil && teStatusInputOwner == nil
+    }
     func openGlanceFromDeck() {
-        guard !terminating, !lifecyclePaused, teGlance != nil, teStatusInputOwner == nil else { return }
+        guard canOpenGlanceFromDeck else { return }
         let display = teDisplay(at: console?.deckFrame.map { CGPoint(x: $0.midX, y: $0.midY) })
         teEntry.handle(.deckOpenGlance, display: display)
     }
