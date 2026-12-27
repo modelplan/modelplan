@@ -21,7 +21,12 @@ export function remainingCurveHTML(c: TE, row: QuotaRow, now: number) {
   const outlook = runOut ? teRunsOutAt(locale, tapeEventTime(locale, runOut, now, true)) :
     rest != null ? words.projected(Math.round(rest)) : '';
   const note = unknown ? words.gap(unknown) : curve.hasGap ? words.missed : '';
-  const alt = [words.title, c.local(curve.label), reading(first), first !== last && reading(last), note, outlook].filter(Boolean).join(' · ');
+  const local = curve.activity && words.activity(curve.activity.length);
+  const alt = [words.title, c.local(curve.label), reading(first), first !== last && reading(last), note, outlook, local].filter(Boolean).join(' · ');
+  const strip = curve.activity ? `<svg viewBox="0 0 412 7" aria-hidden="true" data-role="local-activity">
+    <path stroke="var(--te-empty)" d="M36 3H${x(curve.now)}"/>
+    <path stroke="var(--te-muted)" stroke-width="3" d="${curve.activity.map(h => `M${x(h.from)} 3H${x(h.to)}`).join('')}"/>
+  </svg>` : '';
   const path = samples.map(p => `${p.move ? 'M' : 'L'}${x(p.x)} ${y(p.remaining)}`).join('');
   const dots = samples.filter((p, i) => p.move || !samples[i + 1] || samples[i + 1].move)
     .map(p => `<circle cx="${x(p.x)}" cy="${y(p.remaining)}" r="1.8"/>`).join('');
@@ -39,6 +44,7 @@ export function remainingCurveHTML(c: TE, row: QuotaRow, now: number) {
         <text x="408" y="59" text-anchor="end">${words.reset}</text></g>
       <path fill="none" stroke="currentColor" stroke-width="1.4" d="${path}"/>${dots}${forecast}
     </svg>
-    ${[outlook, note].filter(Boolean).map(s => `<div aria-hidden="true">${html(s)}</div>`).join('')}
+    ${strip}
+    ${[local, outlook, note].filter(Boolean).map(s => `<div aria-hidden="true">${html(s)}</div>`).join('')}
   </div></div>`;
 }

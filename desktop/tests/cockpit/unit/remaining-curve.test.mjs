@@ -45,6 +45,35 @@ test('other cycles, sources, subscriptions and kept readings never fill the sele
   assert.equal(displayPages({ ...data, details: { forecasts: [older] } }).remainingCurve(row, now).end, undefined);
 });
 
+test('the strip marks only live local hours with one verified binding', () => {
+  const other = 'fedcba9876543210';
+  const binding = { subscriptionRef: ref, sources: [{ source: 'local' }] };
+  const bucket = { source: 'local', origin: 'live', at: '2026-12-27T10:00Z', observedOutputTokens: 42 };
+  const project = (hourly, overrides = {}) => displayPages({
+    ...data, subscriptions: [binding, { subscriptionRef: other }],
+    history: { ...data.history, coverage: 'local-history', subscriptions: [binding], hourly, ...overrides },
+  });
+  for (const [name, buckets, overrides, expected] of [
+    ['one hour', [bucket, bucket], {}, [{ from: 40, to: 60 }]],
+    ['no record', [], {}, []],
+    ['imported', [{ ...bucket, origin: 'import' }], {}, []],
+    ['unbound', [{ ...bucket, source: 'different' }], {}, []],
+    ['previous cycle', [{ ...bucket, at: '2026-12-27T07:00Z' }], {}, []],
+    ['future', [{ ...bucket, at: '2026-12-27T13:00Z' }], {}, []],
+    ['ambiguous', [bucket], { subscriptions: [binding, { ...binding, subscriptionRef: other }] }, undefined],
+    ['unavailable', [bucket], { coverage: 'recording-off' }, undefined],
+  ]) {
+    assert.deepEqual(project(buckets, overrides).remainingCurve(row, now).activity, expected, name);
+  }
+  for (const locale of ['en', 'zh-CN']) {
+    const c = { model: project([]), appearance: { locale }, local: label => label.en };
+    const html = remainingCurveHTML(c, row, now);
+    assert.match(html, /data-role="local-activity"/);
+    assert.match(html, locale === 'en' ? /aria-label="[^"]*No local work recorded/ : /aria-label="[^"]*未记录到本机活动/);
+    assert.doesNotMatch(html, /elsewhere|其他设备/);
+  }
+});
+
 test('the selected window uses only its own forecast and has a spoken alternative in both languages', () => {
   const week = { ...window, runOut: now + 1800000, wire: { id: 'week', durationSeconds: 604800, label: { en: 'Week', zh: '周' } } };
   const selected = { ...row, windows: [window, week] };

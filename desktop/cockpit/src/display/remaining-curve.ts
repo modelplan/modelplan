@@ -1,8 +1,24 @@
 // SPDX-License-Identifier: MIT
 import type { WireCockpitData } from '../../generated/wire.js';
 import { readingCurrent, type QuotaRow } from './quota.js';
+import { usageSourceBindings } from './usage-data.js';
 
 const gap = 20 * 60_000;
+
+// An hourly bucket records activity somewhere in that hour. It doesn't
+// identify the session that spent a point, or imply continuous work.
+function localHours(data: WireCockpitData | undefined, row: QuotaRow, start: number, now: number) {
+  if (data?.history?.coverage !== 'local-history') return;
+  const { owner } = usageSourceBindings(data, [row]);
+  if (!data.history.subscriptions.some(s => s.sources.some(b => owner(b.source) === row.id))) return;
+  const starts = new Set<number>();
+  for (const bucket of data.history.hourly) {
+    if (bucket.origin !== 'live' || owner(bucket.source) !== row.id) continue;
+    const at = Date.parse(bucket.at);
+    if (at >= start && at < now) starts.add(at);
+  }
+  return [...starts].sort((a, b) => a - b);
+}
 
 /** Only the selected subscription's live verdict can name a curve. Never carry a choice
  * or a forecast across a reset, or match an unverified reading by its plan label. */
@@ -44,6 +60,9 @@ export function remainingCurve(data: WireCockpitData | undefined, row: QuotaRow,
   const end = runOut && now < runOut && runOut < reset ? { x: x(runOut), remaining: 0 } :
     rest != null ? { x: 100, remaining: Math.round(rest) } : undefined;
   return {
+    activity: localHours(data, row, start, now)?.map(at => ({
+      from: x(at), to: x(Math.min(at + 3600_000, now)),
+    })),
     windows: choices.map(({ window: { wire } }) => ({ id: wire.id, label: wire.label })),
     id: wire.id, label: wire.label, now: x(now), samples, unknown, hasGap, rest, runOut, end,
     joinForecast: !!end && now - samples.at(-1)!.at <= gap,
