@@ -53,6 +53,9 @@ func tableScenes() []scene {
 	}
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
+	older := reset("older", "confirmed", now.Add(-2*time.Hour))
+	older.PublishedAt = now.Add(-2 * time.Hour)
+	older.RowID, older.ConfirmedAt, older.ConfirmedAtBasis = "claude", in(-2*time.Hour), "publication"
 	two := []sub{lasting("codex"), lasting("claude")}
 	// kept: a row whose 5-hour cell says more than a countdown, under the longest cause of the table.
 	kept := func(short rows.WindowInput) []sub {
@@ -113,7 +116,7 @@ func tableScenes() []scene {
 		}()}},
 		{Name: "run_out_long_name", Aliases: []wire.SurfaceAlias{{MemberID: ref(0), Alias: "Claude Code of the research group"}},
 			input: []sub{{tool: "claude", plan: "max", windows: []rows.WindowInput{five(62, 130*time.Minute), runsOut(week(30, 4*day), 53*hour)}}, lasting("codex")}},
-		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done}},
+		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done, older}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
 			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},

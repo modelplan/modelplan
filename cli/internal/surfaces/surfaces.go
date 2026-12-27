@@ -99,16 +99,18 @@ func (b *builder) emptyGlance(glance *wire.Surface) {
 	case b.hidden || b.withoutReading:
 		glance.Sentence = text("没有额度可以显示", "No quota to show")
 		glance.Note = rows.Text{}
+		name = text("订阅管理", "Subscriptions")
 		if b.hidden {
 			glance.Note = text("有订阅已隐藏，到订阅管理里查看", "Some are hidden. Check Subscriptions")
 			if !b.withoutReading {
 				glance.Sentence = text("订阅已全部隐藏", "All subscriptions are hidden")
 				glance.Note = text("在订阅管理里恢复显示", "Restore one in Subscriptions")
 			}
-			row := addRow(glance.Note, rows.Text{}, rows.Text{})
-			row.Spoken = plus(glance.Sentence, text("。", ". "), glance.Note)
-			glance.Rows = []wire.SurfaceRow{row}
+			name = glance.Note
 		}
+		row := addRow(name, rows.Text{}, rows.Text{})
+		row.Spoken = plus(glance.Sentence, text("。", ". "), name)
+		glance.Rows = []wire.SurfaceRow{row}
 		glance.Days, glance.RangeDays, glance.Columns = []wire.SurfaceDay{}, nil, nil
 		return
 	case p.RowsSummary.State == rows.SummaryStateReadersOff:
@@ -754,7 +756,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	}
 	long := func(m *member, w *rows.Window) rows.Text { _, words := m.words(*w); return words }
 	told, news := b.nextAnnouncement(list)
-	confirmed := b.confirmedReset(list)
+	reset, confirmed := b.confirmedReset(list)
 	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
 	room := slices.ContainsFunc(list, func(m member) bool { return !m.api() && m.Available })
 	spent := slices.ContainsFunc(list, func(m member) bool { return m.ReadingUsable && m.blocker != nil })
@@ -774,8 +776,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return expired, updates, nil
 	case told != nil:
 		return about(told, wire.SurfaceMarkNone, wordf(" 官方公告 %s 重置", " announced reset %s", b.announcedTime(news)), text("（待确认）", "(unconfirmed)"))
-	case confirmed != (rows.Text{}):
-		return confirmed, rows.Text{}, nil
+	case reset != nil:
+		return about(reset, wire.SurfaceMarkNone, plus(same(" "), confirmed), rows.Text{})
 	case spent && !room && len(metered) > 0:
 		return plus(text("额度都用完了 · 按量可用：", "Quotas used up · pay-as-you-go: "), joinNames(metered, "、", ", ")), earliest(), nil
 	case slices.ContainsFunc(list, member.keptAfterFailure) && !slices.ContainsFunc(list, func(m member) bool {
