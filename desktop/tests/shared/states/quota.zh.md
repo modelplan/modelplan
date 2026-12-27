@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 quota.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/quota-view.mjs -->
 
-# 额度页状态表（38 个状态）
+# 额度页状态表（39 个状态）
 
 ## 1. current-all
 
@@ -304,7 +304,18 @@
 - 不能出现：none
 - 出处：design v5
 
-## 30. announced-reset
+## 30. monthly-overage
+
+- 中文字样：按量付费可用；现在用不了；额度内可用
+- 英文字样：Available, pay-as-you-go; Unavailable now; Available
+- 情形：Copilot has used 300 of 300 requests and resets in five days, with or without paid extra use
+- 要看到：On 30 days, a paid band or an unavailable band up to the reset, then the included band
+- 操作：Point at each band
+- 不能出现：Included use before the reset
+- 出处：#3829
+- 代码与设计不同处：With paid extra use, main shows one included band across all 30 days, including the five days before the reset.
+
+## 31. announced-reset
 
 - 中文字样：官方公告 周五 20:42 重置（待确认）
 - 英文字样：announced reset Fri 20:42 (unconfirmed)
@@ -314,7 +325,7 @@
 - 不能出现：none
 - 出处：design v5
 
-## 31. confirmed-reset
+## 32. confirmed-reset
 
 - 中文字样：{时间} 额外重置（已确认）
 - 英文字样：extra reset {time} (confirmed)
@@ -324,7 +335,7 @@
 - 不能出现："unconfirmed"
 - 出处：owner 2026-12-24
 
-## 32. peak-known
+## 33. peak-known
 
 - 中文字样：斜线 = 高峰 工作日 10–18
 - 英文字样：Hatching = peak, weekdays 10–18
@@ -335,7 +346,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the legend gives clock hours ("10:00–18:00"), never "weekdays 10–18".
 
-## 33. peak-unavailable
+## 34. peak-unavailable
 
 - 中文字样：读不到高峰规则
 - 英文字样：Peak rules unavailable
@@ -345,7 +356,7 @@
 - 不能出现：hatching
 - 出处：owner 2026-12-24
 
-## 34. peak-tentative
+## 35. peak-tentative
 
 - 中文字样：斜线 = 高峰 {时段}（暂定）
 - 英文字样：Hatching = peak, {hours} (tentative)
@@ -355,7 +366,7 @@
 - 不能出现：none
 - 出处：owner 2026-12-24
 
-## 35. rows-1
+## 36. rows-1
 
 - 中文字样：够用到下次重置
 - 英文字样：Lasts to the reset
@@ -366,7 +377,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
 
-## 36. rows-2-4
+## 37. rows-2-4
 
 - 中文字样：额度 · 全部；都够用到下次重置
 - 英文字样：Quota · All; All last to their reset
@@ -377,7 +388,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the bottom line names the next event ("{name} weekly resets Sun 10:40") or says "No known changes in the next 7 days" (see conclusion-calm).
 
-## 37. rows-5-plus
+## 38. rows-5-plus
 
 - 中文字样：1–4 / 6；（第 2 页）
 - 英文字样：1–4 / 6; (page 2)
@@ -388,7 +399,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.) The English page key reads "Page", not "Next".
 
-## 38. long-name
+## 39. long-name
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
