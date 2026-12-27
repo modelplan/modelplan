@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import CoreGraphics
 import XCTest
+import ModelPlanDock
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanSettings
@@ -177,6 +178,37 @@ private actor FeedTimer {
         try await Task.sleep(for: .milliseconds(30))
     }
     private func count(_ f: Fixture) async -> Int { await f.engine.queries.count }
+
+    func testSystemWidgetProjectsOnlyTheVisibleSubscriptionAndItsEngineVerdict() throws {
+        let projection = try WireDecoder.decode(WireRowsProjection.self,
+            from: JSONSerialization.data(withJSONObject: Self.capture("WireRowsProjection")))
+        let widget = try XCTUnwrap(Self.capture("WireSurfaces")["widget"] as? [String: Any])
+        var tile = try XCTUnwrap((widget["rows"] as? [[String: Any]])?.first)
+        tile["name"] = ["en": "private@example.org", "zh": "private@example.org"]
+        tile["value"] = ["en": "74", "zh": "74"]
+        tile["unit"] = ["en": "%", "zh": "%"]
+        tile["counted"] = ["en": "used", "zh": "已用"]
+        let reading = try WireDecoder.decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: tile))
+        let items = SystemWidgetProjection.items([reading], rows: projection.rows, english: true, now: Self.clock)
+        let item = try XCTUnwrap(items.first)
+        XCTAssertEqual(item.memberID, reading.memberId)
+        XCTAssertEqual(item.row.name, "synthetic")
+        XCTAssertEqual(item.row.remaining, 26)
+        let account = try XCTUnwrap(projection.rows.first?.accounts.first)
+        XCTAssertEqual(item.row.reset, EngineResetTimestampContract.date(account.windows.first?.resetsAt))
+        XCTAssertEqual(item.row.readAt, EngineResetTimestampContract.date(account.observedAt))
+        XCTAssertEqual(item.row.state, .risk(staleAt: EngineResetTimestampContract.date(account.freshUntil)))
+        let json = String(decoding: try JSONEncoder().encode(item.row), as: UTF8.self)
+        XCTAssertFalse(json.contains("@"))
+        XCTAssertFalse(json.contains(reading.memberId))
+        var catalogue = try XCTUnwrap(Self.capture("WireRowsProjection")["rows"] as? [[String: Any]])
+        catalogue[0]["name"] = ["en": "Personal", "zh": "私人", "userAuthored": true]
+        let custom = try WireDecoder.decode(RowsRow.self, from: JSONSerialization.data(withJSONObject: catalogue[0]))
+        let anonymous = SystemWidgetProjection.items([reading], rows: [custom], english: true, now: Self.clock)
+        XCTAssertEqual(anonymous.first?.row.name, "Subscription · 1")
+        XCTAssertTrue(SystemWidgetProjection.items([], rows: projection.rows, english: true, now: Self.clock).isEmpty)
+        XCTAssertTrue(SystemWidgetProjection.items([reading], rows: [], english: true, now: Self.clock).isEmpty)
+    }
 
     // MARK: Who asks, and for how many rows
 
