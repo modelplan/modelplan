@@ -158,7 +158,7 @@ extension G1SettingsJourneys {
         let language: SettingsLanguage = locale == "zh-CN" ? .chinese : .english
         try await editor.commit(SettingsB21Edit.language(language))
         try await editor.commit(TESurfaceEdit.appearance(dark ? .night : .day))
-        app.settingsHost.opensNewWindow = !native
+        app.settingsHost.opensNewWindow = true
         defer { app.settingsHost.suspend() }
         await app.settingsHost.present(paneID: "about", origin: .userInitiated)
         let window = try XCTUnwrap(app.settingsHost.window)
