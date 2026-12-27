@@ -346,7 +346,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // #2708: names that do not fit the line give way to their number (fitQuotaConclusion); the title keeps them.
   const headingHTML = named && heading === noticeHeading ?
     `<span data-compact="${html(events.expiredCount(old.length))}" title="${html(heading)}">${html(heading)}</span>` : html(heading);
-  const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || headingHTML;
+  // The event mark separates the plate from the linked name. Keep the space for the chevron on the preview line.
+  const separator = selected ? ' · ' : ' ';
+  const factHTML = previewAt ? stampHTML + (eventHTML ? separator + eventHTML : '') : eventHTML || headingHTML;
   const more = note ? `<span class="te-tape-note">${html(note)}</span>` : !previewAt && !event && noticeDetail ? `<span>${html(noticeDetail)}</span>` : '';
   const lineHTML = factHTML + (more ? `<small class="te-conclusion-more"> · ${more}</small>` : '');
   const shape = note || previewAt ? '' : event?.kind === 'forecast' ? ' te-run-out-conclusion' : more ? ' te-notice-conclusion' : '';
