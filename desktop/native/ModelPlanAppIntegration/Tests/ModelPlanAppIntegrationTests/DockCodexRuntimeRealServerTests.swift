@@ -77,6 +77,21 @@ import XCTest
         return try decode(output.fileHandleForReading.readDataToEndOfFile())
     }
 
+    /// The three journeys below need the real CLI; this one keeps the way they ask for a read honest without it.
+    func testAQuietRefreshIsAcceptedWithoutOutput() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codex-quiet-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let environment = ["HOME": root.path, "PATH": "/usr/bin:/bin"]
+        // Like the CLI: --quiet prints nothing; any other way of asking fails the test.
+        let helper = try script("app-cli", in: root, """
+            #!/bin/sh
+            [ "$*" = "quota --refresh-account --quiet" ] || exit 2
+            """)
+        let silent = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
+        XCTAssertTrue(silent.isEmpty)
+    }
+
     func testSameRuntimeMemberUpdatesTheOpenCard() async throws {
         let (root, helper, environment) = try sandbox()
         let cache = root.appendingPathComponent("Library/Caches/modelplan/observed")
