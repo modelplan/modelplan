@@ -110,7 +110,7 @@ import ModelPlanWire
                     let box = rect(label, in: view)
                     XCTAssertTrue(view.bounds.contains(box))
                     XCTAssertTrue(rect(row, in: view).contains(box))
-                    XCTAssertEqual(aligned(toggle, in: view).minX - box.maxX, SettingsGrid.gap, accuracy: 1)
+                    XCTAssertEqual(aligned(toggle, in: view).minX - aligned(label, in: view).maxX, SettingsGrid.gap, accuracy: 1)
                 }
             }
         }

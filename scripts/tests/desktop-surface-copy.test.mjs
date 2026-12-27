@@ -85,6 +85,25 @@ test('D796 desktop runtime copy uses the current surface names', () => {
 
 const native = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
 
+test('#3714 only pending and unverified subscriptions label the reading switch in both languages', () => {
+  const settings = name => readFileSync('desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/' + name + '.swift', 'utf8');
+  const grid = settings('SubscriptionRowsView');
+  assert.match(settings('SubscriptionCapabilities'), /static let allowReading = SettingsText\("Allow reading", "允许读取"\)/);
+  assert.match(grid, /func readingLabel\(for row: SubscriptionRow\) -> NSTextField \{\s*let words = text\(SubscriptionCapabilities\.allowReading\)/);
+  assert.match(grid, /func text\(_ value: SettingsText\) -> String \{ value\.value\(language\) \}/);
+  assert.match(settings('Catalogue'), /func value\(_ language: SettingsLanguage\) -> String \{ language == \.english \? english : chinese \}/);
+
+  assert.match(settings('SubscriptionRowModel'), /var isPending: Bool \{ section == \.added && position == nil \}/);
+  assert.match(settings('SettingsScopeConsentView'), /lockedReason: \{ id in context\.subscriptions\.first \{ \$0\.id == id \}\?\.persistenceDisabledReason \}/);
+  for (const layout of [grid, settings('SubscriptionRowsView+Hosted')]) {
+    assert.match(layout, /let pending = row\.isPending\s+let locked = configuration\.lockedReason\(row\.id\)/);
+    assert.match(layout, /let readingSwitch = pending \|\| locked != nil\s/);
+    assert.equal(layout.match(/readingLabel\(for: row\)/g)?.length, 1);
+  }
+  assert.match(grid, /if readingSwitch \{\s*(?:\/\/[^\n]*\s*)?let column = NSStackView\(views: \[alias, readingLabel\(for: row\)\]\)/);
+  assert.match(settings('SubscriptionRowsView+Hosted'), /if readingSwitch \{ controls\.insert\(readingLabel\(for: row\), at: 0\) \}/);
+});
+
 test('D796 native dialogs use the accepted titles and actions', () => {
   const copy = {
     'TEManagedSubscriptions.swift': ['允许读取', '以后再说', '改成隐藏'],
