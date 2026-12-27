@@ -2,7 +2,7 @@
 import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend, teShortWindow } from '../../strings/te/quota.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
-import { HOUR, noticesFor, tapeFacts, tapeSpan, unavailable, type TapeLabel } from '../../display/events.js';
+import { HOUR, noticesFor, tapeFacts, tapeSpan, unavailable, type TapeInputs, type TapeLabel } from '../../display/events.js';
 import { dayOffset } from '../../calendar-time.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -158,7 +158,7 @@ function planTag(plan: string, peers: string[]) {
   return tags.get(plan)!;
 }
 
-export function tapeHTML(source: Parameters<typeof tapeFacts>[0], rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
+export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
     range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: TapeLabel) => string,
     gap?: { row: QuotaRow; window: QuotaWindow }, view: TapeView = { span: tapeSpan(range) }) {
   const review = (key: keyof typeof teTapeWords.en) => teTapeWords[locale][key];

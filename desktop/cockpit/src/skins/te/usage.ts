@@ -8,20 +8,14 @@ import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { historyNoticeHTML, historySettingsOffer, localCountUnit, usageNumber } from './usage-data.js';
-import { projectUsage, shareText, type UsageCount, type UsagePageModel } from '../../display/usage.js';
+import { shareText, type UsageCount, type UsagePageModel } from '../../display/usage.js';
+import { standaloneUsage } from '../../display/standalone.js';
 export * from '../../display/usage.js';
 
 const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
 
 type RowLabel = (row: QuotaRow) => string;
-type Inputs = Parameters<typeof projectUsage>;
-
-export function usageHTML(data: Inputs[0], rows: Inputs[1], visible: Inputs[2], selected: Inputs[3], keys: Inputs[4],
-  instant: number, deliveredAt: number, range: Inputs[7], locale: Inputs[8], brand: RowLabel, observe: RowLabel,
-  shareBar: (value: number) => string, detected: Inputs[9] = []) {
-  return renderUsage(projectUsage(data, rows, visible, selected, keys, instant, deliveredAt, range, locale, detected),
-    brand, observe, shareBar);
-}
+export const usageHTML = standaloneUsage(renderUsage);
 
 export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowLabel, shareBar: (value: number) => string) {
   const { range, locale, visible, selected, delivery, scopeLabel, retained, currentDay, measuredRange, hasTotals, total, totals,

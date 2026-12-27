@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: MIT
 import type { CockpitView, ShellState } from '../../bridge.js';
-import { deckModel, type CockpitActions, type DeckModel } from '../../deck-model.js';
+import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubscriptions } from '../../members.js';
-import { drawnNews, newsClock, newsMark, renderedMarks } from '../../news-clock.js';
+import { newsClock, newsMark, renderedMarks } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
-import { nextSessionActivityDeadline } from '../../session-activity.js';
 import { buildControls } from './controls.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
 import { act, inputOwner, releaseKey, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
-import { quotaDeadline } from './quota.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
 import { endFailedPreview, keepTape, pickRange, resetTape, restoreTapeReading, wireTape } from './tape-input.js';
 import { mountTETour } from './tour.js';
 import { pendingTools } from './overlays/consent.js';
-import { countedDay, nextUsageDeadline } from './usage.js';
 
 /** #2119: how long after an open the readings still decide an automatic model choice. */
 const ENTRY_MS = 3000;
@@ -26,7 +23,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
   c.refresh = () => {
     c.root.toggleAttribute('data-alerts-open', c.alerts);
     inputOwnerChanged();
-    refresh(c, countedDay(c.model?.data.calculatedOn));
+    refresh(c, c.model?.deliveredAt ?? NaN);
     if (!c.alerts && c.alertsOpener) {
       const opener = c.alertsOpener;
       c.alertsOpener = undefined;
@@ -40,7 +37,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     if (!visible || !c.model || !c.alerts) return false;
     const marks = renderedMarks(c.lower);
     const now = Math.max(c.model.now, Date.now());
-    const events = drawnNews(c.model.data, now).filter(event => marks.has(newsMark(event)));
+    const events = c.model.news(now).filter(event => marks.has(newsMark(event)));
     return newsClock.look(events, now);
   }
   c.act = (action, button) => {
@@ -107,7 +104,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
 
   const replaceModel = (value: DeckModel) => {
     c.model = value;
-    newsClock.observe(drawnNews(value.data, value.now), value.now, visible, false);
+    newsClock.observe(value.news(value.now), value.now, visible, false);
   };
   let readDelay: number | undefined;
   let readTimer: Animation | undefined;
@@ -138,7 +135,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       c.refresh();
     },
     updateAppearance(value, now, threshold, used, all, order, hidden, caution) {
-      if (c.model) replaceModel(deckModel(c.model.received, now));
+      if (c.model) replaceModel(c.model.at(now));
       configure(value, threshold, used, all, order, hidden, caution);
     },
     shell(value: ShellState) {
@@ -197,7 +194,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       const now = Math.max(c.model?.now ?? 0, Date.now());
       newsClock.present(value, now);
       if (value && c.model) {
-        replaceModel(deckModel(c.model.received, now));
+        replaceModel(c.model.at(now));
         c.refresh();
         lookAtAlerts();
         // The host's previous deadline included the time the Deck was covered.
@@ -206,9 +203,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     },
     nextDeadline() {
       if (!c.model) return null;
-      const next = Math.min(quotaDeadline(c.rows, c.model.now) ?? Infinity, nextSessionActivityDeadline(c.model.received, c.model.now),
-        newsClock.nextChange(drawnNews(c.model.data, c.model.now), c.model.now) ?? Infinity,
-        c.model.data.details?.effortComparisons ? nextUsageDeadline(c.model.now, '30d') : Infinity,
+      const next = Math.min(c.model.nextDeadline(c.rows),
+        newsClock.nextChange(c.model.news(c.model.now), c.model.now) ?? Infinity,
         ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
       return Number.isFinite(next) ? next : null;
     },
@@ -225,7 +221,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     },
     tick(now, reason) {
       if (reason === 'wake') c.wokeAt = performance.now();
-      if (c.model) { replaceModel(deckModel(c.model.received, now)); c.refresh(); }
+      if (c.model) { replaceModel(c.model.at(now)); c.refresh(); }
     },
     news(items) { newsClock.host(items); if (c.model) c.refresh(); },
     detected(tools, idle, reading) {

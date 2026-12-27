@@ -4,9 +4,10 @@ import { unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
-import { historySettingsOffer, historyWaiting, providerHistoryNotice } from '../usage-data.js';
+import { historySettingsOffer, historyNoticeHTML } from '../usage-data.js';
+import { pagesFor } from '../../../display/pages.js';
 import { modelMap } from '../models.js';
-import { comparisonOf, projectModelChart, unscoredCount } from '../../../display/model-facts.js';
+import { comparisonOf, unscoredCount } from '../../../display/model-facts.js';
 import { entryLower } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
 import { pageHeading } from '../page.js';
@@ -31,19 +32,13 @@ export function createModelsPage(): ModelsPage {
       // The knob unfolds the lit model. Held or dragged, it stays unfolded also at the current level: to compare by
       // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
       unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
-      const scoped = v.selected ? [v.selected] : v.rows;
-      // With nothing to draw, say why: the selected tool's history, or in All the tools still waiting for permission.
-      const waiting = historyWaiting(v.selected ? undefined : v.model?.data, v.rows, v.appearance.locale, v.selected ? [] : c.detected);
-      const { keys, facts: projected } = projectModelChart(v.model?.data, scoped, !!v.selected,
-        c.tapeHome ?? c.range, v.now, v.chartModels ?? v.models, waiting.tools);
+      const { keys, facts: projected, waiting, notice } = pagesFor(v.model).chart(v, c.tapeHome ?? c.range, c.detected);
       const facts = { ...projected, unfolded };
       const { read } = facts;
-      const notice = v.models.length ? undefined : providerHistoryNotice(v.model?.data, v.selected, v.appearance.locale) ??
-        (keys.length ? undefined : waiting.notice || undefined);
       // The offer to allow history stands in the chart's place; a plain sentence gives way to the chart of what is offered.
       const settingsOffer = historySettingsOffer(notice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"');
       // Other tools' models keep their chart; the waiting tools are named in the strip under it.
-      const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${waiting.markup}</p>` : '';
+      const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${historyNoticeHTML(waiting)}</p>` : '';
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
       const strongest = !v.modelKey && !wireframe && !settingsOffer ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
       const key = keys.find(entry => entry.model.id === (v.modelKey?.model.id ?? strongest)) ?? v.modelKey;

@@ -6,7 +6,8 @@ import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
 import { historyNoticeHTML } from './usage-data.js';
-import { projectWhere, type WherePageModel } from '../../display/where.js';
+import type { WherePageModel } from '../../display/where.js';
+import { standaloneWhere } from '../../display/standalone.js';
 
 const formatTokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const tokenHTML = (total: number) => formatTokens.formatToParts(total).map(part =>
@@ -64,13 +65,7 @@ export function updateWhereIndicator(top: HTMLElement) {
   update();
 }
 
-type Inputs = Parameters<typeof projectWhere>;
-
-export function whereHTML(data: Inputs[0], rows: Inputs[1], visible: Inputs[2], selected: Inputs[3],
-  range: Inputs[4], appearance: Inputs[5], now: number, deliveredAt: number, brand: (row: QuotaRow) => string,
-  detected: Inputs[8] = []) {
-  return renderWhere(projectWhere(data, rows, visible, selected, range, appearance, now, deliveredAt, detected), brand);
-}
+export const whereHTML = standaloneWhere(renderWhere);
 
 export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string) {
   const { range, deliveredAt, selected, modelNames, listedRows, sessionNotice, listClause, permission,

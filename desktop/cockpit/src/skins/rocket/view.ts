@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {deckModel,type DeckModel} from '../../deck-model.js';
+
 import {ht} from '../../host-text.js';
 import {mountHeaderRange} from './header-range.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
@@ -26,6 +26,13 @@ import {forgetReserveReadings,noteReserveReadings} from '../../reset-evidence.js
 import {mountHoverCards} from '../../hover-card.js';
 import {expireSessionActivity,nextSessionActivityDeadline,workingSignature} from '../../session-activity.js';
 import {connectTarget,engineEmptyLines,foundTools,type DetectedTool} from '../../first-run-guide.js';
+
+/** Rocket keeps its original delivery contract until retirement. */
+export function rocketModel(received:WireCockpitData,now:number) {
+ return {received,now,data:expireSessionActivity(received,now)};
+}
+type DeckModel=ReturnType<typeof rocketModel>;
+
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,className?:string):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
@@ -375,7 +382,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
    for(const restore of modules)restore();
   };
  }
- function renderData(data:WireCockpitData,now:number){renderModel(deckModel(data,now));}
+ function renderData(data:WireCockpitData,now:number){renderModel(rocketModel(data,now));}
  function renderModel({data,received,now}:DeckModel){
   // Owner badcase 11-21 (B1): within one page context (a consent or store change arrives as `clear` first and drops
   // lastData), a reply whose history the engine could not read this time ("unavailable" right after "local-history") is

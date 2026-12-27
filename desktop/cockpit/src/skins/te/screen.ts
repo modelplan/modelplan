@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
-import { hasConnected, hiddenState } from '../../members.js';
+import { pagesFor } from '../../display/pages.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
@@ -11,7 +11,6 @@ import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActiv
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
 import { fitEntry } from './models-entry.js';
-import { projectModels } from '../../display/model-facts.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -42,10 +41,11 @@ export function refresh(c: TE, deliveredAt: number) {
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const managedWaiting = !c.engineBusy && !c.readersOffText && c.model?.data.projection.rowsSummary?.state !== 'readers_off';
+  const pages = pagesFor(c.model);
+  const managedWaiting = !c.engineBusy && !c.readersOffText && pages.summary?.state !== 'readers_off';
   // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
   const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent) &&
-    !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
+    !(!c.rows.length && pages.hidden(c.detected));
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const { page, visible, maxPage } = quotaPage(c.rows, selected, c.page, detectionList ? pending.length : undefined);
@@ -57,7 +57,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const previousKey = c.models.find(entry => entry.model.id === c.modelID);
   const lit = c.modelID;
   const entering = !c.tapeOffset && performance.now() < c.entryUntil;
-  Object.assign(c, projectModels(c.model?.data, {
+  Object.assign(c, pages.models({
     rows: scopedRows, range: c.tapeHome ?? c.range, now, all, currentDay, entering, onModels: c.screenPage === 3,
     showAll: c.showAllModels, previousUnused: !!previousKey?.unused, modelID: lit, pickedModelID: c.pickedModelID,
   }));
@@ -84,7 +84,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!c.model && (!!hiddenState(c.model.data, c.detected) || hasConnected(c.model.data));
+  const ownLine = !!pages.hidden(c.detected) || pages.connected();
   const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
@@ -162,7 +162,7 @@ export function refresh(c: TE, deliveredAt: number) {
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
-  const touringTape = c.root.dataset.tourStep === '4' ? c.model?.data : undefined;
+  const touringTape = c.root.dataset.tourStep === '4' ? c.model?.tape : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
     const active = document.activeElement as HTMLElement | null;

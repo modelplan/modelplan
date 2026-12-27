@@ -56,7 +56,8 @@ export function tapeInputs(data: EventSource) {
       dateOnly: event.schedule?.precision === 'date', official, observed: event.confirmedAtBasis === 'observed',
       early: event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline' }];
   });
-  return { notices, peaks: data.details?.peaks ?? [] } as const;
+  const peaks = (data.details?.peaks ?? []).map(({ rowId, startsAt, endsAt, status }) => ({ rowId, startsAt, endsAt, status }));
+  return { notices, peaks } as const;
 }
 
 export type TapeInputs = ReturnType<typeof tapeInputs>;
