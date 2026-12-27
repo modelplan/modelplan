@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -647,6 +648,100 @@ func TestAntigravityUndatedMirrorKeepsItsGenerationsModel(t *testing.T) {
 				t.Fatalf("want 100 Pro and 200 Flash input, got %s %+v", r.Availability, r.Rows)
 			}
 		})
+	}
+}
+
+// One table names every event: both step schemas, each with and without a step time. A cell
+// lists input tokens by model, cache reads after a plus, and "partial" for a partial read.
+func TestAntigravityStepModelNames(t *testing.T) {
+	a := agAccess(t)
+	const pro, flash = "gemini-2.5-pro", "gemini-2.5-flash"
+	gen := func(model string, usage *agFix, steps []uint64, retries ...agFix) []byte {
+		return agGenBlob(model, usage, agBase(), retries, steps)
+	}
+	keyed := func(input uint64, id string) *agFix { return &agFix{input: input, response: id} }
+	plain := agFix{input: 100}
+	two := func(response string, steps ...uint64) map[int64][]byte {
+		return map[int64][]byte{
+			1: gen("Gemini 2.5 Pro", keyed(100, response), steps),
+			2: gen("Gemini 2.5 Flash", keyed(200, "flash"), []uint64{8}),
+		}
+	}
+	one := func(usage *agFix, steps ...uint64) map[int64][]byte {
+		return map[int64][]byte{1: gen("Gemini 2.5 Pro", usage, steps)}
+	}
+	all := func(cell string) [4]string { return [4]string{cell, cell, cell, cell} }
+	for _, tc := range []struct {
+		name       string
+		gens       map[int64][]byte
+		idx        int64
+		step       agFix
+		retries    []agFix
+		compaction bool
+		// legacy dated, legacy undated, typed dated, typed undated
+		want [4]string
+	}{
+		{"D listed response", two("pro", 7), 7, *keyed(100, "pro"), nil, false, all(flash + "=200 " + pro + "=100")},
+		{"D listed without ID", two("", 7), 7, plain, nil, false, all(flash + "=200 " + pro + "=100")},
+		{"D unlisted response", two("pro", 7), 9, *keyed(100, "pro"), nil, false, all(flash + "=200 " + pro + "=100")},
+		{"E listed distinct retry", one(keyed(100, "a"), 7), 7, *keyed(100, "a"), []agFix{*keyed(3, "c")}, false, all(pro + "=103")},
+		{"listed by two models", map[int64][]byte{
+			1: gen("Gemini 2.5 Pro", keyed(100, "a"), []uint64{7}),
+			2: gen("Gemini 2.5 Flash", keyed(200, "b"), []uint64{7}),
+		}, 7, *keyed(100, "a"), []agFix{*keyed(3, "c")}, false, all(agDefaultModel + "=3 " + flash + "=200 " + pro + "=100")},
+		{"105 linked retry", one(&plain, 7), 7, plain, []agFix{{input: 5}}, false,
+			[4]string{pro + "=105", pro + "=105", pro + "=100", pro + "=100"}},
+		{"108 retry beside a listed generation", map[int64][]byte{
+			1: gen("Gemini 2.5 Pro", &plain, nil, agFix{input: 5}),
+			2: gen("Gemini 2.5 Pro", nil, []uint64{7}, agFix{input: 3}),
+		}, 7, plain, []agFix{{input: 5}}, false,
+			[4]string{pro + "=108", pro + "=108 partial", pro + "=108", pro + "=108 partial"}},
+		{"150 and 50 cache read", one(keyed(100, "a")), 7, agFix{input: 150, cacheRead: 50, response: "a"}, nil, false, all(pro + "=150+50")},
+		{"distinct ID", one(keyed(100, "a")), 7, *keyed(100, "b"), nil, false, all(pro + "=200")},
+		{"without ID", one(&plain), 7, plain, nil, false,
+			[4]string{pro + "=100", pro + "=100 partial", pro + "=100", pro + "=100 partial"}},
+		// Without step_type the step is an ordinary one, and an undated one proves no second call.
+		{"44 compaction", map[int64][]byte{1: gen("", &agFix{modelID: 246, input: 4}, nil)}, 7, agFix{modelID: 246, input: 40}, nil, true,
+			[4]string{pro + "=44", pro + "=4 partial", pro + "=44", pro + "=44"}},
+	} {
+		for i, cell := range []string{"legacy dated", "legacy undated", "typed dated", "typed undated"} {
+			t.Run(tc.name+" "+cell, func(t *testing.T) {
+				path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+" "+cell+".db")
+				sec := agBase()
+				if i%2 == 1 {
+					sec = 0
+				}
+				step := agStepBlob("", &tc.step, sec)
+				for _, r := range tc.retries {
+					step = agPutBytes(step, 28, agRetry(r))
+				}
+				agWriteDB(t, path, agDB{gens: tc.gens, steps: map[int64][]byte{tc.idx: step},
+					traj: [][]byte{agPutBytes(nil, 2, agTS(agBase(), 0))}})
+				if i >= 2 {
+					var compactions []int64
+					if tc.compaction {
+						compactions = []int64{tc.idx}
+					}
+					agTypeSteps(t, path, compactions...)
+				}
+				r := agRead(t, a, path)
+				var got []string
+				for _, row := range r.Rows {
+					part := row.Model + "=" + fmt.Sprint(n64(row.Input))
+					if cached := n64(row.CacheRead); cached > 0 {
+						part += "+" + fmt.Sprint(cached)
+					}
+					got = append(got, part)
+				}
+				slices.Sort(got)
+				if r.Availability == "partial" {
+					got = append(got, "partial")
+				}
+				if text := strings.Join(got, " "); text != tc.want[i] || (r.Availability != "ok" && r.Availability != "partial") {
+					t.Errorf("want %q, got %q (%s)", tc.want[i], text, r.Availability)
+				}
+			})
+		}
 	}
 }
 

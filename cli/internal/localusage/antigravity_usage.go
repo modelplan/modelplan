@@ -355,6 +355,7 @@ type agGeneration struct {
 	retries []agUsage
 	ts      int64
 	stepIdx []int64
+	counted string // the model its row is counted under
 }
 
 type agStep struct {
@@ -1090,8 +1091,11 @@ type agStamp struct {
 type agContext struct {
 	compactionModels map[uint64]string
 	labels           map[string]string
-	model            string
+	model            string // the record's own name
 	modelID          uint64
+	listed           []string                 // what the generations that list the step are counted as
+	last             string                   // the last generation's model
+	generated        map[string]*agGeneration // identities of the generation events
 	ts               agStamp
 	hasTS            bool
 	trajectoryTS     int64
@@ -1116,6 +1120,48 @@ func agMax(a, b uint64) uint64 {
 		return a
 	}
 	return b
+}
+
+// agEventModel names one event, once it is known that the event is counted: by its own name or id;
+// else by the one model of the generations that list its step; else, when no generation lists it, by
+// the model of the last generation. An event that shares an identity with a generation's merges with
+// it and borrows nothing, so that the generation keeps its name. A compaction has its own rule.
+func agEventModel(u agUsage, ids []string, c agContext) string {
+	idModel := agModelFromID(u.modelID, c.labels)
+	if c.compactionModels != nil {
+		// Each attempt has its own enum. Never inherit the last answer's model.
+		if m := c.compactionModels[u.modelID]; m != "" {
+			return m
+		}
+		if idModel != "" {
+			return idModel
+		}
+		return agDefaultModel
+	}
+	rowModel := agNormalizePublishedModel(c.model, c.labels)
+	switch {
+	case idModel != "" && agResolution(idModel) == 2:
+		return idModel
+	case c.modelID == u.modelID && rowModel != "" && agResolution(rowModel) == 2:
+		return rowModel
+	case idModel != "":
+		return idModel
+	case rowModel != "":
+		return rowModel
+	case c.model != "" || slices.ContainsFunc(ids, func(id string) bool { return c.generated[id] != nil }):
+		return agDefaultModel
+	}
+	borrowed := c.last
+	if len(c.listed) > 0 {
+		borrowed = c.listed[0]
+		if slices.ContainsFunc(c.listed, func(m string) bool { return m != borrowed }) {
+			borrowed = ""
+		}
+	}
+	if borrowed == "" {
+		return agDefaultModel
+	}
+	return borrowed
 }
 
 // agAppend ports append_usage_event. It reports true when a token-bearing record has no
@@ -1149,31 +1195,7 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	totalOut := agMax(u.totalOut, agSat(u.visibleOut, u.reasoning))
 	output := agMax(u.visibleOut, agSub(totalOut, u.reasoning))
 	reasoning := agMax(u.reasoning, agSub(totalOut, output))
-	idModel := agModelFromID(u.modelID, c.labels)
-	rowModel := agNormalizePublishedModel(c.model, c.labels)
-	sameID := c.modelID == u.modelID
-	var model string
-	switch {
-	case c.compactionModels != nil:
-		// Each attempt has its own enum. Never inherit the last answer's model.
-		model = c.compactionModels[u.modelID]
-		if model == "" {
-			model = idModel
-		}
-		if model == "" {
-			model = agDefaultModel
-		}
-	case idModel != "" && agResolution(idModel) == 2:
-		model = idModel
-	case sameID && rowModel != "" && agResolution(rowModel) == 2:
-		model = rowModel
-	case idModel != "":
-		model = idModel
-	case rowModel != "":
-		model = rowModel
-	default:
-		model = agDefaultModel
-	}
+	model := agEventModel(u, ids, c)
 	msg, rank := u.preferredMessageID()
 	for _, id := range ids {
 		old, ok := idTS[id]
@@ -1436,6 +1458,12 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		for _, idx := range g.stepIdx {
 			links[idx] = append(links[idx], g)
 		}
+		// Without IDs, a generation's event carries the identity of each step it lists.
+		if g.answered() && len(g.usage.identityKeys()) == 0 {
+			for _, id := range agGenerationIdentities(session, genRows[i].idx, g.stepIdx) {
+				named[id] = g
+			}
+		}
 		// Unlinked, a step can mirror any attempt, matched by time and counters.
 		if len(g.stepIdx) == 0 {
 			for _, u := range attempts {
@@ -1454,13 +1482,6 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			model = agDefaultModel
 		}
 		compactionModels[id] = model
-	}
-	var generationModel string
-	for i := len(gens) - 1; i >= 0; i-- {
-		if m := agRowModel(gens[i].model, gens[i].modelID, labels); m != "" {
-			generationModel = m
-			break
-		}
 	}
 	idTS := map[string]agStamp{}
 	seed := func(ts int64, ids []string, usages []agUsage) {
@@ -1511,34 +1532,58 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			}
 		}
 	}
+	copied := make([]bool, len(steps))
+	copies := make([][]bool, len(steps))
 	for i, s := range steps {
-		var copied bool
-		copies := make([]bool, len(s.retries))
+		copies[i] = make([]bool, len(s.retries))
 		if !stepRows[i].compaction {
 			var ambiguous int
-			copied, copies, ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors, labels, typed)
+			copied[i], copies[i], ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors, labels, typed)
 			dropped += ambiguous
 		}
+	}
+	// Name the generations after matching, which can give one its step's model.
+	answers := make([]agContext, len(gens))
+	var current, last string
+	for i := range gens {
+		g := &gens[i]
+		resolved := agRowModel(g.model, g.modelID, labels)
+		if resolved == "" && g.usage != nil {
+			resolved = agModelFromID(g.usage.modelID, labels)
+		}
+		c := agContext{labels: labels, model: resolved, modelID: g.modelID, last: agNormalizePublishedModel(current, labels), trajectoryTS: trajectoryTS, session: session}
+		if g.ts > 0 {
+			c.ts, c.hasTS = agStamp{g.ts, 3}, true
+		}
+		var u agUsage
+		if g.usage != nil {
+			u = *g.usage
+		}
+		answers[i], g.counted = c, agEventModel(u, nil, c)
+		last = g.counted
+		if resolved != "" {
+			current = resolved
+		}
+	}
+	for i, s := range steps {
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
 		if stepRows[i].compaction {
 			c.compactionModels = compactionModels
 		} else {
 			c.model = agRowModel(s.model, s.modelID, labels)
-			if c.model == "" && (!typed || len(gens) == 0) {
-				c.model = generationModel
+			c.last, c.generated = last, named
+			for _, g := range links[stepRows[i].idx] {
+				c.listed = append(c.listed, g.counted)
 			}
 		}
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
 		unlinked := len(gens) > 0 && len(links[stepRows[i].idx]) == 0 && !stepRows[i].compaction
-		// An undated call of its own takes the last generation's name. A listed step or a mirror
-		// merges with its generation, where that name would win over the generation's own.
-		borrows := s.ts == 0 && len(links[stepRows[i].idx]) == 0 && !stepRows[i].compaction
 		appendStep := func(u agUsage, fallback []string) {
 			shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
 			// An ambiguous primary leaves each retry to its own match above.
-			if unlinked && u.tokenBearing() && (!hasUsage || (s.ts == 0 && !copied)) {
+			if unlinked && u.tokenBearing() && (!hasUsage || (s.ts == 0 && !copied[i])) {
 				// A response mirror must reach agDedupe to merge counter maxima and
 				// aliases. Otherwise only a distinct response proves another call.
 				mirror := u.responseID != "" && named["response:"+u.responseID] != nil
@@ -1547,39 +1592,24 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 					return
 				}
 			}
-			event := c
-			event.fallback = fallback
-			if event.model == "" && borrows && !shared {
-				event.model = generationModel
-			}
-			if agAppend(&events, idTS, u, event) {
+			c.fallback = fallback
+			if agAppend(&events, idTS, u, c) {
 				dropped++
 			}
 		}
-		if s.usage != nil && !copied {
+		if s.usage != nil && !copied[i] {
 			stepID := "step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)
 			appendStep(*s.usage, []string{stepID})
 		}
 		for n, r := range s.retries {
-			if copies[n] {
+			if copies[i][n] {
 				continue
 			}
 			appendStep(r, agRetryIdentity("step", session, stepRows[i].idx, n))
 		}
 	}
-	var current string
 	for i, g := range gens {
-		resolved := agRowModel(g.model, g.modelID, labels)
-		if resolved == "" && g.usage != nil {
-			resolved = agModelFromID(g.usage.modelID, labels)
-		}
-		if resolved != "" {
-			current = resolved
-		}
-		c := agContext{labels: labels, model: current, modelID: g.modelID, trajectoryTS: trajectoryTS, session: session}
-		if g.ts > 0 {
-			c.ts, c.hasTS = agStamp{g.ts, 3}, true
-		}
+		c := answers[i]
 		if g.usage != nil {
 			c.fallback = agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
 			if agAppend(&events, idTS, *g.usage, c) {
