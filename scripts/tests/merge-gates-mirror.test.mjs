@@ -125,6 +125,16 @@ test("an equal mirror still needs its checks and origin, and a block or a high-r
   assert.notEqual(risky.state, R.SUCCESS, "a person asked for the two reviews");
 });
 
+test("#3645: a high-risk mirror needs both reviews even with local review scope off", async () => {
+  const risky = { labels: [{ name: "high-risk" }], codexAutoReview: true };
+  const clean = { codex: { state: "pass" } };
+  const local = { comments: (head) => [merge(head, "macrevb")] };
+  assert.notEqual((await gate(risky)).state, R.SUCCESS);
+  assert.notEqual((await gate({ ...risky, ...clean })).state, R.SUCCESS);
+  assert.notEqual((await gate({ ...risky, ...local })).state, R.SUCCESS);
+  assert.equal((await gate({ ...risky, ...local, ...clean })).state, R.SUCCESS);
+});
+
 const GATE = { login: "modelplan-gates[bot]", id: 364911924 };
 // A verdict as the gate publishes it.
 const status = (why, over = {}) => ({ context: R.CONTEXT, state: "success", creator: GATE, description: R.description(why), ...over });
