@@ -8339,6 +8339,9 @@
         "reserve": {
           "$ref": "#/$defs/SurfaceReserve"
         },
+        "spokenRead": {
+          "$ref": "#/$defs/Text"
+        },
         "windows": {
           "items": {
             "$ref": "#/$defs/SurfaceWindow"

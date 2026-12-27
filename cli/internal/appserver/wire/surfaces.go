@@ -113,8 +113,10 @@ type SurfaceSingle struct {
 	// MemberID opens the Deck on this subscription.
 	MemberID string `json:"memberId"`
 	// Plan stands beside the title: the plan's name, or how old an old reading is.
-	Plan    rows.Text       `json:"plan"`
-	Windows []SurfaceWindow `json:"windows" schema:"minItems=1,maxItems=3"`
+	Plan rows.Text `json:"plan"`
+	// SpokenRead gives each window the read time shown once in the header of an expiry picture.
+	SpokenRead *rows.Text      `json:"spokenRead,omitempty" null:"forbidden"`
+	Windows    []SurfaceWindow `json:"windows" schema:"minItems=1,maxItems=3"`
 	// Reserve is the row of banked resets, under the windows.
 	Reserve *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
 }

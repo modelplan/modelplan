@@ -14,6 +14,7 @@ import XCTest
         let now: Date
         let scenes: [Scene]
         let glanceExpiry: WireSurfaces
+        let glanceExpiryPictures: [String: WireSurfaceGlanceExpiry]
     }
     private struct Picture { let lines: [TEQuotaInk.Line]; let bitmap: NSBitmapImageRep }
 
@@ -102,6 +103,12 @@ import XCTest
         }
     }
 
+    private static func expiryPictures(_ fixture: Fixture) throws -> [String: WireSurfaceGlanceExpiry] {
+        var pictures = fixture.glanceExpiryPictures
+        pictures["expired-four"] = try XCTUnwrap(fixture.glanceExpiry.glanceExpiries?.first)
+        return pictures
+    }
+
     func testExpiredReadingLeavesThePictureAndSpeech() throws {
         let fixture = try Self.fixture()
         let reply = fixture.glanceExpiry
@@ -115,6 +122,39 @@ import XCTest
         XCTAssertFalse(after.lines.contains { $0.text == "42" })
         let valid = try XCTUnwrap(before.lines.first { $0.text == "62" && $0.white })
         XCTAssertTrue(after.lines.contains(valid))
+    }
+
+    func testExpiryPicturesKeepTheReadTimeInTheHeaderAndInEachWindowsSpeech() throws {
+        let pictures = try Self.expiryPictures(Self.fixture())
+        XCTAssertEqual(Set(pictures.keys), ["expired-four", "expired-one-old", "expired-one-reset", "expired-nine"])
+        for (name, expiry) in pictures {
+            let now = try XCTUnwrap(ISO8601DateFormatter().date(from: expiry.at.rawValue))
+            for chinese in [false, true] {
+                for dark in [false, true] {
+                    let drawn = try Self.picture(expiry.glance, now: now, chinese: chinese, dark: dark, file: name) { face in
+                        if let single = face.surface.single {
+                            let read = chinese ? "上次成功 02:29" : "last read 02:29"
+                            for element in face.elements.prefix(single.windows.count) {
+                                XCTAssertTrue(element.spoken.contains(read), element.spoken)
+                            }
+                        }
+                    }
+                    let body = Array(drawn.lines.dropFirst(3))
+                    for (index, line) in body.enumerated() {
+                        XCTAssertFalse(line.cut, "\(name): \(line)")
+                        for other in body[(index + 1)...] {
+                            XCTAssertFalse(line.frame.insetBy(dx: 0.2, dy: 0.2).intersects(other.frame), "\(name): \(line) and \(other)")
+                        }
+                    }
+                    if name == "expired-one-old" {
+                        let plan = chinese ? "上次 02:29" : "last 02:29"
+                        XCTAssertEqual(body.filter { $0.text == plan }.count, 1)
+                    } else {
+                        XCTAssertFalse(body.contains { $0.text == "42" }, name)
+                    }
+                }
+            }
+        }
     }
 
     private static func picture(_ surface: WireSurface, now: Date, chinese: Bool, dark: Bool = true, unread: Bool = false,
@@ -196,7 +236,9 @@ import XCTest
     /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
     static func drawCaptureScenes(into folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let now = try fixture().now
+        let fixture = try Self.fixture()
+        let now = fixture.now
+        let expiries = try expiryPictures(fixture)
         let states: [(String, WireSurface)] = [
             ("one", try shows("rows-1").0),
             ("four", try glance("normal").0),
@@ -264,6 +306,16 @@ import XCTest
                     _ = try picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-face-\(state)", into: folder) {
                         $0.deckPlace = place
                         change(&$0)
+                    }
+                }
+            }
+        }
+        for (state, expiry) in expiries {
+            let instant = try XCTUnwrap(ISO8601DateFormatter().date(from: expiry.at.rawValue))
+            for dark in [false, true] {
+                for chinese in [false, true] {
+                    _ = try picture(expiry.glance, now: instant, chinese: chinese, dark: dark, file: "glance-face-\(state)", into: folder) {
+                        $0.deckPlace = home
                     }
                 }
             }

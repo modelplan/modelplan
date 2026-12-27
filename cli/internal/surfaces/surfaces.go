@@ -33,6 +33,8 @@ type builder struct {
 	hidden, withoutReading bool
 	// plain leaves the main number out of the spoken text.
 	plain bool
+	// Expiry pictures can stay on screen indefinitely, so they use absolute read times.
+	fixedReadTimes bool
 }
 
 // reach is how far ahead the strip and the sentence look.
@@ -458,12 +460,7 @@ func (b *builder) lastOK(m member) (short, long rows.Text) {
 	if at == nil || at.After(b.in.Now) {
 		return rows.Text{}, rows.Text{}
 	}
-	local := at.In(b.in.Zone)
-	when := same(local.Format("15:04"))
-	if b.daysSince(*at) > 0 {
-		when = same(local.Format("1/2 15:04"))
-	}
-	return wordf("上次成功 %s", "last ok %s", b.timeOrDate(*at)), wordf("上次成功 %s", "last ok %s", when)
+	return wordf("上次成功 %s", "last ok %s", b.timeOrDate(*at)), wordf("上次成功 %s", "last ok %s", b.readStamp(*at))
 }
 
 // timeOrDate is a past instant where there is room for one of the two: today its time, else its date.
@@ -592,6 +589,9 @@ func (m member) remark() rows.Text {
 // those that run out early, and opens the Deck. A failed or old reading ranks nothing.
 func (b *builder) glanceRest(list []member) wire.SurfaceRow {
 	rank := func(m member) int {
+		if m.old() {
+			return 2
+		}
 		switch m.State {
 		case rows.QuotaStateUsedUp:
 			return 0
@@ -608,7 +608,11 @@ func (b *builder) glanceRest(list []member) wire.SurfaceRow {
 		if m.State == rows.QuotaStateFailed {
 			mark = same(" ?")
 		}
-		names, said = append(names, plus(m.name, mark)), append(said, plus(m.name, m.remark()))
+		remark := m.remark()
+		if m.old() && m.State != rows.QuotaStateFailed {
+			remark = rows.Text{}
+		}
+		names, said = append(names, plus(m.name, mark)), append(said, plus(m.name, remark))
 	}
 	count := same(strconv.Itoa(len(list)))
 	others := joinTexts(said, "、", ", ")

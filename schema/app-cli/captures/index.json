@@ -4235,6 +4235,14 @@
       "type": "WireSurfaceSingle",
       "optional": [
         {
+          "field": "spokenRead",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "reserve",
           "omission": true,
           "null": false,

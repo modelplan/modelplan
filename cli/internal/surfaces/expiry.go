@@ -53,19 +53,44 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 			before = next
 		}
 	}
+	// Once a picture is held, a time alone stops identifying the read at local midnight.
+	if len(times) > 0 {
+		y, m, d := b.in.Now.In(b.in.Zone).Date()
+		midnight := time.Date(y, m, d+1, 0, 0, 0, 0, b.in.Zone).UTC()
+		if len(changes[midnight]) == 0 {
+			times = append(times, midnight)
+		}
+	}
 	slices.SortFunc(times, time.Time.Compare)
 	var out []wire.SurfaceGlanceExpiry
 	for _, at := range times {
 		later := *b
 		later.in.Now = at
+		later.fixedReadTimes = true
 		glance.Rows = slices.Clone(glance.Rows)
+		changed := make([]bool, visible)
+		restChanged := false
 		for _, c := range changes[at] {
 			old := list[c.index]
 			m := later.facts(member{id: old.id, name: old.name, row: old.row, account: old.account, QuotaDisplay: c.verdict})
 			list[c.index] = m
 			if c.index < visible {
-				glance.Rows[c.index] = later.glanceRow(m)
+				changed[c.index] = true
+			} else {
+				restChanged = true
 			}
+		}
+		glance.Columns = later.columns(list[:visible])
+		for i, m := range list[:visible] {
+			if changed[i] || m.old() {
+				glance.Rows[i] = later.glanceRow(m)
+			} else if m.readTime() != nil {
+				// Keep the current value and its countdown, refreshing the date of the read.
+				glance.Rows[i].Tooltip = later.tooltip(m, glance.Rows[i])
+			}
+		}
+		if restChanged {
+			glance.Rows[visible] = later.glanceRest(list[visible:])
 		}
 		expired, updates := expiredNotice(list)
 		glance.Sentence, glance.Note, glance.Subject = later.conclusion(list, glance.State, expired, updates)
@@ -73,13 +98,6 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 		if len(list) == 1 || b.dense {
 			glance.Single, glance.PeakLegend, glance.LanesRest = nil, nil, nil
 			later.shape(&glance, list)
-			// The single face speaks the window's pace, while the plan above it is visual only.
-			// Put the age in that place too when the whole reading has gone stale.
-			if single := glance.Single; single != nil && list[0].old() {
-				for i := range single.Windows {
-					single.Windows[i].Pace = single.Plan
-				}
-			}
 		} else if glance.Lanes != nil {
 			lanes := slices.Clone(*glance.Lanes)
 			for _, c := range changes[at] {
