@@ -16,6 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"math"
 	"os"
 	"regexp"
@@ -194,6 +195,11 @@ type Harness struct {
 	Attribution string     `json:"attribution,omitempty"` // current-thread | recent-thread
 	Origin      string     `json:"origin,omitempty"`      // cli, vscode, exec, …
 	Endpoint    string     `json:"endpoint,omitempty"`    // Claude Code: ANTHROPIC_BASE_URL (scheme, host, path) when set
+}
+
+// IsFast covers the status line's explicit flag and the rollout's service tier.
+func (h *Harness) IsFast() bool {
+	return h != nil && (h.FastMode != nil && *h.FastMode || speed.CodexFast(h.ServiceTier))
 }
 
 type Card struct {
