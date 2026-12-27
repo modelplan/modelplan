@@ -66,3 +66,30 @@ test('an exhausted hard limit wins over an overage-enabled window',()=>{
  assert.match(html,/class="te-tape-empty-rail"/);
  assert.match(html,/class="te-tape-available"/);
 });
+
+const monthBands = data => {
+ const html = tapeHTML(data, quotaRows(withQuotaDisplay(data), now), undefined, now, '30d', 'en', name => name.en);
+ return [...html.matchAll(/<rect class="te-tape-(\w+)" x="([\d.]+)"/g)].map(([, kind, x]) => [kind, Number(x)]);
+};
+
+test('#3829: a hard stop masks paid use until it clears, then the announced reset ends paid use', () => {
+ const data = reading({remainingPercent: 0, resetsAt: at(360)}, {remainingPercent: 0, full: true, resetsAt: at(5 * 1440)});
+ assert.deepEqual(monthBands(data), [['unavailable', 0.5], ['metered', 2.8], ['available', 56.3]]);
+ const reset = at(2 * 1440);
+ data.details.resetEvents = [{
+  rowId: data.projection.rows[0].id, status: 'announced', kind: 'direct_reset', expiresAt: at(6 * 1440),
+  schedule: {from: reset, through: reset, precision: 'deadline'}, source: {kind: 'publication'},
+ }];
+ assert.deepEqual(monthBands(data), [['unavailable', 0.5], ['metered', 2.8], ['available', 22.5]]);
+ data.projection.rows[0].accounts[0].windows[1].role = 'monthly';
+ assert.deepEqual(monthBands(data), [['unavailable', 0.5], ['metered', 2.8], ['available', 22.5]]);
+});
+
+test('#3829: a wallet with a balance stays metered for all 30 days', () => {
+ const data = reading({}, {});
+ const account = data.projection.rows[0].accounts[0];
+ Object.assign(account, {kind: 'api', windows: [], credits: {
+  unit: 'money', currency: 'USD', balance: 10, observedAt: at(-1), displayUntil: at(60),
+ }});
+ assert.deepEqual(monthBands(data), [['metered', 0]]);
+});
