@@ -275,10 +275,15 @@ public enum EngineDeadlineFacts {
         // The event with the dot also takes the card, unless a reset published after it has arrived here (#3494).
         if let news, !shown.contains(where: { $0.publishedAt > news.publishedAt && $0.arrivedAt(for: account) != nil }) { return news }
         let newest = shown.max { $0.publishedAt < $1.publishedAt }
-        guard newest?.arrivedAt(for: account) != nil else { return newest }
+        // An elapsed announcement still awaits confirmation, but an arrival takes its place on this account.
+        let elapsed = newest?.status == "announced" && (newest?.scheduledThrough.map { now >= $0 } ?? false)
+        guard elapsed || newest?.arrivedAt(for: account) != nil else { return newest }
+        guard let arrival = shown.filter({ $0.arrivedAt(for: account) != nil }).max(by: { $0.publishedAt < $1.publishedAt }) else {
+            return newest
+        }
         return shown.filter { event in
             event.status == "announced" && event.arrivedAt(for: account) == nil && (event.scheduledThrough.map { now < $0 } ?? true)
-        }.max { $0.publishedAt < $1.publishedAt } ?? newest
+        }.max { $0.publishedAt < $1.publishedAt } ?? arrival
     }
     /// The announced official resets the card's Next block lists: those with a scheduled time, minus announcements a confirmation
     /// took over or that have arrived on this account, and the one the card already says in its own notice (after its dot).
@@ -445,9 +450,15 @@ public enum EngineDeadlineFacts {
                     arrival: event.arrival(for: member.account),
                     rose: event.isResetCredit && event.status == "confirmed" && Self.reserveRose(reserveReadings[member.id] ?? [], confirmedAt: event.confirmedAt ?? event.publishedAt),
                     credit: event.isResetCredit, now: context.now)
+                // A fresh account can have a readable session window and no readable weekly window.
+                let showsWeek = input.windows.contains { window in
+                    window.period == .week && window.showsCardRow &&
+                        DockInstrumentProjection.admittedRemaining(window, in: input, now: context.now) != nil
+                }
+                let showDetail = arrivedAt == nil || (reading == .observed && showsWeek)
                 reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
-                    label: wording.label(event), value: wording.title(event, arrivedAt: arrivedAt, now: context.now),
-                    detail: arrivedAt != nil && reading != .observed ? "" : wording.detail(event, reading: reading, now: context.now),
+                    label: wording.label(event), value: wording.cardTitle(event, arrivedAt: arrivedAt, now: context.now),
+                    detail: showDetail ? wording.detail(event, reading: reading, now: context.now) : "",
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
                         : pending ? (english ? "Pending" : "待确认")
