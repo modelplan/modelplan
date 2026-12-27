@@ -98,6 +98,29 @@ test("the 2404 scenarios run both opt-in captures from a trusted harness and req
     .map((name) => `${name}.png`));
 });
 
+test("#3671 the Deck captures four colliding plans with both provider lengths in each finish and language", async () => {
+  const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
+  const [deck] = plan("Design-captures: 2487-te-deck", registry).scenarios;
+  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
+  const variants = ["deck-quota-twin-plans-short-provider", "deck-quota-twin-plans-long-provider"];
+  assert.ok(harness.includes(`for variant in ["deck", "${variants.join('", "')}"]`));
+  assert.ok(harness.includes(`case "${variants.join('", "')}":`));
+  const pictures = variants.flatMap(name => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)));
+  assert.deepEqual(deck.outputs.filter(name => name.startsWith("deck-quota-twin-plans-")), pictures);
+  for (const [index, name] of variants.entries()) {
+    const { projection, subscriptions } = teEdgeFixture(name);
+    assert.equal(projection.rows.length, 1);
+    const [provider] = projection.rows;
+    assert.equal(provider.name.en, ["Codex", "Claude Code"][index]);
+    assert.equal(new Set(subscriptions.map(s => s.subscriptionRef)).size, 4);
+    assert.deepEqual(subscriptions.map(s => s.accounts[0].account), provider.accounts);
+    for (const locale of ["en", "zh"]) {
+      assert.deepEqual(provider.accounts.map(a => a.plan.name[locale]), ["A Pro", "B Pro", "B Max", "A B Pro"]);
+    }
+  }
+});
+
 test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both finishes and languages", () => {
   const p = plan("Design-captures: 2400-te-quota-counts, 2400-te-local-counts", registry);
   assert.equal(p.error, undefined);
