@@ -137,7 +137,7 @@ for (const lang of ['zh-CN', 'en']) test('D522 guard: no cell line or hover says
 
 // D417: an extra window (a quota beside the plan's two) is named by what it is, never a bare "Other".
 const EXTRAS = ['MCP', 'Opus', 'Fable'];
-function extraData() {
+function extraData(resetMinutes = 3000) {
   const data = visualFixture().data, rows = data.projection.rows;
   rows.splice(EXTRAS.length);
   live(data);
@@ -146,7 +146,7 @@ function extraData() {
     const row = rows[index], account = row.accounts[0], [five, week] = account.windows;
     Object.assign(five, { remainingPercent: 80, resetsAt: iso(200) });
     Object.assign(week, { remainingPercent: 55, resetsAt: iso(3000) });
-    const extra = { ...week, id: 'weekly:604800:extra:main', label: { en: name, zh: name }, remainingPercent: 31 };
+    const extra = { ...week, id: 'weekly:604800:extra:main', label: { en: name, zh: name }, remainingPercent: 31, resetsAt: iso(resetMinutes) };
     if (name === 'MCP') Object.assign(extra, { id: 'monthly:2592000:mcp:main', role: 'monthly', durationSeconds: 2592000, limitKey: 'mcp' });
     else Object.assign(extra, { limitKey: 'other', modelScope: { models: [name.toLowerCase()] } });
     account.windows = [five, week, extra];
@@ -159,7 +159,8 @@ const extraNames = page => page.locator('.te-reading .te-label-name').evaluateAl
   list.map(node => ({ text: node.textContent, whole: node.scrollWidth <= node.clientWidth })));
 
 for (const locale of ['zh-CN', 'en']) test(`D417 extra windows are named in full, never Other (${locale})`, async ({ page }) => {
-  await open(page, extraData(), locale);
+  // #1849 keeps the time whole. Check the visible names with a one-unit reset and the long form below.
+  await open(page, extraData(120), locale);
   await expect(page.locator('.te-reading').first()).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   expect(await extraNames(page)).toEqual(EXTRAS.map(text => ({ text, whole: true })));
@@ -170,7 +171,11 @@ for (const lang of ['zh-CN', 'en']) test(`D417 mixed extra windows keep their ow
   await open(page, extraData(), lang);
   await expect(page.locator('.te-reading')).toHaveCount(EXTRAS.length);
   for (const [index, name] of EXTRAS.entries()) {
-    await expect(page.locator('.te-reading').nth(index).locator('.te-label-name')).toHaveText(name);
+    const cell = page.locator('.te-reading').nth(index);
+    await expect(cell.locator('.te-label-name')).toHaveText(name);
+    await expect(cell.locator('.te-label-reset')).toHaveAttribute('title', new RegExp('^' + name + ' · '));
+    const time = cell.locator('.te-label-time');
+    expect(await time.evaluate(node => node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right + .5)).toBe(true);
   }
   const headings = page.locator('.te-quota-home-labels small');
   await expect(headings).toHaveCount(3);

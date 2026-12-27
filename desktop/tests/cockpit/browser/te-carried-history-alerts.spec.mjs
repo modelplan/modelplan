@@ -55,8 +55,8 @@ const list = page => page.locator('[data-role=te-reminder-list]');
 const lines = page => list(page).locator('li > span').evaluateAll(spans => spans.map(span => span.firstChild.textContent.trim()));
 
 for (const [name, hours, en, zh] of [
-  ['one card inside 48 h', [30, 72], 'Codex: 1 reserve · expires in 1d 6h', 'Codex 储备 1 次 · 1天6时后到期'],
-  ['two cards inside 48 h', [2, 47.5, 100], 'Codex: 2 reserves · first expires in 2h', 'Codex 储备 2 次 · 最早 2时后到期'],
+  ['one card inside 48 h', [30, 72], 'Codex: 1 spare reset · expires in 1d 6h', 'Codex 可重置 1 次 · 1天6时后到期'],
+  ['two cards inside 48 h', [2, 47.5, 100], 'Codex: 2 spare resets · first expires in 2h', 'Codex 可重置 2 次 · 最早 2时后到期'],
 ]) test(`D63 banked resets expiring soon are listed: ${name}`, async ({ page }) => {
   const receive = await open(page, cards(hours));
   await key(page).press('Enter');
@@ -94,7 +94,7 @@ test('D63 the lamp opens the full list with the expiring resets in it', async ({
   const got = await lines(page);
   expect(got).toHaveLength(2);
   expect(got[0]).toContain('quota down to 10%');
-  expect(got[1]).toBe('Codex: 1 reserve · expires in 1d 6h');
+  expect(got[1]).toBe('Codex: 1 spare reset · expires in 1d 6h');
 });
 
 test('D63 a subscription joined only by row and route gets no personal reset line', async ({ page }) => {
@@ -104,7 +104,7 @@ test('D63 a subscription joined only by row and route gets no personal reset lin
   const data = cards([30]);
   data.subscriptions = [];
   expect(await receive('display', { data })).toBe(true);
-  await expect(list(page)).not.toContainText('reserve');
+  await expect(list(page)).not.toContainText('spare reset');
 });
 
 const peak = (start, end, status = 'confirmed', rowId = 'codex') =>

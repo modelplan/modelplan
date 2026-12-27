@@ -77,11 +77,15 @@ test('D63 the Today view keeps only today’s sessions', async ({ page }) => {
   await expect.poll(() => listed(page)).toEqual([LIVE]);
 });
 
-test('D63 a subscription scope keeps its own recorded sessions; unbound ones stay under All', async ({ page }) => {
+test('D63 a subscription scope separates its recorded sessions from sessions without an account', async ({ page }) => {
   await open(page, '7d');
   await page.getByRole('button', { name: '1 · Codex' }).click();
-  await expect.poll(() => listed(page)).toEqual([LIVE, OLDER]);
+  await expect.poll(() => listed(page)).toEqual([LIVE, OLDER, UNBOUND]);
+  await expect(page.locator('.te-where-unconfirmed')).toContainText('1 session without an account');
+  const scope = page.getByRole('table', { name: 'Where · Codex' });
+  await expect(scope.locator('[data-reading-owner=unbound]')).toHaveAttribute('data-reading', 'where:7d:' + UNBOUND);
   await page.locator('[data-role=te-all]').click();
+  await expect(page.locator('.te-where-unconfirmed')).toHaveCount(0);
   await expect.poll(() => listed(page)).toEqual([LIVE, OLDER, UNBOUND]);
 });
 

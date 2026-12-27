@@ -141,8 +141,8 @@ test('CKP-ENG-14 / D667 the thresholds no longer colour a cell: 51, 50, 26 and 2
 });
 
 for (const lang of ['zh-CN', 'en']) test(`used up (grey since D667), kept and lapsed readings (${lang})`, async ({ page }) => {
-  const words = lang === 'en' ? { used: 'Used', back: 'Resets in 3h 18m', failed: 'failed 10:30', lapsed: 'failed 05:30' } :
-    { used: '用完', back: '3时18分后恢复', failed: '读不到 · 10:30', lapsed: '读不到 · 05:30' };
+  const words = lang === 'en' ? { used: 'Used', back: 'Resets in 3h 18m', failed: "Can't read · 10:30", lapsed: "Can't read · 05:30" } :
+    { used: '用完', back: '3 小时 18 分后恢复', failed: '读不到 · 10:30', lapsed: '读不到 · 05:30' };
   const data = fixture(60);
   const [used, kept, lapsed] = data.projection.rows;
   Object.assign(used.accounts[0].windows[0], { remainingPercent: 0, resetsAt: later(3.3) });
