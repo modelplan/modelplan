@@ -623,7 +623,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		if err := speed.ForgetAccountingLocked(p.Cache, tool); err != nil {
 			return err
 		}
-		legacy = speed.LegacyCursorSources(p.Cache, ledgerLogRoots(p))
+		legacy = speed.LegacyCursorSources(p.Cache)
 	}
 	if len(openCodeRefs) > 0 {
 		// PRIV-11: a revoke, a key-scope Forget or a disconnect drops the store readings below but
@@ -665,6 +665,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		}
 	}
 	names := []string{"native.json", "codexbar.json"}
+	if scope == consent.ScopeCodexRuntimeUsage {
+		if err := eraseCodexHistory(observed, scope); err != nil {
+			return err
+		}
+	}
 	if quotaOnly {
 		// Quota cycles include unprefixed status-line and runtime readings.
 		// Filter their provenance sidecars with them under the same locks.
@@ -880,9 +885,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 					continue
 				}
 				id = strings.TrimPrefix(strings.TrimPrefix(id, "native:"), "codexbar:")
-				if canonical := toolid.LedgerTool(id); canonical != "" {
-					id = canonical
-				}
+				id = ledgerOwner(id)
 			}
 			if id != tool {
 				kept = append(kept, row)
@@ -908,7 +911,7 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 			return errors.New("cached coverage invalid")
 		}
 		for source := range coverage {
-			if source == tool || source == "claude-code" && tool == "claude" {
+			if ledgerOwner(source) == tool {
 				delete(coverage, source)
 			}
 		}
@@ -922,14 +925,19 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	return nil
 }
 
+func ledgerOwner(source string) string {
+	if tool := toolid.LedgerTool(source); tool != "" {
+		return tool
+	}
+	return source
+}
+
 // dropToolLedgerState removes the per-tool residue the row filter cannot see: Claude's counted
 // request hashes, the tool's log cursors (path hash, offset, last-read date, skip mark and Codex's
 // cumulative totals) and its agent-database cursors (keyed "<source>:<file key>"). A cursor an
-// earlier build wrote without a source is attributed by legacy (speed.LegacyCursorSources: by the
-// tool log folder its log lies in, else by what the ledgers hold of its key) and keeps that
+// earlier build wrote without a source is attributed by cached ledger evidence and keeps that
 // source. One that cannot be attributed goes too: it may be the cleared tool's, and its key, offset
-// and date would then be that tool's history. Another tool's log it could belong to is in none of
-// that tool's log folders and has no counted turn on record. What keeps the cleared history from
+// and date would then be that tool's history. What keeps the cleared history from
 // being counted again is the clear boundary (speed.MarkCleared), written before this runs.
 func dropToolLedgerState(doc map[string]json.RawMessage, tool string, legacy map[string]string) error {
 	if tool == "claude" {
@@ -955,10 +963,7 @@ func dropToolLedgerState(doc map[string]json.RawMessage, tool string, legacy map
 				}
 				kept[key]["source"], _ = json.Marshal(source)
 			}
-			if source == "claude-code" {
-				source = "claude"
-			}
-			if source == "" || source == tool {
+			if source == "" || ledgerOwner(source) == tool {
 				delete(kept, key)
 			}
 		}
@@ -971,39 +976,13 @@ func dropToolLedgerState(doc map[string]json.RawMessage, tool string, legacy map
 		}
 		for key := range stores {
 			source, _, _ := strings.Cut(key, ":")
-			if canonical := toolid.LedgerTool(source); canonical != "" {
-				source = canonical
-			}
-			if source == tool {
+			if ledgerOwner(source) == tool {
 				delete(stores, key)
 			}
 		}
 		doc["stores"], _ = json.Marshal(stores)
 	}
 	return nil
-}
-
-// ledgerLogRoots: the log folders of the tools whose logs the ledgers keep cursors for, to
-// attribute legacy cursors by where their logs are.
-func ledgerLogRoots(p Paths) []speed.LogRoot {
-	claude := os.Getenv("CLAUDE_CONFIG_DIR")
-	if claude == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			claude = filepath.Join(home, ".claude")
-		}
-	}
-	codex := p.CodexHome
-	if codex == "" {
-		codex = CodexHome()
-	}
-	var roots []speed.LogRoot
-	if filepath.IsAbs(claude) {
-		roots = append(roots, speed.LogRoot{Dir: filepath.Join(claude, "projects"), Source: "claude-code"})
-	}
-	if filepath.IsAbs(codex) {
-		roots = append(roots, speed.LogRoot{Dir: filepath.Join(codex, "sessions"), Source: "codex"})
-	}
-	return roots
 }
 
 // markHistoryCleared sets the tool's clear boundary (and, for a database tool, the row its
@@ -1014,8 +993,7 @@ func markHistoryCleared(cache, tool string) error {
 	if err := speed.MarkCleared(cache, tool, time.Now()); err != nil {
 		return err
 	}
-	home, _ := os.UserHomeDir()
-	return speed.MarkClearedDB(cache, home, tool)
+	return speed.MarkClearedDB(cache, tool)
 }
 
 // active: the providers whose selected backend is this one and runs.

@@ -1196,7 +1196,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
@@ -1252,6 +1252,14 @@ func managedReadingRetained(e readerEntry) bool {
 // admission, and a missing store alone is not evidence of a replacement login.
 func visibleReaderEntries(p Paths, provider string, state *readerState) []readerEntry {
 	entries := state.Entries
+	if provider == toolid.Gemini {
+		if project := configuredGeminiProject(); project != "" {
+			scope := lookupReaderHash(p.Cache, "gemini:project", project)
+			entries = slices.DeleteFunc(entries, func(e readerEntry) bool {
+				return e.Account != nil && (scope == "" || e.Metadata.ScopeKey != scope)
+			})
+		}
+	}
 	if p.ReaderAccess == nil || len(entries) == 0 {
 		return entries
 	}
