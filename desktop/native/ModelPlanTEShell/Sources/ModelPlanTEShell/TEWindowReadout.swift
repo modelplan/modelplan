@@ -9,7 +9,8 @@ import AppKit
   let palette: TEWindowPalette
   public private(set) var text: String
   public private(set) var isEmpty: Bool
-  public var onClear: (() -> Void)? { didSet { systemClear?.isHidden = !showsClear } }
+  public var clearLabel: String? { didSet { updateAccessibility() } }
+  public var onClear: (() -> Void)? { didSet { updateAccessibility() } }
   /// The system look: a standard field, and a button for what a click on the glass's mark does.
   private var systemField: NSTextField?
   private var systemClear: NSButton?
@@ -19,9 +20,8 @@ import AppKit
     isEmpty = empty
     palette = TEWindowPalette(finish: finish)
     super.init(frame: .zero)
-    setAccessibilityRole(.staticText)
-    setAccessibilityLabel(text)
     if !TEWindowLook.isDrawn { addSystemControls() }
+    updateAccessibility()
   }
 
   private func addSystemControls() {
@@ -42,6 +42,30 @@ import AppKit
 
   @objc private func clearPressed() { onClear?() }
 
+  private func updateAccessibility() {
+    systemClear?.isHidden = !showsClear
+    systemClear?.setAccessibilityLabel(clearLabel)
+    setAccessibilityRole(acceptsFirstResponder ? .button : .staticText)
+    setAccessibilityLabel(acceptsFirstResponder ? clearLabel : text)
+    setAccessibilityValue(acceptsFirstResponder ? text : nil)
+  }
+
+  public override var acceptsFirstResponder: Bool { systemField == nil && showsClear }
+  public override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+  public override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+  public override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
+
+  public override func accessibilityPerformPress() -> Bool {
+    guard acceptsFirstResponder else { return false }
+    clearPressed()
+    return true
+  }
+
+  public override func keyDown(with event: NSEvent) {
+    guard acceptsFirstResponder, event.characters == " " else { return super.keyDown(with: event) }
+    if !event.isARepeat { clearPressed() }
+  }
+
   public override func layout() {
     super.layout()
     guard let systemField, let systemClear else { return }
@@ -56,10 +80,9 @@ import AppKit
   public func setText(_ value: String, empty: Bool) {
     text = value
     isEmpty = empty
-    setAccessibilityLabel(value)
+    updateAccessibility()
     systemField?.stringValue = value
     systemField?.textColor = empty ? .secondaryLabelColor : .labelColor
-    systemClear?.isHidden = !showsClear
     invalidateIntrinsicContentSize()
     needsDisplay = true
     needsLayout = true
@@ -76,6 +99,11 @@ import AppKit
   }
 
   private var showsClear: Bool { !isEmpty && onClear != nil }
+
+  private var clearBounds: NSRect {
+    let width = P.lcdPad + clearMark.size().width + P.lcdGap
+    return NSRect(x: bounds.maxX - width, y: bounds.minY, width: width, height: bounds.height)
+  }
 
   public override var isFlipped: Bool { false }
   public override var wantsDefaultClipping: Bool { false }
@@ -109,13 +137,14 @@ import AppKit
       TEWindowDrawing.printText {
         mark.draw(at: NSPoint(x: bounds.maxX - P.lcdPad - mark.size().width, y: bounds.midY - mark.size().height / 2 + WindowDesign.Key.textLift))
       }
+      if window?.firstResponder === self { TEWindowDrawing.focus(clearBounds, ink: palette.lcdInk) }
     }
   }
 
   public override func mouseDown(with event: NSEvent) {
     guard systemField == nil else { return super.mouseDown(with: event) }
     let point = convert(event.locationInWindow, from: nil)
-    if showsClear, point.x >= bounds.maxX - P.lcdPad - clearMark.size().width - P.lcdGap { onClear?() } else { super.mouseDown(with: event) }
+    if showsClear, clearBounds.contains(point) { clearPressed() } else { super.mouseDown(with: event) }
   }
 }
 #endif

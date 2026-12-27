@@ -195,7 +195,6 @@ import ModelPlanTEShell
                              title: String, note: String) -> TESettingsRow {
         let t = text
         let readout = TEWindowFrame.makeReadout(Self.label(chord, english: t.english), empty: chord.isUnassigned, finish: finish)
-        readout.onClear = chord.isUnassigned ? nil : { [weak self] in self?.commit(.shortcut(action, .unassigned)) }
         readouts[action] = readout
         var controls: [NSView] = [readout]
         if chord.isUnassigned {
@@ -205,6 +204,9 @@ import ModelPlanTEShell
             record.setAccessibilityLabel(title)
             recordKeys[action] = record
             controls.append(record)
+        } else {
+            readout.clearLabel = t("清除\(title)的快捷键", "Clear shortcut for \(title)")
+            readout.onClear = { [weak self] in self?.commit(.shortcut(action, .unassigned)) }
         }
         let detail: String
         switch registration {
