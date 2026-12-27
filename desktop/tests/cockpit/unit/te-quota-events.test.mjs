@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {sampleWithDetails} from '../fixture.mjs';
 import {withQuotaDisplay} from '../quota-display-fixture.mjs';
+import {edgeClock, teEdgeFixture} from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
@@ -92,4 +93,30 @@ test('#3829: a wallet with a balance stays metered for all 30 days', () => {
   unit: 'money', currency: 'USD', balance: 10, observedAt: at(-1), displayUntil: at(60),
  }});
  assert.deepEqual(monthBands(data), [['metered', 0]]);
+});
+
+test('#3857: the capture fixtures draw the monthly split, hard stop and unconfirmed deadline', () => {
+ const clock = Date.parse(edgeClock);
+ const strip = (name, single) => {
+  const data = teEdgeFixture('30d-' + name);
+  const rows = quotaRows(data, clock);
+  return tapeHTML(data, rows, single ? rows[0] : undefined, clock, '30d', 'en', text => text.en);
+ };
+ for (const single of [false, true]) {
+  for (const [name, kind] of [['overage-paid', 'metered'], ['overage-off', 'unavailable']]) {
+   const html = strip(name, single);
+   assert.match(html, new RegExp('te-tape-' + kind + '" x="'));
+   assert.match(html, /te-tape-available" x="56.3"/);
+   assert.match(html, /te-tape-reset" x1="56.3"/);
+   assert.equal(html.match(/class="te-month-track"/g).length, single ? 1 : 2);
+  }
+ }
+ const stop = strip('hard-stop-then-paid', false);
+ assert.match(stop, /te-tape-unavailable" x="0.5"/);
+ assert.match(stop, /te-tape-metered" x="2.8"/);
+ assert.match(stop, /te-tape-available" x="56.3"/);
+ const announced = strip('announced-monthly', true);
+ assert.equal(announced.match(/te-tape-announced" data-confirmed="false"/g).length, 2);
+ assert.match(announced, /te-tape-available" x="22.5"/);
+ assert.doesNotMatch(announced, /te-tape-reset" x1="56.3"/);
 });
