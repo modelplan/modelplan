@@ -879,6 +879,7 @@ export type WireWindow = {
   readonly "id": string;
   readonly "label": WireText;
   readonly "limitKey": string;
+  readonly "mcpRemaining"?: number | null;
   readonly "modelScope"?: WireModelScope;
   readonly "nextChangeAt"?: string;
   readonly "observedAt": string | null;
@@ -5612,6 +5613,17 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "limitKey": {
         "type": "string"
+      },
+      "mcpRemaining": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "minimum": 0
       },
       "modelScope": {
         "$ref": "#/$defs/ModelScope"
