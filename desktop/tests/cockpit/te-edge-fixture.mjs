@@ -104,7 +104,27 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
+  if (scenario === 'alerts-keychain-busy') {
+    const code = 'keychain_temporarily_unavailable';
+    const account = row.accounts[0];
+    const observedAt = at(-1440);
+    Object.assign(row, {
+      name: { en: 'Aurora Frontier Research Preview Extended', zh: '极光前沿研究预览扩展版订阅' },
+      state: 'stale', reason: { ...row.reason, code, lastCause: code }, expiresAt: null, stateAfterExpiry: null,
+    });
+    Object.assign(account, {
+      valueState: 'retained', observedAt, freshUntil: null, lastFailure: { code, at: at(-2) },
+      activity: [], credits: null, resetCards: { state: 'unknown', count: null, truncated: false, sources: [] },
+    });
+    account.windows = account.windows.filter(window => window.role === 'weekly');
+    for (const window of account.windows) Object.assign(window, { observedAt, current: false });
+    data.projection.rows = [row];
+    data.subscriptions = [{ subscriptionRef: ref, accounts: [{ tool: row.id, account: structuredClone(account) }] }];
+    data.details.subscriptions = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
+  } else if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
     const notices = scenario === 'where-notices';
     const capped = scenario === 'where-other-sessions';
     today.sessions = Array.from({ length: notices || capped ? 6 : 8 }, (_, index) => makeSession(index, notices && index >= 3 ? null : ref));
