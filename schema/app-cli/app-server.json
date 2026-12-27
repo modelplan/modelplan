@@ -8278,6 +8278,18 @@
           ],
           "type": "string"
         },
+        "tileObservedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tileResetAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tileValidUntil": {
+          "format": "date-time",
+          "type": "string"
+        },
         "tooltip": {
           "$ref": "#/$defs/Text"
         },

@@ -149,7 +149,7 @@ import WidgetKit
     private func publishSystemWidget() {
         guard SystemWidgetStore.enabled else { return }
         systemWidgetRows = SystemWidgetProjection.items(display.surfaces.widget.rows,
-            rows: store.snapshot.rows?.projection.rows ?? [], english: preferences?.language != .chinese, now: now())
+            rows: store.snapshot.rows?.projection.rows ?? [], english: preferences?.language != .chinese)
         if (try? SystemWidgetStore.publish(systemWidgetRows.map { $0.row })) == true {
             WidgetCenter.shared.reloadTimelines(ofKind: SystemWidgetStore.kind)
         }

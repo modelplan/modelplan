@@ -2,6 +2,7 @@
 package surfaces
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strconv"
@@ -102,6 +103,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	row := b.base(m)
 	row.Plan = twin
 	if !m.reading {
+		row.TileObservedAt, row.TileValidUntil = m.account.ObservedAt, m.account.FreshUntil
 		row.Card = b.card(m)
 		row.Refill = m.account.WidgetRefill
 		row.Speech = b.speech(m, twin, row.Card)
@@ -168,6 +170,9 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		return row
 	}
 	row.Bar = b.bar(m.window)
+	// rows.windowValidUntil already caps this window at the account deadline.
+	row.TileObservedAt = cmp.Or(m.window.ObservedAt, row.TileObservedAt)
+	row.TileValidUntil = cmp.Or(m.window.ValidUntil, row.TileValidUntil)
 	if failed {
 		// The kept number, without the time left: nobody knows whether the window has started again since.
 		row.Value, row.Unit = b.number(m.window)
@@ -180,18 +185,21 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		// An old reading keeps its number: only a current one says when the quota is back.
 		row.Tile = wire.SurfaceTileUsedUp
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", widgetWords(*m.blocker))
-		row.Value, row.Unit = b.compact(m.returnsAt)
+		row.TileResetAt = m.returnsAt
+		row.Value, row.Unit = b.compact(row.TileResetAt)
 	} else if m.overage() && !m.old() {
 		// Paid use goes on past the included quota: the tile writes when that quota comes back, as a used up one (#2850, #3331).
 		row.Tile = wire.SurfaceTilePaidUse
 		row.Label, row.LabelLong = text("恢复", "back"), wordf("%s 恢复", "%s back", short)
-		row.Value, row.Unit = b.compact(m.window.ResetsAt)
+		row.TileResetAt = m.window.ResetsAt
+		row.Value, row.Unit = b.compact(row.TileResetAt)
 		row.Detail = text("超额", "Overage")
 	} else {
 		row.Tile, row.Label, row.LabelLong = wire.SurfaceTileNormal, short, short // the bar says "left" (#2088)
 		counts()
 		row.Value, row.Unit = b.number(m.window)
 		if at := m.window.ResetsAt; at != nil && at.After(b.in.Now) {
+			row.TileResetAt = at
 			value, unit := b.whole(*at)
 			row.LabelLong = plus(short, same(" "), value, unit)
 			reset := wordf("%s后", "in %s", plus(value, unit))
@@ -202,7 +210,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		}
 	}
 	if m.old() {
-		row.Reset = nil
+		row.Reset, row.TileResetAt = nil, nil
 		return old(wire.SurfaceTileKept)
 	}
 	return row

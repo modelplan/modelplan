@@ -47,8 +47,14 @@ func runSystemWidgetChecks() throws {
         let state = object["state"] as! [String: [String: Any]]
         precondition(state.count == 1 && Set(state.values.first!.keys) == ["staleAt"])
     }
-    let tick = try SystemWidgetStore.publish([row(ordinary.name, ordinary.state, read: now.addingTimeInterval(1)), risk, used], to: file)
-    let changed = try SystemWidgetStore.publish([ordinary], to: file)
-    precondition(!tick && changed)
+    let tick = try SystemWidgetStore.publish([row(ordinary.name, ordinary.state, read: now.addingTimeInterval(1)), risk, used], to: file, now: now)
+    let later = row(ordinary.name, .fresh(staleAt: expiry.addingTimeInterval(1)))
+    let extended = try SystemWidgetStore.publish([later, risk, used], to: file, now: now)
+    let unchanged = try SystemWidgetStore.publish([later, risk, used], to: file, now: now)
+    let shifted = SystemWidgetRow(name: later.name, remaining: 4, reset: reset.addingTimeInterval(1),
+                                  readAt: now, state: later.state)
+    let moved = try SystemWidgetStore.publish([shifted, risk, used], to: file, now: now)
+    let changed = try SystemWidgetStore.publish([ordinary], to: file, now: now)
+    precondition(!tick && extended && !unchanged && moved && changed)
     print("PASS system widget snapshot, timeline and links")
 }

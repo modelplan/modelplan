@@ -428,6 +428,20 @@ func TestConclusionFollowsTheFrozenOrder(t *testing.T) {
 	}
 }
 
+func TestWidgetWindowExpiresBeforeAccount(t *testing.T) {
+	short := five(60, hour)
+	short.ObservedAt = in(-5 * time.Minute)
+	p := project(sub{tool: "codex", windows: []rows.WindowInput{short, week(80, 26*hour)}})
+	account := p.Rows[0].Accounts[0]
+	tile := at(p, now).Widget.Rows[0]
+	if tile.Tile != wire.SurfaceTileNormal || !reflect.DeepEqual(tile.TileObservedAt, short.ObservedAt) ||
+		!reflect.DeepEqual(tile.TileResetAt, short.ResetsAt) || !reflect.DeepEqual(tile.TileValidUntil, in(25*time.Minute)) ||
+		!tile.TileValidUntil.Before(*account.FreshUntil) {
+		t.Fatalf("displayed window clocks: read %v, reset %v, valid until %v, account until %v",
+			tile.TileObservedAt, tile.TileResetAt, tile.TileValidUntil, account.FreshUntil)
+	}
+}
+
 func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
 	refresh := now.Add(2 * time.Minute)
 	unknown := week(0, 26*hour)
@@ -466,6 +480,9 @@ func TestHeldWindowDoesNotHidePlanOutage(t *testing.T) {
 					want = "—"
 				}
 				widget := surfaces.Widget.Rows[0]
+				if !reflect.DeepEqual(widget.TileResetAt, tc.weekly.ResetsAt) {
+					t.Errorf("absolute recovery = %v, want weekly blocker %v", widget.TileResetAt, tc.weekly.ResetsAt)
+				}
 				if got := widget.Value.EN + widget.Unit.EN; got != want {
 					t.Errorf("widget recovery = %q, want %q", got, want)
 				}

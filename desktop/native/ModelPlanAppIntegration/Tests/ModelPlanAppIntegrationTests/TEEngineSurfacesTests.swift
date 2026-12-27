@@ -188,26 +188,42 @@ private actor FeedTimer {
         tile["value"] = ["en": "74", "zh": "74"]
         tile["unit"] = ["en": "%", "zh": "%"]
         tile["counted"] = ["en": "used", "zh": "已用"]
+        tile["tileObservedAt"] = "2026-10-29T11:50:00Z"
+        tile["tileValidUntil"] = "2026-10-29T11:55:00Z"
+        tile["tileResetAt"] = "2026-10-29T12:50:00Z"
         let reading = try WireDecoder.decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: tile))
-        let items = SystemWidgetProjection.items([reading], rows: projection.rows, english: true, now: Self.clock)
+        let items = SystemWidgetProjection.items([reading], rows: projection.rows, english: true)
         let item = try XCTUnwrap(items.first)
         XCTAssertEqual(item.memberID, reading.memberId)
         XCTAssertEqual(item.row.name, "synthetic")
         XCTAssertEqual(item.row.remaining, 26)
-        let account = try XCTUnwrap(projection.rows.first?.accounts.first)
-        XCTAssertEqual(item.row.reset, EngineResetTimestampContract.date(account.windows.first?.resetsAt))
-        XCTAssertEqual(item.row.readAt, EngineResetTimestampContract.date(account.observedAt))
-        XCTAssertEqual(item.row.state, .risk(staleAt: EngineResetTimestampContract.date(account.freshUntil)))
+        let read = try XCTUnwrap(EngineResetTimestampContract.date(reading.tileObservedAt))
+        XCTAssertEqual(item.row.readAt, read)
+        XCTAssertEqual(item.row.reset, read.addingTimeInterval(3600))
+        XCTAssertEqual(item.row.state, .risk(staleAt: read.addingTimeInterval(300)))
+        let entries = SystemWidgetTimeline.entries([item.row], now: read)
+        let stale = try XCTUnwrap(entries.dropFirst().first)
+        XCTAssertEqual(stale.date, read.addingTimeInterval(300))
+        XCTAssertEqual(stale.rows.first?.state, .stale)
         let json = String(decoding: try JSONEncoder().encode(item.row), as: UTF8.self)
         XCTAssertFalse(json.contains("@"))
         XCTAssertFalse(json.contains(reading.memberId))
         var catalogue = try XCTUnwrap(Self.capture("WireRowsProjection")["rows"] as? [[String: Any]])
         catalogue[0]["name"] = ["en": "Personal", "zh": "私人", "userAuthored": true]
         let custom = try WireDecoder.decode(RowsRow.self, from: JSONSerialization.data(withJSONObject: catalogue[0]))
-        let anonymous = SystemWidgetProjection.items([reading], rows: [custom], english: true, now: Self.clock)
+        let anonymous = SystemWidgetProjection.items([reading], rows: [custom], english: true)
         XCTAssertEqual(anonymous.first?.row.name, "Subscription · 1")
-        XCTAssertTrue(SystemWidgetProjection.items([], rows: projection.rows, english: true, now: Self.clock).isEmpty)
-        XCTAssertTrue(SystemWidgetProjection.items([reading], rows: [], english: true, now: Self.clock).isEmpty)
+        XCTAssertTrue(SystemWidgetProjection.items([], rows: projection.rows, english: true).isEmpty)
+        XCTAssertTrue(SystemWidgetProjection.items([reading], rows: [], english: true).isEmpty)
+
+        tile["tile"] = "used_up"
+        tile["tileResetAt"] = "2026-10-30T13:50:00Z"
+        for recovery in [read.addingTimeInterval(26 * 3600), nil] {
+            let blocked = try WireDecoder.decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: tile))
+            let result = SystemWidgetProjection.items([blocked], rows: projection.rows, english: true)
+            XCTAssertEqual(try XCTUnwrap(result.first).row.reset, recovery)
+            tile.removeValue(forKey: "tileResetAt")
+        }
     }
 
     // MARK: Who asks, and for how many rows

@@ -55,15 +55,16 @@ public struct SystemWidgetRow: Codable, Equatable, Sendable {
     }
 
     func at(_ date: Date) -> Self {
-        // A reset does not prove a refill. Retain only the last observed value.
         let passed = reset.map { $0 <= date } ?? false
-        let old = passed || (state.deadline.map { $0 <= date } ?? false)
+        let old = state.deadline.map { $0 <= date } ?? false
+        // Only the reading clock is displayed to the minute. Keep transition times exact.
+        let minute = readAt.map { Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60) }
         return Self(name: name, remaining: remaining, reset: passed ? nil : reset,
-                    readAt: readAt, state: old ? .stale : state)
+                    readAt: minute, state: old ? .stale : state)
     }
 }
 
-public struct SystemWidgetTimeline: Sendable {
+public struct SystemWidgetTimeline: Equatable, Sendable {
     public let date: Date
     public let rows: [SystemWidgetRow]
 
@@ -131,7 +132,7 @@ public enum SystemWidgetStore {
         return try publish(rows, to: file)
     }
 
-    public static func publish(_ rows: [SystemWidgetRow], to file: URL) throws -> Bool {
+    public static func publish(_ rows: [SystemWidgetRow], to file: URL, now: Date = Date()) throws -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let data = try encoder.encode(rows)
@@ -140,17 +141,6 @@ public enum SystemWidgetStore {
         try data.write(to: file, options: .atomic)
         guard let previous, let old = try? JSONDecoder().decode([SystemWidgetRow].self, from: previous)
         else { return true }
-        // The face displays clocks to the minute. Persist finer clock changes without
-        // spending a reload on every poll within the same minute.
-        func minute(_ date: Date?) -> Double? { date.map { floor($0.timeIntervalSince1970 / 60) } }
-        let now = Date()
-        func visible(_ rows: [SystemWidgetRow]) -> [SystemWidgetRow] {
-            rows.map { $0.at(now) }.sorted { $0.state.rank < $1.state.rank }
-        }
-        return !visible(old).elementsEqual(visible(rows)) { a, b in
-            a.name == b.name && a.remaining == b.remaining &&
-            a.state.caption(english: true) == b.state.caption(english: true) &&
-            minute(a.readAt) == minute(b.readAt) && minute(a.reset) == minute(b.reset)
-        }
+        return SystemWidgetTimeline.entries(old, now: now) != SystemWidgetTimeline.entries(rows, now: now)
     }
 }
