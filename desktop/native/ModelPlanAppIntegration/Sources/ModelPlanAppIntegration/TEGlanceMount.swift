@@ -5,7 +5,8 @@ import ModelPlanWire
 
 extension EngineDockMenuApplication {
     /// The native face in the Glance panel, fed by the engine's rows (`TEEngineSurfaces`) and the store's unread alerts.
-    func mountNativeGlance(reviewConsent: @escaping @MainActor (String) -> Void, addSubscription: @escaping @MainActor () -> Void) {
+    func mountNativeGlance(reviewConsent: @escaping @MainActor (String) -> Void, addSubscription: @escaping @MainActor () -> Void,
+                           deckPlace: @escaping @MainActor (CGRect) -> CGPoint? = { _ in nil }) {
         let surfaces = composition.teSurfaces
         let content = TEGlanceNativeContent(environment: .init(
             surface: { surfaces.display.surfaces.glance },
@@ -23,7 +24,11 @@ extension EngineDockMenuApplication {
             now: { [weak self] in self?.composition.currentDate() ?? Date() },
             // #3188: Settings follows the Glance this press closes.
             addSubscription: { [weak self] in self?.teGlance?.surfaceFollows(); addSubscription() },
-            reviewConsent: reviewConsent))
+            reviewConsent: reviewConsent,
+            deckPlace: { [weak self] in
+                guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }
+                return deckPlace(frame)
+            }))
         // The medium widget listens to the same rows (#2971).
         let widget = surfaces.onChange
         surfaces.onChange = { [weak content] in widget?(); content?.refresh() }
