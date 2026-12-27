@@ -26,7 +26,7 @@
 //                                            TRAIN_RED_INCIDENT, TRAIN_REVERT, GITHUB_OUTPUT (revert=<plan json>)
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { readJobAnnotations, testIds } from "./test-evidence.mjs";
+import { failedTestIds, readJobAnnotations, testIds } from "./test-evidence.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
@@ -76,7 +76,10 @@ export function evidence(verdict, jobs, earlier = null) {
   const out = [];
   for (const f of verdict.failed) {
     if (f.cls === "missing" && earlier && earlier.legs.some((l) => l.key === f.key && l.conclusion === "success") && !earlier.failed.some((e) => e.key === f.key)) continue;
-    if (f.cls !== "product") { out.push({ ...f, cls: f.cls === "not-acquired" ? "infrastructure" : f.cls, step: null }); continue; }
+    if (f.cls !== "product") {
+      out.push({ ...f, ...(f.cls === "not-acquired" ? { cls: "infrastructure", outcome: "not acquired" } : {}), step: null });
+      continue;
+    }
     // The Jobs API has one outcome for the whole composite, including checkout,
     // setup and uploads. Name the check, but require finer evidence for a revert.
     if (f.shared) { out.push({ ...f, cls: "infrastructure" }); continue; }
@@ -134,19 +137,22 @@ export function parseState(body) {
 // the revert PR) is built from this allow-list only. A failed leg is its policy key, its class and the failing step's
 // name (text of the public workflow file); never the runner name, runner group, labels or a free-text reason, which
 // carry owner-runner identity (train.mjs's "why"). Shared job outcomes are reported separately from revert eligibility.
-export const CLASSES = Object.freeze({ product: "failed on an admitted runner", infrastructure: "runner, admission or setup problem", missing: "no job for this leg in the attempt" });
+export const CLASSES = Object.freeze({ product: "failed on an admitted runner", infrastructure: "cause not separated",
+  unknown: "cause not separated", missing: "no job for this leg in the attempt" });
 const SAFE_KEY = /^[a-z0-9][a-z0-9:._-]{0,80}$/i;
 const safeStep = (s) => (typeof s === "string" && s ? s.replace(/[\x00-\x1f]/g, " ").slice(0, 160) : null);
 const SHARED_CAUSE = "one job for several checks, cause not separated";
 export function publicLeg(f) {
+  const hosted = trainLegs.find((leg) => leg.caller && leg.match({ name: f?.key }));
   const leg = {
-    key: SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown",
-    cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "infrastructure",
+    key: hosted ? hosted.caller.slice("hosted-".length) : SAFE_KEY.test(String(f?.key ?? "")) ? f.key : "unknown",
+    cls: Object.hasOwn(CLASSES, f?.cls) ? f.cls : "unknown",
     step: safeStep(f?.step),
   };
   const tests = f?.tests?.filter((id) => /^[A-Za-z_][A-Za-z0-9_./:-]{0,199}$/.test(id));
   if (tests?.length) return { ...leg, outcome: "test failure", tests };
   if (f?.shared || f?.outcome === SHARED_CAUSE) return { ...leg, outcome: SHARED_CAUSE };
+  if (["not acquired", "cancelled", "setup step failed", "admission refused"].includes(f?.outcome)) leg.outcome = f.outcome;
   return leg;
 }
 const sha40 = (v) => (/^[0-9a-f]{40}$/.test(String(v ?? "")) ? v : null);
@@ -169,14 +175,17 @@ export function renderIncident(input, repo) {
   const s = publicState(input);
   const cell = (v) => String(v ?? "").replaceAll("|", BS + "|");
   const legs = s.failed.map((f) => {
+    const previous = s.previous?.find((p) => p.key === f.key && p.step === f.step);
+    const repeated = s.attempt >= 2 && f.tests?.length && previous?.tests?.join(",") === f.tests.join(",");
     const detail = f.tests?.length ? f.outcome + ": " + f.tests.join(", ") : f.outcome ?? CLASSES[f.cls];
-    return "| " + f.key + " | " + (f.outcome ? "shared job" : f.cls) + " | " + cell(f.step) + " | " + cell(detail) + " |";
+    const kind = f.tests?.length ? "test" : f.outcome === SHARED_CAUSE ? "shared job" : f.cls === "product" ? f.cls : "unconfirmed";
+    return "| " + f.key + " | " + kind + " | " + cell(f.step) + " | " + cell(detail) + (repeated ? " (failed the same way twice)" : "") + " |";
   });
   const a = s.attribution;
-  const shared = s.failed.some((f) => f.outcome);
+  const inconclusive = s.failed.some((f) => f.outcome === SHARED_CAUSE || f.tests?.length && f.cls !== "product");
   const next = a.kind === "culprit"
     ? "Culprit: #" + a.culprit.pr + " (merge " + a.culprit.sha.slice(0, 12) + "): " + a.why + ". " + (s.revertPr ? "Revert: #" + s.revertPr + "." : s.plannedAt ? "A revert PR is being opened (planned " + s.plannedAt + ")." : "TRAIN_REVERT is off: the qualified fixer decides.")
-    : shared ? "No automatic revert: a shared job cannot establish which merge caused the failure. The qualified fixer decides."
+    : inconclusive || a.kind === "infrastructure" ? "No automatic revert: the evidence does not establish which merge caused the failure. The qualified fixer decides."
     : "No automatic revert (" + a.kind + "): " + a.why + ". The qualified fixer decides.";
   return [
     "The main train is red (D587 WP3). Merging continues; test builds are withheld for every commit from " + s.red.slice(0, 12) + " until green passes it.",
@@ -290,20 +299,57 @@ async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
     && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
     && j.steps?.some((step) => step.conclusion && step.conclusion !== "skipped"));
 }
+// Standalone jobs do not all emit the shared Mac annotations. Only the
+// bounded identifiers from the test reader may leave the job log.
+async function jobTests(job, step, repo) {
+  const token = process.env.GITHUB_TOKEN;
+  const headers = { "user-agent": "modelplan-train-red" };
+  if (token) headers.authorization = "Bearer " + token;
+  try {
+    const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${job.id}/logs`, {
+      headers, signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) return [];
+    const failed = job.steps.find((s) => s.name === step && s.conclusion === "failure");
+    const start = Date.parse(failed.started_at);
+    const end = Date.parse(failed.completed_at);
+    const lines = (await response.text()).split("\n").map((line) => {
+      const stamp = /^\d{4}-\d\d-\d\dT[\d:.]+Z /.exec(line);
+      if (!stamp) return line;
+      const time = Date.parse(stamp[0].trim());
+      if (time < start || time >= end + 1000) return "";
+      return line.slice(stamp[0].length);
+    });
+    return failedTestIds(lines.join("\n")).sort();
+  } catch {
+    return [];
+  }
+}
+
+async function describeFailures(gh, repo, attempt, failures, annotations) {
+  for (const f of failures) {
+    const row = attempt.verdict.legs.find((l) => l.key === f.key);
+    const job = attempt.jobs.find((j) => j.run_attempt === attempt.verdict.attempt && (row ? j.id === row.id : j.name === f.key));
+    if (job?.conclusion === "cancelled") f.outcome = "cancelled";
+    if (!job || job.conclusion !== "failure" || !Number.isSafeInteger(job.id) || job.head_sha !== attempt.verdict.sha) continue;
+    if (!f.shared) f.step = failingStep(job);
+    if (!f.step) continue;
+    if (SETUP_STEPS.some((re) => re.test(f.step))) {
+      f.outcome = /owner Macs only|^Infrastructure admission/i.test(f.step) ? "admission refused" : "setup step failed";
+      continue;
+    }
+    if (!annotations.has(job.id)) annotations.set(job.id, await readJobAnnotations(gh, job.id));
+    f.tests = testIds(annotations.get(job.id), f.step);
+    if (!f.shared && !f.tests.length) f.tests = await jobTests(job, f.step, repo);
+  }
+}
+
 // Everything an attribution of the train run at red rests on, read fresh from GitHub and git.
-export async function assess({ gh, green, red, run, readRange = rangeOf, recordTests = false }) {
+export async function assess({ gh, green, red, run, readRange = rangeOf, recordTests = false, repo = "modelplan/modelplan" }) {
   const n = run.run_attempt;
   const cur = await judgeAttempt(gh, run, red, n);
   const before = n >= 2 ? await judgeAttempt(gh, run, red, n - 1) : null;
   const failed = evidence(cur.verdict, cur.jobs, before?.verdict ?? null);
-  const annotations = new Map();
-  for (const f of failed.filter((f) => recordTests && f.shared && f.step)) {
-    const row = cur.verdict.legs.find((l) => l.key === f.key);
-    if (row?.id != null) {
-      if (!annotations.has(row.id)) annotations.set(row.id, await readJobAnnotations(gh, row.id));
-      f.tests = testIds(annotations.get(row.id), f.step);
-    }
-  }
   const previous = before ? evidence(before.verdict, before.jobs) : null;
   const range = await verifyRange(gh, readRange(green, red));
   const separateExecutions = failed.every(({ key }) => {
@@ -312,7 +358,14 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
     return current?.id != null && earlier?.id != null && current.attempt === n && current.id !== earlier.id;
   });
   const attribution = attribute({ failed, previous: separateExecutions ? previous : null, attempt: n, range });
-
+  if (recordTests) {
+    const annotations = new Map();
+    await describeFailures(gh, repo, cur, failed, annotations);
+    if (before) {
+      const comparable = previous.filter((p) => failed.some((f) => f.key === p.key && f.tests?.length));
+      await describeFailures(gh, repo, before, comparable, annotations);
+    }
+  }
   return { run: run.id, attempt: n, failed, previous, range, attribution };
 }
 
@@ -403,7 +456,7 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const prev = open.find((s) => s.fingerprint === p.incident.fingerprint);
     const carry = open.find((s) => s.red === p.incident.red && s.fingerprint !== p.incident.fingerprint);
     const run = runs.get(p.incident.red);
-    const assessed = await assess({ gh, green, red: p.incident.red, run, readRange, recordTests: true });
+    const assessed = await assess({ gh, green, red: p.incident.red, run, readRange, recordTests: true, repo });
     const { state, revert } = nextState({ incident: p.incident, assessed, prev, carry, revertOn, now: now() });
     const body = renderIncident(state, repo);
     let number = prev?.number;
