@@ -143,7 +143,7 @@ import ModelPlanWire
     /// Refresh entries are display strings. Admit only known labels and a clock time before drawing the table.
     private static func safeAttempt(_ attempt: SettingsRefreshAttempt, language: SettingsLanguage) -> [String]? {
         let t = TESettingsText(english: language == .english)
-        // The app's own entries carry a moment and fixed wordings (counts and reasons only), for all subscriptions at once.
+        // The app's own entries carry a moment and fixed wordings (counts and reasons only).
         if let at = attempt.at, let result = attempt.result {
             return [t("刷新", "Refresh"), result.value(language), readTime(at)]
         }
