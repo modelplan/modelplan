@@ -488,9 +488,9 @@ test('mixed Codex accounts preserve current and retained quota independently', a
   const legacy = structuredClone(data);
   for (const account of legacy.projection.rows[0].accounts) delete account.quotaDisplay;
   const legacyRows = quotaRows(legacy, now);
-  assert.equal(legacyRows[0].windows[0].remaining, 75);
-  assert.equal(legacyRows[1].windows[0].remaining, 35);
-  assert.equal(readingCurrent(legacyRows[0]), false, 'legacy values are displayed without a current quota verdict');
+  assert.equal(legacyRows[0].windows[0].remaining, null);
+  assert.equal(legacyRows[1].windows[0].remaining, null);
+  assert.equal(readingCurrent(legacyRows[0]), false, 'no current reading without a quota verdict');
   const retainedExpiry = Date.parse(retained.windows[0].wire.displayUntil);
   const afterRetained = quotaRows(data, retainedExpiry);
   assert.equal(afterRetained[0].windows[0].remaining, 75);

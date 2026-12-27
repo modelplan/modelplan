@@ -140,8 +140,8 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 	}
 	for _, count := range []rows.WindowInput{mcp(5, 9*day), mcp(0, 9*day), runsOut(mcp(50, 9*day), hour)} {
 		p := project(plan("zai", five(80, 3*hour), week(40, 3*day), count))
-		if id := p.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID; !strings.Contains(id, "mcp") {
-			t.Fatalf("the engine's verdict should name the count here, got %q", id)
+		if id := p.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID; !strings.Contains(id, "weekly") {
+			t.Fatalf("the engine's verdict should name the week here, got %q", id)
 		}
 		s := at(p, now)
 		noMCP(t, s)

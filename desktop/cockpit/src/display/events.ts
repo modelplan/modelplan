@@ -3,7 +3,7 @@ import { effectiveAt } from '../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
-import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from '../skins/te/quota.js';
+import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;

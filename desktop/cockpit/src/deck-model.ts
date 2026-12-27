@@ -3,6 +3,7 @@ import type { WireCockpitData } from '../generated/wire.js';
 import type { CockpitView, PageAction } from './bridge.js';
 import type { PluginReports } from './plugin-host.js';
 import { expireSessionActivity } from './session-activity.js';
+import { projectQuota, type QuotaPageModel } from './display/quota.js';
 
 export interface DeckModel {
   /** The admitted display with session activity projected at the given time. */
@@ -10,10 +11,12 @@ export interface DeckModel {
   /** The original delivery, retained for deadline and appearance redraws. */
   readonly received: WireCockpitData;
   readonly now: number;
+  readonly quota: (managed: boolean, scope: string) => QuotaPageModel;
 }
 
 export function deckModel(received: WireCockpitData, now: number): DeckModel {
-  return { data: expireSessionActivity(received, now), received, now };
+  const data = expireSessionActivity(received, now);
+  return { data, received, now, quota: (managed, scope) => projectQuota(data, now, managed, scope) };
 }
 
 interface DeckSize { readonly width: number; readonly height: number }

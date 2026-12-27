@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { nameHTML } from '../label.js';
-import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
@@ -13,7 +12,7 @@ import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
+import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planSlot, planWide, quotaCells } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -343,7 +342,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 
-type Reserve = ReturnType<typeof cardFacts>;
+type Reserve = QuotaRow['reserve'];
 
 /** Q2, D943: a subscription that lost its last valid reading. The number place holds one inverted "?"; no "!", no bar, no time. */
 const lostReading = (row: QuotaRow) => row.failed && !row.display.balance && row.windows.every(window => window.remaining === null);
@@ -380,18 +379,6 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   return rows;
 }
 
-// #2501: a column named after the plan shows the plan's own window whenever it has a reading, even where the engine put a
-// model's window there. The titles and the cells both ask here, so a month never stands under "Week".
-// #3113: without the window a column is named after, the plan's window that the engine sorts into that column stands there.
-function planSlot(row: QuotaRow, window: QuotaWindow | undefined, index: number): QuotaWindow | undefined {
-  if (!window || planWide(window)) return window;
-  const own = row.windows.filter(candidate => planWide(candidate) && candidate.remaining !== null);
-  return own.find(candidate => candidate.wire.role === (index === 0 ? 'session' : 'weekly')) ??
-    (index === 1 ? own.find(candidate => monthlyQuota(candidate.wire)) : undefined) ??
-    own.filter(candidate => isShort(candidate.wire) === (index === 0)).sort(stopsFirst)[0] ?? window;
-}
-const columnCells = (row: QuotaRow) => quotaCells(row).fields.map((window, index) => planSlot(row, window, index));
-
 export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number, currentDay: boolean, countedAt = NaN) {
   const usage = renderHomeUsage(c, currentDay, countedAt, now);
   // F05: the engine emits no spend history for pay-as-you-go sources (cockpit_history.go admits only Codex, Claude Code,
@@ -408,7 +395,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   return (selected ? [selected] : visible).map((row, index) => {
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
-    const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
+    const reserve = row.reserve;
     const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, !selected) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
         ${nameHTML(name, 'span', 'te-reading-name')}

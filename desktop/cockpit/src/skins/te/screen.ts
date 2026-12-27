@@ -16,7 +16,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, quotaRows } from './quota.js';
+import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
@@ -31,8 +31,9 @@ export function refresh(c: TE, deliveredAt: number) {
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
-  c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
-  const selected = c.rows.find(row => row.id === c.scope);
+  const quota = c.model?.quota(c.managedSubscriptions, c.scope);
+  c.rows = quota?.rows ?? [];
+  const selected = quota?.selected;
   const pending = pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
@@ -47,10 +48,8 @@ export function refresh(c: TE, deliveredAt: number) {
     !(!c.rows.length && c.model && hiddenState(c.model.data, c.detected));
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
-  const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
-  c.page = Math.min(maxPage, c.page);
-  if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
-  const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
+  const { page, visible, maxPage } = quotaPage(c.rows, selected, c.page, detectionList ? pending.length : undefined);
+  c.page = page;
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
   const all = c.scope === 'all';
   const scopedRows = all ? c.rows : selected ? [selected] : [];
