@@ -376,8 +376,11 @@ private actor KeyEngine: EngineClient {
         }
         for (action, state, message) in [("remove", WireConsentState.allowed, "没有移除，请再试一次"),
                                          ("allow", .denied, "没有允许读取，请再试一次")] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
             let (manager, entry, client) = try await TEManagedSubscriptionsTests.manager(
-                state, error: .interrupted(.notSent), language: .chinese)
+                state, error: .interrupted(.notSent), language: .chinese, directory: root)
+            if action == "allow" { try await manager.editor.commit(TESurfaceEdit.removedSubscription("codex", true)) }
             var spoken: [String] = []
             manager.announce = { _, text in spoken.append(text) }
             manager.perform(tool: id, action: action, window: window)
@@ -390,6 +393,10 @@ private actor KeyEngine: EngineClient {
             XCTAssertEqual(spoken, ["Codex。" + message])
             let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
             XCTAssertEqual(rows.first?["notice"] as? String, message)
+            XCTAssertEqual(rows.first?["attached"] as? Bool, true)
+            let (restarted, _, _) = try await TEManagedSubscriptionsTests.manager(state, directory: root)
+            XCTAssertEqual(try TEManagedSubscriptionsTests.row(restarted)["attached"] as? Bool, true)
+            XCTAssertEqual(restarted.editor.snapshot?.preferences.te.removedSubscriptions, action == "remove" ? ["codex"] : nil)
             XCTAssertEqual(entry.controller.isReading("codex.runtime_usage"), state == .allowed)
             let calls = await client.grantCount()
             XCTAssertEqual(calls, 1)

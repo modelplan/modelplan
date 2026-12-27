@@ -99,12 +99,6 @@ import ModelPlanWire
         if !allowing {
             let (_, stopped, _) = try await TEManagedSubscriptionsTests.manager(.denied)
             entry.acceptedFacts(try XCTUnwrap(stopped.controller.facts))
-            if scenario == "removed" {
-                for _ in 0..<100 {
-                    if try TEManagedSubscriptionsTests.row(manager)["attached"] as? Bool == false { break }
-                    try await Task.sleep(for: .milliseconds(10))
-                }
-            }
         }
         let first = try TEManagedSubscriptionsTests.row(manager)
         XCTAssertEqual(first["attached"] as? Bool, scenario == "stopped")

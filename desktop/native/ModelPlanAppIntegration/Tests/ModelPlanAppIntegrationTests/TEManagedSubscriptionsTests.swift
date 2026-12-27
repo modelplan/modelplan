@@ -16,7 +16,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     @MainActor static func manager(_ state: WireConsentState, error: EngineClientError? = nil,
                                     language: SettingsLanguage = .english, directory: URL? = nil,
                                     ready: @escaping @MainActor () -> Bool = { true },
-                                    checkError: EngineClientError? = nil, store: SettingsStore? = nil) async throws
+                                    checkError: EngineClientError? = nil) async throws
         -> (TEManagedSubscriptions, ScopeConsentEntry, SettingsJourneyClient) {
         _ = NSApplication.shared
         let root = directory ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -27,8 +27,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             context.subscriptions = [.init(id: "0000000000000011", name: .init("Codex", "Codex"),
                                            source: state == .denied ? .denied : .fresh, tool: "codex", readRoute: .runtimeRpc)]
         }
-        let settings = try store ?? SettingsStore(url: root.appendingPathComponent("preferences.json"))
-        let editor = SettingsEditor(store: settings, context: context)
+        let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("preferences.json")), context: context)
         try await editor.store.update { $0.language = language }
         await editor.reload()
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -110,16 +109,15 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         await original.confirm(removal.id, rowID: "0000000000000011", window: window)
         let removals = await removing.grantCount()
         XCTAssertEqual(removals, 1)
+        before.clearPrivateViews()
+        XCTAssertEqual(original.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
         let (_, denied, _) = try await Self.manager(.denied)
         before.acceptedFacts(try XCTUnwrap(denied.controller.facts))
-        for _ in 0..<100 {
-            if try Self.row(original)["attached"] as? Bool == false { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let removed = try XCTUnwrap((original.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
+        let removed = try Self.row(original)
         XCTAssertEqual(removed["attached"] as? Bool, false)
+        XCTAssertNil(removed["notice"])
         let (panel, entry, client) = try await Self.manager(.denied, directory: directory)
-        let row = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
+        let row = try Self.row(panel)
         XCTAssertEqual(row["attached"] as? Bool, false)
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("allow"))
         let prompt = try XCTUnwrap(entry.controller.requestDeckQuota(forTool: "codex", disclosedSources: ["runtime"]))
@@ -129,60 +127,49 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let calls = await client.grantCount()
         XCTAssertEqual(calls, 0)
         let accepted = try XCTUnwrap(entry.controller.requestDeckQuota(forTool: "codex", disclosedSources: ["runtime"]))
-        let sent = await entry.controller.confirm(accepted.id)
-        XCTAssertEqual(sent, .sent)
+        await panel.confirm(accepted.id, rowID: "0000000000000011", window: window)
+        XCTAssertNil(panel.editor.snapshot?.preferences.te.removedSubscriptions)
+        let (added, _, _) = try await Self.manager(.allowed, directory: directory)
+        XCTAssertEqual(try Self.row(added)["attached"] as? Bool, true)
         let grants = await client.grantCount()
         XCTAssertEqual(grants, 1)
         XCTAssertFalse(entry.controller.isReading("codex.account_usage.saved_login"))
     }
 
-    @MainActor func testLostRemovalReplyThenCloseBeforeFactsStillOffersAddOnReopen() async throws {
+    @MainActor func testRemovalSurvivesClosePrivacyClearAndRestart() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try SettingsStore(url: directory.appendingPathComponent("preferences.json"))
-        let window = Self.window()
-        let entry: ScopeConsentEntry
-        let client: SettingsJourneyClient
-        weak var closed: TEManagedSubscriptions?
-        do {
-            let (panel, consent, engine) = try await Self.manager(
-                .allowed, error: .interrupted(.outcomeUnknown), directory: directory, store: store)
-            entry = consent
-            client = engine
-            closed = panel
-            panel.announce = { _, _ in }
-            let removal = try XCTUnwrap(entry.controller.requestRemoval(forTool: "codex"))
-            await panel.confirm(removal.id, rowID: "0000000000000011", window: window)
-            XCTAssertEqual(try Self.row(panel)["notice"] as? String,
-                           "Not sure yet whether the subscription was removed. Checking.")
-            panel.cancel()
-            window.close()
+        for clear in [false, true] {
+            let profile = directory.appendingPathComponent(UUID().uuidString)
+            let window = Self.window()
+            let entry: ScopeConsentEntry
+            let client: SettingsJourneyClient
+            do {
+                let (panel, consent, engine) = try await Self.manager(.allowed, error: .interrupted(.outcomeUnknown), directory: profile)
+                entry = consent
+                client = engine
+                panel.announce = { _, _ in }
+                let removal = try XCTUnwrap(entry.controller.requestRemoval(forTool: "codex"))
+                await panel.confirm(removal.id, rowID: "0000000000000011", window: window)
+                XCTAssertEqual(panel.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
+                XCTAssertEqual(try Self.row(panel)["attached"] as? Bool, true)
+                XCTAssertEqual(try Self.row(panel)["notice"] as? String,
+                               "Not sure yet whether the subscription was removed. Checking.")
+                if clear { entry.clearPrivateViews() }
+                panel.cancel()
+                window.close()
+            }
+            defer { client.finishInspection() }
+            let (_, denied, _) = try await Self.manager(.denied)
+            entry.acceptedFacts(try XCTUnwrap(denied.controller.facts))
+            let (reopened, _, _) = try await Self.manager(.denied, directory: profile)
+            let calls = await client.grantCount()
+            XCTAssertEqual(calls, 1)
+            let row = try Self.row(reopened)
+            XCTAssertEqual(row["attached"] as? Bool, false)
+            XCTAssertEqual(row["routes"] as? [String], ["local"])
+            XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("allow"))
         }
-        defer { client.finishInspection() }
-        XCTAssertNil(closed, "Closing the window releases its manager before the readback")
-        entry.controller.refreshAvailability()
-        let pending = await store.snapshot()
-        XCTAssertNil(pending.preferences.te.removedSubscriptions)
-        let (_, denied, _) = try await Self.manager(.denied)
-        entry.acceptedFacts(try XCTUnwrap(denied.controller.facts))
-        client.finishInspection()
-        let calls = await client.grantCount()
-        XCTAssertEqual(calls, 1)
-
-        // Reopen using the same profile, without the original window's notices.
-        for _ in 0..<100 {
-            if await store.snapshot().preferences.te.removedSubscriptions != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let editor = SettingsEditor(store: store)
-        await editor.reload()
-        XCTAssertEqual(editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
-        let reopened = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil)
-        let row = try Self.row(reopened)
-        XCTAssertEqual(row["attached"] as? Bool, false)
-        XCTAssertEqual(row["routes"] as? [String], ["local"])
-        XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("allow"))
     }
 
     @MainActor func testLostReplyResolvesFromFactsForEveryAction() async throws {
@@ -191,7 +178,9 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         for action in ["revoke", "allow", "remove"] {
             for applied in [false, true] {
                 let initial: WireConsentState = action == "allow" ? .unset : .allowed
-                let (panel, entry, client) = try await Self.manager(initial, error: .interrupted(.outcomeUnknown))
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: root) }
+                let (panel, entry, client) = try await Self.manager(initial, error: .interrupted(.outcomeUnknown), directory: root)
                 defer { client.finishInspection() }
                 let controller = entry.controller
                 let before = try XCTUnwrap(controller.facts)
@@ -221,6 +210,10 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                 let failure = action == "allow" ? "Reading was not allowed. Try again."
                     : action == "remove" ? "Subscription was not removed. Try again." : "Reading was not stopped. Try again."
                 XCTAssertEqual(try Self.row(panel)["notice"] as? String, applied ? nil : failure)
+                if action == "remove" {
+                    let (restarted, _, _) = try await Self.manager(changed == .denied && applied ? .denied : .allowed, directory: root)
+                    XCTAssertEqual(try Self.row(restarted)["attached"] as? Bool, !applied)
+                }
                 let name = action == "allow" ? "Kiro. " : "Codex. "
                 XCTAssertEqual(spoken, applied ? [name + checking] : [name + checking, name + failure])
                 let grants = await client.grantCount()
@@ -276,7 +269,9 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         defer { window.close() }
         let prompt = try XCTUnwrap(entry.controller.requestToolRevoke("codex"))
         await panel.confirm(prompt.id, rowID: "0000000000000011", window: window)
-        let (restarted, stopped, _) = try await Self.manager(.denied)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (restarted, stopped, client) = try await Self.manager(.denied, directory: root)
         entry.acceptedFacts(try XCTUnwrap(stopped.controller.facts))
         for manager in [panel, restarted] {
             let row = try Self.row(manager)
@@ -285,7 +280,39 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let actions = try XCTUnwrap(row["actions"] as? [String])
             XCTAssertTrue(actions.contains("allow") && actions.contains("remove"))
         }
+        let removal = try XCTUnwrap(stopped.controller.requestRemoval(forTool: "codex"))
+        await restarted.confirm(removal.id, rowID: "0000000000000011", window: window)
+        let calls = await client.grantCount()
+        XCTAssertEqual(calls, 0)
+        let (removed, _, _) = try await Self.manager(.denied, directory: root)
+        XCTAssertEqual(try Self.row(removed)["attached"] as? Bool, false)
     }
+
+    #if DEBUG
+    @MainActor func testBusyEditorPreventsRemovalUntilRetry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (panel, entry, client) = try await Self.manager(.allowed, directory: root)
+        let window = Self.window()
+        defer { window.close() }
+        panel.announce = { _, _ in }
+        let removal = try XCTUnwrap(entry.controller.requestRemoval(forTool: "codex"))
+        panel.editor.storeReceiptBarrierForChecks = {
+            await panel.confirm(removal.id, rowID: "0000000000000011", window: window)
+        }
+        try await panel.editor.commit(TESurfaceEdit.contrast(true))
+        let calls = await client.grantCount()
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(try Self.row(panel)["notice"] as? String, "Subscription was not removed. Try again.")
+        let (restarted, _, _) = try await Self.manager(.allowed, directory: root)
+        XCTAssertNil(restarted.editor.snapshot?.preferences.te.removedSubscriptions)
+        XCTAssertEqual(try Self.row(restarted)["attached"] as? Bool, true)
+        let retry = try XCTUnwrap(entry.controller.requestRemoval(forTool: "codex"))
+        await panel.confirm(retry.id, rowID: "0000000000000011", window: window)
+        let retried = await client.grantCount()
+        XCTAssertEqual(retried, 1)
+    }
+    #endif
 
     @MainActor func testDecliningAnUnreadStoreKeyReportsTheChoice() async throws {
         let window = Self.window()

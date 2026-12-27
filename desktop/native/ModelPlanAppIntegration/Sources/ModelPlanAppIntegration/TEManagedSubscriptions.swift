@@ -42,39 +42,34 @@ import ModelPlanWire
         let id: String, action: String, confirmation: UUID
     }
     private let entry: ScopeConsentEntry
-    private let editor: SettingsEditor
+    let editor: SettingsEditor
     private let focus: String?
     private var pending: Pending?
     private final class PermissionNotice {
-        enum State { case committed, checking, unchecked, failed }
+        enum State { case checking, unchecked, failed }
         let intent: ScopeConsentIntent
         let tool: String
         let name: String
-        let alreadyDenied: Bool
         weak var window: NSWindow?
         var state: State
         var retryWhenReady = false
 
-        init(intent: ScopeConsentIntent, row: Row, window: NSWindow, state: State, alreadyDenied: Bool) {
+        init(intent: ScopeConsentIntent, row: Row, window: NSWindow, state: State) {
             self.intent = intent
             self.tool = row.tool
             self.name = row.name
-            self.alreadyDenied = alreadyDenied
             self.window = window
             self.state = state
         }
 
         func applied(to facts: WireConsentFacts) -> Bool {
-            // An already stopped tool's denial cannot prove that a lost Remove erased its records.
-            if case .remove = intent.mutation, alreadyDenied, state != .committed { return false }
             let allowed = intent.allowIDs
             let denied = intent.denyIDs + intent.forgetIDs + intent.stopHistoryIDs
             return allowed.allSatisfy { id in facts.scopes.contains { $0.scope == id && $0.state == .allowed } }
                 && denied.allSatisfy { id in facts.scopes.contains { $0.scope == id && $0.state == .denied } }
         }
 
-        var message: SettingsText? {
-            if state == .committed { return nil }
+        var message: SettingsText {
             let unknown = state == .checking
             switch intent.mutation {
             case .remove:
@@ -111,7 +106,6 @@ import ModelPlanWire
         self.editor = editor
         self.focus = focus
         self.acceptedFacts = entry.controller.acceptedFactsCallbackToken
-        if let facts = entry.controller.facts { clearReconnectedTools(facts) }
     }
 
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
@@ -197,10 +191,10 @@ import ModelPlanWire
             let accounts = byTool[toolID] ?? []
             let candidates: [SettingsSubscription?] = accounts.isEmpty ? [nil] : accounts.map { Optional($0) }
             let admitted = admittedScopes(toolID)
-            let mayRead = controller.isToolReading(toolID) || !admitted.isEmpty
+            let mayRead = controller.mayReadTool(toolID) || !admitted.isEmpty
             let permissions = scopes(toolID)
             let denied = controller.allPathsDenied(forTool: toolID)
-            let removed = denied && editor.snapshot?.preferences.te.removedSubscriptions?.contains(toolID) == true
+            let removed = !mayRead && editor.snapshot?.preferences.te.removedSubscriptions?.contains(toolID) == true
             let eligible = controller.deckQuotaSources(forTool: toolID)
             let localLocation = eligible.isEmpty ? nil : eligible.map { quotaSourceLabel($0, for: toolID) }.joined(separator: " · ")
             return candidates.map { found in
@@ -220,7 +214,8 @@ import ModelPlanWire
                 let readRoute = found?.readRoute
                 let source = readRoute.flatMap { Self.localQuotaRoutes.contains($0) ? $0 : nil } ??
                     tool?.routes.first(where: Self.localQuotaRoutes.contains)
-                if denied { status = removed ? "waiting" : "stopped" }
+                if removed { status = "waiting" }
+                else if denied { status = "stopped" }
                 else if tool?.block == .notSignedIn || ["login_expired", "not_signed_in", "http_401"].contains(fixCause) { status = "signed-out" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
                 else if AlertSentence.notOpen(cause, tool: toolID) { status = "not-open" }
@@ -369,7 +364,6 @@ import ModelPlanWire
         if let facts = controller.facts, acceptedFacts != controller.acceptedFactsCallbackToken {
             acceptedFacts = controller.acceptedFactsCallbackToken
             for (id, notice) in notices { resolve(id, notice, facts: facts) }
-            clearReconnectedTools(facts)
         }
         if !controller.isMutationServiceReady {
             for notice in notices.values where notice.state == .checking {
@@ -390,49 +384,9 @@ import ModelPlanWire
         refresh?()
     }
 
-    private func clearReconnectedTools(_ facts: WireConsentFacts) {
-        let allowed = Set(facts.scopes.filter { $0.state == .allowed }.map(\.tool))
-        for tool in editor.snapshot?.preferences.te.removedSubscriptions ?? [] where allowed.contains(tool) {
-            Self.recordRemoval(tool, removed: false, editor: editor, refresh: refresh)
-        }
-    }
-
-    private static func recordRemoval(_ tool: String, removed: Bool, editor: SettingsEditor, refresh: (() -> Void)?) {
-        guard (editor.snapshot?.preferences.te.removedSubscriptions?.contains(tool) == true) != removed else { return }
-        Task { [editor] in
-            do {
-                try await editor.commit(TESurfaceEdit.removedSubscription(tool, removed))
-            } catch {
-                await editor.reload()
-            }
-            refresh?()
-        }
-    }
-
-    /// The consent entry outlives the window. Only the first accepted readback can settle
-    /// this removal, even if the user has closed the panel or opened a new manager.
-    private func trackRemoval(_ notice: PermissionNotice, after before: UUID) {
-        let controller = entry.controller
-        let save: @MainActor (WireConsentFacts) -> Void = { [weak self, editor] facts in
-            guard notice.applied(to: facts) else { return }
-            Self.recordRemoval(notice.tool, removed: true, editor: editor, refresh: self?.refresh)
-        }
-        if let facts = controller.facts, controller.acceptedFactsCallbackToken != before {
-            save(facts)
-            return
-        }
-        var observer: UUID?
-        observer = controller.observe { [weak controller] in
-            guard let controller, let facts = controller.facts,
-                  controller.acceptedFactsCallbackToken != before, let observer else { return }
-            controller.removeObserver(observer)
-            save(facts)
-        }
-    }
-
     private func speak(_ notice: PermissionNotice) {
-        guard let window = notice.window, let message = notice.message else { return }
-        announce(window, notice.name + text(". ", "。") + message.value(language))
+        guard let window = notice.window else { return }
+        announce(window, notice.name + text(". ", "。") + notice.message.value(language))
     }
 
     private func resolve(_ id: String, _ notice: PermissionNotice, facts: WireConsentFacts) {
@@ -465,32 +419,38 @@ import ModelPlanWire
         }
     }
 
+    private func submit(_ confirmation: ScopeConsentConfirmation, tool: String) async -> ScopeConsentAttempt? {
+        let controller = entry.controller
+        // Save the user's choice before dispatch. Only engine facts determine permission.
+        do {
+            if case .remove = confirmation.intent.mutation {
+                try await editor.commit(TESurfaceEdit.removedSubscription(tool, true))
+                if controller.allPathsDenied(forTool: tool) { return nil }
+            } else if !confirmation.intent.allowIDs.isEmpty,
+                      editor.snapshot?.preferences.te.removedSubscriptions?.contains(tool) == true {
+                try await editor.commit(TESurfaceEdit.removedSubscription(tool, false))
+            }
+        } catch { return .notSent }
+        return await controller.confirm(confirmation.id)
+    }
+
     func confirm(_ id: UUID, rowID: String, window: NSWindow, canSend: Bool = true) async {
         let controller = entry.controller
         guard let row = rows().first(where: { $0.id == rowID }),
               case .confirmation(let confirmation) = controller.phase, confirmation.id == id else { return }
         let before = controller.acceptedFactsCallbackToken
-        let alreadyDenied = controller.allPathsDenied(forTool: row.tool)
-        let attempt: ScopeConsentAttempt
-        if canSend { attempt = await controller.confirm(id) }
-        else { attempt = .notSent }
-        controller.cancelConfirmation(id: id)
-        let state: PermissionNotice.State
-        if attempt != .sent { state = .failed }
-        else if case .outcomeUnknown = controller.notice { state = .checking }
-        else if controller.facts == nil { state = .checking }
-        else { state = .committed }
-        let notice = PermissionNotice(intent: confirmation.intent, row: row, window: window,
-                                      state: state, alreadyDenied: alreadyDenied)
-        if case .remove = confirmation.intent.mutation, attempt == .sent {
-            trackRemoval(notice, after: before)
+        defer { controller.cancelConfirmation(id: id); refresh?() }
+        guard let attempt = canSend ? await submit(confirmation, tool: row.tool) : .notSent else { return }
+        if attempt == .sent, controller.facts != nil {
+            guard case .outcomeUnknown = controller.notice else { return }
         }
+        let state: PermissionNotice.State = attempt == .sent ? .checking : .failed
+        let notice = PermissionNotice(intent: confirmation.intent, row: row, window: window, state: state)
         notices[row.id] = notice
         if let facts = controller.facts, before != controller.acceptedFactsCallbackToken {
             resolve(row.id, notice, facts: facts)
         } else if state == .checking { check(notice) }
         else { speak(notice) }
-        refresh?()
     }
 
     func perform(tool id: String, action: String, window: NSWindow) {
