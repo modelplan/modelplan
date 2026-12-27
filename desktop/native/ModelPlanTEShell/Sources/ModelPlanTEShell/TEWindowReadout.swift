@@ -50,6 +50,7 @@ import AppKit
     setAccessibilityLabel(text)
     clear.isHidden = !showsClear
     clear.setAccessibilityElement(showsClear)
+    clear.setAccessibilityRole(.button)
     clear.setAccessibilityLabel(clearLabel)
     clear.needsDisplay = true
     needsLayout = true
@@ -126,7 +127,7 @@ import AppKit
   }
 }
 
-/// AppKit owns the button's role, hit target and key view. Only the glass draws its own face.
+/// AppKit owns the button's hit target and key view. Only the glass draws its own face.
 @MainActor private final class ReadoutClearButton: NSButton {
   private var readout: TEWindowReadout? { superview as? TEWindowReadout }
   override var isFlipped: Bool { readout?.systemField == nil ? false : super.isFlipped }
