@@ -52,6 +52,16 @@ func TestOpenCodeLinkedClaudeAgentRowIsNotCounted(t *testing.T) {
 // The link arrives in a part written after the request was counted: the request leaves every aggregate it was added
 // to (day row, hour, session), once, and a later scan does not count it again.
 func TestOpenCodeLateLinkRemovesCountedRequest(t *testing.T) {
+	t.Run("shared day", func(t *testing.T) {
+		checkOpenCodeLateLink(t, true)
+	})
+	t.Run("only request", func(t *testing.T) {
+		checkOpenCodeLateLink(t, false)
+	})
+}
+
+func checkOpenCodeLateLink(t *testing.T, shared bool) {
+	t.Helper()
 	utc(t)
 	claudeHistory(t, true)
 	cache, home := t.TempDir(), t.TempDir()
@@ -68,38 +78,54 @@ func TestOpenCodeLateLinkRemovesCountedRequest(t *testing.T) {
 		exec(t, db, `INSERT INTO session_message VALUES (?, 'ses-a', 'assistant', ?)`, id, data)
 	}
 	msg("agent", "claude-agent", t0, 20)
-	msg("plain", "openai", t0.Add(10*time.Second), 80)
+	wantRequests, wantOutput := 0, int64(0)
+	if shared {
+		msg("plain", "openai", t0.Add(10*time.Second), 80)
+		wantRequests, wantOutput = 1, 80
+	}
 	if err := ObserveOpenCode(cache, home, Ingest{}, t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if d := view(t, cache, t0.Add(time.Minute)).Daily(); len(d) != 1 || d[0].ObservedRequests != 2 {
-		t.Fatalf("before the link both requests are counted: %+v", d)
+	if d := view(t, cache, t0.Add(time.Minute)).Daily(); len(d) != 1 || d[0].ObservedRequests != wantRequests+1 {
+		t.Fatalf("before the link: %+v", d)
 	}
 	exec(t, db, `INSERT INTO session_part VALUES ('agent', '{"type":"text","native":{"sessionID":"claude-late"}}')`)
+	var v PerfView
 	for _, at := range []time.Duration{2 * time.Minute, 3 * time.Minute} {
 		if err := ObserveOpenCode(cache, home, Ingest{}, t0.Add(at)); err != nil {
 			t.Fatal(err)
 		}
+		// Reload both ledgers from disk as on restart.
+		v = view(t, cache, t0.Add(at))
+		v.Long, v.LongOK = LoadLong(cache)
+		if !v.OK || !v.LongOK {
+			t.Fatal("reloading the ledgers after the late link")
+		}
+		for name, rows := range map[string][]Daily{"stored": v.Long.Rows, "exported": v.DailyLong()} {
+			if len(rows) != wantRequests || shared && (rows[0].Day != day(t0) || rows[0].ObservedRequests != 1 ||
+				rows[0].ObservedOutputTokens != 80 || rows[0].InputTokens == nil || *rows[0].InputTokens != 1000) {
+				t.Errorf("%s long day at %s after the late link: %+v", name, at, rows)
+			}
+		}
 	}
-	v := view(t, cache, t0.Add(3*time.Minute))
 	var reqs int
 	var out int64
 	for _, r := range v.Daily() {
 		reqs += r.ObservedRequests
 		out += r.ObservedOutputTokens
 	}
-	if reqs != 1 || out != 80 {
+	if reqs != wantRequests || out != wantOutput {
 		t.Fatalf("day rows after the late link: %d requests %d output", reqs, out)
 	}
 	var hreqs int
 	for _, h := range v.Ledger.Hourly {
 		hreqs += h.ObservedRequests
 	}
-	if hreqs != 1 {
+	if hreqs != wantRequests {
 		t.Fatalf("hourly rows after the late link: %+v", v.Ledger.Hourly)
 	}
 	for _, r := range v.Ledger.Rows {
-		if len(r.Slots) != 1 || r.Slots[0].Output != 80 {
+		if len(r.Slots) != wantRequests || shared && r.Slots[0].Output != 80 {
 			t.Fatalf("the linked request must leave its time slot too: %+v", r.Slots)
 		}
 	}
@@ -111,8 +137,21 @@ func TestOpenCodeLateLinkRemovesCountedRequest(t *testing.T) {
 			sout += day.ObservedOutputTokens
 		}
 	}
-	if sreqs != 1 || sout != 80 {
+	if sreqs != wantRequests || sout != wantOutput {
 		t.Fatalf("session days after the late link: %d requests %d output", sreqs, sout)
+	}
+	if shared {
+		// A later write prunes the detail rows. The corrected day must survive on its own.
+		later := t0.Add(PerfKeep + 24*time.Hour)
+		if err := observePerf(cache, later, Ingest{}, func(*PerfLedger) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		v = view(t, cache, later)
+		v.Long, v.LongOK = LoadLong(cache)
+		if d := v.DailyLong(); !v.OK || !v.LongOK || len(v.Ledger.Rows) != 0 || len(d) != 1 ||
+			d[0].Day != day(t0) || d[0].ObservedRequests != 1 || d[0].ObservedOutputTokens != 80 {
+			t.Fatalf("after pruning: detail %+v, long %+v", v.Ledger.Rows, d)
+		}
 	}
 }
 

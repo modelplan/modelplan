@@ -20,6 +20,22 @@ const kiroUsage = `{"success":true,"data":{"planName":"KIRO PRO","billingCycleRe
 
 // fakeKiro answers like `kiro-cli acp`: initialize, then _kiro/account/getUsage, and logs every
 // method and its arguments.
+func TestIssue3906KiroOverageMeasurement(t *testing.T) {
+	for _, field := range []string{"", `"currentOveragesWithPrecision":0,`} {
+		raw := `{"usageBreakdownList":[{` + field + `"used":25,"limit":100,"overageCapWithPrecision":50}]}`
+		e := parseKiro([]byte(raw), time.Now())
+		if len(e.Windows) == 0 || e.Windows[0].UsedPercent == nil || *e.Windows[0].UsedPercent != 25 {
+			t.Fatal(e)
+		}
+		if field == "" && len(e.Windows) != 1 {
+			t.Errorf("missing overage produced %d windows", len(e.Windows))
+		}
+		if field != "" && (len(e.Windows) != 2 || e.Windows[1].Limit != "Overage" || e.Windows[1].UsedPercent == nil || *e.Windows[1].UsedPercent != 0) {
+			t.Errorf("measured zero: %+v", e.Windows)
+		}
+	}
+}
+
 func fakeKiro(t *testing.T, usage string) (bin, log string) {
 	dir := t.TempDir()
 	bin, log = filepath.Join(dir, "kiro-cli"), filepath.Join(dir, "calls")

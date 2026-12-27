@@ -28,6 +28,30 @@ const product = { test: (title, ...rest) => test(`reads product files: ${title}`
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
+function reportYaml(file) {
+  const text = fs.readFileSync(new URL("../../.github/" + file, import.meta.url), "utf8");
+  const parsed = parseWorkflowYaml(text);
+  assert.ok(parsed.doc, parsed.error);
+  return parsed.doc;
+}
+
+product.test("the feedback form accepts every field in the Swift feedback link", { skip: !HAVE_YAML }, () => {
+  const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FeedbackIssue.swift", import.meta.url), "utf8");
+  const template = swift.match(/static let template = "([^"]+)"/)[1];
+  assert.equal(template, "beta-feedback.yml");
+  const form = reportYaml("ISSUE_TEMPLATE/" + template);
+  const fields = Array.from(swift.matchAll(/Field\(name: "([^"]+)"/g), match => match[1]);
+  assert.deepEqual(fields, ["title", "app", "cli", "macos", "readers", "what-happened", "diagnostics"]);
+  for (const field of fields.slice(1)) {
+    assert.ok(form.body.some(item => item.id === field), field);
+  }
+  assert.deepEqual(form.body.filter(item => item.validations?.required).map(item => item.id), ["area", "what-happened"]);
+  assert.match(form.body.find(item => item.id === "agent").attributes.label, /Plugin or Skill and version .*插件.*版本/);
+  assert.deepEqual(form.labels, ["user-report", "bug"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/data-problem.yml").labels, ["user-report", "data", "area:data"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/feature.yml").labels, ["user-report", "enhancement"]);
+});
+
 test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
   const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
   const step = workflow.doc.jobs.perf.steps.find((item) => item.name === "Build the official cockpit and its pins");
@@ -433,15 +457,21 @@ test("macrevb-579-3 regressions: every matrix/runs-on expression form is recogni
 product.test("v1 install guide matches the supported package and update policy", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = await readFile(new URL("../../docs/install-beta.md", import.meta.url), "utf8");
-  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b/i;
-  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast"]) {
+  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b|unnotarized|ad-hoc|Open Anyway|no automatic updates|no update feed/i;
+  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast", "unnotarized", "ad-hoc",
+    "Open Anyway", "no automatic updates", "no update feed"]) {
     assert.match(stale, obsolete);
   }
   assert.doesNotMatch(guide, obsolete);
   assert.match(guide, /Apple silicon only/i);
   assert.match(guide, /macOS 15 or later/i);
-  assert.match(guide, /no automatic updates/i);
-  assert.match(guide, /no update feed/i);
+  assert.match(guide, /^# Install the notarized ModelPlan Mac beta$/m);
+  assert.match(guide, /signed with a Developer ID Application certificate and notarized by Apple/i);
+  assert.match(guide, /notarization ticket is stapled to the app/i);
+  assert.match(guide, /double-click \*\*ModelPlan\.app\*\*/i);
+  assert.match(guide, /checks the beta update feed automatically and offers available updates/i);
+  assert.match(guide, /You choose whether to install each update/i);
+  assert.doesNotMatch(guide, /installs? updates automatically|automatically installs? updates/i);
 });
 
 test("U11 may use the ordinary owner Macs, never the GUI Mac, with the same owner gate and a hosted macos-15 fallback (D62)", () => {
@@ -2341,16 +2371,17 @@ function releaseWorld(t) {
   git("checkout", "-qb", "open"); git("commit", "-q", "--allow-empty", "-m", "never merged");
   const open = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
-  // node and python3 stand in for train.mjs verify (tested in train-gui-fallback) and update_publish.py check-build
+  // node and python3 stand in for train.mjs verify and build-check (tested in train-gui-fallback and train) and update_publish.py check-build
   // (tested in test_update_publish.py): they record their arguments and answer as told.
   const bin = path.join(dir, "bin"), log = path.join(dir, "calls"), out = path.join(dir, "out");
   fs.mkdirSync(bin);
   for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\ncase "$1" in scripts/train/candidate-routes.mjs) exit "$ROUTES_STATUS";; esac\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
   // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
-  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
+  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, walkthrough = "77", channel = "beta" } = {}) => {
     // The workflow pins the boundary on this repository's main; the synthetic history has its own.
     const value = { "7c612a8089397e0e79dd4187a0d972b497943f4d": boundary, "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    value["${{ inputs.walkthrough_run }}"] = walkthrough;
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
     for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
@@ -2442,8 +2473,19 @@ test("#3059: a publishable build must be higher than the published one; an owner
   assert.ok(owner.ok, owner.text);
   assert.deepEqual([owner.calls.length, owner.output], [1, `sha=${one.merge}\n`]);
   // #3053: only the private owner build may owe the owner hardware evidence; a public release may not.
-  assert.deepEqual(owner.calls, [`node scripts/train/train.mjs verify --sha ${one.merge} --allow-owed`]);
+  assert.deepEqual(owner.calls, [`node scripts/train/train.mjs build-check --sha ${one.merge} --walkthrough-run 77 --allow-owed`]);
   assert.equal(candidate(one.merge).calls[0], `node scripts/train/train.mjs verify --sha ${one.merge}`);
+});
+
+product.test("#2584: missing or failed walkthrough proof stops an owner test before candidate acceptance", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one } = releaseWorld(t);
+  for (const walkthrough of ["", "82"]) {
+    const r = candidate(one.merge, { ownerTest: true, walkthrough, proof: 1 });
+    assert.equal(r.ok, false);
+    assert.match(r.text, /needs a passing train and a successful walkthrough/);
+    assert.deepEqual(r.calls, [`node scripts/train/train.mjs build-check --sha ${one.merge} --walkthrough-run ${walkthrough} --allow-owed`]);
+    assert.equal(r.output, "");
+  }
 });
 
 product.test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {
@@ -2464,20 +2506,32 @@ product.test("#3059: a main commit older than the release boundary is refused, w
 function trainRecheck(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-recheck-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\necho "$1 $2 $3" >> "${dir}/calls"\n[ -z "$GH_FAILS" ] || { echo "HTTP 502" >&2; exit 1; }\nexec jq -r "$4" "${dir}/runs.json"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh
+echo "$1 $2 $3" >> "${dir}/calls"
+[ -z "$GH_FAILS" ] || { echo "HTTP 502" >&2; exit 1; }
+case "$2" in
+  repos/modelplan/modelplan/actions/runs/77) exec jq -r "$4" "${dir}/walk.json";;
+esac
+exec jq -r "$4" "${dir}/runs.json"
+`, { mode: 0o755 });
   const { jobs } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8")).doc;
-  return (id, runs, { accepted = "7/1", fails = false } = {}) => {
+  return (id, runs, { accepted = "7/1", fails = false, ownerTest = false, walkthrough = "77/1", walk = {} } = {}) => {
     const steps = jobs[id].steps, at = steps.findIndex((s) => s.env?.ACCEPTED_TRAIN);
     assert.ok(at >= 0, id + " checks the train proof again");
     const step = steps[at];
     assert.match(JSON.stringify(steps[at + 1].env), /secrets\./, id + ": right before the first key");
     assert.doesNotMatch(JSON.stringify(steps.slice(0, at)), /secrets\./, id);
     const value = { "${{ github.token }}": "synthetic", "${{ needs.candidate.outputs.sha }}": "a".repeat(40), "${{ needs.candidate.outputs.train }}": accepted };
+    value["${{ inputs.owner_test }}"] = String(ownerTest);
+    value["${{ needs.candidate.outputs.walkthrough }}"] = walkthrough;
+    fs.writeFileSync(path.join(dir, "walk.json"), JSON.stringify({ id: 77, run_attempt: 1, status: "completed", conclusion: "success", ...walk }));
     const bound = Object.fromEntries(Object.entries(step.env).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));
     fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify({ workflow_runs: runs }));
     fs.writeFileSync(path.join(dir, "calls"), "");
     const r = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { PATH: dir + ":" + process.env.PATH, GITHUB_REPOSITORY: "modelplan/modelplan", ...(fails ? { GH_FAILS: "1" } : {}), ...bound } });
-    assert.equal(fs.readFileSync(path.join(dir, "calls"), "utf8"), `api repos/modelplan/modelplan/actions/workflows/train.yml/runs?branch=main&head_sha=${"a".repeat(40)}&per_page=100 --jq\n`);
+    const calls = fs.readFileSync(path.join(dir, "calls"), "utf8");
+    const trainCall = `api repos/modelplan/modelplan/actions/workflows/train.yml/runs?branch=main&head_sha=${"a".repeat(40)}&per_page=100 --jq\n`;
+    assert.equal(calls, trainCall + (ownerTest && walkthrough ? "api repos/modelplan/modelplan/actions/runs/77 --jq\n" : ""));
     return { ok: r.status === 0, text: r.stdout + r.stderr };
   };
 }
@@ -2509,6 +2563,32 @@ test("#3059: sign and feed refuse to use a key once the accepted train is no lon
     assert.ok(!unreadable.ok, id);
     assert.match(unreadable.text, /HTTP 502/);
   }
+});
+
+product.test("#2584: signing rechecks the accepted walkthrough after approval before importing Developer ID", { skip: !HAVE_YAML }, (t) => {
+  const run = trainRecheck(t);
+  const sign = (options) => run("sign", [trainAt(7)], { ownerTest: true, ...options });
+  assert.ok(sign({}).ok, "unchanged successful attempt");
+  for (const walk of [
+    { run_attempt: 2, status: "queued", conclusion: null },
+    { run_attempt: 2, conclusion: "failure" },
+    { run_attempt: 2 },
+    { conclusion: "failure" },
+  ]) {
+    const r = sign({ walk });
+    assert.equal(r.ok, false, JSON.stringify(walk));
+    assert.match(r.text, /walkthrough proof/);
+  }
+  assert.equal(sign({ walkthrough: "" }).ok, false);
+  assert.ok(sign({ ownerTest: false, walkthrough: "", walk: { conclusion: "failure" } }).ok);
+  const { jobs } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8")).doc;
+  const recheck = jobs.sign.steps.find((s) => s.env?.ACCEPTED_TRAIN);
+  for (const key of ["OWNER_TEST", "ACCEPTED_WALKTHROUGH"]) {
+    const altered = structuredClone(jobs);
+    delete altered.sign.steps.find((s) => s.env?.ACCEPTED_TRAIN).env[key];
+    assert.ok(macosReleaseProblems(JSON.stringify({ jobs: altered }), MACOS_RELEASE_PATH).some((p) => p.includes("recheck the accepted walkthrough")), key);
+  }
+  assert.equal(recheck.env.ACCEPTED_WALKTHROUGH, "${{ needs.candidate.outputs.walkthrough }}");
 });
 
 test("#3059: the recheck counts the same runs as train.mjs", { skip: !HAVE_YAML }, (t) => {
