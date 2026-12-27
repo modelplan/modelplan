@@ -2737,6 +2737,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "slots": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 24,
+          "type": "array"
+        },
         "source": {
           "type": "string"
         },
@@ -8800,6 +8807,17 @@
         },
         "limitKey": {
           "type": "string"
+        },
+        "mcpRemaining": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "minimum": 0
         },
         "modelScope": {
           "$ref": "#/$defs/ModelScope"
