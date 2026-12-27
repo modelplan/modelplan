@@ -2737,6 +2737,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "slots": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 24,
+          "type": "array"
+        },
         "source": {
           "type": "string"
         },

@@ -13,6 +13,8 @@ func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGI
     let config = SCStreamConfiguration()
     config.width = Int(window.frame.width * scale)
     config.height = Int(window.frame.height * scale)
+    // More pixels than the display gives the window (2x on a 1x runner): fill the picture, not its upper left corner.
+    if scale > window.backingScaleFactor { config.scalesToFit = true }
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
     // A panel's shadow is a larger child window; including it shrinks the subject to fit the frame.

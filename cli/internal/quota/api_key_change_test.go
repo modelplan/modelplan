@@ -313,6 +313,60 @@ func Test3597OpenCodeKeyChangedWithIdentityOff(t *testing.T) {
 	}
 }
 
+func Test3836EnvironmentKeyChangedWithIdentityOff(t *testing.T) {
+	for _, tc := range []struct {
+		provider, env, region string
+	}{
+		{"kimi", "KIMI_CODE_API_KEY", "china"},
+		{"zai", "Z_AI_API_KEY", ""},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_IDENTITY", "off")
+			t.Setenv(tc.env, "test-key")
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: tc.provider, Backend: BackendNative, Enabled: true, Region: tc.region}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			if tc.provider == "kimi" {
+				now = kimiNow
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Write(kimiFixture(t, "ratios"))
+				}))
+				t.Cleanup(srv.Close)
+				useClient(t, srv, "api.kimi.com")
+			} else {
+				_, done := zaiServer(t)
+				t.Cleanup(done)
+			}
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			restarted := Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
+			var original Report
+			applyNative(&original, restarted, now)
+			if len(original.Accounts) != 1 || len(original.Accounts[0].Windows) == 0 {
+				t.Fatal("missing original quota")
+			}
+			if !IdentityOff() || original.Accounts[0].Subscription != nil {
+				t.Fatal("expected a reading without an identity")
+			}
+			t.Setenv(tc.env, "replacement-key")
+			var offline Report
+			applyNative(&offline, restarted, now.Add(time.Minute))
+			if len(offline.Accounts) != 0 {
+				t.Error("showed quota for the previous key after restart")
+			}
+			for _, source := range offline.Sources {
+				if source.Source == "native:"+tc.provider && source.Status == "ok" {
+					t.Error("reported the previous quota as current")
+				}
+			}
+		})
+	}
+}
+
 func Test3597OpenCodeUnverifiedReadingWithIdentityOff(t *testing.T) {
 	p, _ := openCodeChangeFixture(t, openCodeGoFromEnv)
 	t.Setenv("MODELPLAN_IDENTITY", "off")
@@ -346,6 +400,9 @@ func Test3597OpenCodeKeptReadingWithIdentityOff(t *testing.T) {
 		{name: "diagnostic busy", diagnostic: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.diagnostic && os.Geteuid() == 0 {
+				t.Skip("file modes do not stop root")
+			}
 			p, ks := openCodeChangeFixture(t, openCodeGoFromEnv)
 			t.Setenv("MODELPLAN_IDENTITY", "off")
 			ctx := context.Background()

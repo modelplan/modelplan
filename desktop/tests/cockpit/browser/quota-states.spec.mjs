@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, openSubscriptions, panelTool, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
+import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -669,6 +670,33 @@ const STATES = {
       await d.openRow('Claude Code');
     }),
   ],
+  'monthly-overage': [false, true].map(full => check(
+    full ? 'paid until day five, then included' : 'unavailable until day five, then included',
+    async d => {
+      const [paid, blocked, included] = words('monthly-overage', d.locale);
+      const legend = d.page.locator('[data-role=te-tape-legend]');
+      await d.page.addInitScript(() => localStorage.setItem('te-tape-hover-help', '1'));
+      for (const theme of ['day', 'night']) {
+        const month = win('month', { left: 0, full, reset: after(5 * 1440) });
+        const plan = sub('copilot', { name: 'Copilot', ref: '0000000000000036', windows: [month] });
+        await d.open({ ...opened(plan, { range: '30d' }), theme });
+        const bands = d.page.locator('.te-month-track rect');
+        await expect(bands).toHaveCount(2);
+        const first = bands.first(), second = bands.last();
+        await expect(first).toHaveClass(full ? 'te-tape-metered' : 'te-tape-unavailable');
+        await expect(first).toHaveAttribute('height', full ? '3' : '1');
+        await expect(second).toHaveClass('te-tape-available');
+        await expect(second).toHaveAttribute('x', '56.3');
+        await expect(second).toHaveAttribute('width', '281.7');
+        await first.hover();
+        await expect(legend).toBeVisible();
+        await expect(legend).toHaveText(pattern(full ? paid : blocked));
+        await second.hover();
+        await expect(legend).toBeVisible();
+        await expect(legend).toHaveText(pattern(included));
+      }
+    }, full ? both('#3857') : {},
+  )),
   'announced-reset': [
     check('the line with the time', async d => {
       await d.open(nextReset('announced'));
@@ -768,7 +796,7 @@ const STATES = {
       const name = d.page.locator(NAMES).first();
       expect(await name.evaluate(e => getComputedStyle(e).textOverflow)).toBe('ellipsis');
       expect(await name.evaluate(e => e.scrollWidth > e.clientWidth)).toBe(true);
-      expect(await d.page.locator(RESETS).evaluateAll(all => all.filter(e => e.scrollWidth > e.clientWidth).length)).toBe(0);
+      expect(await cutLines(d.page.locator(RESETS))).toEqual([]);
       await d.openRow(LONG_NAME);
     }),
   ],
@@ -837,7 +865,7 @@ const EXAMPLES = [
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),
     ["Can't read · 08:05", '75%']],
   ['a read that last worked yesterday', 'zh-CN', () => scene([sub('codex', { observed: '2026-12-22T23:10:00Z', failure: 'network' })]),
-    ['读不到 · 昨天']],
+    ['读不到 · 上次成功 昨天']],
   ['a wallet holding 8 yuan', 'zh-CN', () => scene([sub('gemini', { api: true, windows: [], credits: { balance: 8, currency: 'CNY' } })]),
     ['¥8.00', '钱包余额', '按量付费']],
   ['an exhausted window that is billed, 30 minutes to go', 'zh-CN',
@@ -872,7 +900,10 @@ for (const locale of LOCALES) test(`rule: an old number has its date (${locale})
   const d = deck(page, locale);
   for (const [observed, date] of [[SEEN_0920, /09:20/], ['2026-12-22T23:10:00Z', /yesterday|yday|昨天/i], [SEEN_1218, /12\/18/]]) {
     await d.open(scene([sub('codex', { observed }), sub('claude', { observed, failure: 'network' })]));
-    for (const status of await d.texts(STATUS)) expect(status).toMatch(date);
+    for (const status of await page.locator(STATUS).all()) {
+      await expect(status).toHaveAttribute('title', date);
+      await expect(status).toHaveText(date);
+    }
     await d.open(opened(sub('codex', { observed, failure: 'network' })));
     for (const line of await d.texts(`${LINE} small`)) expect(line).toMatch(date);
   }
@@ -1018,8 +1049,11 @@ for (const locale of LOCALES) test(`transition: a read fails and returns (${loca
     await d.open(make(sub('codex')));
     const before = await facts(page);
     await d.receive('display', { data: make(sub('codex', { failure: 'network' })).data });
-    await d.says('10:39');
+    const status = page.locator(`${STATUS}, .te-home-plan`);
+    await expect(status).toHaveAttribute('title', /10:39/);
+    await expect(status).toContainText('10:39');
     await d.receive('display', { data: make(sub('codex')).data });
+    await expect(status).not.toHaveAttribute('title', /10:39/);
     await expect.poll(() => facts(page)).toEqual(before);
     await d.count('.te-badge, .stale', 0);
   }
@@ -1050,10 +1084,13 @@ for (const locale of LOCALES) test(`transition: midnight (${locale})`, async ({ 
   const now = '2026-12-23T23:59:00Z', night = [win('five', { reset: '2026-12-24T01:00:00Z' }), win('week')];
   await d.open(scene([sub('codex', { observed: '2026-12-23T23:55:00Z', windows: night }),
     sub('claude', { observed: '2026-12-23T23:10:00Z', failure: 'network', windows: night })], { now }));
-  await d.says('23:10', STATUS);
+  const failed = page.locator(STATUS).last();
+  await expect(failed).toHaveAttribute('title', /23:10/);
+  await expect(failed).toContainText('23:10');
   await moveTo(d, '2026-12-24T00:12:00Z');
   // The reading from before midnight is now yesterday's and says so.
-  await expect.poll(async () => (await d.texts(STATUS)).join(' ')).toMatch(/yesterday|yday|昨天/i);
+  await expect(failed).toHaveAttribute('title', /yesterday|昨天/i);
+  await expect(failed).toHaveText(/yesterday|yday|昨天/i);
   expect((await d.texts(STATUS)).join(' ')).not.toContain('23:10');
   expect(await d.texts(VALUES)).toEqual(['75%', '75%', '75%', '75%']);
 });

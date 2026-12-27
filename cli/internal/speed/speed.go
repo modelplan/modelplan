@@ -66,7 +66,8 @@ type Cursor struct {
 	Source string `json:"source,omitempty"`
 	// Total: Codex's cumulative token usage at Offset, so a cumulative-only usage record read in a
 	// later run still has the baseline its request's delta is taken from.
-	Total *cxUsage `json:"total,omitempty"`
+	Total     *cxUsage `json:"total,omitempty"`
+	CodexTier string   `json:"codexTier,omitempty"` // thread settings at Offset
 	// Endpoint: where Claude Code's requests went at Offset, so a turn read in a later run still has it.
 	Endpoint ClaudeEndpoint `json:"endpoint,omitempty"`
 }

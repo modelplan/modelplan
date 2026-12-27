@@ -26,6 +26,9 @@ type glanceRef struct {
 	ID    string         `json:"id"`
 	Scene sceneNames     `json:"scene"`
 	Gaps  map[string]int `json:"gaps,omitempty"`
+	// The approved row can name a preliminary scene before the engine supplies
+	// its dedicated fixture. The shared scene must still prove every fact.
+	TableScene sceneNames `json:"tableScene,omitempty"`
 }
 
 type glanceFact = sceneFact
@@ -87,7 +90,16 @@ func glanceRowIDs(t *testing.T) []string {
 	out := []string{}
 	refs := readGlanceRefs(t)
 	for _, row := range table {
-		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool { return r.ID == row.ID && slices.Equal(r.Scene, row.Scene) }) {
+		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool {
+			if r.ID != row.ID {
+				return false
+			}
+			if r.TableScene != nil {
+				return r.ID == "tight-announced-reset" && slices.Equal(r.TableScene, row.Scene) &&
+					slices.Equal(r.Scene, sceneNames{"tight_announced"}) && len(r.Gaps) == 0
+			}
+			return slices.Equal(r.Scene, row.Scene)
+		}) {
 			t.Errorf("%s: table scene %q does not match the shared reference", row.ID, row.Scene)
 		}
 		out = append(out, row.ID)
@@ -263,6 +275,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	months, mixed := words("monthly-column-only", ""), words("second-column-mixed", "")
 	old, keptDense := words("old", "")[0], words("kept-dense-old", "")[0]
 	failedKept, failedTip := words("failed-reading-no-action", "")[0], words("failed-reading-no-action", "tooltip")[0]
+	earlier := words("failed-reading-earlier-day", "")[0]
+	earlierTip := words("failed-reading-earlier-day", "tooltip")[0]
 	mustAct := text(strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].ZH, "? "),
 		strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].EN, "? "))
 	lost := words("failed-no-valid-reading-must-act", "", "12/18", "{t}")
@@ -353,7 +367,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		},
 		"lanes-rest": {
 			fact("three lanes", func(s scene) bool { return len(stripLanes(s)) == 3 }),
-			fact("one of the three lines about the rest", func(s scene) bool {
+			fact("a line about the rest", func(s scene) bool {
 				line := glance(s).LanesRest
 				return line != nil && slices.ContainsFunc(rest, func(w rows.Text) bool { return reads(*line, w) })
 			}),
@@ -386,6 +400,19 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 				return r.Plan == failedKept && r.Emphasis == wire.SurfaceEmphasisNone && r.Mark != wire.SurfaceMarkQuestion
 			}),
 			said("the full cause sentence", failedTip),
+		},
+		"failed-reading-earlier-day": {
+			anyRow("the earlier date beside the last-read label", func(r wire.SurfaceRow) bool {
+				return r.Plan == earlier
+			}),
+			anyRow("the full timestamp in the tooltip", func(r wire.SurfaceRow) bool {
+				return r.Tooltip != nil && *r.Tooltip == earlierTip
+			}),
+			anyRow("the reset time without a warning", func(r wire.SurfaceRow) bool {
+				return r.Plan != (rows.Text{}) && r.Mark == wire.SurfaceMarkNone && slices.ContainsFunc(cells(r), func(c wire.SurfaceCell) bool {
+					return c.Detail != (rows.Text{}) && c.Mark != wire.SurfaceMarkWarning
+				})
+			}),
 		},
 		"failed-reading-user-must-act": {
 			anyRow("the kept numbers, grey", func(r wire.SurfaceRow) bool { return len(cells(r)) > 0 && r.Emphasis == wire.SurfaceEmphasisNone }),
@@ -420,6 +447,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 		},
 		"some-unreadable-rest-last": {conclusion(words("some-unreadable-rest-last", "")[0])},
+		"one-readable-rest-last":    {conclusion(wholeCell(t, "one-readable-rest-last"))},
 		"conclusion-calm":           {conclusion(pace(choice(calm, 0)), choice(calm, 1))},
 		"conclusion-run-out": {
 			conclusion(words("conclusion-run-out", "", when...)[0]),
@@ -461,6 +489,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			said("the full label", words("prepaid-balance", "tooltip")[0]),
 		},
+		"tight-announced-reset": {conclusion(words("tight-announced-reset", "")[0])},
 		"announced-reset": {
 			fact("a mark on the lane", func(s scene) bool {
 				return slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Lane != nil && len(r.Lane.Announced) > 0 }) &&
@@ -546,6 +575,11 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 			continue
 		}
 		ref := refs[i]
+		for _, name := range ref.TableScene {
+			if _, known := scenes[name]; !known {
+				add("%s: no table scene %q", id, name)
+			}
+		}
 		out = append(out, sceneProblems(id, ref.Scene, scenes, facts[id], ref.Gaps, marks.differs[id])...)
 	}
 	slices.Sort(out)

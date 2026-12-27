@@ -258,6 +258,12 @@ func ScopeLabel(model string) (string, bool) {
 var namedLimits = map[string]string{"Claude/GPT": "claude_gpt", "Gemini 4 Argon": "gemini_argon"}
 var namedLimitLabels = map[string]string{"claude_gpt": "C/GPT", "gemini_argon": "Argon"}
 
+// These groups have their own allowances even when the reader supplies no model list.
+func separatePool(w Window) bool {
+	_, named := namedLimitLabels[w.LimitKey]
+	return named || w.limitName == "Other models"
+}
+
 // PoolClaude and PoolGPT are the two families of the shared pool, cut from its reviewed name.
 var PoolClaude, PoolGPT, _ = strings.Cut("Claude/GPT", "/")
 

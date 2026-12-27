@@ -779,6 +779,14 @@ struct StatusNoticePresentation {
     }
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
+    func updateHistoryDiagnostics(_ bindings: [WireCockpitUsageBinding]) {
+        let counts = TEDiagnosticsSection.sessionCounts(bindings)
+        var context = settings.editor.context
+        guard context.unconfirmedSessions != counts else { return }
+        context.unconfirmedSessions = counts
+        settings.update(context: context)
+    }
+
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
     private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
 
@@ -2751,11 +2759,12 @@ struct StatusNoticePresentation {
     func retryReading(_ tool: String) {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
         let controller = scopeConsentEntry.controller
-        controller.setRetryNotice(nil, tool: tool)
+        let running = controller.beginRetry(tool: tool)
         Task { [weak self] in
             await self?.composition.refresh(onResult: { result in
                 switch result {
-                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
+                case .success(let reply):
+                    controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running)
                 case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
                 }
             })
