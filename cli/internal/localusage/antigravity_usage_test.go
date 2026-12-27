@@ -362,6 +362,40 @@ func TestAntigravityUnlinkedStepResponses(t *testing.T) {
 	}
 }
 
+func TestAntigravityLegacyUnlinkedMirrorMerges(t *testing.T) {
+	a := agAccess(t)
+	for _, tc := range []struct {
+		name string
+		step agFix
+	}{
+		{"cache read", agFix{input: 100, response: "a", cacheRead: 50}},
+		{"identity bridge", agFix{input: 100, response: "a", message: "alias", cacheRead: 50}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			gens := map[int64][]byte{
+				1: agGenBlob("Gemini 3 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, nil),
+			}
+			if tc.step.message != "" {
+				// Only the step ties this generation's message ID to response a.
+				gens[2] = agGenBlob("Gemini 3 Pro", &agFix{input: 100, message: "alias"}, agBase(), nil, nil)
+			}
+			agWriteDB(t, path, agDB{
+				gens:  gens,
+				steps: map[int64][]byte{7: agStepBlob("", &tc.step, 0)},
+			})
+			r := agRead(t, a, path)
+			row := agFindRow(r, "gemini-3-pro")
+			if r.Availability != "ok" || len(r.Rows) != 1 || row == nil {
+				t.Fatalf("expected one complete row, got %s and %d rows", r.Availability, len(r.Rows))
+			}
+			if n64(row.Input) != 100 || n64(row.CacheRead) != 50 {
+				t.Fatalf("want 100 input and 50 cache read, got %d and %d", n64(row.Input), n64(row.CacheRead))
+			}
+		})
+	}
+}
+
 func TestAntigravityStepsStayOutBesideGenerations(t *testing.T) {
 	a := agAccess(t)
 	answer := agFix{input: 100}

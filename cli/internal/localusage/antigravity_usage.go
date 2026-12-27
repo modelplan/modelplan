@@ -1255,17 +1255,21 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		unlinked := len(gens) > 0 && !linked && !stepRows[i].compaction
 		appendStep := func(u agUsage, fallback []string) {
 			if unlinked && u.tokenBearing() {
-				// Equal counters cannot establish a copy. Only a response
-				// distinct from every generation attempt proves another call.
-				if u.responseID != "" && generationKeys["response:"+u.responseID] {
+				// Legacy mirrors must reach agDedupe to merge counter maxima
+				// and aliases. Typed databases leave mirrors to the generation.
+				mirror := u.responseID != "" && generationKeys["response:"+u.responseID]
+				if typed && mirror {
 					return
 				}
-				shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool {
-					return generationKeys[id]
-				})
-				if !allResponsesKnown || u.responseID == "" || shared {
-					dropped++
-					return
+				if !mirror {
+					// Only a distinct response proves another call.
+					shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool {
+						return generationKeys[id]
+					})
+					if !allResponsesKnown || u.responseID == "" || shared {
+						dropped++
+						return
+					}
 				}
 			}
 			c.fallback = fallback
