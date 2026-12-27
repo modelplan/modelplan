@@ -5,19 +5,20 @@ import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
-import { expiredHeading, expiredRows, expiredStatus, expiryLead, isTapeEstimate, tapeEventMark } from '../quota-events.js';
+import { tapeConclusion } from '../../../display/events.js';
+import { expiredHeading, expiredStatus, isTapeEstimate, tapeEventMark } from '../quota-events.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
-import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
+import { bar, keptAfterFailure, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, headlineOf, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
+import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, tapePlateTime } from '../tape.js';
-import { countdownOffset, eventNeighbours, plateOffset, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
+import { countdownOffset, plateOffset, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay } from '../usage.js';
 
@@ -275,28 +276,12 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (!c.rows.length) return c.screenPage !== 3 ? '' : `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
-  const { current, next } = eventNeighbours(c);
+  const { current, next, unreadable, old, headline, notice, named, event, unavailable } =
+    tapeConclusion(tapeEventList(c), c.rows, selected, now, c.tapeOffset);
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
-  // #2990: kept numbers of failed reads give no run-out, reset or availability conclusion.
-  const unreadable = !selected && nothingReadable(c.rows);
-  const old = expiredRows(selected ? [selected] : c.rows);
-  const headline = headlineOf(selected ? [selected] : c.rows);
-  const found = unreadable ? undefined : selected ? old[0]?.display.availabilityNotice : c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
-    const candidate = row.consent ? undefined : row.display.availabilityNotice;
-    return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
-      (!best || candidate.priority > best.priority) ? candidate : best;
-  }, undefined);
-  // #3206: beside the headline only the expiry notice still counts; "availability unknown" would contradict it.
-  const notice = headline && !found?.showWithAvailable ? undefined : found;
-  // #2708: one subscription's page names it; the All view names the old ones only beside a usable reading, as the engine does.
-  const named = notice?.showWithAvailable &&
-    (selected || c.rows.some(row => row.display.readingUsable && !old.includes(row)));
   const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(notice.heading));
-  // Keep the engine's expiry notice ahead of routine resets; a run-out or a return comes first, with the notice behind it.
-  const event = c.tapeOffset ? current : unreadable ? undefined : !notice ? next : notice.showWithAvailable ? expiryLead(tapeEventList(c), now) :
-    next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
   const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
-    c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
+    unavailable ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
   const eventName = event && c.local(event.row.row.name);
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
