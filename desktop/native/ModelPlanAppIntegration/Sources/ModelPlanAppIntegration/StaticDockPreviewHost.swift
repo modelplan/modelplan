@@ -207,7 +207,7 @@ struct DockHelpInteraction: Equatable {
     public private(set) var lastAppearanceError: Error?
     public var visibilityChanged: (() -> Void)?
     /// D324 / macrevb-1096-3: the widget's rings are on screen, i.e. the widget is expanded. The auto-hide sliver is
-    /// ordered in (`isVisible`) but shows no ring, so it does not count: the resource sampler then drops to 60 s.
+    /// ordered in (`isVisible`) but shows no ring, so it does not count toward resource sampling.
     public private(set) var isWidgetShown = false
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
