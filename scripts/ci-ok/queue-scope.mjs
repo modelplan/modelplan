@@ -16,7 +16,7 @@ import results from "./results.json" with { type: "json" };
 
 const SHA = /^[0-9a-f]{40}$/;
 // Families with macOS jobs only: their own paths decide.
-const MAC = ["dock-host-port", "macos-distribution", "official-dock", "u11-native", "u14-macos", "u7-credential-agent",
+const MAC = ["dock-host-port", "official-dock", "u11-native", "u14-macos", "u7-credential-agent",
   "u7-helper-producer", "verification-pointer-helper"];
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -49,6 +49,8 @@ export function queueScope({ base, mode = "" }) {
     out[`${family}-run`] = true;
   }
   for (const family of MAC) out[`${family}-run`] = matches(list(family), ownMac);
+  // neutral-build discovers the distribution tests on macOS, including Darwin-only assertions.
+  out["macos-distribution-run"] = matches(list("macos-distribution"), own);
   // The visual job has its own list, exactly the gate's (scripts/merge-gates/visual.mjs VISUAL_PATHS).
   out["u11-cockpit-visual"] = matches(list("u11-cockpit", "VISUAL_PATHS"), own) || full;
 

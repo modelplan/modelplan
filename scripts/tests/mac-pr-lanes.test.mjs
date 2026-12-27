@@ -368,6 +368,8 @@ test("#3032: a lane cancels nothing; the workflow groups decide which waiting ru
   assert.deepEqual(mac(dispatch({ pr: "3032" })), own, "a hand start joins the pull request's group");
   assert.deepEqual(mac(at("synchronize", pictures)), own, "a draft with pictures");
   assert.deepEqual(mac(at("labeled", pictures, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "hold")), none);
   // A run that will start no job must not replace the waiting real one.
   assert.deepEqual(mac(at("labeled", {}, "hold")), none);
   assert.deepEqual(mac(at("synchronize", { draft: true })), none);

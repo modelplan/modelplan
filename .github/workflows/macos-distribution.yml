@@ -38,9 +38,7 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: |
-            .github
-            scripts/ci-ok
+          sparse-checkout: .github
       - id: scope
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
@@ -51,8 +49,7 @@ jobs:
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
           queue_paths_changed() {
             git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
-            node "$GITHUB_WORKSPACE/scripts/ci-ok/mac-inputs.mjs" < "$RUNNER_TEMP/queue-changed.z" > "$RUNNER_TEMP/mac-changed.z" || exit 2
-            rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/mac-changed.z" || rc=$?
+            rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }

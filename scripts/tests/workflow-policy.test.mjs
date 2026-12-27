@@ -344,6 +344,9 @@ test("#3044: a draft starts the capture only with the label pictures and a head 
   // A ready pull request starts as before, and another label adds no run.
   for (const action of ["opened", "reopened", "ready_for_review", "synchronize"]) assert.equal(starts({ action, draft: false }), true, action);
   assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1"] }), false);
+  assert.equal(starts({ action: "labeled", label: "pictures", draft: false, labels: ["pictures"] }), true);
+  assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1", "pictures"] }), false);
+  assert.equal(starts({ action: "labeled", label: "pictures", draft: false, labels: ["pictures"], head: "someone/modelplan" }), false);
   assert.equal(starts({ event: "workflow_dispatch" }), true);
 });
 

@@ -75,14 +75,15 @@ test("#3876 an unrelated change runs every Linux family and leaves visual and Ma
   assert.deepEqual(trueOf(legacy.outputs), linuxRuns);
 });
 
-test("#3885 the #3877 repair runs contracts and skips the Macs in both queue modes", (t) => {
+test("#3885 the #3877 repair runs contracts in both modes and leaves only distribution in legacy Mac scope", (t) => {
   const s = scratch(t);
   const file = "desktop/native/tools/distribution/test_developer_id.py";
   s.commit(file);
   for (const mode of ["train", "legacy"]) {
     const group = s.run({ QUEUE_MAC_MODE: mode });
     assert.equal(group.status, 0, group.log);
-    assert.deepEqual(trueOf(group.outputs), mode === "train" ? ALWAYS : linuxRuns);
+    const expected = mode === "train" ? ALWAYS : linuxRuns;
+    assert.deepEqual(trueOf(group.outputs), [...expected, "macos-distribution-run"].sort());
     assert.equal(group.outputs["desktop-hosted"], "false");
     assert.equal(group.outputs["desktop-headless"], "false");
     if (mode === "train") {
@@ -91,13 +92,65 @@ test("#3885 the #3877 repair runs contracts and skips the Macs in both queue mod
       assert.ok(!jobs.some((job) => job.conclusion !== "skipped" && Q.onMacRunner(job)));
     }
     for (const family of ["u10-candidate", "macos-distribution", "u14-macos"]) {
-      const paths = docOf(`.github/workflows/${family}.yml`).jobs["mac-tail"].with.paths;
-      assert.equal(Tail.watchedBy(paths)([file]), false, family);
-      assert.equal(Tail.watchedBy(paths)([file, "desktop/native/a.swift"]), true, family);
+      const { paths, workflow } = docOf(`.github/workflows/${family}.yml`).jobs["mac-tail"].with;
+      const watched = Tail.watchedBy(paths, workflow);
+      assert.equal(watched([file]), family === "macos-distribution", family);
+      assert.equal(watched([file, "desktop/native/a.swift"]), true, family);
     }
   }
   s.commit("desktop/native/a.swift");
   assert.equal(s.run().outputs["desktop-smoke_mac"], "true");
+});
+
+test("#3885 legacy distribution tests require neutral-build or a verified cover, including at the window tail", async (t) => {
+  const s = scratch(t);
+  const file = "desktop/native/tools/distribution/test_beta_pipeline.py";
+  const workflow = ".github/workflows/macos-distribution.yml";
+  const { jobs } = docOf(workflow);
+  assert.ok(jobs["neutral-build"].steps.some((step) => step.run ===
+    "python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v"));
+  const base = s.commit(file);
+  const group = s.run({ QUEUE_MAC_MODE: "legacy" });
+  assert.equal(group.status, 0, group.log);
+  assert.equal(group.outputs["macos-distribution-run"], "true");
+  assert.equal(group.outputs["desktop-smoke_mac"], "false");
+  assert.equal(R.needsMac({ paths: [file] }), false);
+  const run = groupRun(replay(group.outputs, { mode: "legacy" }));
+  const leg = run.jobs.find((job) => job.name === "macos-distribution / neutral-build");
+  const waiter = run.jobs.find((job) => job.name === "macos-distribution / mac-tail / defer");
+  assert.equal(run.jobs.find((job) => job.name === "desktop / native-smoke").conclusion, "skipped");
+  assert.equal(run.jobs.find((job) => job.name === "u10-candidate / contracts").conclusion, "success");
+  for (const conclusion of ["skipped", "failure", "success"]) {
+    Object.assign(leg, { conclusion, labels: ["macos-latest"] });
+    const verdict = full(run, "legacy", false);
+    assert.equal(verdict.state, conclusion === "success" ? R.SUCCESS : R.FAILURE, verdict.why);
+  }
+  leg.conclusion = "skipped";
+  waiter.steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }];
+  const { runs } = Q.queueFamilyRuns([run]);
+  const distribution = runs.find((r) => r.path === workflow);
+  const gate = () => R.queueCommitState({ queueRuns: runs, groupSha: G, now: T0, queueMac: "legacy" });
+  assert.equal(gate().state, R.FAILURE, "a marker alone cannot cover the build");
+  const covered = distribution.jobs.map((job) => job.name === "neutral-build"
+    ? { ...job, conclusion: "success" } : { ...job, steps: [{ name: R.MAC_RAN_STEP, conclusion: "success" }] });
+  distribution.macCover = { run: { ...distribution, id: 2, head_sha: later, head_branch: `gh-readonly-queue/main/pr-8-${QUEUE_BASE}` },
+    jobs: covered, contains: true };
+  assert.equal(gate().state, R.SUCCESS, gate().why);
+  distribution.macCover.contains = false;
+  assert.equal(gate().state, R.FAILURE);
+
+  s.commit("docs/notes.md");
+  const tail = s.run({ BASE: base, QUEUE_MAC_MODE: "legacy" });
+  assert.equal(tail.outputs["macos-distribution-run"], "false");
+  const watched = Tail.watchedBy(jobs["mac-tail"].with.paths, workflow);
+  const changed = (from) => watched(s.git("diff", "--name-only", from, "HEAD").split("\n"));
+  assert.equal(changed(base), false);
+  assert.equal(changed(s.main), true);
+  const decision = await Tail.defer({ workflow, sha: G, ref: run.head_branch, repo: REPO, runId: 1,
+    readOwn: () => changed(base), readWindow: () => changed(s.main), supportsCover: () => true,
+    gh: { graphql: async () => ({ repository: { mergeQueue: { entries: { nodes: [{ headCommit: { oid: G }, pullRequest: { number: 7 }, position: 1 }], pageInfo: { hasNextPage: false } } } } }) },
+    settleMs: 0, sleep: async () => {} });
+  assert.equal(decision.mac, true, decision.why);
 });
 
 test("#2312 a desktop change runs the desktop family and its native smoke, and the GUI share only outside train mode", (t) => {
