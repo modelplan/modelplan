@@ -252,6 +252,11 @@ private actor SettingsSceneEngine: EngineClient {
             frame.setBodyHeight(page.contentHeight, reduceMotion: true)
         }
         try await Task.sleep(for: .milliseconds(100))
+        return try snapshot(frame, file: file, into: folder)
+    }
+
+    private func snapshot(_ frame: TEWindowFrame, file: String, into folder: URL) throws -> [String: Any] {
+        let window = try XCTUnwrap(frame.window)
         frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         let chrome = try XCTUnwrap(frame.superview, file)
@@ -268,7 +273,60 @@ private actor SettingsSceneEngine: EngineClient {
         }
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
-        return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+        return ["file": file, "section": try XCTUnwrap(frame.selectedSection),
+                "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    /// Stay in General from the Not set picture through the save that replaces Clear with Record.
+    private func shortcutPictures(_ app: EngineDockMenuApplication, suffix: String, into folder: URL) async throws -> [[String: Any]] {
+        let window = try XCTUnwrap(app.settingsHost.window)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+        let editor = app.settingsHost.application.editor
+        let drawn = TEWindowLook.isDrawn
+        let rows = page.subviews.compactMap { $0 as? TEWindowReadout }.map { $0.frame.midY }.sorted()
+        XCTAssertEqual(rows.count, 2)
+        _ = try await editor.store.update {
+            $0.openShortcut = ShortcutChord("O", modifiers: [.command, .shift])
+            $0.dockShortcut = ShortcutChord("D", modifiers: [.command, .shift])
+        }
+        await editor.reload()
+        frame.layoutSubtreeIfNeeded()
+        page.layoutSubtreeIfNeeded()
+        let buttons = page.controls.filter { $0.superview is TEWindowReadout }
+        XCTAssertEqual(buttons.count, 2)
+        let first = try XCTUnwrap(buttons.first)
+        let second = try XCTUnwrap(buttons.last)
+        let start = try XCTUnwrap(frame.navigationKeys.last)
+        XCTAssertTrue(window.makeFirstResponder(start))
+        var pictures = [[String: Any]]()
+        if drawn {
+            let readouts = buttons.compactMap { $0.superview as? TEWindowReadout }
+            XCTAssertEqual(readouts.map { $0.frame.midY }.sorted(), rows)
+            for readout in readouts { XCTAssertEqual(readout.bounds.width, 112) }
+            pictures.append(try snapshot(frame, file: "settings-general-shortcut-set-\(suffix)", into: folder))
+        }
+
+        func key(_ characters: String, code: UInt16) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code))
+        }
+        let tab = try key("\t", code: 48)
+        for _ in page.controls where window.firstResponder !== first { window.sendEvent(tab) }
+        XCTAssertTrue(window.firstResponder === first)
+        XCTAssertFalse(window.firstResponder === second)
+        let prefix = drawn ? "settings" : "system"
+        pictures.append(try snapshot(frame, file: "\(prefix)-general-shortcut-focus-\(suffix)", into: folder))
+        if drawn {
+            window.sendEvent(try key(" ", code: 49))
+            try await wait("the Deck shortcut clears") { editor.snapshot?.preferences.openShortcut == .unassigned }
+            let record = try XCTUnwrap(page.controls.compactMap { $0 as? NSButton }.first { ["Record", "录制"].contains($0.title) })
+            XCTAssertTrue(window.firstResponder === record)
+            XCTAssertEqual(editor.snapshot?.preferences.dockShortcut, ShortcutChord("D", modifiers: [.command, .shift]))
+            pictures.append(try snapshot(frame, file: "settings-general-shortcut-cleared-\(suffix)", into: folder))
+        }
+        return pictures
     }
 
     /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.
@@ -314,6 +372,9 @@ private actor SettingsSceneEngine: EngineClient {
                     }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
+                    if pane == "general" {
+                        images += try await shortcutPictures(app, suffix: suffix, into: folder)
+                    }
                 }
                 for notice in scenes.notices {
                     _ = try await app.settingsHost.application.editor.store.update { $0.notifications.optedIn = notice.on }
@@ -351,8 +412,20 @@ private actor SettingsSceneEngine: EngineClient {
             for (pane, key) in Self.sections + [("notifications", "section-notify")] {
                 images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                     file: "system-\(key.dropFirst("section-".count))-\(finish.rawValue)-en-US.png", into: folder))
+                if pane == "general" {
+                    images += try await shortcutPictures(app, suffix: "\(finish.rawValue)-en-US.png", into: folder)
+                }
             }
             app.settingsHost.suspend()
+            let chinese = try await launch(scenes, finish: finish, english: false)
+            await chinese.settingsHost.present(paneID: "general", origin: .userInitiated)
+            try await invent(chinese, scenes)
+            try await wait("the General page appears") {
+                let frame = chinese.settingsHost.window?.contentView as? TEWindowFrame
+                return frame?.selectedSection == "section-general" && frame?.bodyView.subviews.first is TESettingsPage
+            }
+            images += try await shortcutPictures(chinese, suffix: "\(finish.rawValue)-zh-CN.png", into: folder)
+            chinese.settingsHost.suspend()
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
         try manifest.write(to: folder.appendingPathComponent("manifest.json"))

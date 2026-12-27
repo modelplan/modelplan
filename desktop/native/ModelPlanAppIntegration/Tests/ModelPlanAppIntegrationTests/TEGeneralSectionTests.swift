@@ -160,8 +160,16 @@ import ModelPlanWire
     func testAssignedShortcutsCanBeClearedAndRecordedFromTheKeyLoop() async throws {
         let previousLook = TEWindowLook.forced
         defer { TEWindowLook.forced = previousLook }
-        TEWindowLook.forced = true
-        for language in [SettingsLanguage.english, .chinese] {
+        for drawn in [true, false] {
+            TEWindowLook.forced = drawn
+            for language in [SettingsLanguage.english, .chinese] {
+                try await checkShortcutKeyLoop(language: language)
+            }
+        }
+    }
+
+    private func checkShortcutKeyLoop(language: SettingsLanguage) async throws {
+        for useAccessibility in [false, true] {
             let editor = try await editor()
             try await editor.commit(SettingsB21Edit.language(language))
             let open = ShortcutChord("O", modifiers: [.command, .shift])
@@ -181,37 +189,56 @@ import ModelPlanWire
             section.page.frame = entry.bounds
             entry.addSubview(section.page)
             section.page.linkKeyViews(after: entry, before: entry)
+            window.makeKeyAndOrderFront(nil)
 
-            func focus(_ label: String) throws -> NSView {
+            func keyView(_ label: String) throws -> NSView {
                 section.page.layoutSubtreeIfNeeded()
                 let loop = sequence(first: entry, next: { $0.nextKeyView }).dropFirst().prefix(section.page.controls.count)
                 let view = try XCTUnwrap(loop.first { $0.accessibilityLabel() == label }, "Missing key view: \(label)")
                 XCTAssertEqual(view.accessibilityRole(), .button)
+                XCTAssertTrue(view.isAccessibilityElement())
                 XCTAssertTrue(view.canBecomeKeyView)
-                XCTAssertTrue(window.makeFirstResponder(view))
-                XCTAssertTrue(window.firstResponder === view)
                 return view
             }
 
+            func tabTo(_ label: String) throws -> NSView {
+                let target = try keyView(label)
+                let popup = try XCTUnwrap(section.page.controls.first { $0 is NSPopUpButton })
+                XCTAssertTrue(window.makeFirstResponder(popup))
+                let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
+                    isARepeat: false, keyCode: 48))
+                for _ in section.page.controls where window.firstResponder !== target { window.sendEvent(tab) }
+                XCTAssertTrue(window.firstResponder === target, label)
+                return target
+            }
+
             let english = language == .english
-            let clear = try focus(english ? "Clear shortcut for Open the Deck" : "清除打开完整面板的快捷键")
+            let clear = try tabTo(english ? "Clear shortcut for Open the Deck" : "清除打开完整面板的快捷键")
             XCTAssertEqual(clear.accessibilityValue() as? String, "⇧ ⌘ O")
             let space = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
                 isARepeat: false, keyCode: 49))
-            clear.keyDown(with: space)
+            window.sendEvent(space)
             try await waitUntil { editor.snapshot?.preferences.openShortcut == .unassigned }
             XCTAssertEqual(editor.snapshot?.preferences.dockShortcut, dock)
-            let record = try XCTUnwrap(try focus(english ? "Open the Deck" : "打开完整面板") as? NSButton)
+            let record = try XCTUnwrap(try keyView(english ? "Open the Deck" : "打开完整面板") as? NSButton)
+            XCTAssertTrue(window.firstResponder === record)
             record.performClick(nil)
             XCTAssertEqual(section.recording, .openCockpit)
             XCTAssertNil(section.capture(try chord(in: window)))
             let replacement = ShortcutChord("K", modifiers: [.control, .option])
             try await waitUntil { editor.snapshot?.preferences.openShortcut == replacement }
 
-            let clearDock = try focus(english ? "Clear shortcut for Find the Quota Bar" : "清除找到额度条的快捷键")
-            XCTAssertTrue(clearDock.accessibilityPerformPress())
+            let clearDock = try tabTo(english ? "Clear shortcut for Find the Quota Bar" : "清除找到额度条的快捷键")
+            if useAccessibility {
+                XCTAssertTrue(clearDock.accessibilityPerformPress())
+            } else {
+                window.sendEvent(space)
+            }
             try await waitUntil { editor.snapshot?.preferences.dockShortcut == .unassigned }
+            let recordDock = try keyView(english ? "Find the Quota Bar" : "找到额度条")
+            XCTAssertTrue(window.firstResponder === recordDock)
             XCTAssertEqual(editor.snapshot?.preferences.openShortcut, replacement)
         }
     }

@@ -115,7 +115,7 @@ public struct TESettingsGroup {
         for control in row.controls {
           addSubview(control)
           controlViews.append(control)
-          let focus = (control as? TEWindowRocker)?.focusView ?? control
+          let focus = (control as? TEWindowRocker)?.focusView ?? (control as? TEWindowReadout)?.focusView ?? control
           if focus.acceptsFirstResponder || focus is NSControl { controls.append(focus) }
         }
       }

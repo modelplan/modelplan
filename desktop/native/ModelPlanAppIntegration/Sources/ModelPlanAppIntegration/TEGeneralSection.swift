@@ -198,15 +198,21 @@ import ModelPlanTEShell
         readouts[action] = readout
         var controls: [NSView] = [readout]
         if chord.isUnassigned {
-            let record = TEWindowFrame.makeKey(t("录制", "Record"), style: .grey, finish: finish)
+            let label = t("录制", "Record")
+            let record: NSButton = TEWindowLook.isDrawn
+                ? TEWindowFrame.makeKey(label, style: .grey, finish: finish)
+                : SystemRecordKey(title: label, target: nil, action: nil)
             record.target = self
             record.action = action == .openCockpit ? #selector(recordOpen) : #selector(recordFind)
+            record.setAccessibilityElement(true)
             record.setAccessibilityLabel(title)
             recordKeys[action] = record
             controls.append(record)
         } else {
             readout.clearLabel = t("清除\(title)的快捷键", "Clear shortcut for \(title)")
-            readout.onClear = { [weak self] in self?.commit(.shortcut(action, .unassigned)) }
+            readout.onClear = { [weak self] moveFocus in
+                self?.commit(.shortcut(action, .unassigned), focusRecordFor: moveFocus ? action : nil)
+            }
         }
         let detail: String
         switch registration {
@@ -239,11 +245,14 @@ import ModelPlanTEShell
     }
 
     /// Saves one edit. The page re-reads the saved snapshot afterwards, so a refused edit puts the control back.
-    private func commit(_ edit: SettingsB21Edit) {
+    private func commit(_ edit: SettingsB21Edit, focusRecordFor action: ShortcutAction? = nil) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await status.save { _ = try await self.editor.commit(edit) }
             refresh()
+            guard let action, let record = recordKeys[action], let window = page.window else { return }
+            page.layoutSubtreeIfNeeded()
+            if window.makeFirstResponder(record) { record.setAccessibilityFocused(true) }
         }
     }
 
@@ -313,4 +322,10 @@ import ModelPlanTEShell
         windowObservers = []
         recording = nil
     }
+}
+
+/// Match the drawn key's Tab behaviour even when macOS limits keyboard navigation to text fields.
+@MainActor private final class SystemRecordKey: NSButton {
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
 }
