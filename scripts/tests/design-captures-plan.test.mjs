@@ -145,6 +145,14 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
 });
 
+test("a harness that reads the window layout imports its package (#3796)", () => {
+  const pilot = new URL("../../desktop/native/tools/ci/design-capture-pilot/", import.meta.url);
+  const users = fs.readdirSync(pilot).filter((name) => name.endsWith(".swift")).map((name) => [name, fs.readFileSync(new URL(name, pilot), "utf8")])
+    .filter(([, text]) => text.includes("TEWindowLayoutResource"));
+  assert.ok(users.length, "no harness reads the layout: delete this test");
+  for (const [name, text] of users) assert.match(text, /^import ModelPlanTEWindowLayout$/m, name);
+});
+
 test("the Where notices wait accepts the account line a full list states below the projects", () => {
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
   assert.match(harness, /te-where-sessions\] \.te-muted, \[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
@@ -586,6 +594,15 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const noon = "2026-12-24T12:00:00Z";
   const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
+  // The page refuses a display that breaks its schema, and the capture then waits for a picture until it times out.
+  const { conforms } = await import("../../desktop/cockpit/src/schema.ts");
+  const { definitions } = await import("../../desktop/cockpit/generated/wire.ts");
+  const names = [...new Set(harness.match(/"(quota-all|rows)-[a-z-]+"/g).map((name) => name.slice(1, -1))), "held-preview", "extreme", "none"];
+  assert.ok(names.length >= 11, names.join());
+  for (const name of names) {
+    const page = JSON.parse(JSON.stringify(scene(name)));
+    assert.ok(conforms(page, { $ref: "#/$defs/CockpitData" }, definitions), `${name}: the page refuses this data`);
+  }
   const countdowns = accounts("quota-all-named-countdown").map((account) => account.windows[2]);
   assert.deepEqual(countdowns.map((window) => [window.remainingPercent, (Date.parse(window.resetsAt) - Date.parse(noon)) / 3600000]), [[0, 2], [0, 92]]);
   assert.equal(countdowns[1].limitKey, "mcp");
@@ -647,12 +664,13 @@ test("the Remove scenario presents the app's own sheet and the Deck after it, in
   assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
 });
 
-test("the reset arrival scenarios run the pull request's captures from a harness that names none of its types (#3515)", () => {
+test("the reset arrival child processes run the pull request's captures without naming its types (#3515)", () => {
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift";
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
-  assert.doesNotMatch(harness, /import ModelPlan/);
+  const childRunner = harness.replace(/#if CAPTURE_CONFIRMED_NOT_SEEN[\s\S]*?#endif/g, "");
+  assert.doesNotMatch(childRunner, /import ModelPlan/);
   for (const [id, test, variable, names] of [
-    ["3515-te-reset-arrival-card", "testCaptureTheResetArrivalCard", "TEARRIVAL_CARD_OUTPUT",
+    ["3515-te-reset-arrival-card-states", "testCaptureTheResetArrivalCard", "TEARRIVAL_CARD_OUTPUT",
       ["card-arrived-announced", "card-arrived-confirmed", "card-arrived-earlier-day", "card-arrived-old-reading",
         "card-confirmed-cannot-tell"]],
     ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
@@ -671,33 +689,45 @@ test("the reset arrival scenarios run the pull request's captures from a harness
   }
 });
 
+test("the confirmed extra reset with an unchanged count has four card pictures (#3308)", () => {
+  const id = "3515-te-reset-arrival-card";
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift";
+  const result = plan("Design-captures: " + id, registry);
+  assert.equal(result.error, undefined);
+  const [scenario] = result.scenarios;
+  const tests = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
+  assert.deepEqual(scenario.harnessFiles, [file, tests + "DesignCapture3051.swift", tests + "HostCardHoverTestSupport.swift"]);
+  assert.equal(scenario.filter, "DesignCapture3515/testHostedDesignCapture3515ConfirmedNotSeen");
+  assert.deepEqual(scenario.swiftFlags, ["-DCAPTURE_CONFIRMED_NOT_SEEN"]);
+  const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  assert.match(harness, /func testHostedDesignCapture3515ConfirmedNotSeen\(/);
+  assert.match(harness, /card-confirmed-not-seen-/);
+  assert.deepEqual(scenario.outputs, ["silver", "black"].flatMap((finish) =>
+    ["en-US", "zh-CN"].map((locale) => `card-confirmed-not-seen-${finish}-${locale}.png`)));
+});
+
 test("manual update results and refresh counts cover both finishes and languages (#3687)", () => {
   const about = ["about-automatic-off-current", "about-automatic-off-failed"];
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
-  const native = registry.scenarios["settings-about-native"];
   const te = registry.scenarios["2487-te-settings"];
-  // The former window also dates an offer; the new window's "available" line carries no date.
-  assert.deepEqual(native.outputs, ["manifest.json", "contact-sheet.html",
-    ...pictures([...about, "about-automatic-off-available"])]);
-  assert.deepEqual(te.outputs.slice(-16), pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"]));
+  assert.deepEqual(te.outputs, ["manifest.json", "contact-sheet.html",
+    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
-    .scenarios.includes("settings-about-native"));
-  for (const scenario of [native, te]) {
-    const harness = scenario.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
-    assert.ok(harness);
-    const source = fs.readFileSync(new URL("../../" + harness, import.meta.url), "utf8");
-    assert.ok(source.includes("func " + scenario.filter.split("/")[1] + "()"));
-    assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
-  }
+    .scenarios.includes("2487-te-settings"));
+  const harness = te.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
+  assert.ok(harness);
+  const source = fs.readFileSync(new URL("../../" + harness, import.meta.url), "utf8");
+  assert.ok(source.includes("func " + te.filter.split("/")[1] + "()"));
+  assert.equal(te.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
 });
 
 test("a silver manual-result picture that came out dark is refused (#3687)", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "about-capture-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const output = path.join(dir, "settings-about-native");
+  const output = path.join(dir, "2487-te-settings");
   fs.mkdirSync(output);
-  const names = registry.scenarios["settings-about-native"].outputs.filter((name) => name.endsWith(".png"));
+  const names = registry.scenarios["2487-te-settings"].outputs.filter((name) => name.endsWith(".png"));
   const verify = (appearanceOf, bytesOf = (name) => name) => {
     const captures = names.map((name) => {
       const bytes = bytesOf(name);
@@ -729,6 +759,7 @@ test("the three later scenarios are offered for the registered directories they 
   const offered = (id) => registry.surfaces.filter((s) => s.scenarios.includes(id)).map((s) => s.path.split("/")[2]);
   assert.deepEqual(offered("3621-te-remove-subscription"), ["ModelPlanSettings"]);
   assert.deepEqual(offered("3515-te-reset-arrival-card"), ["ModelPlanTEShell"]);
+  assert.deepEqual(offered("3515-te-reset-arrival-card-states"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
 

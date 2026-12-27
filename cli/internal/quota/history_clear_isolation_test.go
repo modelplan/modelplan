@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
@@ -361,7 +362,7 @@ func TestHistoryClearErasesUnattributedLegacyCursor(t *testing.T) {
 				t.Fatalf("seed made no cursor: speed %v perf %v", s, p)
 			}
 			stripCursorSources(t, cache)
-			if got := speed.LegacyCursorSources(cache, nil)[clearTestKey(log)]; got != "" {
+			if got := speed.LegacyCursorSources(cache)[clearTestKey(log)]; got != "" {
 				t.Fatalf("seed is attributable (%q); the case needs an unattributable cursor", got)
 			}
 			if err := EraseScope(Paths{Cache: cache}, tool+".local_history", true); err != nil {
@@ -402,7 +403,7 @@ func TestHistoryClearAttributesLegacyCursorsBeforeRewriting(t *testing.T) {
 	if err := os.WriteFile(path, b, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := speed.LegacyCursorSources(cache, nil)[clearTestKey(log)]; got != "codex" {
+	if got := speed.LegacyCursorSources(cache)[clearTestKey(log)]; got != "codex" {
 		t.Fatalf("perf.json's legacy cursor not attributable before the clear: %q", got)
 	}
 	if err := EraseScope(Paths{Cache: cache}, "codex.local_history", true); err != nil {
@@ -413,8 +414,8 @@ func TestHistoryClearAttributesLegacyCursorsBeforeRewriting(t *testing.T) {
 	}
 }
 
-// Clearing one tool keeps another tool's legacy cursor that nothing in the ledgers attributes when
-// its log lies in that tool's log folder, so its already counted turn is not counted again.
+// A live grant records the file's owner in accounting. Even after both cursor ledgers lose
+// their source fields, the other tool's already counted turn must stay counted once.
 func TestHistoryClearKeepsOtherToolLegacyCursorFoundInItsLogFolder(t *testing.T) {
 	for _, cleared := range []string{"claude", "codex"} {
 		t.Run(cleared, func(t *testing.T) {
@@ -423,6 +424,9 @@ func TestHistoryClearKeepsOtherToolLegacyCursorFoundInItsLogFolder(t *testing.T)
 			home, _ := os.UserHomeDir()
 			claudeRoot := filepath.Join(t.TempDir(), "claude-config")
 			t.Setenv("CLAUDE_CONFIG_DIR", claudeRoot)
+			if _, err := consent.EnsureStore(consent.Path()); err != nil {
+				t.Fatal(err)
+			}
 			cache := t.TempDir()
 			now := time.Now().UTC()
 			seedPerfLedger(t, cache, now.Add(-time.Hour))
@@ -639,8 +643,8 @@ func TestHistoryClearDatabaseReplacedFallsBackToClearTime(t *testing.T) {
 	}
 	cleared := speed.LoadCleared(cache)
 	boundary := cleared.Tools["zai"]
-	if got := cleared.DBRows["zai"]; got != 6000 {
-		t.Fatalf("want the watermark 6000, got %d", got)
+	if got := cleared.DBRows["zai"]; got != 5000 {
+		t.Fatalf("want the cached watermark 5000, got %d", got)
 	}
 	old.Close()
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {

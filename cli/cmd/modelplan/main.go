@@ -1064,7 +1064,7 @@ func defaultEffortHint(style render.Style, st *store.Store, d *digest.Digest, re
 				}
 			}
 			current := history.Share{Model: a.Harness.Model, Effort: a.Harness.Effort,
-				Fast: (a.Harness.FastMode != nil && *a.Harness.FastMode) || a.Harness.ServiceTier == "fast"}
+				Fast: a.Harness.IsFast()}
 			v := history.SuggestDefaultEffort(cycles, current, d, now)
 			if v = history.ClaimEffortSuggestion(st.Dir, v, now); v != nil {
 				return style.EffortSuggestionShort(v)
