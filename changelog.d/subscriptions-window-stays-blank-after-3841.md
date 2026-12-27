@@ -1,0 +1,1 @@
+Reopening Subscriptions now loads a fresh page after its web process stops or the page fails to load. Any open confirmation is dismissed with the failed window. If the replacement also fails to load, Subscriptions opens in native Settings.

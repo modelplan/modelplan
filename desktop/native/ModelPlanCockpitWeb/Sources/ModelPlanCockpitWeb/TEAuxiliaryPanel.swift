@@ -30,6 +30,7 @@ import WebKit
     private var adding = false
     private var changingMode = false
     private var pageAcceptedState = false
+    private var retrying = false
     private var browser: WKWebView?
     private var page: URL?
     private var loaded = false
@@ -38,6 +39,7 @@ import WebKit
     public private(set) var window: NSWindow?
     public var onIntent: ((Intent) -> Void)?
     public var onClose: ((NSWindow) -> Void)?
+    public var onRetryFailure: (() -> Void)?
 
     public init?(bundle: VerifiedCockpitBundle, surface: TELayout.Surface) {
         guard let glass = surface.parts.first(where: { $0.id == "lcd-main" })?.rect else { return nil }
@@ -85,7 +87,10 @@ import WebKit
         window.center()
         page = destination
         update(state)
-        browser.load(URLRequest(url: destination))
+        guard browser.load(URLRequest(url: destination)) != nil else {
+            close()
+            return false
+        }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(browser)
         return true
@@ -157,6 +162,7 @@ import WebKit
                                     arguments: ["json": json], in: nil, in: .page) { [weak self, weak browser] result in
             guard let self, let browser, self.browser === browser else { return }
             if case .success(let accepted) = result, accepted as? Bool == true {
+                self.retrying = false
                 self.pageAcceptedState = true
                 self.refreshChrome()
                 return
@@ -168,13 +174,39 @@ import WebKit
 
     public func close() { window?.close() }
 
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        closeIfCurrent(webView)
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                        withError error: Error) {
+        closeIfCurrent(webView)
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        closeIfCurrent(webView)
+    }
+
+    private func closeIfCurrent(_ webView: WKWebView) {
+        guard webView === browser else { return }
+        let failedRetry = retrying
+        close()
+        if failedRetry {
+            onRetryFailure?()
+        } else {
+            retrying = true
+        }
+    }
+
     public func windowWillClose(_ notification: Notification) {
         guard let window, notification.object as? NSWindow === window else { return }
-        browser?.configuration.userContentController.removeScriptMessageHandler(forName: "tePanel")
-        browser?.configuration.userContentController.removeScriptMessageHandler(forName: "tePanelReady")
-        browser?.stopLoading()
+        let retired = browser
         browser = nil
         self.window = nil
+        retired?.navigationDelegate = nil
+        retired?.configuration.userContentController.removeScriptMessageHandler(forName: "tePanel")
+        retired?.configuration.userContentController.removeScriptMessageHandler(forName: "tePanelReady")
+        retired?.stopLoading()
         state = [:]
         page = nil
         frame = nil
@@ -182,6 +214,7 @@ import WebKit
         footer = nil
         adding = false
         changingMode = false
+        retrying = false
         pageAcceptedState = false
         loaded = false
         deliveredJSON = nil

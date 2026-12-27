@@ -9,6 +9,20 @@ import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLa
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('#3841 Subscriptions closes only the failed view, even before the first snapshot', () => {
+  const panel = native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEAuxiliaryPanel.swift');
+  for (const event of ['webViewWebContentProcessDidTerminate', 'didFailProvisionalNavigation', 'didFail navigation']) {
+    const callback = panel.split(event)[1]?.split('}')[0];
+    assert.match(callback ?? '', /closeIfCurrent\(webView\)/, event);
+  }
+  assert.match(panel, /func closeIfCurrent\(_ webView: WKWebView\) \{\s*guard webView === browser else \{ return \}/);
+  assert.match(panel, /func receive\(_ message: WKScriptMessage\) \{\s*guard message.webView === browser,/);
+  assert.match(panel, /windowWillClose[\s\S]*browser = nil[\s\S]*self.window = nil[\s\S]*loaded = false[\s\S]*deliveredJSON = nil[\s\S]*onClose\?\(window\)/);
+  const host = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/SettingsWindowHost.swift');
+  assert.match(host, /panel.onClose = \{[^}]*teSubscriptions\?\.cancel\(\)[^}]*teSubscriptions = nil/);
+  assert.match(host, /panel.onRetryFailure = [\s\S]*?current == self.request[\s\S]*?teSubscriptionsAllowed: false/);
+});
+
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
   const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
   assert.equal(/edgePageLamps = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgePageLamps);

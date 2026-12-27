@@ -196,6 +196,13 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             if let panel {
                 teWindow = panel
                 panel.onIntent = { [weak self] in self?.updateTE($0) }
+                panel.onRetryFailure = { [weak self] in
+                    Task { [weak self] in
+                        guard let self, current == self.request else { return }
+                        await self.present(paneID: "subscriptions", origin: origin,
+                                           teSubscriptionsAllowed: false, subscriptionFocus: subscriptionFocus)
+                    }
+                }
                 panel.onClose = { [weak self] window in
                     self?.teSubscriptions?.cancel()
                     self?.teSubscriptions = nil

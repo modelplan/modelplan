@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
-import ModelPlanCockpitWeb
+import WebKit
+@testable import ModelPlanCockpitWeb
+import ModelPlanTEShell
+import ModelPlanTEWindowLayout
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanSettings
@@ -9,6 +12,86 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 final class TEManagedSubscriptionsTests: XCTestCase {
+    @MainActor func testSubscriptionsReopenAfterWebFailure() async throws {
+        _ = NSApplication.shared
+        let look = TEWindowLook.forced
+        TEWindowLook.forced = false
+        defer { TEWindowLook.forced = look }
+        let layout = try XCTUnwrap(TEWindowLayoutResource.url)
+        let surface = try XCTUnwrap(TELayout.decode(Data(contentsOf: layout)).surfaces.first { $0.id == "subscriptions" })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let html = Data("""
+            <!doctype html><body><script>
+            window.modelPlanTEPanel = { receive(state) {
+                document.body.textContent = state.locale;
+                return true;
+            }};
+            window.webkit.messageHandlers.tePanelReady.postMessage('{"action":"ready"}');
+            </script></body>
+            """.utf8)
+        try html.write(to: root.appendingPathComponent("index.html"))
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1, "edition": "community", "interfaceOnly": true,
+            "files": ["index.html": VerifiedCockpitBundle.digest(html)]
+        ])
+        try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
+        let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
+        defer { panel.close() }
+        var closed = 0
+        panel.onClose = { _ in closed += 1 }
+        var fallbacks = 0
+        panel.onRetryFailure = { fallbacks += 1 }
+        func open() throws -> WKWebView {
+            XCTAssertTrue(panel.show(state: ["locale": "en"]))
+            return try XCTUnwrap(panel.window?.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
+        }
+        func waitForContent(_ web: WKWebView) async throws {
+            for _ in 0..<200 {
+                let text = try? await web.callAsyncJavaScript("return document.body.textContent", arguments: [:],
+                                                              in: nil, contentWorld: .page)
+                let key = web.window?.contentView?.subviews.compactMap { $0 as? NSButton }
+                    .first { $0.title == TEAuxiliaryPanel.addKeyTitle(chinese: false) }
+                if text as? String == "en", key?.isEnabled == true { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTFail("The page did not receive the unchanged snapshot")
+        }
+
+        let first = try open()
+        panel.webViewWebContentProcessDidTerminate(first)
+        XCTAssertNil(panel.window)
+        let second = try open()
+        XCTAssertFalse(first === second)
+        try await waitForContent(second)
+        panel.webViewWebContentProcessDidTerminate(second)
+        XCTAssertNil(panel.window)
+        let third = try open()
+        XCTAssertFalse(second === third)
+        try await waitForContent(third)
+        panel.webViewWebContentProcessDidTerminate(second)
+        let posted = try await second.callAsyncJavaScript("""
+            const handler = window.webkit?.messageHandlers?.tePanel;
+            handler?.postMessage('{"action":"close"}');
+            return !!handler;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(posted as? Bool, false)
+        XCTAssertTrue(third.window === panel.window)
+        XCTAssertEqual(closed, 2)
+
+        let error = URLError(.cannotLoadFromNetwork)
+        panel.webView(third, didFail: nil, withError: error)
+        XCTAssertNil(panel.window)
+        XCTAssertEqual(fallbacks, 0)
+        let fourth = try open()
+        panel.webView(fourth, didFailProvisionalNavigation: nil, withError: error)
+        XCTAssertNil(panel.window)
+        XCTAssertEqual(closed, 4)
+        XCTAssertEqual(fallbacks, 1)
+    }
+
     @MainActor func testD831RemoveAlertHasNoDefaultKey() {
         let alert = TEManagedSubscriptions.removalAlert(name: "Codex", language: .english, hasLocalHistory: true)
         XCTAssertEqual(alert.buttons.map(\.title), ["Remove", "Hide Instead", "Cancel"])
