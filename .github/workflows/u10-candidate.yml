@@ -84,7 +84,7 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
           EVENT: ${{ github.event_name }}
-          QUEUE_PATHS: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/(u10-candidate|macos-release|macos-distribution|macos-publication-check|macos-update|desktop|repo-checks|trusted-mac)\.yml$|source-policy\.json$|scripts/(check-source-policy|check-visual-pack|check-font-pack|check-porthole-pack|visual-pack-format|workflow-policy|dialog-policy|quota-colour)\.mjs$|scripts/step-timeout-baseline\.json$|cli/internal/render/quota_colour_generated\.go$|AGENTS\.md$|CLAUDE\.md$|data/manifest\.json$|reader/(manifest\.json|LICENSE|public-reader\.d\.mts|public-reader\.mjs)$|LICENSES/LicenseRef-ModelPlan-Visuals-1\.0\.txt$|codex/ui/kit/.*$|docs/assets/.*$)
+          QUEUE_PATHS: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/(u10-candidate|macos-(release|distribution|publication-check|update)|desktop|repo-checks|trusted-mac)\.yml$|source-policy\.json$|scripts/(check-source-policy|check-visual-pack|check-font-pack|check-porthole-pack|visual-pack-format|workflow-policy|dialog-policy|quota-colour)\.mjs$|scripts/step-timeout-baseline\.json$|cli/internal/render/quota_colour_generated\.go$|AGENTS\.md$|CLAUDE\.md$|data/manifest\.json$|reader/(manifest\.json|LICENSE|public-reader\.d\.mts|public-reader\.mjs)$|LICENSES/LicenseRef-ModelPlan-Visuals-1\.0\.txt$|codex/ui/kit/.*$|docs/assets/.*$)
         run: |
           set -eu
           full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
