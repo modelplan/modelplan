@@ -145,6 +145,14 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
 });
 
+test("a harness that reads the window layout imports its package (#3796)", () => {
+  const pilot = new URL("../../desktop/native/tools/ci/design-capture-pilot/", import.meta.url);
+  const users = fs.readdirSync(pilot).filter((name) => name.endsWith(".swift")).map((name) => [name, fs.readFileSync(new URL(name, pilot), "utf8")])
+    .filter(([, text]) => text.includes("TEWindowLayoutResource"));
+  assert.ok(users.length, "no harness reads the layout: delete this test");
+  for (const [name, text] of users) assert.match(text, /^import ModelPlanTEWindowLayout$/m, name);
+});
+
 test("the Where notices wait accepts the account line a full list states below the projects", () => {
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
   assert.match(harness, /te-where-sessions\] \.te-muted, \[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
