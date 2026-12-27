@@ -38,6 +38,9 @@ func TestAgentQuotaBlockedOutputAllowsWithdrawal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !s.AllowsScope(consent.ScopeCodexLocalHistory, consent.Passive) {
+			t.Fatal("expected an active permission before withdrawal")
+		}
 		_, err = consent.ApplyGrant(consent.Path(), consent.Grant{
 			RequestID: "withdraw", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
 			ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexLocalHistory},
