@@ -90,6 +90,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
+    func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
 
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -908,6 +909,59 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+        case "models-off-dock":
+            try await press("key-page-models")
+            let knob = try XCTUnwrap(mount.input.parts["knob"])
+            let dot = "document.querySelector('[data-role=te-dot]')"
+            let selected = "document.querySelector('[data-role=te-model-key][aria-pressed=true]')"
+            let recommended = locale == "en-US" ? "Recommended" : "推荐"
+            try await waitDOM("""
+                Array.from(document.querySelectorAll('[data-role=te-model-key]'), key => key.title).slice(0, 3)
+                    .join(',') === 'Model A,Model B,Model C' &&
+                document.querySelector('[data-act=model3]').textContent.endsWith('+1') &&
+                \(selected)?.title === 'Model A' && \(dot)?.getAttribute('aria-label')?.endsWith(' M') &&
+                document.querySelector('[data-role=te-lit-model] .model-name')?.getAttribute('aria-label') === 'Model A'
+                """)
+            try await g1Wait("the recommended tier on the knob and the first model key") {
+                mount.lastFrame?.currentTier == nil && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-1" }?.recommended == true
+            }
+            images.append(try await image("deck-models-off-dock-order"))
+
+            // Turning unfolds the levels. Holding Space returns to the baseline without folding the bars away.
+            func space(_ type: NSEvent.EventType) throws {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+                XCTAssertTrue(mount.routeKey(event))
+            }
+            func holdComparison(_ name: String, tier: String) async throws {
+                try await g1Wait("knob ready for \(name)") { mount.input.canUse(knob) && !deck.engineBusy }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                try await g1Wait("preview for \(name)") { mount.lastFrame?.previewTier != nil }
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                try space(.keyDown)
+                try await waitDOM("""
+                    document.querySelector('.te-compare-name')?.textContent === '\(name)' &&
+                    document.querySelector('.te-compare-head .te-badge')?.textContent === '★M' &&
+                    \(selected)?.title === '\(name)' && \(dot)?.getAttribute('aria-label')?.endsWith(' \(tier)') &&
+                    document.querySelector('[data-level=high] circle')?.classList.contains('current') === ('\(tier)' === 'H') &&
+                    Array.from(document.querySelectorAll('[data-role=comparison-now]'), mark => mark.textContent)
+                        .filter(text => text === '\(recommended) ★M').length === 3
+                    """)
+            }
+            try await holdComparison("Model A", tier: "M")
+            images.append(try await image("deck-models-off-dock-history-level"))
+            try space(.keyUp)
+            try await g1Wait("the preview returns after the hold") { mount.lastFrame?.previewTier != nil }
+            try await press("key-model-2")
+            try await g1Wait("the session's High on the knob and the second model key") {
+                mount.lastFrame?.currentTier?.rawValue == "H" && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-2" }?.detail == "H"
+            }
+            try await holdComparison("Model B", tier: "H")
+            images.append(try await image("deck-models-off-dock-session-level"))
+            try space(.keyUp)
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
