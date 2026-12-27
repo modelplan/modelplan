@@ -313,14 +313,15 @@ async function jobTests(job, step, repo) {
     const failed = job.steps.find((s) => s.name === step && s.conclusion === "failure");
     const start = Date.parse(failed.started_at);
     const end = Date.parse(failed.completed_at);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
     const lines = (await response.text()).split("\n").map((line) => {
       const stamp = /^\d{4}-\d\d-\d\dT[\d:.]+Z /.exec(line);
-      if (!stamp) return line;
+      if (!stamp) return "";
       const time = Date.parse(stamp[0].trim());
-      if (time < start || time >= end + 1000) return "";
+      if (!Number.isFinite(time) || time < start || time >= end + 1000) return "";
       return line.slice(stamp[0].length);
     });
-    return failedTestIds(lines.join("\n")).sort();
+    return failedTestIds(lines.join("\n"), { structuredOnly: true }).sort();
   } catch {
     return [];
   }
@@ -338,7 +339,16 @@ async function describeFailures(gh, repo, attempt, failures, annotations) {
       f.outcome = /owner Macs only|^Infrastructure admission/i.test(f.step) ? "admission refused" : "setup step failed";
       continue;
     }
-    if (!annotations.has(job.id)) annotations.set(job.id, await readJobAnnotations(gh, job.id));
+    if (!annotations.has(job.id)) {
+      try {
+        annotations.set(job.id, await readJobAnnotations(gh, job.id));
+      } catch (error) {
+        // A composite job needs stage-specific annotations. A standalone
+        // job can still supply evidence from its own failed step.
+        if (f.shared) throw error;
+        annotations.set(job.id, []);
+      }
+    }
     f.tests = testIds(annotations.get(job.id), f.step);
     if (!f.shared && !f.tests.length) f.tests = await jobTests(job, f.step, repo);
   }

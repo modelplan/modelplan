@@ -796,6 +796,53 @@ test("#3765: every hosted leg has a public name and an unresolved failure stays 
   assert.doesNotMatch(report, /runner problem|failed the same way twice/);
 });
 
+for (const scenario of ["private descriptions", "annotations unavailable", "untimestamped failure"]) {
+  test("#3765: standalone owner logs with " + scenario, async (t) => {
+    const { w, range } = seeded();
+    const logs = new Map();
+    for (const jobs of Object.values(w.jobs)) {
+      const job = jobs.find((j) => j.conclusion === "failure");
+      const step = job.steps.find((s) => s.conclusion === "failure");
+      step.started_at = "2026-12-27T01:00:00Z";
+      step.completed_at = "2026-12-27T01:01:00Z";
+      const stamp = "2026-12-27T01:00:30Z ";
+      const xctest = "Test Case '-[ExampleTests test_visible]' failed";
+      const lines = [
+        stamp + "not ok 1 - opens /Users/example-private on " + job.runner_name,
+        stamp + "✖ reads /tmp/hidden-workspace in " + job.runner_group_name + " (2ms)",
+        stamp + "not ok 2 - " + job.runner_name,
+        stamp + "✖ prefix/hidden-workspace (3ms)",
+        scenario === "untimestamped failure" ? xctest : stamp + xctest,
+      ];
+      logs.set(job.id, lines.join("\n"));
+    }
+    if (scenario === "annotations unavailable") {
+      const pages = w.gh.pages;
+      w.gh.pages = async (path) => {
+        if (path.startsWith("/check-runs/")) throw new Error("HTTP 503");
+        return pages(path);
+      };
+    }
+    t.mock.method(globalThis, "fetch", async (url) => {
+      const id = Number(url.split("/").at(-2));
+      return new Response(logs.get(id));
+    });
+    const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([R1, G]), readRange: () => range });
+    assert.equal(plan.pr, 12);
+    const body = Object.values(w.issues)[0].body;
+    const state = parseState(body);
+    for (const text of [...publicWrites(w), JSON.stringify(state)]) {
+      assert.doesNotMatch(text, /SECRET|example-private|hidden-workspace/);
+    }
+    if (scenario === "untimestamped failure") {
+      assert.doesNotMatch(body, /test_visible|failed the same way twice/);
+    } else {
+      assert.match(body, /ExampleTests.test_visible \(failed the same way twice\)/);
+      for (const leg of [...state.failed, ...state.previous]) assert.deepEqual(leg.tests, ["ExampleTests.test_visible"]);
+    }
+  });
+}
+
 test("#3765: matching owner annotations identify tests without changing product attribution", async () => {
   const { w, range } = seeded();
   w.gh.pages = async () => ({ complete: true, items: [
