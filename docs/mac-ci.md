@@ -906,8 +906,8 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
    when there is none). A re-run of a run that built, and a hand start, build again.
 
-   For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For the upper
-   layer of a two-layer native stack on `main`, `readStackMembership` must identify the live direct parent and Git
+   For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For each
+   layer above the bottom of a native stack on `main`, `readStackMembership` must identify the live direct parent and Git
    must prove that the head contains the parent's current commit. Only the changed paths use that parent. The plan
    reads Rocket exclusions from `origin/main` so an exclusion takes effect after merge (D709). An unreadable or
    unproven stack stops the plan. For any other base the remedy is still “base is not main: retarget it to main, then re-run this run”.

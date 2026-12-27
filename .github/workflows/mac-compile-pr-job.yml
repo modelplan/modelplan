@@ -119,12 +119,16 @@ jobs:
           echo "main=$main" >> "$GITHUB_OUTPUT"
           echo "Head $SHA merged into $KIND $BASE as $merged" >> "$GITHUB_STEP_SUMMARY"
       - name: Take the scripts from main
+        id: trusted
         env:
           MAIN: ${{ steps.merge.outputs.main }}
         run: |
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive "$MAIN" -- scripts desktop/native/tools/ci/design-capture-registry.json | tar -x -C "$trusted"
+          git archive "$MAIN" -- scripts desktop/native/tools/ci/design-capture-registry.json desktop/native/tools/ci/native-test-partition.json | tar -x -C "$trusted"
+          # Keep the same trusted policy across both runner invocations, before any PR code runs.
+          partition=$(python3 -I -c 'import json, sys; print(json.dumps(json.load(sys.stdin)))' < "$trusted/desktop/native/tools/ci/native-test-partition.json")
+          echo "partition=$partition" >> "$GITHUB_OUTPUT"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive "$SHA" -- scripts | tar -x -C "$trusted"
           { echo "TRUSTED=$trusted"
@@ -203,6 +207,7 @@ jobs:
         env:
           PLAN: ${{ inputs.plan }}
           PHASE: build
+          MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
         run: |
@@ -283,6 +288,7 @@ jobs:
         timeout-minutes: 45
         env:
           PHASE: test
+          MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
