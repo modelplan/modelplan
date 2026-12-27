@@ -1304,7 +1304,7 @@ async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPa
   }
 }
 
-async function replayProducerScope(firstPaths, expected, { reason, allRun = false, shared = false } = {}) {
+async function replayProducerScope(firstPaths, expected, { reason, skipLinux = false, fastPath = false, shared = false } = {}) {
   const fuzz = ".github/workflows/transport-fuzz.yml";
   const fuzzId = 100 + R.QUEUE_WORKFLOWS.indexOf(fuzz);
   await gateReplay(async ({ replay, statuses, posts, intercept, requests, setRefs, group, refs }) => {
@@ -1319,7 +1319,7 @@ async function replayProducerScope(firstPaths, expected, { reason, allRun = fals
       const workflow = R.QUEUE_WORKFLOWS[id - 100];
       if (!workflow) return;
       let jobs = replayQueueJobs(workflow);
-      if (workflow === fuzz && !allRun) {
+      if (workflow === fuzz && skipLinux) {
         jobs.find((job) => job.name === "queue-scope").steps = [
           { name: SCOPE_DECISION("run", false), conclusion: "success" },
         ];
@@ -1332,7 +1332,7 @@ async function replayProducerScope(firstPaths, expected, { reason, allRun = fals
         if (workflow === R.ANCHOR_WORKFLOW) {
           const steps = [{ name: SHARED_SCOPE_SHA(group), conclusion: "success" }];
           for (const [family, outputs] of Object.entries(SHARED_SCOPE_OUTPUTS)) for (const out of outputs) {
-            const inScope = out !== "gui" && (family !== fuzz || allRun);
+            const inScope = out !== "gui" && (family !== fuzz || !skipLinux);
             steps.push({ name: SHARED_SCOPE_DECISION(family, out, inScope), conclusion: "success" });
           }
           jobs.push({ name: SHARED_SCOPE_JOB, steps, status: "completed", conclusion: "success", labels: ["ubuntu-latest"] });
@@ -1350,19 +1350,19 @@ async function replayProducerScope(firstPaths, expected, { reason, allRun = fals
     assert.equal(result.code, 0, result.out);
     assert.equal(posts.get(group), expected, result.out);
     assert.ok(requests.includes(`/actions/runs/${fuzzId}/attempts/1/jobs`), result.out);
-    assert.equal(requests.includes(groupChecks), Boolean(reason || allRun), "the fast path skips the check-runs request");
+    assert.equal(requests.includes(groupChecks), !fastPath, "the fast path skips the check-runs request");
     if (reason) assert.match(statuses.get(group).description, reason);
   }, { firstPaths });
 }
 
 test("a modified producer reporting false scope for a watched path is rejected", async (t) => {
   const watchedPath = "scripts/test-transport-fuzz.sh";
-  const reason = /transport-fuzz: linux must succeed when producer scope changes/;
+  const reason = /transport-fuzz.*run=false/;
   await t.test("a direct producer workflow change in the local layout", async () => {
-    await replayProducerScope([".github/workflows/transport-fuzz.yml", watchedPath], R.FAILURE, { reason });
+    await replayProducerScope([".github/workflows/transport-fuzz.yml", watchedPath], R.FAILURE, { reason, skipLinux: true });
   });
   await t.test("a reusable workflow change in the shared layout cannot suppress producer work", async () => {
-    await replayProducerScope([".github/workflows/mac-tail.yml", watchedPath], R.FAILURE, { reason, shared: true });
+    await replayProducerScope([".github/workflows/mac-tail.yml", watchedPath], R.FAILURE, { reason, skipLinux: true, shared: true });
   });
 });
 
@@ -1422,7 +1422,7 @@ test("#2451: a desktop change queued behind a gate producer waits for its native
 
 test("queue entry touching only scripts/ci-ok/final.mjs passes when all producers run", async () => {
   for (const shared of [false, true]) {
-    await replayProducerScope(["scripts/ci-ok/final.mjs"], R.SUCCESS, { allRun: true, shared });
+    await replayProducerScope(["scripts/ci-ok/final.mjs"], R.SUCCESS, { shared });
   }
 });
 
@@ -1472,9 +1472,10 @@ test("each restored producer can release a pending gate by finishing last", asyn
   }
 });
 
-test("an ordinary PR keeps the simplified native path and allows legitimate scope skips", async () => {
+test("#3884 an ordinary PR needs Linux even on the simplified native path", async () => {
   for (const shared of [false, true]) {
-    await replayProducerScope(["docs/unwatched.md"], R.SUCCESS, { shared });
+    await replayProducerScope(["docs/unwatched.md"], R.SUCCESS, { shared, fastPath: true });
+    await replayProducerScope(["docs/unwatched.md"], R.FAILURE, { shared, fastPath: true, skipLinux: true });
   }
 });
 
