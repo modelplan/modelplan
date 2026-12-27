@@ -28,6 +28,7 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}}
 	columns, days := wire.SurfaceColumns{Short: text, Long: text}, 7
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: "0123456789abcdef", RowID: "codex", VendorKey: &vendor, Name: text, Plan: text, Label: text,
+		PlanIsAge: true,
 		LabelLong: text, Value: text, Unit: text, Detail: text, Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue,
 		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}, Short: &cell, Long: &cell, Tile: wire.SurfaceTileNormal, Reset: &text, NeedsUser: true, SpokenPlain: &text, RunningUntil: &now, Spoken: text, Lane: &lane, Tooltip: &text}
 	reserve := wire.SurfaceReserve{Name: text, Value: text, Expiry: text}

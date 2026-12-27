@@ -9452,6 +9452,7 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `markDimmed`: Bool
     public let `name`: RowsText
     public let `plan`: RowsText
+    public let `planIsAge`: Bool?
     public let `label`: RowsText
     public let `labelLong`: RowsText
     public let `counted`: RowsText?
@@ -9483,6 +9484,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `markDimmed`
         case `name`
         case `plan`
+        case `planIsAge`
         case `label`
         case `labelLong`
         case `counted`
@@ -9504,7 +9506,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `lane`
         case `tooltip`
     }
-    public init(`card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
+    public init(`card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `planIsAge`: Bool? = nil, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
         self.`card` = `card`
         self.`speech` = `speech`
         self.`refill` = `refill`
@@ -9515,6 +9517,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`markDimmed` = `markDimmed`
         self.`name` = `name`
         self.`plan` = `plan`
+        self.`planIsAge` = `planIsAge`
         self.`label` = `label`
         self.`labelLong` = `labelLong`
         self.`counted` = `counted`
@@ -9553,6 +9556,8 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`markDimmed` = try c.decode(Bool.self, forKey: .`markDimmed`)
         self.`name` = try c.decode(RowsText.self, forKey: .`name`)
         self.`plan` = try c.decode(RowsText.self, forKey: .`plan`)
+        if c.contains(.`planIsAge`), try c.decodeNil(forKey: .`planIsAge`) { throw WireDecodeError.invalidIdentity }
+        self.`planIsAge` = try c.decodeIfPresent(Bool.self, forKey: .`planIsAge`)
         self.`label` = try c.decode(RowsText.self, forKey: .`label`)
         self.`labelLong` = try c.decode(RowsText.self, forKey: .`labelLong`)
         if c.contains(.`counted`), try c.decodeNil(forKey: .`counted`) { throw WireDecodeError.invalidIdentity }
@@ -9599,6 +9604,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encode(`markDimmed`, forKey: .`markDimmed`)
         try c.encode(`name`, forKey: .`name`)
         try c.encode(`plan`, forKey: .`plan`)
+        try c.encodeIfPresent(`planIsAge`, forKey: .`planIsAge`)
         try c.encode(`label`, forKey: .`label`)
         try c.encode(`labelLong`, forKey: .`labelLong`)
         try c.encodeIfPresent(`counted`, forKey: .`counted`)

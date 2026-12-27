@@ -236,6 +236,9 @@ func TestGlanceTableKeptDenseOld(t *testing.T) {
 	for name, first := range map[string]sub{"old": old, "failed": failed, "kept window": keptWeek} {
 		row := drawnRow(t, at(project(sixWith(first)...), now).Glance, "codex")
 		table.holds(row.Plan == want, "%s: plan %+v, want %+v", name, row.Plan, want)
+		if !row.PlanIsAge {
+			t.Errorf("%s: the dense row must identify the plan text as an age", name)
+		}
 		if row.Long == nil || row.Long.Detail != (rows.Text{}) || row.Long.DetailShort != (rows.Text{}) {
 			t.Errorf("%s: a kept window carries a time: %+v", name, row.Long)
 		}

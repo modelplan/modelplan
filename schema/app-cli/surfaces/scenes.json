@@ -51831,6 +51831,7 @@
                 "en": "old 09:20",
                 "zh": "旧 09:20"
               },
+              "planIsAge": true,
               "label": {
                 "en": "5h",
                 "zh": "5时"
@@ -56717,6 +56718,7 @@
                 "en": "old 12/14",
                 "zh": "旧 12/14"
               },
+              "planIsAge": true,
               "label": {
                 "en": "7d",
                 "zh": "周"
@@ -56909,6 +56911,7 @@
                 "en": "old 12/5",
                 "zh": "旧 12/5"
               },
+              "planIsAge": true,
               "label": {
                 "en": "mo",
                 "zh": "月"

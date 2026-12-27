@@ -465,6 +465,26 @@ import XCTest
         }
     }
 
+    func testDenseRowShowsKeptWeekAgeBesideCurrentFiveHours() throws {
+        let (scene, now) = try Self.glance("calm_six")
+        let index = try XCTUnwrap(scene.rows.firstIndex { $0.short != nil && $0.long != nil })
+        let surface = try Self.edited(scene) { rows in
+            rows[index]["plan"] = Self.text("old 09:20", "旧 09:20")
+            rows[index]["planIsAge"] = true
+        }
+        let row = surface.rows[index]
+        XCTAssertEqual(row.emphasis, .value)
+        XCTAssertEqual(row.short?.emphasis, .value)
+        XCTAssertEqual(row.long?.emphasis, WireSurfaceEmphasis.none)
+        for chinese in [false, true] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "dense-kept-week")
+            let age = chinese ? "旧 09:20" : "old 09:20"
+            let tag = try XCTUnwrap(drawn.lines.first { $0.text == age }, age)
+            XCTAssertFalse(tag.cut, age)
+            XCTAssertEqual(tag.frame.minY + 0.8 * tag.size, 58.5 + CGFloat(index) * 32, accuracy: 0.01)
+        }
+    }
+
     /// Behind a dense name an earlier day is its date alone (#3320), so the tag is whole beside its "?" and the name keeps
     /// at least four letters. The rows are the engine's own.
     func testADenseRowReadOnAnEarlierDayKeepsItsDateAndFourLettersOfItsName() throws {

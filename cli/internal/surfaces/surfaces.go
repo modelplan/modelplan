@@ -399,6 +399,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	if b.dense && (row.Mark != wire.SurfaceMarkQuestion || m.left != nil) {
 		if at := b.keptAt(m); at != nil {
 			row.Plan = wordf("旧 %s", "old %s", b.timeOrDate(*at))
+			row.PlanIsAge = true
 		}
 	}
 	row.Tooltip = b.tooltip(m, row)
