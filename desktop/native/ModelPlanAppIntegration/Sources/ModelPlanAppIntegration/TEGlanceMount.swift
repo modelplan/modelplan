@@ -1,7 +1,73 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanCockpitWeb
 import ModelPlanEngineClient
 import ModelPlanWire
+
+/// A press owns the outline until cancellation or the Deck's arrival. The panel never takes focus or input.
+@MainActor final class TEPlaceCue {
+    private(set) var outline: NSPanel?
+    private var held: TEDeckArrival?
+    private var wait: Task<Void, Never>?
+    private var ticket = 0
+    var waiting: Bool { wait != nil }
+    var pressed: TEDeckArrival? { held }
+
+    func press(_ arrival: TEDeckArrival?) {
+        guard !waiting else { return }
+        cancel()
+        held = arrival
+        guard let arrival, arrival.far else { return }
+        let panel = NSPanel(contentRect: arrival.target, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .floating
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView?.wantsLayer = true
+        if let layer = panel.contentView?.layer {
+            layer.cornerRadius = TEGlanceGeometry.cornerRadius
+            layer.borderWidth = 2
+            layer.borderColor = NSColor.labelColor.cgColor
+        }
+        outline = panel
+        panel.orderFrontRegardless()
+    }
+
+    func cancel() {
+        ticket += 1
+        wait?.cancel()
+        wait = nil
+        held = nil
+        outline?.orderOut(nil)
+        outline = nil
+    }
+
+    func release(open: @escaping @MainActor (TEDeckArrival?) -> Void) {
+        wait?.cancel()
+        wait = nil
+        var arrival = held
+        held = nil
+        guard let delay = arrival?.delay, delay > .zero else {
+            cancel()
+            open(arrival)
+            return
+        }
+        let current = ticket
+        arrival?.finished = { [weak self] in
+            if self?.ticket == current { self?.cancel() }
+        }
+        wait = Task { @MainActor [weak self, arrival] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.wait = nil
+            if arrival?.keepsOutline != true { self.outline?.orderOut(nil); self.outline = nil }
+            open(arrival)
+        }
+    }
+}
 
 extension EngineDockMenuApplication {
     /// The native face in the Glance panel, fed by the engine's rows (`TEEngineSurfaces`) and the store's unread alerts.

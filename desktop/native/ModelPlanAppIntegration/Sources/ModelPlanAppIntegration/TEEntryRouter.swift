@@ -29,7 +29,7 @@ enum TEEntry: Equatable {
     /// The Deck's collapse key, ⌘W, or Esc once the Deck's page has no inner level left to leave.
     case deckClose
 
-    /// The presses a double click can deliver twice to one control.
+    /// Repeated presses on the same control and display.
     fileprivate var isToggle: Bool {
         switch self {
         case .markClick, .widgetTile, .widgetTopKey: return true
@@ -53,7 +53,7 @@ enum TEEntry: Equatable {
 }
 
 /// Where the Glance grows from and shrinks back to.
-enum TEEntryOrigin: Equatable { case mark, widget }
+enum TEEntryOrigin: Equatable { case mark }
 
 /// The Deck's selection; nil in a decision or an effect keeps the Deck's current one.
 enum TEDeckScope: Equatable { case all, subscription(String) }
@@ -203,7 +203,7 @@ enum TESurfaceRule {
 /// The Glance (速览) window, attached by its owner. It only draws and moves; every decision about when it shows comes
 /// from `TEEntryCoordinator`.
 @MainActor protocol TEGlanceSurface: AnyObject {
-    /// Grow from under the mark on `display` (or beside the widget); an interrupted close reverses from where it is.
+    /// Grow from under the mark on `display`; an interrupted close reverses from where it is.
     func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?)
     /// Shrink back to where it came from; an interrupted open reverses from where it is.
     func close()
@@ -264,7 +264,7 @@ enum TESurfaceRule {
     /// The display the open Glance is on (the entry's display when it was shown).
     private(set) var glanceDisplay: CGRect?
     private var pendingDeck: (display: CGRect?, at: UInt64)?
-    private var lastToggle: (entry: TEEntry, at: UInt64)?
+    private var lastToggle: (entry: TEEntry, display: CGRect?, at: UInt64)?
     private var running = false
     private var queued: [(TEEntry, CGRect?, CGPoint?)] = []
 
@@ -311,12 +311,21 @@ enum TESurfaceRule {
         TESurfaceRule.decide(.pointAtCell(id), open: surfaces(display: nil))?.surface == .card
     }
 
+    func landsDeck(_ entry: TEEntry, display: CGRect?) -> Bool {
+        !isRepeat(entry, display: display, at: now()) && TESurfaceRule.decide(entry, open: surfaces(display: display))?.place == .deckPlace
+    }
+
+    private func isRepeat(_ entry: TEEntry, display: CGRect?, at: UInt64) -> Bool {
+        guard let last = lastToggle, last.entry == entry, last.display == display, at >= last.at else { return false }
+        return at - last.at < doubleClickMs()
+    }
+
     @discardableResult
     func handle(_ entry: TEEntry, display: CGRect? = nil, point: CGPoint? = nil) -> [TEEntryEffect] {
         if entry.isToggle {
             let at = now()
-            if let last = lastToggle, last.entry == entry, at >= last.at, at - last.at < doubleClickMs() { return [] }
-            lastToggle = (entry, at)
+            if isRepeat(entry, display: display, at: at) { return [] }
+            lastToggle = (entry, display, at)
         }
         if running { queued.append((entry, display, point)); return [] }
         running = true

@@ -10,6 +10,68 @@ import ModelPlanWire
 /// F01 (daily audit 2026-12-12, P0): the native Glance opened from the menu-bar mark shows content in its content host,
 /// with its controls live. GUI leg (status bar, panels, WebKit).
 @MainActor final class TEGlanceMountTests: XCTestCase {
+    func testPlaceCueThresholdAndArrival() {
+        let target = CGRect(x: 200, y: 100, width: 400, height: 500)
+        let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
+        let glance = CGRect(x: 0, y: 0, width: 368, height: 424)
+        func arrival(_ distance: CGFloat, reduced: Bool = false) -> TEDeckArrival {
+            TEDeckArrival(landing: landing, point: .zero,
+                          glance: glance.offsetBy(dx: target.midX - glance.midX + distance, dy: target.maxY - glance.maxY),
+                          reduced: reduced)
+        }
+        let cue = TEPlaceCue()
+        XCTAssertNil(cue.outline)
+        cue.press(arrival(160))
+        XCTAssertNil(cue.outline)
+        XCTAssertEqual(arrival(160).delay, .zero)
+        let far = arrival(161)
+        XCTAssertEqual(far.delay, .milliseconds(90))
+        XCTAssertEqual(far.duration, 0.24)
+        XCTAssertEqual(far.offset, CGPoint(x: 24, y: 0))
+        XCTAssertFalse(far.keepsOutline)
+        cue.press(far)
+        XCTAssertEqual(cue.outline?.frame, target)
+        XCTAssertTrue(cue.outline?.ignoresMouseEvents == true)
+        cue.cancel()
+        XCTAssertNil(cue.outline)
+        let widget = TEDeckArrival(landing: landing, point: CGPoint(x: 340, y: 270), glance: nil, reduced: false)
+        XCTAssertFalse(widget.far)
+        XCTAssertEqual(widget.duration, 0.20)
+        XCTAssertEqual(widget.offset, CGPoint(x: -6, y: -8))
+        let distantWidget = TEDeckArrival(landing: landing, point: CGPoint(x: 280, y: 190), glance: nil, reduced: false)
+        XCTAssertTrue(distantWidget.far)
+        XCTAssertEqual(hypot(distantWidget.offset.x, distantWidget.offset.y), 24, accuracy: 1e-9)
+        XCTAssertEqual(distantWidget.delay, .milliseconds(90))
+    }
+
+    func testReducedMotionKeepsThePlaceThroughTheFade() async throws {
+        let cue = TEPlaceCue()
+        defer { cue.cancel() }
+        let target = CGRect(x: 400, y: 200, width: 400, height: 500)
+        let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
+        let arrival = TEDeckArrival(landing: landing, point: .zero, glance: nil, reduced: true)
+        XCTAssertEqual(arrival.offset, .zero)
+        XCTAssertEqual(arrival.duration, 0.15)
+        XCTAssertTrue(arrival.keepsOutline)
+        cue.press(arrival)
+        var opened: TEDeckArrival?
+        let start = ContinuousClock.now
+        cue.release { opened = $0 }
+        XCTAssertNil(opened)
+        XCTAssertEqual(cue.outline?.frame, target)
+        for _ in 0..<100 where opened == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(90))
+        XCTAssertEqual(try XCTUnwrap(opened).target, target)
+        XCTAssertNotNil(cue.outline)
+        opened?.finished?()
+        XCTAssertNil(cue.outline)
+        cue.press(arrival)
+        cue.release { _ in XCTFail("cancelled arrival opened") }
+        cue.cancel()
+        try await Task.sleep(for: .milliseconds(110))
+        XCTAssertNil(cue.outline)
+    }
+
     /// The Deck as the entry sees it.
     @MainActor private final class DeckConsole: EngineRowsConsoleSurface {
         var shows = 0

@@ -46,6 +46,9 @@ struct StatusNoticePresentation {
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
+    let placeCue = TEPlaceCue()
+    var deckLanding: ((CGPoint, CGRect?) -> CockpitDeckPlacement.Result?)?
+    var setDeckArrival: ((TEDeckArrival?) -> Void)?
     /// The Glance surface (TE phase 3, part 2). Until one is attached the mark's left click is consumed and Open Glance
     /// is disabled.
     var teGlance: TEGlanceSurface? {
@@ -69,6 +72,10 @@ struct StatusNoticePresentation {
         guard let content = teGlanceContent else { return }
         guard let glance = teGlance as? TEGlanceWindow else { content.enabled = false; return }
         content.route = { [weak glance] entry in glance?.environment.route(entry) }
+        (content as? TEGlanceNativeContent)?.panelPress = { [weak self] down in
+            guard let self else { return }
+            self.placeCue.press(down ? self.arrival(at: nil) : nil)
+        }
         content.enabled = true
         glance.content = content
     }
@@ -558,6 +565,10 @@ struct StatusNoticePresentation {
             self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
         }
         composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
+        composition.dock.teWidgetPlacePress = { [weak self] point in
+            guard let self else { return }
+            self.placeCue.press(point.flatMap { self.arrival(at: $0) })
+        }
         composition.dock.teWidgetEntryRequested = { [weak self] id, point in
             self?.teWidgetEntry(subscriptionID: id, at: point) ?? false
         }
@@ -1371,6 +1382,8 @@ struct StatusNoticePresentation {
         await coordinator.stop()
     }
     private func withdrawForLifecycle() {
+        placeCue.cancel()
+        setDeckArrival?(nil)
         guard !terminating else { return }
         if !dockPresentationGateOpen { launchOpen = nil }
         // Scrub before Dock suspension: its callbacks may synchronously rebuild the status menu.
@@ -1941,7 +1954,6 @@ struct StatusNoticePresentation {
     /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
     /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
     private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
-        guard origin == .mark else { return nil }
         return Self.glanceMarkAnchor(click: teMarkRect, reported: status?.button?.window.map(\.frame), display: display)
     }
     /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
@@ -1958,41 +1970,67 @@ struct StatusNoticePresentation {
         let select: @MainActor (TEDeckScope?) -> Void = { [weak self] scope in if let scope { self?.selectTEDeckScope?(scope) } }
         func middle(_ display: CGRect?) -> CGPoint? { display.map { CGPoint(x: $0.midX, y: $0.midY) } }
         performers.showGlance = { [weak self] offers, display in
+            self?.placeCue.cancel()
             self?.teGlance?.show(origin: .mark, offersDeck: offers, display: display); self?.refreshStatusTooltip() }
         performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
         performers.surfaceFollows = { [weak self] in self?.teGlance?.surfaceFollows() }
         performers.expandGlance = { [weak self] scope, display in
             guard let self else { return }
             // Read before Glance hands off: where it was let go, or where it stands (P2-50 rules 3 and 4).
-            self.pendingGlance = self.releasedGlance
+            let arrival = self.placeCue.pressed
+            let source = self.releasedGlance
                 ?? (self.teGlance as? TEGlanceWindow)?.placement.map { CockpitDeckPlacement.Entry.glanceExpand($0.frame) }
-            defer { self.pendingGlance = nil }
-            self.teGlance?.handOffToDeck()
-            self.showConsole(openPoint: middle(display))
-            select(scope)
+            if arrival?.far == true { self.teGlance?.close() }
+            else { self.teGlance?.handOffToDeck() }
+            self.placeCue.release { [weak self] arrival in
+                guard let self else { return }
+                self.setDeckArrival?(arrival)
+                self.pendingGlance = source
+                defer { self.pendingGlance = nil }
+                self.showConsole(openPoint: middle(display))
+                select(scope)
+            }
         }
         performers.openDeck = { [weak self] scope, point, display in
             // D881: an entry with a display and no press point is a menu's (its help entry too): it acts on that
             // display, a detached Deck included. A press opens where it was made; the shortcut names neither.
-            if point == nil, let display { self?.showConsole(menuDisplay: display) }
-            else { self?.showConsole(openPoint: point) }
-            select(scope)
+            guard let self else { return }
+            self.placeCue.release { [weak self] arrival in
+                self?.setDeckArrival?(arrival)
+                if point == nil, let display { self?.showConsole(menuDisplay: display) }
+                else { self?.showConsole(openPoint: point) }
+                select(scope)
+            }
         }
         performers.moveDeck = { [weak self] scope, display in
             guard let self else { return }
             // Pulled down here while the Deck stands on another display: it comes to where Glance was let go.
-            self.pendingGlance = self.releasedGlance
-            defer { self.pendingGlance = nil }
-            self.moveDeck(to: middle(display))
-            select(scope)
+            let source = self.releasedGlance
+            self.placeCue.release { [weak self] arrival in
+                guard let self else { return }
+                self.pendingGlance = source
+                defer { self.pendingGlance = nil }
+                self.setDeckArrival?(arrival)
+                self.moveDeck(to: middle(display))
+                select(scope)
+            }
         }
         // Minimised: restored; on another Space or behind a full-screen app: onto this one; never to another display.
-        performers.raiseDeck = { [weak self] scope in self?.showConsole(); select(scope) }
-        performers.selectInDeck = { select($0) }
-        performers.closeDeck = { [weak self] in self?.console?.requestClose(); self?.refreshStatusTooltip() }
+        performers.raiseDeck = { [weak self] scope in self?.placeCue.cancel(); self?.showConsole(); select(scope) }
+        performers.selectInDeck = { [weak self] scope in self?.placeCue.cancel(); select(scope) }
+        performers.closeDeck = { [weak self] in
+            self?.placeCue.cancel()
+            self?.setDeckArrival?(nil)
+            self?.console?.requestClose()
+            self?.refreshStatusTooltip()
+        }
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
-                                  doubleClickMs: { UInt64(NSEvent.doubleClickInterval * 1000) }, deckFacts: { [weak self] in
-            guard let self, let console = self.console, console.isShowing else { return .closed }
+                                  doubleClickMs: { 300 }, deckFacts: { [weak self] in
+            guard let self else { return .closed }
+            if self.placeCue.waiting {
+                return .init(showing: true, visibleToUser: false, display: nil)
+            }
+            guard let console = self.console, console.isShowing else { return .closed }
             // An open asked for while the closed page is still being cleared: the Deck is on its way, not covered.
             let reopening = self.currentCockpitPage?()?.isClearingAfterClose == true && !console.isClosing
             return .init(showing: true, visibleToUser: reopening || console.isVisibleToUser,
@@ -2001,6 +2039,15 @@ struct StatusNoticePresentation {
                          closing: console.isClosing, content: self.teDeckScope?() ?? .all)
         }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
     }
+    private func arrival(at widget: CGPoint?) -> TEDeckArrival? {
+        let glance = widget == nil ? (teGlance as? TEGlanceWindow)?.placement?.frame : nil
+        guard let point = widget ?? glance.map({ CGPoint(x: $0.midX, y: $0.maxY) }),
+              let landing = deckLanding?(point, glance) else { return nil }
+        guard teEntry.landsDeck(widget == nil ? .glanceToDeck : .widgetTopKey, display: teDisplay(at: point)) else { return nil }
+        return TEDeckArrival(landing: landing, point: point, glance: glance,
+                             reduced: composition.latestSettings?.effective.reduceMotion ?? false)
+    }
+
     /// #2624: a cell, row or key was pressed on a display the open Deck is not on: it comes to its place there.
     private func moveDeck(to point: CGPoint?) {
         if let console, let point {

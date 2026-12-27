@@ -86,7 +86,7 @@ test('#2014 the slow factor for review recordings is off by default and applied 
   const geometry = using(/\bslow\b/, glance + 'Geometry.swift');
   assert.equal(geometry.length, 4);
   assert.match(geometry[0], /^static func duration\(.*slow: Double = 1\) -> Double \{$/);
-  assert.equal(geometry[1], 'return full * (opening ? 1 - p : p) * slow');
+  assert.equal(geometry[1], 'return remaining == 0 ? 0 : full * max(0.4, remaining) * slow');
   assert.match(geometry[2], /^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/);
   assert.equal(geometry[3], 'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)');
 });

@@ -29,6 +29,8 @@ import ModelPlanWire
 
     let environment: Environment
     var route: ((TEEntry) -> Void)?
+    var panelPress: ((Bool) -> Void)?
+    private var holdingPanel = false
     var onViewChanged: (() -> Void)?
     var enabled = false {
         didSet { if !enabled { didHide() } }
@@ -62,6 +64,7 @@ import ModelPlanWire
     }
 
     func didHide() {
+        endPanelPress()
         shown = false
         ready = nil
         opened = nil
@@ -107,6 +110,7 @@ import ModelPlanWire
         next.deckPlace = environment.deckPlace()
         next.hovered = interaction.hovered
         next.pressed = interaction.pressed
+        if holdingPanel, next.pressed != .panelKey { endPanelPress() }
         next.focused = interaction.focused
         face.show(next)
         return surface
@@ -126,7 +130,17 @@ import ModelPlanWire
 
     func down(at point: CGPoint, primary: Bool) {
         interaction.down(target(at: point), at: point, primary: primary)
+        if interaction.pressed == .panelKey, !holdingPanel {
+            holdingPanel = true
+            panelPress?(true)
+        }
         redraw()
+    }
+
+    private func endPanelPress() {
+        guard holdingPanel else { return }
+        holdingPanel = false
+        panelPress?(false)
     }
 
     func drag(to point: CGPoint) {
@@ -137,6 +151,7 @@ import ModelPlanWire
 
     func up(at point: CGPoint) {
         let action = interaction.up(target(at: point), at: point)
+        if action == .route(.glanceToDeck) { holdingPanel = false }
         redraw()
         if let action { perform(action) }
     }

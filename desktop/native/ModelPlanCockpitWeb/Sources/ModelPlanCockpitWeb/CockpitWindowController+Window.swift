@@ -61,6 +61,21 @@ extension CockpitWindowController {
     (window as? CockpitPanel)?.deckShadow?.animator().alphaValue = alpha
   }
 
+  private func beginArrival(_ arrival: TEDeckArrival, in panel: NSWindow) -> CGRect {
+    let destination = panel.frame
+    if arrival.offset != .zero {
+      panel.setFrame(destination.offsetBy(dx: arrival.offset.x, dy: arrival.offset.y), display: false)
+    }
+    return destination
+  }
+
+  private func animateArrival(_ arrival: TEDeckArrival, in panel: NSWindow, to destination: CGRect, context: NSAnimationContext) {
+    context.duration = arrival.duration
+    context.timingFunction = arrival.reduced ? CAMediaTimingFunction(name: .linear)
+      : CAMediaTimingFunction(controlPoints: 0.3, 0.4, 0.15, 1)
+    if arrival.offset != .zero { panel.animator().setFrame(destination, display: true) }
+  }
+
   public func prewarm() {
     guard web == nil, !bridge.disposed, !ending else { return }
     build()
@@ -68,6 +83,8 @@ extension CockpitWindowController {
   public func open() {
     // P2-50 rule 3: an open that waits for the kept page's clear keeps Glance's frame for then.
     if freezeInProgress { reopenAfterFreeze = true; reopenGlance = shellSession.nextGlance; return }
+    let arrival = usesTE ? shellSession.nextArrival : nil
+    shellSession.nextArrival = nil
     // G3-123: an open during a running entrance (fade) continues that transition's clock.
     if closeTask != nil || fadeEntranceTiming == nil {
       transitionTiming.beginOpen(requestedAt: CockpitTimingLog.clickAt)
@@ -112,17 +129,21 @@ extension CockpitWindowController {
       publishPluginState()
       installOutsideMonitors()
       occlusionReported = false
-      panel.alphaValue = appearance.reduceMotion ? 1 : 0
+      let fadeIn = arrival != nil || !appearance.reduceMotion
+      let destination = arrival.map { beginArrival($0, in: panel) } ?? panel.frame
+      panel.alphaValue = fadeIn ? 0 : 1
       orderFrontActivated(panel)
-      if !appearance.reduceMotion {
+      if fadeIn {
         fadeEntranceTimingCount += 1
         let fade = fadeEntranceTimingCount
         fadeEntranceTiming = fade
         NSAnimationContext.runAnimationGroup({ context in
-          context.duration = Self.openFade
+          if let arrival { animateArrival(arrival, in: panel, to: destination, context: context) }
+          else { context.duration = Self.openFade }
           Self.animateOpacity(of: panel, to: 1)
         }, completionHandler: { [weak self] in
           Task { @MainActor in
+            arrival?.finished?()
             guard let self else { return }
             if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
             guard self.closeTask == nil, !self.ending else { return }
@@ -134,7 +155,7 @@ extension CockpitWindowController {
       }
       timing(transitionTiming.openStage("window-visible"))
       #if MODELPLAN_TEST_ONLY_SPI
-        verificationEntrance?(appearance.reduceMotion ? "instant" : "fade")
+        verificationEntrance?(fadeIn ? "fade" : "instant")
       #endif
       onShellChanged?()
       applyPresentationTraits()
@@ -151,7 +172,7 @@ extension CockpitWindowController {
     if wasClosing {
       // Reopening cancels the fade and restores the layout frame.
       NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0
+        context.duration = arrival.map { max(0.4 * $0.duration, $0.duration * Double(1 - panel.alphaValue)) } ?? 0
         Self.animateOpacity(of: panel, to: 1)
         panel.animator().setFrame(panel.frame, display: false)
       }
@@ -161,7 +182,17 @@ extension CockpitWindowController {
     }
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
-    panel.alphaValue = 1
+    if let arrival, !wasClosing {
+      let destination = beginArrival(arrival, in: panel)
+      panel.alphaValue = 0
+      NSAnimationContext.runAnimationGroup({ context in
+        animateArrival(arrival, in: panel, to: destination, context: context)
+        Self.animateOpacity(of: panel, to: 1)
+      }, completionHandler: {
+        Task { @MainActor in arrival.finished?() }
+      })
+    } else if arrival == nil { panel.alphaValue = 1 }
+    else { arrival?.finished?() }
     // b9-owner-81: every open path (cold or shown, attached or detached) activates the app before ordering front.
     bringToFront(panel)
     timing(transitionTiming.openStage("window-visible"))
