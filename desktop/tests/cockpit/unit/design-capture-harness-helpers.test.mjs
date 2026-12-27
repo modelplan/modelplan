@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // #3660: the capture job restores the subject head's test directory and copies in only a scenario's harnessFiles
-// (.github/workflows/mac-compile-pr-job.yml). The subject head is older than main, so a staged file that calls a helper
-// from a file the scenario does not stage fails to compile as soon as that helper is new. No Swift is compiled here: the
+// (.github/workflows/mac-compile-pr-job.yml). Both sets of files come from the same head. No Swift is compiled here: the
 // test reads names. It reports every name that a staged file takes from an unstaged file of the test target or of the
 // harness directory, unless the name is in `onSubjectHeads`. It does not see a helper that keeps its name and changes
 // its parameters.
@@ -17,11 +16,11 @@ const registry = JSON.parse(read('desktop/native/tools/ci/design-capture-registr
 const sources = new Map([TESTS, PILOT].flatMap(dir => readdirSync(new URL(dir, root), { recursive: true })
   .filter(name => name.endsWith('.swift')).map(name => [dir + name, read(dir + name)])));
 
-// Helpers that staged files take from unstaged ones, and that subject heads already have: each was declared in the test
-// target of main at 355503394. Add a name only after you have seen it on the heads that declare the scenario; otherwise
-// list its file in that scenario's harnessFiles.
+// Helpers that staged files take from unstaged files in the head's integration test target.
 const onSubjectHeads = `
   CommunityCockpitEntryTests CommunityCockpitEntryTests.repoRoot
+  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.failureRows DesignCapture3051.providerID
+  SettingsWindowCaptureTests SettingsWindowCaptureTests.drawKiroSettings
   RouteClient RouteClient.cockpit RouteClient.cockpitPending RouteClient.cockpitWaiter RouteClient.refresh RouteClient.stop
   RouteClient.suspendCockpit
   SettingsJourneyClient SettingsJourneyClient.cockpit SettingsJourneyClient.context SettingsJourneyClient.refresh
@@ -223,7 +222,13 @@ test('every capture scenario stages the files of the helpers its harness takes f
 });
 
 test('each name listed as present on subject heads is still taken from an unstaged file (#3660)', () => {
-  const taken = new Set(Object.values(registry.scenarios).flatMap(scenario => [...borrowed(scenario).keys()]));
+  const taken = new Set();
+  for (const scenario of Object.values(registry.scenarios)) {
+    for (const [symbol, { declaredIn }] of borrowed(scenario)) {
+      if (onSubjectHeads.includes(symbol)) assert.ok(declaredIn.startsWith(TESTS), `${symbol} in ${declaredIn}`);
+      taken.add(symbol);
+    }
+  }
   assert.deepEqual(onSubjectHeads.filter(symbol => !taken.has(symbol)), []);
 });
 
@@ -253,4 +258,88 @@ test('a helper that only an unstaged file declares is reported, and staging its 
   assert.deepEqual(symbols(scenario), ['Helper', 'Helper.draw', 'Helper.interpolated', 'Journeys']);
   assert.deepEqual(symbols({ ...scenario, swiftFlags: ['-DEXTRA'] }), ['Helper', 'Helper.draw', 'Helper.interpolated', 'Journeys', 'flagged']);
   assert.deepEqual(symbols({ ...scenario, harnessFiles: ['Harness.swift', 'Helper.swift', 'Journeys.swift'] }), []);
+});
+
+// Two compile errors of one capture run that names alone can show (#3607).
+/** Every `@_spi` member or type of the product modules: its group and the module that declares it. */
+const spiDeclarations = new Map(readdirSync(new URL('desktop/native/', root), { recursive: true })
+  .flatMap(name => {
+    const module = /^(?:[^/]+\/Sources\/([^/]+)|(ModelPlanDock))\/.*\.swift$/.exec(name);
+    if (!module || name.includes('.build/')) return [];
+    const declaration = /@_spi\((\w+)\)(?:\s+@\w+)*(?:\s+(?:public|final|static|nonisolated|private\(set\)))*?\s+(?:var|let|func|struct|class|enum|protocol|actor|typealias)\s+(?!func\b|var\b)(\w+)/g;
+    return [...read('desktop/native/' + name).matchAll(declaration)]
+      .map(([, group, symbol]) => [symbol, { group, module: module[1] ?? module[2] }]);
+  }));
+
+/** The `@_spi` names that a staged file uses without importing their group from their module. */
+function hiddenSPI(scenario, files = sources, spi = spiDeclarations) {
+  const flags = new Set(['DEBUG', ...scenario.swiftFlags.map(flag => flag.slice(2))]);
+  return scenario.harnessFiles.flatMap(file => {
+    const text = files.get(file), own = facts(file, text, flags);
+    const imports = new Set([...active(tokens(text), flags).join(' ')
+      .matchAll(/@ _spi \( (\w+) \) (?:@ testable )?import (\w+)/g)].map(([, group, module]) => `${group} ${module}`));
+    return [...new Set(own.uses.map(use => use.name))]
+      .filter(name => spi.has(name) && !own.members.has(name) && !own.bound.has(name))
+      .filter(name => !imports.has(`${spi.get(name).group} ${spi.get(name).module}`))
+      .map(name => `${file.split('/').at(-1)} uses ${name} without @_spi(${spi.get(name).group}) import ${spi.get(name).module}`);
+  });
+}
+
+/**
+ * Local functions inside a closure that call a method of the harness's own type and do not say `@MainActor`. The
+ * compiler of the capture job does not give them the closure's actor, so that call does not compile.
+ */
+function unisolated(list, methods = parse(list).members) {
+  const out = [], closures = [];
+  /** A brace that opens a closure with named arguments: `{ a, b in`. */
+  const takesArguments = i => {
+    for (; i < list.length && /^(?:[A-Za-z_$]\w*|[,()\[\]:.?<>@-])$/.test(list[i]); i++) {
+      if (list[i] === 'in') return true;
+      if (/^(?:for|if|guard|let|var|func|return|try|await|switch|while|case)$/.test(list[i])) return false;
+    }
+    return false;
+  };
+  const callsMethod = i => {
+    let depth = 0;
+    for (i = list.indexOf('{', i); i < list.length; i++) {
+      if (list[i] === '{') depth++;
+      else if (list[i] === '}' && !--depth) return false;
+      else if (list[i + 1] === '(' && list[i - 1] !== '.' && methods.has(list[i])) return true;
+    }
+    return false;
+  };
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '{') closures.push(takesArguments(i + 1));
+    else if (list[i] === '}') closures.pop();
+    else if (list[i] === 'func' && closures.includes(true) && !(list[i - 2] === '@' && list[i - 1] === 'MainActor')
+      && callsMethod(i)) out.push(list[i + 1]);
+  }
+  return out;
+}
+
+test('a staged file imports the SPI group of every product name it uses (#3607)', () => {
+  assert.deepEqual(spiDeclarations.get('teTapeTimeForChecks'), { group: 'DockResourceChecks', module: 'ModelPlanDock' });
+  const problems = Object.entries(registry.scenarios).flatMap(([id, scenario]) => hiddenSPI(scenario).map(why => `${id}: ${why}`));
+  assert.deepEqual(problems, []);
+});
+
+test('a staged file puts a local function that calls its type from a closure on the main actor (#3607)', () => {
+  const problems = Object.entries(registry.scenarios).flatMap(([id, scenario]) => {
+    const flags = new Set(['DEBUG', ...scenario.swiftFlags.map(flag => flag.slice(2))]);
+    return scenario.harnessFiles.flatMap(file => unisolated(active(tokens(sources.get(file)), flags))
+      .map(name => `${id}: ${file.split('/').at(-1)} func ${name}`));
+  });
+  assert.deepEqual(problems, []);
+});
+
+test('the SPI and main actor checks report what they are for (#3607)', () => {
+  const spi = new Map([['hidden', { group: 'Checks', module: 'Product' }]]);
+  const report = text => hiddenSPI({ harnessFiles: ['H.swift'], swiftFlags: [] }, new Map([['H.swift', text]]), spi).length;
+  assert.equal(report('@testable import Product\nfunc f(view: View) { view.hidden() }'), 1);
+  assert.equal(report('@_spi(Checks) import Other\nfunc g(view: View) { view.hidden() }'), 1);
+  assert.equal(report('@_spi(Checks) @testable import Product\nfunc h(view: View) { view.hidden() }'), 0);
+  const harness = body => tokens(`final class H { func write() {} func f() { ${body} } }`);
+  assert.deepEqual(unisolated(harness('run { a, b in func save() { write() }\n for x in a { @MainActor func kept() { write() } } }')), ['save']);
+  assert.deepEqual(unisolated(harness('func press() { write() }\n for x in y { func step() { write() } }')), []);
+  assert.deepEqual(unisolated(harness('run { a in func plain() { a.write() } }')), []);
 });

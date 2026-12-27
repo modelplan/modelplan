@@ -44,8 +44,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let refusedFirst: Bool
         /// An optional journey requires its named surfaces as well as those showing the first reading.
         let requiredSurfaces: [JourneySurface]
-        /// The language-server reply lists one quota per model and no plan-wide window.
-        var perModelOnly: Bool { id == "antigravity-language-server" }
+        /// The language-server and Gemini replies list quotas per model and no plan-wide window (#3206).
+        var perModelOnly: Bool { id == "antigravity-language-server" || id == "gemini-saved-login" }
+        /// The engine's name for such a quota. Its Gemini reader marks no model as unreviewed (G8), so that quota
+        /// keeps the name of an unnamed limit.
+        var modelName: String { id == "gemini-saved-login" ? "Other limit" : "Other model" }
     }
 
     /// What a reading must show. A case with one quota window names its number; a case with several names
@@ -286,6 +289,18 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 }
                 try await captureStatusline("", root: root, launcher: launcher, environment: environment)
             }
+            if route.id == "zai-claude-code-settings-key" {
+                // As in the Go journey: the grant selects the environment key. The settings file is a choice of
+                // its own, made with `connect --profile`, which the app server reads when it starts again.
+                await quit(application, surfaces)
+                try await runCLI(["connect", route.tool, "--profile", "claude-code"], input: "y\n",
+                                 launcher: launcher, environment: environment)
+                (application, surfaces) = try await launch(root: root, launcher: launcher, environment: environment, agent: agent)
+                controller = application.scopeConsentEntry.controller
+                try await wait(route, "permission kept with the settings profile", in: application) {
+                    controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
+                }
+            }
             // Match the binary journey: read the route after its grant and fixture setup are visible.
             // The ZCode grant reads by itself, and a refresh sent before its Keychain answer holds that read back.
             if route.id != "zcode-signin" {
@@ -364,7 +379,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let stage = answer == 0 ? "first reading" : route.steps[answer - 1].answer + " (" + route.steps[answer - 1].state + ")"
         var passed: [JourneySurface] = []
         let expected = JourneyFigures(byRole: quota.byRole ?? quota.percent.map { ["": $0] } ?? [:], reading: reading,
-                                      perModel: route.perModelOnly)
+                                      perModel: route.perModelOnly, modelName: route.modelName)
         for surface in wanted {
             let end = ContinuousClock.now + .seconds(20)
             var problem: String?, drawn: JourneyDrawing?
@@ -477,7 +492,11 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         let withheld = step.withheldOnStart == true
         if !withheld {
-            _ = try await application.composition.client.refresh(.init(scopes: [route.scope]), timeout: nil)
+            // OpenCode's stored-key permission sits beside the tool's key permission, and the engine files its own
+            // next read under the key one. A request that names only the stored-key permission is refused while that
+            // read waits; the app's Refresh names none.
+            let scopes: [String]? = route.scope == "opencodego.account_usage.opencode_store" ? nil : [route.scope]
+            _ = try await application.composition.client.refresh(.init(scopes: scopes), timeout: nil)
         }
         if step.showsNoNumber {
             try await wait(route, name + ": cause without a number", in: application, after: before) {
@@ -519,8 +538,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
         if route.noAccount { XCTAssertNil(shown.member.subscriptionRef, name + " must name no account") }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
         let conclusion = shown.card.rows.first { $0.id == "te.conclusion" }?.value ?? ""
-        // The language-server reply lists one quota per model and no plan-wide window. The card's headline then speaks
-        // of the model with the least share left, under the name the engine gives it (#3206).
+        // A reply with one quota per model and no plan-wide window: the card's headline speaks of the model with the
+        // least share left, under the name the engine gives it (#3206).
         let perModelOnly = route.perModelOnly
         var leastName = "", leastLeft = 0
         if perModelOnly {
@@ -689,17 +708,23 @@ private actor JourneyCredentialAgent: CredentialAgent {
         let line = try XCTUnwrap(Self.statuslines[answer], "status line for " + answer)
         try #"{"oauthAccount":{"accountUuid":"\#(line.account)","organizationUuid":"journey-org"}}"#
             .write(to: root.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
+        let reset = Int(Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
+        let body = #"{"session_id":"d726-statusline-\#(line.account)","rate_limits":{"seven_day":{"used_percentage":\#(line.used),"resets_at":\#(reset)}}}"#
+        try await runCLI(["statusline", "--offline", "--record-only"], input: body, launcher: launcher, environment: environment)
+    }
+
+    /// One command of the fixture-enabled CLI, run while the app is closed or beside it.
+    private func runCLI(_ arguments: [String], input text: String, launcher: URL,
+                        environment: [String: String]) async throws {
         let child = Process(), input = Pipe()
         child.executableURL = launcher
-        child.arguments = ["statusline", "--offline", "--record-only"]
+        child.arguments = arguments
         child.environment = environment
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
         child.standardInput = input
         try child.run()
-        let reset = Int(Date().addingTimeInterval(6 * 3600).timeIntervalSince1970)
-        let body = #"{"session_id":"d726-statusline-\#(line.account)","rate_limits":{"seven_day":{"used_percentage":\#(line.used),"resets_at":\#(reset)}}}"#
-        try input.fileHandleForWriting.write(contentsOf: Data(body.utf8))
+        try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
         try input.fileHandleForWriting.close()
         let end = ContinuousClock.now + .seconds(8)
         while child.isRunning && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
