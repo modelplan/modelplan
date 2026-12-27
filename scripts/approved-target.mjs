@@ -117,18 +117,20 @@ export function isExempt({ ref, own, bot }) {
 // ---- the issues a pull request belongs to ----
 
 const CANDIDATES = 100;
-const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Without comments and fenced blocks; one that is never closed reaches to the end, as on GitHub.
 export const visible = (text) => String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1.*|(?![\s\S]))/gm, " ");
 
-// The issues a body says the pull request belongs to: GitHub's closing keywords, or "Part of #<n>" at the start of a line or
-// sentence. "Refs #<n>", "left: #<n>" and a number in passing only mention an issue.
-export function ownIssues(body, repo) {
-  const own = `(?:(?:${escaped(repo)})?#|https://github\\.com/${escaped(repo)}/issues/)(\\d+)\\b`;
-  const prose = visible(body).replace(/`[^`\n]*`/g, " ");
-  const closing = prose.matchAll(new RegExp(`\\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\\b[ \\t]*:?[ \\t]+${own}`, "gi"));
-  const part = prose.matchAll(new RegExp(`(?:^[ \\t>*_-]*|[.;][ \\t]+)Part of[ \\t]*:?[ \\t]+${own}`, "gm"));
-  return [...new Set([...closing, ...part].map((match) => Number(match[1])))];
+// Mentions are only hints for batching. GitHub supplies the actual closing links.
+const mentions = (text) => [...String(text ?? "").matchAll(/(?:#|\/issues\/)(\d+)\b/g)].map((match) => Number(match[1]));
+
+export function landing(pull, repo) {
+  const { nodes, totalCount } = pull.closingIssuesReferences;
+  const issues = nodes.filter((node) => node.repository.nameWithOwner === repo).map((node) => node.number);
+  const problems = [];
+  if (!issues.length) problems.push('GitHub lists no closing issue here. Write "Closes #<n>" for the finished issue and split any remaining work before review.');
+  if (totalCount > 3) problems.push("GitHub lists more than three closing issues. Group at most three with shared implementation and proof.");
+  if (issues.length !== nodes.length) problems.push("Use closing issues from this repository.");
+  return { issues, problems };
 }
 
 // A line that starts with "Done when" (a heading, bold or plain), with text on it or below it before the next heading. A
@@ -214,7 +216,7 @@ async function ask(query, variables, env, budget) {
   }
 }
 
-const PULL = "number state body headRefName isCrossRepository author{__typename login}";
+const PULL = "number state body headRefName isCrossRepository author{__typename login} closingIssuesReferences(first:4){totalCount nodes{number repository{nameWithOwner}}}";
 const ISSUE = "number state body milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
 
 // One request for any number of pull requests and issues: {pulls: Map number -> node, issues: Map number -> node, null or
@@ -240,7 +242,13 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
     return [n, node];
   };
   return {
-    pulls: new Map(pulls.map((n) => complete(n, read[`p${n}`], (node) => typeof node.headRefName === "string" && typeof node.isCrossRepository === "boolean"))),
+    pulls: new Map(pulls.map((n) => complete(n, read[`p${n}`], (node) => {
+      const links = node.closingIssuesReferences;
+      return typeof node.headRefName === "string" && typeof node.isCrossRepository === "boolean"
+        && Number.isInteger(links?.totalCount) && links.totalCount >= 0 && Array.isArray(links.nodes)
+        && links.nodes.length === Math.min(4, links.totalCount)
+        && links.nodes.every((issue) => Number.isSafeInteger(issue?.number) && issue.number > 0 && issue.repository?.nameWithOwner);
+    }))),
     issues: new Map(issues.map((n) => {
       if (failed.has(n)) return [n, failed.get(n)];
       if (read[`i${n}`] === null && missing.has(n)) return [n, null];
@@ -250,8 +258,8 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
 }
 
 // members: [{number, named}], `named` the numbers the event or the commits already give. They go into the one batched read
-// with the current bodies. Only bodies that name an issue which none of them gave cost a second one.
-// Returns Map number -> {problems, error} (of every issue the body names; error: one could not be read) or {skip} (nothing
+// with the closing references. Only links to an issue none of them gave cost a second one.
+// Returns Map number -> {problems, landingProblems, error} (standing, closing links and a failed read) or {skip} (nothing
 // to ask), with {pull}, the node read.
 export async function judgeIssues(members, { env, group }) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan", budget = newBudget();
@@ -261,12 +269,11 @@ export async function judgeIssues(members, { env, group }) {
   const read = await readBatch({ pulls, issues: named }, env, budget);
   const verdicts = new Map(), waiting = new Map();
   for (const n of pulls) {
-    const pull = read.pulls.get(n), list = ownIssues(pull.body, repo);
+    const pull = read.pulls.get(n);
     // A pull request that has landed was judged before it did, and its issue may be closed since. Of a closed one nothing is asked.
     if (group ? pull.state === "MERGED" : pull.state !== "OPEN") verdicts.set(n, { pull, skip: "no longer open" });
     else if (isExempt(headOf(pull))) verdicts.set(n, { pull, skip: "opened by a workflow of this repository" });
-    else if (!list.length) verdicts.set(n, { pull, problems: ['The body names no issue this pull request belongs to. Write "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." when it does not. "Refs #<n>" only mentions one.'] });
-    else waiting.set(n, { pull, issues: list });
+    else waiting.set(n, { pull, ...landing(pull, repo) });
   }
   const own = [...new Set([...waiting.values()].flatMap(({ issues }) => issues))];
   // A number GitHub cannot be asked for is no issue. In the read it would fail it for every other issue.
@@ -276,7 +283,7 @@ export async function judgeIssues(members, { env, group }) {
     try { for (const [n, issue] of (await readBatch({ issues: unread }, env, budget)).issues) read.issues.set(n, issue); }
     catch (failure) { if (!(failure instanceof ReadError)) throw failure; for (const n of unread) read.issues.set(n, failure); }
   }
-  for (const [n, { pull, issues }] of waiting) {
+  for (const [n, { pull, issues, problems: landingProblems }] of waiting) {
     const problems = [];
     let error;
     for (const issue of issues) {
@@ -284,7 +291,7 @@ export async function judgeIssues(members, { env, group }) {
       if (found instanceof ReadError) error = found;
       else problems.push(...issueProblems(issue, found, repo));
     }
-    verdicts.set(n, { pull, problems, error });
+    verdicts.set(n, { pull, problems, landingProblems, error });
   }
   return verdicts;
 }
@@ -343,7 +350,7 @@ async function startOfWork(argv, env, repo) {
 async function judgeEvent(env, repo) {
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")), group = Boolean(event.merge_group);
   const own = event.pull_request;
-  const members = group ? groupMembers(event, repo) : [{ number: own.number, base: "HEAD^1", head: "HEAD", named: ownIssues(own.body, repo),
+  const members = group ? groupMembers(event, repo) : [{ number: own.number, base: "HEAD^1", head: "HEAD", named: mentions(own.body),
     pr: { ref: own.head.ref, own: own.head.repo?.full_name === repo, bot: own.user?.login === "github-actions[bot]" } }];
   let verdicts = new Map(), failure;
   const off = env.ISSUE_CHECK === "off";
@@ -353,14 +360,19 @@ async function judgeEvent(env, repo) {
     catch (error) { if (!(error instanceof ReadError)) throw error; failure = error; }
   }
   for (const member of members) {
-    const pull = verdicts.get(member.number)?.pull;
+    const verdict = verdicts.get(member.number);
+    const pull = verdict?.pull;
     judgeTarget(pull ? { ...member, pr: headOf(pull) } : member);
+    if (!verdict?.landingProblems?.length) continue;
+    // #3146: the coordinator opts in only after the candidate and the corrected trial.
+    if (env.ISSUE_CHECK === "enforce") verdict.problems.push(...verdict.landingProblems);
+    else for (const problem of verdict.landingProblems) console.log(`::warning title=Landing shadow (#3146)::${data(`Pull request #${member.number}: ${problem}`)}`);
   }
   if (failure) unreadable(failure, group);
   let red = false;
-  for (const [number, { skip, error, problems = [] }] of verdicts) {
+  for (const [number, { skip, error, problems = [], landingProblems = [] }] of verdicts) {
     if (error) unreadable(error, group);
-    else if (!problems.length) console.log(`Issue of #${number}: ${skip ? `not asked, ${skip}` : "open, in an open milestone, with a done-when and no open blocker"}.`);
+    else if (!problems.length && !landingProblems.length) console.log(`Issue of #${number}: ${skip ? `not asked, ${skip}` : "open, in an open milestone, with a done-when and no open blocker"}.`);
     for (const problem of problems) annotate(ISSUE_TITLE, `Pull request #${number}: ${problem}`);
     red ||= problems.length > 0;
   }

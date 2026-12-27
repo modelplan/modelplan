@@ -13,7 +13,11 @@ One pull request per independently verifiable change: ready issues that share an
 
 Dependencies between issues are GitHub issue dependencies ("blocked by"), with sub-issues for breakdown. A stack of pull requests uses the real PR base; no workflow reads a dependency written as a line in an issue or PR body.
 
-Every pull request names its issue or issues, from the first draft push: `Closes #<n>` when it finishes one, `Part of #<n>, left: ...` when it does not; an issue it only mentions with `Refs #<n>`. Each named issue is open, sits in an open milestone other than "Later", has a "Done when" with text and no open blocker. `checks` asks this on every pull request event and again in the merge queue. Before you start, ask it yourself: `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
+From the first draft push, use `Closes #<n>` for each finished issue, up to three with shared implementation and proof. Use `Refs #<n>` for a mention. GitHub's closing links decide which issues count. Each must be open, in an open milestone other than "Later", with a "Done when" and no open blocker. `checks` reads them on every pull request event and again in the merge queue. Before you start, ask it yourself with `GITHUB_TOKEN=... node scripts/approved-target.mjs --issue <n>` (#3052).
+
+Before readiness the dispatcher splits unfinished work once, reusing the existing split on retry. Give the finished part or the remainder its own issue. Order remaining code by the coordinator's label. Keep a real Mac look open and blocked by the next test build list until it passes. Date an observation after landing and keep it open until measured. Open boxes alone never restart work.
+
+The cloud worker's brief must name the finished issue, its proof and any separate open issues. Report outstanding work to the dispatcher before readiness. The coordinator enables `ISSUE_CHECK=enforce` only after the beta.6 candidate commit, a real refusal and its corrected pass. Until then the new landing rule runs in shadow (#3146).
 
 ## Source, data, visual and license changes
 
@@ -39,6 +43,8 @@ Keep the community build complete without private files, credentials or a siblin
 Read the task's current issue/comments before editing and report concrete checks. Preserve existing MIT/CC grants and contributor/third-party notices when changing future licensing. Official visuals live in `desktop/official-visuals/` under their reserved license (`LicenseRef-ModelPlan-Visuals-1.0`, not MIT); put new official visual creations there and nowhere else, with the SPDX header or a listed hash. Unreleased designs (studies and prototypes) stay out of this repository until the owner releases them. Scoring, calibration and operations stay private.
 
 ## Review guidelines
+
+Read every issue GitHub lists under `closingIssuesReferences`. Compare the full change and proof with each "Done when" item, even on a delta review. A closing link proves nothing. Flag missing work or proof before readiness and require a split for any remainder.
 
 Report defects introduced by the diff, one finding per defect. Mark a finding [P0] for immediate critical harm or [P1] for a material regression. Both need evidence (a changed line, a reachable input or state, and the wrong outcome) and both block the merge. An issue that looks plausible but that you cannot prove from the diff may be reported as [P2]; P2 findings do not block. Leave style to lint.
 

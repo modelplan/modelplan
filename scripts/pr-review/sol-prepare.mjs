@@ -15,6 +15,7 @@ import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, parseLocalScope } from "../merge-gates/rules.mjs";
 import { coordinatorRulings } from "./rulings.mjs";
+import { closingEvidence } from "./brief.mjs";
 import { CLAUDE_ATTEMPTS, claudeAttempts, claudeRuns, decideClaude, modeOmitReason, parseTree, referencedFiles, referencedSection, writeBundle } from "./claude.mjs";
 import { OVERSIZE_EVENT, buildSolPrompt, decideSol, diffOmitReason, omitGeneratedDiffs, prDelta } from "./sol.mjs";
 
@@ -118,6 +119,7 @@ try {
   }
 } catch (e) { ciLines.push(`CI results could not be read (${e.message.slice(0, 80)})`); }
 ciLines.sort();
+pr.closingEvidence = await closingEvidence(n, env);
 const fixed = buildSolPrompt({ pr, d, lane, stat, diff, delta, checks: ciLines, rulings }).length;
 if (claude && fixed > MAX_PROMPT_CHARS) claudeFail("OVERSIZE");
 if (fixed > MAX_PROMPT_CHARS) {

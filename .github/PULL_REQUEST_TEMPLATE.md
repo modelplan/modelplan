@@ -1,4 +1,6 @@
-<!-- The issues this belongs to (each one checked): "Closes #<n>" when it finishes one, or "Part of #<n>, left: ..."; an issue it only mentions with "Refs #<n>" -->
+<!-- Use "Closes #<n>" once per finished issue, up to three with shared implementation and proof.
+     Before readiness, ask the dispatcher to split any remaining work into its own issue.
+     Use "Refs #<n>" for a mention. Check GitHub's closing links against the proof below. -->
 
 ## What and why
 

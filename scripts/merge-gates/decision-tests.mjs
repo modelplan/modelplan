@@ -24,7 +24,7 @@
 // A decision number is matched whole: D49 never matches D493.
 // In modelplan-gates "too large" does not hide a test: evaluate.mjs reads a patch that GitHub left out from the commits (#3389).
 
-import { ownIssues, visible } from "../approved-target.mjs";
+import { visible } from "../approved-target.mjs";
 
 export const DECISION_TESTS_RULE = "D493";
 const REPO = "modelplan/modelplan";
@@ -115,6 +115,16 @@ export function testLineChanges(files) {
     added.push(...unpaired(plus, minus));
   }
   return { removed: unpaired(removed, added), added: unpaired(added, removed) };
+}
+
+// Decision provenance is a separate question from GitHub's closing links.
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function ownIssues(body, repo) {
+  const own = `(?:(?:${escaped(repo)})?#|https://github\\.com/${escaped(repo)}/issues/)(\\d+)\\b`;
+  const prose = visible(body).replace(/`[^`\n]*`/g, " ");
+  const closing = prose.matchAll(new RegExp(`\\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\\b[ \\t]*:?[ \\t]+${own}`, "gi"));
+  const part = prose.matchAll(new RegExp(`(?:^[ \\t>*_-]*|[.;][ \\t]+)Part of[ \\t]*:?[ \\t]+${own}`, "gm"));
+  return [...new Set([...closing, ...part].map((match) => Number(match[1])))];
 }
 
 // (n) => may the body name issue n as the holder of a decision: an issue the PR closes or is part of, or one with the address

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, before } from "node:test";
-import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, landing } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { summary } from "../data-sync.mjs";
@@ -88,7 +88,9 @@ const issue = (number, { state = "OPEN", body = "Text.\n\n## Done when\nIt works
   issueDependenciesSummary: { blockedBy: blockers.filter((b) => b.state === "OPEN").length + hidden },
   blockedBy: { nodes: blockers.map((b) => ({ repository: { nameWithOwner: REPO }, ...b })) },
 });
-const pull = (number, body, state = "OPEN", { ref = "claude/work", own = true, bot = false } = {}) => ({ number, body, state, headRefName: ref, isCrossRepository: !own,
+const links = (...numbers) => ({ totalCount: numbers.length, nodes: numbers.map((number) => ({ number, repository: { nameWithOwner: REPO } })) });
+const pull = (number, body, state = "OPEN", { ref = "claude/work", own = true, bot = false, closing } = {}) => ({ number, body, state, headRefName: ref, isCrossRepository: !own,
+  closingIssuesReferences: links(...(closing ?? [...body.matchAll(/^(?:Closes|fixes:|Resolves) (?:modelplan\/modelplan)?#(\d+)/gim)].map((m) => Number(m[1])))),
   author: bot ? { __typename: "Bot", login: "github-actions" } : { __typename: "User", login: "someone" } });
 const world = ({ issues = [issue(5)], pulls = [pull(7, "Closes #5")], ...rest } = {}) => ({ ...rest, issues: Object.fromEntries(issues.map((i) => [i.number, i])), pulls: Object.fromEntries(pulls.map((p) => [p.number, p])) });
 const GOOD = world();
@@ -140,7 +142,7 @@ function fixture(t, { files = {}, rule = RULE } = {}) {
     writeFileSync(path, JSON.stringify(event));
     const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepRun], { cwd: dir, encoding: "utf8", env: {
       PATH: process.env.PATH, HOME: temp, RUNNER_TEMP: temp, GITHUB_EVENT_NAME: event.merge_group ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: path,
-      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
+      ISSUE_CHECK: "enforce", GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
     return { status: run.status, log: `${run.stdout}${run.stderr}` };
   };
   const judge = (changes, renames) => {
@@ -408,25 +410,25 @@ function onPull(t) {
 
 test("#3052: no issue is red, one named issue is green", (t) => {
   const { green, red } = onPull(t);
-  for (const body of ["Closes #5", "fixes: #5", `Resolves ${REPO}#5`, `Closes https://github.com/${REPO}/issues/5.`, "Part of #5, left: #6 (the rest)", "- Part of #5 (the code follows)",
-    "Closes #5\n\nPart of #5, left: nothing. Refs #8, #9."]) {
-    green(body, world({ pulls: [pull(7, body)] }));
+  for (const body of ["Closes #5", "fixes: #5", `Resolves ${REPO}#5`, `Closes https://github.com/${REPO}/issues/5.`, "Closes #5\nRefs #8, #9."]) {
+    green(body, world({ pulls: [pull(7, body, "OPEN", { closing: [5] })] }));
+    assert.match(requests()[0].query, /closingIssuesReferences/);
     assert.equal(requests().length, 1, `${body}: one batched read`);
   }
-  for (const body of ["", "Refs #5", "See #5", "<!-- Closes #5 -->", "`Closes #5`", "```\nCloses #5\n```", "Closes other/repo#5", "the first part of #5"]) {
-    red(JSON.stringify(body), world({ pulls: [pull(7, body)] }), /names no issue.*Write "Closes #<n>"/);
+  for (const body of ["", "Refs #5", "See #5", "<!-- Closes #5 -->", "`Closes #5`", "```\nCloses #5\n```", "Closes other/repo#5", "the first part of #5", "Part of #5, left: #6", "- Part of #5", "Closes #5"]) {
+    red(JSON.stringify(body), world({ pulls: [pull(7, body, "OPEN", { closing: [] })] }), /no closing issue.*Write "Closes #<n>"/);
   }
   red("a pull request's number", world({ pulls: [pull(7, "Closes #99")] }), /#99 is not an issue of this repository/);
 });
 
 test("#3388: several named issues pass when each of them does", (t) => {
   const { green, red } = onPull(t);
-  for (const body of ["Closes #5, closes #6", "Closes #5\nPart of #6, left: #8", "Part of #5, left: #8. Part of #6, left: #8"]) {
-    const log = green(body, world({ issues: [issue(5), issue(6)], pulls: [pull(7, body)] }), body);
+  for (const body of ["Closes #5, closes #6", "Closes #5\nCloses #6", "Closes #5\nCloses #6\nCloses #8"]) {
+    const log = green(body, world({ issues: [issue(5), issue(6), issue(8)], pulls: [pull(7, body, "OPEN", { closing: body.includes("#8") ? [5, 6, 8] : [5, 6] })] }), body);
     assert.match(log, /Issue of #7: open, in an open milestone/);
     assert.equal(requests().length, 1, `${body}: one batched read`);
   }
-  const both = "Closes #5, closes #6";
+  const both = "Closes #5\nCloses #6";
   const two = (five, six) => world({ issues: [issue(5, five), issue(6, six)], pulls: [pull(7, both)] });
   for (const [why, over, message] of [
     ["closed", { state: "CLOSED" }, /Issue #6 is closed/],
@@ -436,9 +438,9 @@ test("#3388: several named issues pass when each of them does", (t) => {
   ]) assert.doesNotMatch(red(why, two({}, over), message, both), /Issue #5 /, why);
   const log = red("every bad one is named", two({ state: "CLOSED" }, { milestone: null }), /Issue #5 is closed/, both);
   assert.match(log, /Issue #6 has no milestone/);
-  red("one of them is no issue", world({ pulls: [pull(7, "Closes #5, closes #99")] }), /#99 is not an issue of this repository/, "Closes #5, closes #99");
+  red("one of them is no issue", world({ pulls: [pull(7, "Closes #5\nCloses #99")] }), /#99 is not an issue of this repository/, "Closes #5, closes #99");
   // A number GitHub cannot be asked for does not take the question from the other issue.
-  const huge = "Closes #5, closes #99999999999";
+  const huge = "Closes #5\nCloses #99999999999";
   const asked = red("a number too large", world({ issues: [issue(5, { state: "CLOSED" })], pulls: [pull(7, huge)] }), /#99999999999 is not an issue/, "");
   assert.match(asked, /Issue #5 is closed/);
   assert.ok(requests().every(({ query }) => !query.includes("99999999999")), "it is never asked for");
@@ -450,7 +452,7 @@ test("#3388: several named issues pass when each of them does", (t) => {
 
 test("#3388: a merge group checks every issue of every pull request", (t) => {
   const { run } = queued(t);
-  const many = (seven = {}) => world({ issues: [issue(5), issue(6), issue(9, seven)], pulls: [pull(7, "Closes #5, closes #9"), pull(8, "Closes #6")] });
+  const many = (seven = {}) => world({ issues: [issue(5), issue(6), issue(9, seven)], pulls: [pull(7, "Closes #5\nCloses #9"), pull(8, "Closes #6")] });
   const green = run(many());
   assert.equal(green.status, 0, green.log);
   assert.match(green.log, /Issue of #7: open/);
@@ -534,13 +536,18 @@ test("#3052: a short outage is read again: 502, then 200, is green", (t) => {
 test("#3052: ISSUE_CHECK=off switches the issue question off and leaves the target question on", (t) => {
   const f = fixture(t);
   f.merge(code());
-  const run = (value) => { serve(world({ pulls: [pull(7, "")] })); return f.step(pullEvent(""), { ISSUE_CHECK: value }); };
+  const run = (value) => { serve(world({ pulls: [pull(7, "Part of #5, left: #6")] })); return f.step(pullEvent("Part of #5, left: #6"), { ISSUE_CHECK: value }); };
   const off = run("off");
   assert.equal(off.status, 0, off.log);
   assert.match(off.log, /::notice::The repository variable ISSUE_CHECK is off/);
   assert.equal(off.log.match(/Approved target of #7/g).length, 1, "the step's look at the rule does not run it");
   assert.equal(requests().length, 0);
-  for (const value of ["", "on", "false"]) assert.equal(run(value).status, 1, value);
+  for (const value of ["", "on", "false"]) {
+    const shadow = run(value);
+    assert.equal(shadow.status, 0, value);
+    assert.match(shadow.log, /Landing shadow.*no closing issue/);
+  }
+  assert.equal(run("enforce").status, 1);
   f.merge({ [ADR]: "new\n", ...code() });
   const mixed = run("off");
   assert.equal(mixed.status, 1);
@@ -592,7 +599,7 @@ test("#3052: the three generated pull requests pass without an issue; the same b
     for (const other of [{ ...head, ref: "claude/work" }, { ...head, ref: `x/${head.ref}` }, { ...head, own: false }, ...(head.bot ? [{ ...head, bot: false }] : [])]) {
       for (const { status, log } of run(other)) {
         assert.equal(status, 1, `${JSON.stringify(other)}: ${log}`);
-        assert.match(log, /names no issue/);
+        assert.match(log, /no closing issue/);
       }
       for (const { log } of run(other, mixed)) assert.match(log, /changes the approved target/);
     }
@@ -608,7 +615,7 @@ test("#3052: the workflows still open their pull requests from the exempt branch
 
 test("#3052: the current body counts, not the event's, and a closed pull request is not asked", (t) => {
   const { green, red } = onPull(t);
-  red("the issue was taken out since", world({ pulls: [pull(7, "Refs #5")] }), /names no issue/, "Closes #5");
+  red("the issue was taken out since", world({ pulls: [pull(7, "Refs #5")] }), /no closing issue/, "Closes #5");
   green("another issue since", world({ issues: [issue(6)], pulls: [pull(7, "Closes #6")] }), "Closes #5");
   assert.equal(requests().length, 2, "a body with a number nobody gave costs the one second read");
   assert.match(green("landed", world({ issues: [issue(5, { state: "CLOSED" })], pulls: [pull(7, "Closes #5", "MERGED")] })), /not asked/);
@@ -707,7 +714,7 @@ test("#3052: a lasting outage lets a merge group pass with a warning, and only a
   // What was read stays judged when only the second read fails.
   const half = f.run(pair({ pulls: [pull(7, ""), pull(8, "Closes #6")], statuses: [200, 502, 502, 502] }));
   assert.equal(half.status, 1, half.log);
-  assert.match(half.log, /::error [^\n]*Pull request #7: The body names no issue/);
+  assert.match(half.log, /::error [^\n]*Pull request #7: GitHub lists no closing issue/);
   assert.match(half.log, /::warning /);
   // The target question needs no GitHub.
   const mixed = queued(t, { second: { [ADR]: "new\n", ...code(PRODUCT[1]) } }).run(pair({ status: 502 }));
@@ -786,10 +793,23 @@ test("#3052: the start of work asks the same questions of an issue", (t) => {
   for (const args of [["--issue"], ["--issue", "x"], ["--isue", "5"]]) assert.notEqual(start(world(), ...args).status, 0, args.join(" "));
 });
 
-test("#3052: only an own issue counts as named", () => {
-  assert.deepEqual(ownIssues("Closes #5. Part of #6: x\nCloses #50", REPO), [5, 50, 6]);
-  assert.deepEqual(ownIssues("Closes xmodelplan/modelplan#5, closes #5x", REPO), []);
-  assert.deepEqual(ownIssues(null, REPO), []);
+test("#3146: only local closing links count, with a limit of three", () => {
+  const foreign = pull(7, "Closes #5");
+  foreign.closingIssuesReferences.nodes[0].repository.nameWithOwner = "other/repo";
+  assert.deepEqual(landing(foreign, REPO).issues, []);
+  assert.match(landing(foreign, REPO).problems.join(), /no closing issue/);
+  assert.match(landing(pull(7, "", "OPEN", { closing: [5, 6, 8, 9] }), REPO).problems.join(), /more than three/);
+  assert.deepEqual(landing(pull(7, "Refs #6", "OPEN", { closing: [5] }), REPO), { issues: [5], problems: [] });
+});
+
+test("#3146: a split uses one closing issue and leaves the failed Mac look blocked", (t) => {
+  const { green, red } = onPull(t);
+  const look = issue(6, { blockers: [{ number: 9, state: "OPEN" }] });
+  const split = world({ issues: [issue(5), look], pulls: [pull(7, "Closes #5\nRefs #6")] });
+  green("only the finished slice", split);
+  assert.equal(requests().length, 1);
+  red("failed look", world({ issues: [issue(5), look], pulls: [pull(7, "Closes #5\nCloses #6")] }), /Issue #6 has an open blocker/);
+  red("links missing", world({ pulls: [{ ...pull(7, "Closes #5"), closingIssuesReferences: null }] }), /incomplete answer/);
 });
 
 test("#3052: what counts as target and as product code", () => {

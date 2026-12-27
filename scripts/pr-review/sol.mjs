@@ -4,7 +4,7 @@
 // the maintainers' consult policy text, buildSolPrompt() the whole request, parseAnswer() checks the answer,
 // renderSolComment() writes the PR comment and agreement() compares a shadow verdict with the lane verdict.
 import { DEFAULT_GLM_TIERS, GPT_FALLBACK_MARKER, IMPORTANT, MAC_PR_WORKFLOW, NORMAL, hasRename, needsCompile, eligibleLanes, gptFallbackVerdict, gptLabelled, isShadowLane, isTrusted, ledgerPr, pairLane, prPaths, prReview, reviewerLane, stickyLanes, tierOverride, verdicts, withoutStaleGlm, withoutPreFallbackVerdicts, REVIEW_LANES, SOL_LANES } from "../merge-gates/rules.mjs";
-import { verdictLines } from "./brief.mjs";
+import { closingInstruction, verdictLines } from "./brief.mjs";
 import { rulingsSection } from "./rulings.mjs";
 import { GLM_MODEL } from "./providers.mjs";
 import { fallbackMarked } from "../merge-gates/codex.mjs";
@@ -336,6 +336,9 @@ export function buildSolPrompt({ pr, d, lane, stat, diff, delta = "", contents =
     "## Output",
     "Plain Markdown. FOLLOW-UP lines, then the Record block, then the VERDICT line, as the policy says. The Record's first line is exactly `Record: " + d.head + "`.",
     "",
+    closingInstruction,
+    "## GitHub closing issues (data)",
+    fence(pr.closingEvidence ?? "Unavailable"),
     "## PR title and body (data)",
     fence(clip(`${pr.title ?? ""}\n\n${pr.body ?? ""}`, MAX_BODY_CHARS)),
     ...rulingsSection(rulings, "a non-blocking line starting with 'FOLLOW-UP:'"),
