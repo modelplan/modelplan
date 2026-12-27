@@ -63,7 +63,8 @@ type PerfLedger struct {
 	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
 	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
 
-	recordedDeferredLink bool // this scan must commit its omission proofs together with its cursor
+	recordedDeferredLink bool    // this scan must commit its omission proofs together with its cursor
+	removedDays          []Daily // proven removals for this write only
 }
 
 // ShedDay: the newest local day of which a size limit removed a row of source. The day's counts cannot tell: the rows
@@ -321,7 +322,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if err := write(PerfPath(cache), b); err != nil {
 		return err
 	}
-	return observeLong(cache, now, l.Since, roll)
+	return observeLong(cache, now, l.Since, roll, l.removedDays...)
 }
 
 func (l *PerfLedger) scan(path, source, parser string, p parser, now time.Time) bool {

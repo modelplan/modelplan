@@ -63,15 +63,14 @@ jobs:
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
           queue_paths_changed() {
-            local excludes=()
-            if [ "$EVENT" = pull_request ]; then excludes=(':(exclude,glob)**/*.md'); fi
-            git diff --no-renames --name-only -z "$BASE" HEAD -- "${excludes[@]}" > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
+            git diff --no-renames --name-only -z "$BASE" HEAD -- > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with its base"; exit 2; }
             rc=0; grep -qzE "$QUEUE_PATHS" "$RUNNER_TEMP/queue-changed.z" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
-          if queue_paths_changed || [ "$full_ci" = true ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; echo "group changes watched paths: running checks on the group commit"
+          # #3876: every PR head needs contracts, including drafts and Markdown-only changes.
+          if [ "$EVENT" = pull_request ] || queue_paths_changed || [ "$full_ci" = true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "running contracts"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"; echo "group changes no watched path"
           fi
@@ -87,7 +86,7 @@ jobs:
 
   contracts:
     needs: queue-scope
-    if: ${{ !cancelled() && !failure() && (!(github.event_name == 'pull_request' || github.event_name == 'merge_group') || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
+    if: ${{ !cancelled() && !failure() && (github.event_name != 'merge_group' || needs.queue-scope.outputs.run == 'true' || inputs.queue_run == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

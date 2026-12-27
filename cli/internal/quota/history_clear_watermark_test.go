@@ -15,7 +15,7 @@ import (
 )
 
 // clearZCodeThenReplace: a synthetic ZCode database of n pre-clear requests is read, the tool's
-// history cleared (watermark n), and the database replaced by a copy of n pre-clear requests. It
+// history cleared at the cached cursor, and the database replaced by a copy of n pre-clear requests. It
 // returns the clear time and the replacement.
 func clearZCodeThenReplace(t *testing.T, cache, home string, n int, now time.Time) (time.Time, *sql.DB) {
 	t.Helper()
@@ -26,12 +26,13 @@ func clearZCodeThenReplace(t *testing.T, cache, home string, n int, now time.Tim
 	if err := speed.ObserveZCode(cache, home, speed.Ingest{}, now); err != nil {
 		t.Fatal(err)
 	}
+	cached := zcodeCursor(t, cache).RowID
 	if err := EraseScope(Paths{Cache: cache}, "zai.local_history", true); err != nil {
 		t.Fatal(err)
 	}
 	cleared := speed.LoadCleared(cache)
-	if got := cleared.DBRows["zai"]; got != int64(n) {
-		t.Fatalf("want the watermark %d, got %d", n, got)
+	if got := cleared.DBRows["zai"]; got != cached {
+		t.Fatalf("want the cached watermark %d, got %d", cached, got)
 	}
 	old.Close()
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {

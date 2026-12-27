@@ -133,6 +133,10 @@ import ModelPlanTEWindowLayout
         // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
         application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
+        owner.coordinator?.onHistoryBindings = { [weak application] bindings in
+            application?.updateHistoryDiagnostics(bindings)
+        }
+        application.settingsHost.onDiagnosticsShown = { [weak owner] in owner?.coordinator?.refreshHistoryDiagnostics() }
         owner.coordinator?.rangeState = application.cockpitRange
         application.selectTEDeckScope = { [weak owner] scope in
             switch scope {
