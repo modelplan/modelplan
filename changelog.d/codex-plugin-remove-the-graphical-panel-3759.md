@@ -1,0 +1,1 @@
+The Codex plugin now answers model, effort and quota questions in text. The graphical panel and Node.js dependency are gone. Review the updated prompt hook once to keep automatic hints and background downloads of the pinned, checksum-checked CLI.

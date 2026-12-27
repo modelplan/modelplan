@@ -13,7 +13,13 @@ const check = process.argv.includes("--check");
 const drift = [];
 for (const target of targets) {
   for (const f of files) {
-    const want = await readFile(path.join(root, "skills/model-plan", f));
+    let want = await readFile(path.join(root, "skills/model-plan", f));
+    if (target.startsWith("codex/") && f === "SKILL.md") {
+      const instructions = `In Codex, answer in text. Resolve the CLI first with \`sh "<plugin root>/hooks/find-cli.sh"\` from the installed plugin containing this skill. Use the returned absolute path for every modelplan command below. This prefers the checksum-checked release pinned in the plugin, then an installed CLI while the pin is unavailable. If no CLI is available, use the setup skill to identify the next step. The prompt hook handles downloads. Do not run the standalone installation flow in this plugin.
+
+`;
+      want = Buffer.from(want.toString().replace("# ModelPlan\n\n", "# ModelPlan\n\n" + instructions));
+    }
     const dest = path.join(root, target, f);
     const have = await readFile(dest).catch(() => null);
     if (have?.equals(want)) continue;

@@ -32,7 +32,7 @@ on:
         value: ${{ jobs.cockpit-pins.result }}
   push:
     branches: [main]
-    paths: ["desktop/**", "codex/ui/**", "codex/lib/**", "codex/cli-pin.json", "cli/internal/snapshot/**", "cli/internal/digest/**", "cli/internal/desktopcontract/**", "cli/internal/contracttest/**", "schema/**", "testdata/contract-v1/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "codex/cli-pin.json", "cli/internal/snapshot/**", "cli/internal/digest/**", "cli/internal/desktopcontract/**", "cli/internal/contracttest/**", "schema/**", "testdata/contract-v1/**", ".github/workflows/desktop.yml"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   # D169: the whole GUI share once a night on main (skipped when a nightly at main's head already passed or is running).
@@ -169,7 +169,7 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
           EVENT: ${{ github.event_name }}
-          QUEUE_PATHS: ^(desktop/|codex/ui/|codex/lib/|codex/cli-pin\.json$|cli/internal/snapshot/|cli/internal/digest/|cli/internal/desktopcontract/|cli/internal/contracttest/|schema/|testdata/contract-v1/|\.github/workflows/desktop\.yml$)
+          QUEUE_PATHS: ^(desktop/|codex/cli-pin\.json$|cli/internal/snapshot/|cli/internal/digest/|cli/internal/desktopcontract/|cli/internal/contracttest/|schema/|testdata/contract-v1/|\.github/workflows/desktop\.yml$)
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}
         run: |
           set -eu

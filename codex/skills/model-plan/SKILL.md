@@ -5,6 +5,8 @@ description: Choose an AI coding model and reasoning effort, show what each step
 
 # ModelPlan
 
+In Codex, answer in text. Resolve the CLI first with `sh "<plugin root>/hooks/find-cli.sh"` from the installed plugin containing this skill. Use the returned absolute path for every modelplan command below. This prefers the checksum-checked release pinned in the plugin, then an installed CLI while the pin is unavailable. If no CLI is available, use the setup skill to identify the next step. The prompt hook handles downloads. Do not run the standalone installation flow in this plugin.
+
 Answer with live ModelPlan data (modelplan.ai), never with remembered rankings or prices. This Skill needs a shell and anonymous HTTPS. No account, key or MCP server is involved, and nothing about the user leaves the machine. Read [reference.md](reference.md) for commands, fields and edge cases before the lookup you need.
 
 ## 1. Get the data

@@ -54,7 +54,7 @@ Explore models and coding plans at [modelplan.ai](https://modelplan.ai) without 
 
 ## Plugins
 
-The Claude Code and Codex plugins bring ModelPlan into your coding sessions. They bundle the Skill and CLI for automatic hints and on-demand questions. Automatic hints can be turned off.
+The Claude Code and Codex plugins bring ModelPlan into your coding sessions. They bundle the Skill and fetch a pinned CLI for automatic hints and on-demand questions. Automatic hints can be turned off.
 
 <details>
 <summary><b>Claude Code plugin</b>: the Skill, <code>/modelplan:*</code> commands and a status line</summary>
@@ -69,14 +69,16 @@ The plugin fetches its own `modelplan` CLI (a pinned release, checksum-checked) 
 </details>
 
 <details>
-<summary><b>Codex plugin</b>: the Skill plus a GPT effort dashboard</summary>
+<summary><b>Codex plugin</b>: text answers and automatic hints</summary>
 
 ```sh
 codex plugin marketplace add modelplan/modelplan --sparse .agents --sparse codex
 codex plugin add modelplan-codex@modelplan
 ```
 
-Ask Codex to *"Open the ModelPlan dashboard"*. Needs Node.js 22+, found automatically when Codex has one. Setup check, optional CLI and uninstall: [more](codex/)
+Ask Codex which model and effort fit your task and remaining quota. With hints on, the prompt hook downloads the pinned modelplan CLI from GitHub Releases, checks its SHA-256 and caches it in `~/.cache/modelplan-cli`. Set `MODELPLAN_PLUGIN_CLI=off` to disable downloads.
+
+Allow UserPromptSubmit from `modelplan-codex@modelplan` using the hook icon next to the input or `/hooks`. To update, run `codex plugin marketplace upgrade modelplan` and repeat the plugin add command. Review the changed hook once and open a new conversation. [Setup and updates](codex/)
 
 </details>
 
@@ -192,7 +194,7 @@ Yes: the read-only API needs no key ([OpenAPI](https://modelplan.ai/openapi.json
 | Desktop app (preview) | [`desktop/`](desktop/) | A native macOS quota cockpit with a widget, effort comparison, launch field in the official edition, calendar and local sessions. Ad-hoc signed, not notarized |
 | **ModelPlan Skill** | [`skills/model-plan/`](skills/model-plan/) | For any agent with Skills: model and effort choice, the multiplier for each step up, planning around your remaining quota and reset times |
 | Claude Code plugin | [`claude-code/`](claude-code/) | The Skill, `/modelplan:*` commands, status line and a prompt hook that shows you new hints and gives Claude a short task-start brief once per session and a factual line only when a window will not last to its reset (re-sent after compaction) |
-| Codex plugin | [`codex/`](codex/) | The Skill and a GPT effort dashboard with a ⚡ Fast / Ultrafast switch, your Codex quota and public reset notices |
+| Codex plugin | [`codex/`](codex/) | Model and effort advice, quota answers and automatic hints |
 | `modelplan` CLI | [`cli/`](cli/) | Single static binary: `lineup`, `effort`, `models`, `quota`, `advise`, `statusline`, `sync`, `doctor` |
 | Open data | [`data/`](data/) | The reviewed data behind the site: plan tiers, prices, quota metering, calendars, model identities and effort policies. Mirrored from modelplan.ai on every change, one pull request each |
 | Methodology | [`METHODOLOGY.md`](METHODOLOGY.md) | How ability, cost, time and the ★ effort are worked out, and the sources |

@@ -536,7 +536,7 @@ product.test("#2526: every shipped view, skin, style, widget and glance file nee
   // The scan itself must see each kind, or an empty list would pass.
   for (const path of [picker.filename, "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceFace.swift",
     "desktop/native/Sources/ModelPlanPrimitives/Controls.swift", "desktop/native/ModelPlanDock/Native/", "desktop/cockpit/src/skins/te/shell.ts",
-    "desktop/cockpit/prototype/prototype-theme.css", "desktop/cockpit/study/rocket-r1/engine-view.js", "codex/ui/dashboard.html"]) {
+    "desktop/cockpit/prototype/prototype-theme.css", "desktop/cockpit/study/rocket-r1/engine-view.js", "desktop/official-visuals/theme.css"]) {
     assert.ok(ui.some((found) => found.startsWith(path)), `the scan finds ${path}`);
   }
   assert.deepEqual(ui.filter((path) => !covered(path)), [], "shipped UI outside design-paths.conf");
