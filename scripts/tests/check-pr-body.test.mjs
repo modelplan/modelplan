@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { readDecisionEvidence } from "../merge-gates/decision-tests.mjs";
 import * as R from "../merge-gates/rules.mjs";
 import { changedFiles, checkBody, fixFor, prLabels } from "../check-pr-body.mjs";
 import { prBodyFile } from "../preflight.mjs";
@@ -26,14 +27,67 @@ const addedTest = { filename: "scripts/tests/x.test.mjs", status: "modified", pa
 
 // The gate's verdict for a body, through the real evaluatePr; only a FAILURE is a body verdict here (nothing else fails with green CI).
 const OK = new Proxy({}, { get: () => "ok" });
-const gate = (body, files, labels = [], { portRefs = OK } = {}) => {
+const gate = (body, files, labels = [], { portRefs = OK, decisionEvidence } = {}) => {
   const pr = { number: 7, state: "open", draft: false, user: ME, body, labels,
     head: { sha: H, ref: "feature/x", repo: { full_name: "modelplan/modelplan" } }, base: { ref: "main", repo: { full_name: "modelplan/modelplan" } } };
   const runs = [{ id: 1, workflow_id: R.ANCHOR_WORKFLOW, path: R.ANCHOR_WORKFLOW, name: "ci.yml", status: "completed", conclusion: "success", head_sha: H,
     head_repository: { full_name: "modelplan/modelplan" }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }] }];
   return R.evaluatePr({ pr, items: [], files, runs, statuses: [{ context: "mac-compile", state: "success" }], verifiedEdge: () => false, proveMainMerges: () => ({ ok: false }),
-    conf, portRefs });
+    conf, portRefs, decisionEvidence });
 };
+
+test("#3355 a partial supersession needs an open left: issue and the same authority as a full one", () => {
+  const issue = { number: 71, state: "open", milestone: { number: 4 } };
+  const check = (body, left = issue) => {
+    const decisionEvidence = { issues: new Map([[71, left]]) };
+    const local = checkBody(body, [removedTest], { decisionEvidence });
+    assert.equal(gate(body, [removedTest], [], { decisionEvidence }).state === R.FAILURE, !!local.errors.length, body);
+    return local.errors.length;
+  };
+  const part = "Supersedes: D12 by D13 (part: old page)";
+  const left = "Supersedes: D12 by #42 (part: old page), left: #71";
+  assert.equal(check("Part of #42\n" + left), 0);
+  assert.equal(check(part + ", left: #71"), 0);
+  assert.equal(check("https://github.com/modelplan/modelplan/issues/42#issuecomment-8\n" + left), 0);
+  for (const body of ["Closes #43", "Refs #42", "https://github.com/modelplan/modelplan/issues/42"])
+    assert.equal(check(body + "\n" + left), 1);
+  for (const bad of [{ ...issue, state: "closed" }, { ...issue, milestone: null }, { ...issue, pull_request: {} }, { ...issue, number: 72 }, null])
+    assert.equal(check("Closes #42\n" + left, bad), 1);
+  const line = part + ", left: #71";
+  for (const bad of [line.replace("old page", " "), line.replace("D13", "D12"), part, "~~~\n" + line + "\n~~~"])
+    assert.equal(check(bad), 1);
+});
+
+test("#3355 unreadable issue evidence is pending until the next read succeeds", async () => {
+  const body = "Supersedes: D12 by D13 (part: old page), left: #71";
+  const files = [removedTest];
+  const issue = { number: 71, state: "open", milestone: { number: 4 } };
+  const check = async (get) => {
+    const decisionEvidence = await readDecisionEvidence(body, files, { get });
+    const local = checkBody(body, files, { decisionEvidence });
+    const result = gate(body, files, [], { decisionEvidence });
+    assert.deepEqual(local.errors, []);
+    return { local, result };
+  };
+  for (const get of [async () => { throw new Error("HTTP 503"); }, async () => JSON.parse("{"), async () => null]) {
+    const { local, result } = await check(get);
+    assert.match(local.pending[0]?.problem ?? "", /D493.*#71/);
+    assert.equal(result.state, R.PENDING);
+    assert.match(result.why, /D493.*#71/);
+  }
+  for (const invalid of [{ ...issue, state: "closed" }, { ...issue, milestone: null }]) {
+    const decisionEvidence = await readDecisionEvidence(body, files, { get: async () => invalid });
+    assert.equal(gate(body, files, [], { decisionEvidence }).state, R.FAILURE);
+  }
+  const { local, result } = await check(async () => issue);
+  assert.equal(local.pending.length, 0);
+  assert.doesNotMatch(result.why, /D493/);
+  const invalid = body.replace("D13", "#42");
+  const decisionEvidence = await readDecisionEvidence(invalid, files, { get: async () => JSON.parse("{") });
+  assert.equal(gate(invalid, files, [], { decisionEvidence }).state, R.FAILURE);
+  const other = { ...removedTest, patch: removedTest.patch.replace("D12", "D14") };
+  assert.equal(gate(body, [removedTest, other], [], { decisionEvidence }).state, R.FAILURE);
+});
 
 // [name, body, files, labels, whether the gate must fail it, text of the fix]
 const TABLE = [
@@ -190,7 +244,13 @@ const repo = () => {
   return dir;
 };
 const serve = (status) => new Promise((ok) => {
-  const s = createServer((req, res) => { res.statusCode = status; res.end(status === 200 ? SOURCE_JSON : "{}"); });
+  const s = createServer((req, res) => {
+    res.statusCode = status;
+    if (req.url === "/issues/72") { res.statusCode = 503; return res.end("{}"); }
+    if (req.url === "/issues/73") return res.end("{");
+    if (req.url === "/issues/71") return res.end(JSON.stringify({ number: 71, state: "open", milestone: { number: 4 } }));
+    res.end(status === 200 ? SOURCE_JSON : "{}");
+  });
   s.listen(0, "127.0.0.1", () => ok({ api: `http://127.0.0.1:${s.address().port}`, close: () => s.close() }));
 });
 
@@ -204,6 +264,26 @@ test("CLI: exact fix for a bad body, exit 0 for a good one, verified citations, 
     assert.equal(bad.status, 1, bad.out + bad.err);
     assert.match(bad.err, /D493: D12 test removed/);
     assert.match(bad.err, /Fix: Add 'Supersedes: D<n> by D<m>'/);
+    assert.match(bad.err, /\(part: .*left: /);
+    assert.doesNotMatch(bad.err, /tests: </);
+    // The form that named a test file is gone: a committed title for D12 is no evidence.
+    const path = "scripts/tests/kept.test.mjs";
+    writeFileSync(join(dir, path), 'test("D12 list", () => {});');
+    execFileSync("git", ["add", path], { cwd: dir });
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "keep"], { cwd: dir });
+    const partial = `${GOOD}\nSupersedes: D12 by D13 (part: old page), `;
+    const byPath = await go(partial + "tests: " + path);
+    assert.equal(byPath.status, 1, byPath.out + byPath.err);
+    assert.match(byPath.err, /D493: D12 test removed/);
+    const left = partial + "left: #71";
+    assert.equal((await go(left)).status, 0);
+    for (const number of [72, 73]) {
+      const unreadable = await go(left.replace("#71", "#" + number));
+      assert.equal(unreadable.status, 3, unreadable.err);
+      assert.match(unreadable.err, /UNVERIFIED.*D493/);
+    }
+    writeFileSync(body, left);
+    assert.equal((await run(dir, ["--body-file", body, "--base", "main", "--offline"], {})).status, 3);
     const good = await go(`${GOOD}\nSupersedes: D12 by D13`);
     assert.equal(good.status, 0, good.out + good.err);
     assert.match(good.out, /PR body check: ok/);
