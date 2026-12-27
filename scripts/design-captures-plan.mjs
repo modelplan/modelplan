@@ -3,12 +3,47 @@
 // The workflow runs this from the trusted main checkout, with the PR body read from the API and the registry of main, or
 // of the pull request when it changes scenes: registryProblems checks every value that reaches the job.
 import fs from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 const TEST_DIR = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
 const TOOLS_DIR = "desktop/native/tools/ci/";
+export const SCENE_DIR = TOOLS_DIR + "design-captures.d";
+const SURFACES = [
+  "desktop/native/ModelPlanSettings/Sources/",
+  "desktop/native/ModelPlanTEShell/Sources/",
+  "desktop/native/ModelPlanCockpitShell/Sources/",
+  "desktop/native/ModelPlanCockpitWeb/Sources/",
+];
 const plainPath = (p) => typeof p === "string" && !p.startsWith("/") && p.split("/").every((s) => s && s !== "." && s !== "..");
+
+export function readCaptures(root = fileURLToPath(new URL("../" + SCENE_DIR, import.meta.url))) {
+  const scenarios = Object.create(null);
+  const surfaces = SURFACES.map(path => ({ path, scenarios: [] }));
+  let primary;
+  for (const file of fs.readdirSync(root).sort()) {
+    if (!file.endsWith(".json")) continue;
+    const { id, surfaces: paths, default: isDefault = false, ...scene } = JSON.parse(fs.readFileSync(join(root, file), "utf8"));
+    if (typeof id !== "string" || !ID.test(id)) throw new Error(`${file}: invalid scene id`);
+    if (Object.hasOwn(scenarios, id)) throw new Error(`${file}: duplicate scene ${id}`);
+    if (file !== id + ".json") throw new Error(`${file}: expected ${id}.json`);
+    if (typeof isDefault !== "boolean" || (isDefault && primary)) throw new Error(`${file}: invalid or duplicate default`);
+    if (isDefault) primary = id;
+    if (!Array.isArray(paths)) throw new Error(`${file}: surfaces must be a list`);
+    for (const path of paths) {
+      const surface = surfaces.find(s => s.path === path);
+      if (!surface) throw new Error(`${file}: unknown surface ${path}`);
+      if (surface.scenarios.includes(id)) throw new Error(`${file}: duplicate surface ${path}`);
+      surface.scenarios.push(id);
+    }
+    scenarios[id] = scene;
+  }
+  const registry = { default: primary, scenarios, surfaces: surfaces.filter(s => s.scenarios.length) };
+  const problems = registryProblems(registry);
+  if (problems.length) throw new Error(problems.join("; "));
+  return registry;
+}
 
 export function registryProblems(registry) {
   const problems = [];
@@ -75,7 +110,7 @@ export function parseDeclaration(body, registry) {
     for (const raw of value.split(",")) {
       const id = raw.trim().toLowerCase();
       if (!Object.hasOwn(registry.scenarios, id)) {
-        const known = Object.keys(registry.scenarios).join(", ");
+        const known = Object.keys(registry.scenarios).sort().join(", ");
         return { error: `Unknown design-capture scenario "${raw.trim()}". Registered: ${known}` };
       }
       if (!ids.includes(id)) ids.push(id);
@@ -93,7 +128,18 @@ export function plan(body, registry, paths = []) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const registry = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  const registry = readCaptures(process.argv[2]);
+  if (process.argv[3] === "--files") {
+    for (const scene of Object.values(registry.scenarios)) {
+      for (const file of scene.harnessFiles) console.log(file);
+      if (scene.verifier) console.log(scene.verifier);
+    }
+    process.exit(0);
+  }
+  if (process.argv[3] === "--outputs") {
+    console.log(JSON.stringify(registry.scenarios[process.argv[4]].outputs));
+    process.exit(0);
+  }
   const paths = process.env.CHANGED_FILES ? fs.readFileSync(process.env.CHANGED_FILES, "utf8").split("\n").filter(Boolean) : [];
   const result = plan(process.env.PR_BODY ?? "", registry, paths);
   if (result.error) {

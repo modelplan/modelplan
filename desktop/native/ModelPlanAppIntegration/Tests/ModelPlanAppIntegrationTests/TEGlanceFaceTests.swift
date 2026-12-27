@@ -177,7 +177,7 @@ import XCTest
     }
 
     /// The pictures of the design capture scenario `glance-face`
-    /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
+    /// (desktop/native/tools/ci/design-captures.d/glance-face.json), from the scenes the state table names.
     static func drawCaptureScenes(into folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let now = try fixture().now

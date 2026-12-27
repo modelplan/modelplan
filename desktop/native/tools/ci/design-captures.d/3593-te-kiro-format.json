@@ -1,0 +1,46 @@
+{
+  "id": "3593-te-kiro-format",
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/",
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3593",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI",
+    "-DMODELPLAN_CAUSE_HELPERS"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-kiro-format-update-silver-en-US.png",
+    "deck-kiro-format-update-silver-zh-CN.png",
+    "deck-kiro-format-update-black-en-US.png",
+    "deck-kiro-format-update-black-zh-CN.png",
+    "deck-kiro-format-no-updater-silver-en-US.png",
+    "deck-kiro-format-no-updater-silver-zh-CN.png",
+    "deck-kiro-format-no-updater-black-en-US.png",
+    "deck-kiro-format-no-updater-black-zh-CN.png",
+    "subscriptions-manager-kiro-format-silver-en-US.png",
+    "subscriptions-manager-kiro-format-silver-zh-CN.png",
+    "subscriptions-manager-kiro-format-black-en-US.png",
+    "subscriptions-manager-kiro-format-black-zh-CN.png",
+    "settings-subs-kiro-format-none-silver-en-US.png",
+    "settings-subs-kiro-format-none-silver-zh-CN.png",
+    "settings-subs-kiro-format-none-black-en-US.png",
+    "settings-subs-kiro-format-none-black-zh-CN.png",
+    "settings-subs-kiro-format-old-silver-en-US.png",
+    "settings-subs-kiro-format-old-silver-zh-CN.png",
+    "settings-subs-kiro-format-old-black-en-US.png",
+    "settings-subs-kiro-format-old-black-zh-CN.png"
+  ],
+  "verifier": null
+}

@@ -11,9 +11,9 @@
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
+import { declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
 import { git as runGit, isAncestor } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
@@ -28,7 +28,6 @@ export const CAPTURE_STEP = "Capture the declared scenarios";
 export const CAPTURES_DONE_STEP = "The captures are made and kept";
 // Runs after a good build whenever captures were asked for, made or not.
 export const CAPTURES_TRIED_STEP = "Say what the captures gave";
-const REGISTRY = "desktop/native/tools/ci/design-capture-registry.json";
 const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
 const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
 
@@ -165,7 +164,7 @@ async function main() {
   const comparison = macComparison(pr, base);
   const list = (...args) => git(...args).split("\0").filter(Boolean);
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
-  const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
+  const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac) {
     const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison);

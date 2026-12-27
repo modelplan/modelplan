@@ -104,10 +104,8 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
     /// Needs no output directory: the capture's files are exactly the registry's outputs.
     func testCaptureListMatchesTheRegistry() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../desktop/native/tools/ci/design-capture-registry.json").standardizedFileURL
-        let registry = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        let scenarios = try XCTUnwrap(registry["scenarios"] as? [String: Any])
-        let scenario = try XCTUnwrap(scenarios["3048-te-card-slide"] as? [String: Any])
+            .appendingPathComponent("../../../../../desktop/native/tools/ci/design-captures.d/3048-te-card-slide.json").standardizedFileURL
+        let scenario = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
         var written = ["frames.json"]
         for place in CardSlidePlace.allCases {

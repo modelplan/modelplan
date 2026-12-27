@@ -1,0 +1,61 @@
+{
+  "id": "2487-te-settings",
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture2487Settings",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": false,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "about-current-silver-en-US.png",
+    "about-current-silver-zh-CN.png",
+    "about-current-black-en-US.png",
+    "about-current-black-zh-CN.png",
+    "about-checking-silver-en-US.png",
+    "about-checking-silver-zh-CN.png",
+    "about-checking-black-en-US.png",
+    "about-checking-black-zh-CN.png",
+    "about-available-silver-en-US.png",
+    "about-available-silver-zh-CN.png",
+    "about-available-black-en-US.png",
+    "about-available-black-zh-CN.png",
+    "about-automatic-off-silver-en-US.png",
+    "about-automatic-off-silver-zh-CN.png",
+    "about-automatic-off-black-en-US.png",
+    "about-automatic-off-black-zh-CN.png",
+    "about-updater-unavailable-silver-en-US.png",
+    "about-updater-unavailable-silver-zh-CN.png",
+    "about-updater-unavailable-black-en-US.png",
+    "about-updater-unavailable-black-zh-CN.png",
+    "diagnostics-silver-en-US.png",
+    "diagnostics-silver-zh-CN.png",
+    "diagnostics-black-en-US.png",
+    "diagnostics-black-zh-CN.png",
+    "about-automatic-off-current-silver-en-US.png",
+    "about-automatic-off-current-silver-zh-CN.png",
+    "about-automatic-off-current-black-en-US.png",
+    "about-automatic-off-current-black-zh-CN.png",
+    "about-automatic-off-failed-silver-en-US.png",
+    "about-automatic-off-failed-silver-zh-CN.png",
+    "about-automatic-off-failed-black-en-US.png",
+    "about-automatic-off-failed-black-zh-CN.png",
+    "diagnostics-deck-refresh-all-silver-en-US.png",
+    "diagnostics-deck-refresh-all-silver-zh-CN.png",
+    "diagnostics-deck-refresh-all-black-en-US.png",
+    "diagnostics-deck-refresh-all-black-zh-CN.png",
+    "diagnostics-single-refresh-silver-en-US.png",
+    "diagnostics-single-refresh-silver-zh-CN.png",
+    "diagnostics-single-refresh-black-en-US.png",
+    "diagnostics-single-refresh-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

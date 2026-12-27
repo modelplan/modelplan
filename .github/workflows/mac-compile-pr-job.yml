@@ -247,9 +247,10 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
           # A pull request that brings scenes is captured with its own: this job runs its tests anyway and holds no secret.
           SCENES="$TRUSTED"
-          list=desktop/native/tools/ci/design-capture-registry.json
-          { echo "$list"; jq -r '.scenarios[] | .harnessFiles[], (.verifier // empty)' "$TRUSTED/$list"; } > "$RUNNER_TEMP/scene-files.txt"
-          if grep -qxFf "$RUNNER_TEMP/scene-files.txt" "$CHANGED_FILES"; then
+          list=desktop/native/tools/ci/design-captures.d
+          planner="$TRUSTED/scripts/design-captures-plan.mjs"
+          node "$planner" "$TRUSTED/$list" --files > "$RUNNER_TEMP/scene-files.txt"
+          if grep -q '^desktop/native/tools/ci/design-captures\.d/' "$CHANGED_FILES" || grep -qxFf "$RUNNER_TEMP/scene-files.txt" "$CHANGED_FILES"; then
             SCENES="$RUNNER_TEMP/own-scenes"
             mkdir -p "$SCENES"
             git archive HEAD -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
@@ -257,7 +258,7 @@ jobs:
             echo "::notice::The scenes and their harness are this pull request's own"
           fi
           echo "SCENES=$SCENES" >> "$GITHUB_ENV"
-          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list"
+          node "$planner" "$SCENES/$list"
       - name: Capture the declared scenarios
         id: capture
         if: ${{ !cancelled() && steps.captures.outcome == 'success' }}
@@ -308,7 +309,7 @@ jobs:
               fail "${reason:-swift test failed; see the log of this step}"
             fi
             verifier=$(jq -r '.verifier // empty' <<< "$s")
-            if [ -n "$verifier" ] && ! python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
+            if [ -n "$verifier" ] && ! MODELPLAN_DESIGN_CAPTURE_PLANNER="$TRUSTED/scripts/design-captures-plan.mjs" python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
               fail "verifier: $(tail -n 1 "$log")"
             fi
             while IFS= read -r out; do

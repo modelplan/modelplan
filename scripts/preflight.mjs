@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
 import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
-import { missingDeclaration } from "./design-captures-plan.mjs";
+import { missingDeclaration, readCaptures } from "./design-captures-plan.mjs";
 
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
@@ -370,7 +370,7 @@ export function prFormatReport(body, paths) {
     needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
     if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
   }
-  const captures = JSON.parse(readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+  const captures = readCaptures();
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
   const undeclared = body === null ? null : missingDeclaration(body, paths, captures);
   if (undeclared) fails.push(undeclared);

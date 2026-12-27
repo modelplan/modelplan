@@ -53,7 +53,7 @@ Design-captures: <id>[, <id>...]
 ```
 
 Ids are case-insensitive and are registered in
-[`desktop/native/tools/ci/design-capture-registry.json`](../desktop/native/tools/ci/design-capture-registry.json).
+[`desktop/native/tools/ci/design-captures.d/`](../desktop/native/tools/ci/design-captures.d/).
 Without the line the default scenario (`settings-general`) runs, unless the PR changes a registered surface (next
 section). An unknown id fails the job and the message lists the
 registered ids. An empty line fails too.
@@ -89,8 +89,8 @@ and builds the TE shell package for the second one.
 
 ### Missing declaration
 
-`surfaces` in the registry lists the source directories whose windows the scenarios show, each with the scenarios to
-choose from. A PR that changes a file there needs a `Design-captures:` line, or a `Visual-change: none` line when nothing
+Each scene lists the source directories it shows in `surfaces`. A PR that changes a file there needs a
+`Design-captures:` line, or a `Visual-change: none` line when nothing
 visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
 declaration step reports it, after the build. The message names the directories and the ids. No capture is a required
 check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
@@ -132,9 +132,5 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 ## Adding a scenario
 
-Add an entry to the registry in the pull request that needs the picture, and declare its id there: `filter`
-(`Class/testName`), `harnessFiles` (`.swift` files under the integration tests or
-`desktop/native/tools/ci/`, copied into the subject's test target), `swiftFlags`
-(`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
-`desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.
-Add the id to the `surfaces` entry of each directory it shows, once any PR into `main` can run it.
+Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
+List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.

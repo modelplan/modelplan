@@ -1,0 +1,22 @@
+{
+  "id": "2794-te-widget-float",
+  "surfaces": [],
+  "filter": "DesignCaptureWidget/testHostedDesignCapture2794WidgetFloat",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "widget-docked-silver-display.png",
+    "widget-docked-silver-2x.png",
+    "widget-floating-silver-display.png",
+    "widget-floating-silver-2x.png",
+    "widget-docked-black-display.png",
+    "widget-docked-black-2x.png",
+    "widget-floating-black-display.png",
+    "widget-floating-black-2x.png",
+    "position-line.txt"
+  ],
+  "verifier": null
+}

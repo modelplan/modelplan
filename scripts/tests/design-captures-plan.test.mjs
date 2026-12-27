@@ -4,9 +4,80 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { missingDeclaration, parseDeclaration, plan, registryProblems } from "../design-captures-plan.mjs";
+import { missingDeclaration, parseDeclaration, plan, readCaptures, registryProblems, SCENE_DIR } from "../design-captures-plan.mjs";
 
-const registry = JSON.parse(fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+const registry = readCaptures();
+const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
+
+test("the scenes and surface assignments on main before #3787 still produce the same plans", () => {
+  // Captured on ea9c0e92c. New scenes can join a surface without changing this fixture.
+  const baseline = JSON.parse(fs.readFileSync(new URL("fixtures/design-captures-3787.json", import.meta.url)));
+  assert.equal(plan("", registry).scenarios[0].id, baseline.default);
+  for (const [id, digest] of Object.entries(baseline.plans)) {
+    const result = plan("Design-captures: " + id, registry);
+    assert.equal(createHash("sha256").update(JSON.stringify(result)).digest("hex"), digest, id);
+  }
+  for (const [path, ids] of Object.entries(baseline.surfaces)) {
+    const offered = registry.surfaces.find(s => s.path === path).scenarios.filter(id => Object.hasOwn(baseline.plans, id));
+    assert.deepEqual(offered, ids, path);
+    const error = plan("", registry, [path + "Example.swift"]).error;
+    for (const id of ids) assert.ok(error.includes(id), id);
+  }
+});
+
+function scratchScenes(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-scenes-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.cpSync(sceneFiles, dir, { recursive: true });
+  return dir;
+}
+
+test("a second file declaring the same scene is refused", t => {
+  const dir = scratchScenes(t);
+  fs.copyFileSync(path.join(dir, "settings-general.json"), path.join(dir, "z-copy.json"));
+  assert.throws(() => readCaptures(dir), /duplicate scene settings-general/);
+});
+
+test("a scene naming an unknown surface is refused", t => {
+  const dir = scratchScenes(t);
+  const scene = { ...registry.scenarios[registry.default], id: "new", surfaces: ["desktop/native/Unknown/Sources/"] };
+  fs.writeFileSync(path.join(dir, "new.json"), JSON.stringify(scene));
+  assert.throws(() => readCaptures(dir), /unknown surface desktop\/native\/Unknown\/Sources\//);
+});
+
+test("a file whose name differs from its scene is refused", t => {
+  const dir = scratchScenes(t);
+  fs.renameSync(path.join(dir, "settings-general.json"), path.join(dir, "wrong.json"));
+  assert.throws(() => readCaptures(dir), /wrong.json: expected settings-general.json/);
+});
+
+test("two branches adding scenes for the same surface merge without conflict", t => {
+  const dir = scratchScenes(t);
+  const git = (...args) => {
+    const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args],
+      { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  const surface = registry.surfaces.find(s => s.scenarios.includes(registry.default)).path;
+  for (const id of ["new-left", "new-right"]) {
+    git("switch", "-qc", id, base);
+    const scene = { ...registry.scenarios[registry.default], id, surfaces: [surface] };
+    fs.writeFileSync(path.join(dir, id + ".json"), JSON.stringify(scene));
+    git("add", id + ".json");
+    git("commit", "-qm", id);
+  }
+  const tree = git("merge-tree", "--write-tree", "new-left", "new-right");
+  git("read-tree", "--reset", "-u", tree);
+  const merged = readCaptures(dir);
+  const offered = merged.surfaces.find(s => s.path === surface).scenarios;
+  assert.ok(offered.includes("new-left") && offered.includes("new-right"));
+  assert.deepEqual(plan("Design-captures: new-left, new-right", merged).scenarios.map(s => s.id), ["new-left", "new-right"]);
+});
 
 test("the checked-in registry is well formed and names the existing harness files", () => {
   assert.deepEqual(registryProblems(registry), []);
@@ -38,7 +109,9 @@ test("a valid list is parsed in order, ignoring case, whitespace and duplicates"
 });
 
 test("an unknown id or empty declaration is rejected", () => {
-  assert.match(parseDeclaration("Design-captures: settings-general, nope", registry).error, /Unknown .*"nope".*Registered: settings-general, 2417-settings-alerts/);
+  const error = parseDeclaration("Design-captures: settings-general, nope", registry).error;
+  assert.match(error, /Unknown .*"nope".*Registered: /);
+  assert.deepEqual(error.split("Registered: ")[1].split(", "), Object.keys(registry.scenarios).sort());
   assert.match(parseDeclaration("Design-captures:", registry).error, /lists no scenario/);
   assert.match(parseDeclaration("Design-captures: a,,b", registry).error, /Unknown/);
   assert.match(parseDeclaration("Design-captures: x", { default: "x", scenarios: {} }).error, /registry is invalid/);
@@ -49,7 +122,8 @@ const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Set
 test("a change to a captured surface without a declaration fails and names what to declare", () => {
   for (const body of ["", null, "Visual-change: deck", "Visual-change: none\nVisual-change: deck", "Visual-change:", "see Design-captures: below"]) {
     const { error } = plan(body, registry, ["docs/x.md", SETTINGS]);
-    assert.match(error ?? "", /changes desktop\/native\/ModelPlanSettings\/Sources\/.*Design-captures: <id>.*settings-general, 2487-te-settings.*Visual-change: none/, String(body));
+    assert.match(error ?? "", /changes desktop\/native\/ModelPlanSettings\/Sources\/.*Design-captures: <id>.*Visual-change: none/, String(body));
+    assert.ok(error.includes("settings-general") && error.includes("2487-te-settings"));
   }
   for (const body of ["Design-captures: 2487-te-settings", "Visual-change: none", "**Visual-change:** `none`; order only"]) {
     assert.equal(plan(body, registry, [SETTINGS]).error, undefined, body);
@@ -398,8 +472,8 @@ test("the job's declaration step fails before any capture on a missing declarati
   const step = jobSteps().find((item) => item.id === "captures");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-plan-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  for (const file of ["scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json"]) {
-    fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
+  for (const file of ["scripts/design-captures-plan.mjs", SCENE_DIR]) {
+    fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file), { recursive: true });
   }
   const output = path.join(dir, "output");
   // The head check step of the job records when it started.
@@ -419,20 +493,23 @@ test("the job's declaration step fails before any capture on a missing declarati
 
 test("a pull request that changes scenes is captured with its own registry and harness, any other with main's", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const step = jobSteps().find((item) => item.id === "captures");
-  const registryFile = "desktop/native/tools/ci/design-capture-registry.json", pilot = "desktop/native/tools/ci/design-capture-pilot/DesignCapture9999.swift";
+  const registryFile = SCENE_DIR + "/9999-own.json", pilot = "desktop/native/tools/ci/design-capture-pilot/DesignCapture9999.swift";
   const tests = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
   for (const [changed, own] of [[registryFile, true], [`${tests}HostedDesignCapture.swift`, true], [`${tests}G1SettingsJourneys.swift`, true],
     ["desktop/native/tools/ci/design-capture-pilot/verify2487.py", true], [`${tests}OtherTests.swift`, false], [SETTINGS, false]]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-own-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const head = path.join(dir, "head");
-    for (const file of ["scripts/design-captures-plan.mjs", registryFile]) fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
+    for (const file of ["scripts/design-captures-plan.mjs", SCENE_DIR]) {
+      fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file), { recursive: true });
+    }
     fs.mkdirSync(path.join(head, path.dirname(pilot)), { recursive: true });
     fs.mkdirSync(path.join(head, "desktop/native/ModelPlanAppIntegration/Tests"), { recursive: true });
     fs.writeFileSync(path.join(head, "desktop/native/ModelPlanAppIntegration/Tests/a.swift"), "head");
     fs.writeFileSync(path.join(head, pilot), "head");
-    const scenes = { ...registry, scenarios: { ...registry.scenarios, "9999-own": { ...registry.scenarios[registry.default], harnessFiles: [pilot] } } };
-    fs.writeFileSync(path.join(head, registryFile), JSON.stringify(scenes));
+    fs.cpSync(sceneFiles, path.join(head, SCENE_DIR), { recursive: true });
+    const scene = { ...registry.scenarios[registry.default], id: "9999-own", surfaces: [], harnessFiles: [pilot] };
+    fs.writeFileSync(path.join(head, registryFile), JSON.stringify(scene));
     const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: head, encoding: "utf8" });
     for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]]) assert.equal(git(...args).status, 0);
     fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${changed};; *) echo 'Design-captures: 9999-own';; esac\n`, { mode: 0o755 });
