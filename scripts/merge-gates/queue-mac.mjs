@@ -464,8 +464,13 @@ export function queueRequiredEvidence(runs, shared = null, { hasMacCover = () =>
     if (!Array.isArray(run.jobs) || !run.jobs.length) { missing.push(`${family(run.path)} jobs not read`); continue; }
     if (!waiveBuild && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
       const builds = run.jobs.filter((j) => j.name === "neutral-build");
-      if (builds.length !== 1 || !onMacRunner(builds[0]) || builds[0].status !== "completed" || builds[0].conclusion !== "success")
+      const [build] = builds;
+      const valid = builds.length === 1 && onMacRunner(build);
+      if (valid && ["queued", "in_progress"].includes(build.status) && build.conclusion == null) {
+        missing.push("macos-distribution: neutral-build unfinished");
+      } else if (!valid || build.status !== "completed" || build.conclusion !== "success") {
         unexpected.push("macos-distribution: neutral-build must succeed under shared run=true or have verified macOS cover");
+      }
     }
     const evidence = requiredEvidence(TRAIN_REQUIRED.filter((e) => e.workflow === run.path), run.jobs, shared, exactJobs);
     missing.push(...evidence.missing.map((reason) => `${family(run.path)}: ${reason}`));

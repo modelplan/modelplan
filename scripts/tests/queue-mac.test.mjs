@@ -657,6 +657,30 @@ test("#3658 switching to train cannot waive a legacy group's skipped distributio
   }
 });
 
+for (const status of ["queued", "in_progress"]) {
+  test(`#3658 switching to train keeps a legacy group's ${status} distribution build pending`, () => {
+    const c = bindJobs(reusableGroup());
+    const [run] = c.queueRuns;
+    const build = run.jobs.find((j) => j.name === "macos-distribution / neutral-build");
+    Object.assign(run, { status: "in_progress", conclusion: null });
+    Object.assign(build, { status, conclusion: null });
+    const verdict = group(c, { mode: "train", mac: smokeVerdict(c) });
+    assert.equal(verdict.state, R.PENDING, verdict.why);
+    assert.match(verdict.why, /neutral-build/);
+
+    run.jobs.push({ ...build, id: jid++ });
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "duplicate builds");
+    run.jobs.pop();
+    Object.assign(build, LINUX);
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "wrong runner");
+    Object.assign(build, HOSTED_MAC, { status: "completed", conclusion: "failure" });
+    Object.assign(run, { status: "completed", conclusion: "failure" });
+    assert.equal(smokeVerdict(c).state, R.FAILURE, "failed build");
+    build.conclusion = run.conclusion = "success";
+    assert.equal(smokeVerdict(c).state, R.SUCCESS, "successful build");
+  });
+}
+
 test("#2331 legacy shared distribution scope requires a real build or verified covering evidence", () => {
   const path = ".github/workflows/macos-distribution.yml";
   const c = sharedCommit();
