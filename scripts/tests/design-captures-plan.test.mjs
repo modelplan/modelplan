@@ -509,7 +509,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "diag-unconfirmed", "about",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
@@ -725,6 +725,33 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3621-te-remove-subscription"), ["ModelPlanSettings"]);
   assert.deepEqual(offered("3515-te-reset-arrival-card"), ["ModelPlanTEShell"]);
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
+});
+
+test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {
+  const id = "2487-te-usage";
+  const names = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
+  const verify = (scaleOf) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "verify2487-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const output = path.join(root, id);
+    fs.mkdirSync(output);
+    const captures = names.map((name) => {
+      fs.writeFileSync(path.join(output, name), name);
+      const scale = scaleOf(name);
+      return { scenarioID: name.slice(0, -4), headSHA: "head", runAttempt: 1, locale: name.endsWith("zh-CN.png") ? "zh-CN" : "en-US",
+        displayScale: scale, teFinish: name.includes("-black-") ? "black" : "silver", windowSizePoints: { width: 580, height: 528 },
+        imageSizePixels: { width: 580 * scale, height: 528 * scale }, sha256: { [name]: createHash("sha256").update(name).digest("hex") } };
+    });
+    fs.writeFileSync(path.join(output, "manifest.json"),
+      JSON.stringify({ subjectPR: 1, headSHA: "head", harnessSHA: "harness", runAttempt: 1, captures }));
+    return spawnSync("python3", [new URL("../../desktop/native/tools/ci/design-capture-pilot/verify2487.py", import.meta.url).pathname], {
+      encoding: "utf8", env: { ...process.env, MODELPLAN_DESIGN_CAPTURE_OUT: output, MODELPLAN_DESIGN_CAPTURE_SHA: "head",
+        MODELPLAN_DESIGN_CAPTURE_PR: "1", MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA: "harness", GITHUB_RUN_ATTEMPT: "1" } });
+  };
+  const asked = (name) => name.includes("-unconfirmed-") ? 2 : 1;
+  const passed = verify(asked);
+  assert.equal(passed.status, 0, passed.stderr);
+  for (const wrong of [() => 1, () => 2]) assert.match(verify(wrong).stderr, /capture metadata does not match/);
 });
 
 test("the missing usage captions have both Quota views and Usage in Chinese on both finishes (#3691)", async () => {
