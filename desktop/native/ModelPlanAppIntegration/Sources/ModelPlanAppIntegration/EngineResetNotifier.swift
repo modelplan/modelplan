@@ -36,6 +36,7 @@ import ModelPlanWire
         var resets: [String: Date] = [:]
     }
     private var readings: [String: QuotaReadings] = [:]
+    private var disconnectedFloor: EngineConsentFloor?
     /// True when this notifier can actually deliver (system delivery or a host override).
     var delivers:Bool { deliverToSystem || deliveryOverride != nil || kindDeliveryOverride != nil }
     init(composition:EngineDockMenuComposition,settings:SettingsStore,cacheURL:URL,deliverToSystem:Bool) throws {
@@ -73,7 +74,14 @@ import ModelPlanWire
         // Queued work can resume after a new snapshot has arrived for the same key.
         deliveryGeneration = UUID()
         pending.removeAll()
-        guard invalidation.reason == .connectionLost || invalidation.reason == .protocolFault else {
+        // The replacement child's handshake also advances the delivery revision when consent is unchanged.
+        if invalidation.reason == .connectionLost || invalidation.reason == .protocolFault {
+            disconnectedFloor = invalidation.previous?.floor
+        } else if invalidation.reason == .generationAdvanced, let disconnectedFloor,
+                  invalidation.nextFloor == disconnectedFloor {
+            return
+        } else {
+            disconnectedFloor = nil
             readings.removeAll()
             return
         }
@@ -195,6 +203,7 @@ import ModelPlanWire
     private func applyQuotaResets(_ snapshot:EngineStoreSnapshot) {
         // An empty store during reconnect says nothing about which accounts signed out.
         guard let rows = snapshot.rows, !rows.projection.rows.isEmpty else { return }
+        disconnectedFloor = nil
         let members = EngineAccountMemberCatalogue(rows: rows.projection.rows).members
         var events:[EngineResetEvent]=[]
         if case .available(let decoded)=EngineRowsEventDecoder.decode(snapshot.rows) { events=decoded }
