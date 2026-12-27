@@ -388,7 +388,13 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			p := startQueryBinaryCaps(t, binary, testenv.AppCapabilities(t))
+			// The provider file is readable by default. Hold startup reads so the grant
+			// and the requested refresh cannot race an earlier observation (#3033).
+			var signals []wire.SystemSignal
+			if tc.Fixture == "zcode-provider-file-key" {
+				signals = []wire.SystemSignal{{Kind: wire.SignalNetworkLost}}
+			}
+			p := startQueryBinarySignals(t, 30*time.Second, binary, testenv.AppCapabilities(t), signals)
 			publication := func() wire.PublicationResult {
 				t.Helper()
 				var result wire.Envelope[wire.PublicationResult]
@@ -437,6 +443,9 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				grant.Keychain = map[string]wire.KeychainChoice{tc.Scope: wire.KeychainAllow}
 			}
 			var receipt wire.Envelope[wire.ConsentReceipt]
+			if len(signals) != 0 && journeyLines(t, home, "journey-requests.log") != 0 {
+				t.Fatal("the provider was asked before the grant")
+			}
 			reply := p.call("consent/grant", grant)
 			if err := json.Unmarshal(reply["result"], &receipt); err != nil || !receipt.Data.Committed ||
 				receipt.ConsentGeneration <= facts.ConsentGeneration {
