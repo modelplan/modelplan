@@ -513,7 +513,39 @@
         "focus-language-black.png",
         "focus-rocker-black.png",
         "focus-key-black.png",
-        "disabled-black.png"
+        "disabled-black.png",
+        "card-retry-en-silver.png",
+        "status-menu-retry-en-silver.png",
+        "status-menu-retry-problem-en-silver.png",
+        "status-menu-retry-problem-several-en-silver.png",
+        "status-menu-retry-general-en-silver.png",
+        "status-menu-retry-general-te-en-silver.png",
+        "subscriptions-retry-en-silver.png",
+        "subscriptions-manager-retry-en-silver.png",
+        "card-retry-zh-silver.png",
+        "status-menu-retry-zh-silver.png",
+        "status-menu-retry-problem-zh-silver.png",
+        "status-menu-retry-problem-several-zh-silver.png",
+        "status-menu-retry-general-zh-silver.png",
+        "status-menu-retry-general-te-zh-silver.png",
+        "subscriptions-retry-zh-silver.png",
+        "subscriptions-manager-retry-zh-silver.png",
+        "card-retry-en-black.png",
+        "status-menu-retry-en-black.png",
+        "status-menu-retry-problem-en-black.png",
+        "status-menu-retry-problem-several-en-black.png",
+        "status-menu-retry-general-en-black.png",
+        "status-menu-retry-general-te-en-black.png",
+        "subscriptions-retry-en-black.png",
+        "subscriptions-manager-retry-en-black.png",
+        "card-retry-zh-black.png",
+        "status-menu-retry-zh-black.png",
+        "status-menu-retry-problem-zh-black.png",
+        "status-menu-retry-problem-several-zh-black.png",
+        "status-menu-retry-general-zh-black.png",
+        "status-menu-retry-general-te-zh-black.png",
+        "subscriptions-retry-zh-black.png",
+        "subscriptions-manager-retry-zh-black.png"
       ],
       "verifier": null
     },
@@ -1540,7 +1572,11 @@
         "settings-subs-wallet-silver-en-US.png",
         "settings-subs-wallet-silver-zh-CN.png",
         "settings-subs-wallet-black-en-US.png",
-        "settings-subs-wallet-black-zh-CN.png"
+        "settings-subs-wallet-black-zh-CN.png",
+        "settings-subs-causes-silver-en-US.png",
+        "settings-subs-causes-silver-zh-CN.png",
+        "settings-subs-causes-black-en-US.png",
+        "settings-subs-causes-black-zh-CN.png"
       ],
       "verifier": null
     },
@@ -1646,7 +1682,8 @@
       ],
       "swiftFlags": [
         "-DMODELPLAN_TEST_ONLY_SPI",
-        "-DMODELPLAN_CAUSE_HELPERS"
+        "-DMODELPLAN_CAUSE_HELPERS",
+        "-DMODELPLAN_CAUSE_GLANCE"
       ],
       "npmBuild": true,
       "outputs": [
@@ -1694,7 +1731,23 @@
         "deck-unread-network-silver-en-US.png",
         "deck-unread-network-silver-zh-CN.png",
         "deck-unread-network-black-en-US.png",
-        "deck-unread-network-black-zh-CN.png"
+        "deck-unread-network-black-zh-CN.png",
+        "card-permission-system-silver-en-US.png",
+        "card-failed-signed-out-silver-en-US.png",
+        "glance-cause-saved-key-kept-silver-en.png",
+        "glance-cause-saved-key-no-reading-silver-en.png",
+        "card-permission-system-silver-zh-CN.png",
+        "card-failed-signed-out-silver-zh-CN.png",
+        "glance-cause-saved-key-kept-silver-zh.png",
+        "glance-cause-saved-key-no-reading-silver-zh.png",
+        "card-permission-system-black-en-US.png",
+        "card-failed-signed-out-black-en-US.png",
+        "glance-cause-saved-key-kept-black-en.png",
+        "glance-cause-saved-key-no-reading-black-en.png",
+        "card-permission-system-black-zh-CN.png",
+        "card-failed-signed-out-black-zh-CN.png",
+        "glance-cause-saved-key-kept-black-zh.png",
+        "glance-cause-saved-key-no-reading-black-zh.png"
       ],
       "verifier": null
     },

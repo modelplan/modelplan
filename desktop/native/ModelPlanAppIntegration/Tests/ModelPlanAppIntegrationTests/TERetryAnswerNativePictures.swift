@@ -33,13 +33,90 @@ import ModelPlanWire
                     XCTAssertTrue(titles.contains { $0.contains(answer.short.value(language)) }, "the menu shows \(titles)")
                     try await open(menu).write(to: out.appendingPathComponent("status-menu-retry-\(suffix)-\(finish).png"))
                 }
+                try await writeMenuLines(theme, language, "\(suffix)-\(finish)", to: out)
             }
         }
+    }
+
+    /// The menu's line for every tool: beside a subscription that waits for the Keychain, alone and with a second one that
+    /// failed, and with no problem at all, where the answer itself is the line (and the first line of the TE menu).
+    private static func writeMenuLines(_ theme: SettingsTheme, _ language: SettingsLanguage, _ suffix: String,
+                                       to out: URL) async throws {
+        let healthy = try HostPairedProjectionTests.rows(weekly: 75)
+        let waitingForUser = try Review1124LaunchGateTests.waitingForTheKeychain(healthy)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let waits = [try WireRefreshScheduled(scope: "cursor.account_usage", at: .init("2026-12-02T00:09:00Z"), disabledReason: .cooldown),
+                     try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-02T00:04:01Z"), disabledReason: .cooldown)]
+        let every = try XCTUnwrap(RetryNotice.reply(waits, tool: nil))
+        let own = try XCTUnwrap(RetryNotice.reply(waits, tool: "kiro"))
+        let beside = try XCTUnwrap(every.besideProblem(of: ["codex"]))
+        let cases: [(name: String, rows: WireRowsSnapshot, te: Bool, said: SettingsText)] = [
+            ("problem", waitingForUser, false, beside),
+            ("problem-several", try adding(failedKiro(), to: waitingForUser), false, own.short),
+            ("general", healthy, false, every.text),
+            ("general-te", healthy, true, every.text),
+        ]
+        for item in cases {
+            try await withApp(item.rows, now: now, theme, language, te: item.te) { app in
+                let controller = app.scopeConsentEntry.controller
+                if item.name == "problem-several" { controller.setRetryNotice(own, tool: "kiro") }
+                controller.setRetryNotice(every, tool: ScopeConsentController.everyTool)
+                let said = item.said.value(language)
+                for _ in 0..<300 where app.liveStatusMenu?.items.contains(where: { $0.title.contains(said) }) != true {
+                    app.renderMenu()
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                let menu = try XCTUnwrap(app.liveStatusMenu), titles = menu.items.map(\.title)
+                XCTAssertTrue(titles.contains { $0.contains(said) }, "\(item.name): the menu shows \(titles)")
+                if item.te { XCTAssertEqual(titles.first, said, "\(titles)") }
+                try await open(menu).write(to: out.appendingPathComponent("status-menu-retry-\(item.name)-\(suffix).png"))
+            }
+        }
+    }
+
+    /// One kept Kiro reading whose last read timed out.
+    private static func failedKiro() throws -> WireRowsSnapshot {
+        let timeout = try XCTUnwrap(CauseWords.entries.first { $0.code == "timeout" && $0.tools.contains("kiro") })
+        return try CauseWordsTests.rows(.init(tools: ["kiro"], code: timeout.code, class: timeout.class, text: timeout.text,
+                                              nextStep: timeout.nextStep, paused: timeout.paused),
+                                        state: "failed", names: ["Kiro"]).snapshot
+    }
+
+    /// The rows of the first snapshot after those of the second.
+    private static func adding(_ more: WireRowsSnapshot, to rows: WireRowsSnapshot) throws -> WireRowsSnapshot {
+        func object(_ value: WireRowsSnapshot) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
+        }
+        var root = try object(rows)
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var list = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        let added = try XCTUnwrap((object(more)["projection"] as? [String: Any])?["rows"] as? [[String: Any]])
+        for var row in added {
+            row["order"] = list.count + 1
+            list.append(row)
+        }
+        projection["rows"] = list; root["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }
 
     /// The app through its normal entry with one kept reading whose last read timed out, and the answer to the press.
     private static func withFailedKiro(_ theme: SettingsTheme, _ language: SettingsLanguage,
                                        _ body: @MainActor (EngineDockMenuApplication, RetryNotice) async throws -> Void) async throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-16T01:00:00Z"))
+        try await withApp(failedKiro(), now: now, theme, language) { app in
+            for _ in 0..<500 where app.composition.dock.dockView.presentedReadingsForChecks.isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-11-16T01:04:07Z"), disabledReason: .cooldown)
+            let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
+            app.scopeConsentEntry.controller.setRetryNotice(answer, tool: "kiro")
+            try await body(app, answer)
+        }
+    }
+
+    /// The app through its normal entry with these rows; `te` gives it the TE menu.
+    private static func withApp(_ rows: WireRowsSnapshot, now: Date, _ theme: SettingsTheme, _ language: SettingsLanguage,
+                                te: Bool = false, _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("retry-pictures-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -48,27 +125,16 @@ import ModelPlanWire
             p.te.appearance = theme; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        let timeout = try XCTUnwrap(CauseWords.entries.first { $0.code == "timeout" && $0.tools.contains("kiro") })
-        let rows = try CauseWordsTests.rows(.init(tools: ["kiro"], code: timeout.code, class: timeout.class, text: timeout.text,
-                                                  nextStep: timeout.nextStep, paused: timeout.paused),
-                                            state: "failed", names: ["Kiro"]).snapshot
-        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-16T01:00:00Z"))
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
-            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { now },
+            dockEnvironment: normalEntryTestEnvironment, edition: te ? .official : .current, deadlineNow: { now },
             makeClient: { _, store in WP15Engine(store: store, rows: rows) }, activateSettings: {})
+        app.usesPackagedTEDeck = te
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
-            for _ in 0..<500 where app.composition.dock.dockView.presentedReadingsForChecks.isEmpty {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            let controller = app.scopeConsentEntry.controller
-            controller.clock = { now }
-            let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-11-16T01:04:07Z"), disabledReason: .cooldown)
-            let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
-            controller.setRetryNotice(answer, tool: "kiro")
-            try await body(app, answer)
+            app.scopeConsentEntry.controller.clock = { now }
+            try await body(app)
         } catch { failure = error }
         app.composition.dock.close()
         await app.composition.stop()

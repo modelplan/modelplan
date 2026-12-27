@@ -477,7 +477,8 @@ import ModelPlanWire
         case "schema_changed": return "kiro"
         case "unsupported_client": return "gemini"
         case "keychain_denied", "saved_key_refused": return "zai"
-        case "network": return "codex"
+        case "network", "file_unreadable": return "codex"
+        case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
         }
     }
@@ -571,7 +572,7 @@ import ModelPlanWire
                 row["nextStep"] = NSNull(); row["expiresAt"] = far
                 row["stateAfterExpiry"] = ["state": "stale", "reason": stale, "nextStep": NSNull()]
             } else {
-                // The card words a failure from the app's own cause table, so this engine text is not what it shows.
+                // A failure the engine names gets its words below.
                 var reason = stale
                 if let code = sub.failure { reason = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]] }
                 row["reason"] = reason
@@ -579,14 +580,14 @@ import ModelPlanWire
                                    "availableAt": NSNull(), "disabledReason": NSNull()]
                 row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
             }
-            if let code = sub.failure, let words = Self.causeWords[code] {
+            if let code = sub.failure, let words = try engineWords(code, tool: sub.provider) {
                 if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
-                row["reason"] = ["code": code, "text": words]
-                if code == "unsupported_client" { row["nextStep"] = NSNull() }
-                if code == "keychain_denied" || code == "saved_key_refused" {
-                    row["nextStep"] = ["action": code == "keychain_denied" ? "open_settings_keychain" : "open_settings_consent",
-                                       "text": ["en": "Review access in Subscriptions", "zh": "在订阅中检查权限"]]
-                }
+                let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
+                row["reason"] = ["code": code, "class": kind, "text": said]
+                let action = code == "keychain_denied" ? "open_settings_keychain"
+                    : code == "saved_key_refused" ? "open_settings_consent" : "refresh"
+                row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
+                account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "nextStep": step]
             }
             row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
@@ -619,20 +620,34 @@ import ModelPlanWire
         return result
     }
 
-    private static let causeWords = [
-        "unsupported_client": ["en": "The provider no longer serves this tool for this account; use its replacement",
-                               "zh": "服务商已停止为此账户提供这个工具，请改用替代工具"],
-        "keychain_denied": ["en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
-                            "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"],
-        "saved_key_refused": ["en": "The saved key no longer works", "zh": "保存的密钥已失效"],
-        "schema_changed": ["en": "The data format has changed", "zh": "数据格式变了"],
-        "network": ["en": "Can't reach the service", "zh": "连不上服务"]
-    ]
+    /// The engine's own class, sentence and step of a cause, from the list Go writes
+    /// (cli/internal/surfaces/cause_words_test.go). Nil for a code the engine reports as no failure of a reader.
+    private func engineWords(_ code: String, tool: String) throws -> [String: Any]? {
+        let file = try XCTUnwrap(json("desktop/tests/shared/cause-words.json") as? [String: Any])
+        return try XCTUnwrap(file["causes"] as? [[String: Any]]).first {
+            $0["code"] as? String == code && ($0["tools"] as? [String])?.contains(tool) == true
+        }
+    }
 
     func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         let suffix = "\(dark ? "black" : "silver")-\(locale).png"
+        // With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
+        func drawFailedCard(_ failed: WireRowsSnapshot, named name: String) async throws {
+            let row = try XCTUnwrap(failed.projection.rows.first)
+            let cause = ReaderCause(row.reason, nextStep: row.nextStep)
+            var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
+            input.dataState = .unavailable
+            let card = DockContentRow(input: input, reason: cause.reason.value(language),
+                                      nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
+            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
+                try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
+            }
+        }
+        for (code, name) in [("file_unreadable", "card-permission-system"), ("login_expired", "card-failed-signed-out")] {
+            try await drawFailedCard(failureRows(code, kept: false), named: name)
+        }
         for (code, name) in [("unsupported_client", "retired"), ("keychain_denied", "keychain"), ("network", "network")] {
             let provider = try Self.providerID(for: code)
             let state = code == "unsupported_client" ? "needs_action" : code == "keychain_denied" ? "needs_keychain" : "failed"
@@ -645,16 +660,7 @@ import ModelPlanWire
                 try write(try draw(card: host.card), to: folder.appendingPathComponent("card-long-kept-\(name)-\(suffix)"))
             }
             if code == "network" { continue }
-            // With no previous reading there is no account to hover. Supply the same cause to the card host.
-            let row = try XCTUnwrap(snapshot([failed]).projection.rows.first)
-            let title = language == .english ? row.name.en : row.name.zh
-            let reason = language == .english ? row.reason.text.en : row.reason.text.zh
-            var input = DockInstrumentInput(id: Self.ref(0), name: title, windows: [])
-            input.dataState = .unavailable
-            let card = DockContentRow(input: input, reason: reason, nextStep: "", cardReadingState: .error)
-            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
-                try write(try draw(card: view), to: folder.appendingPathComponent("card-long-failed-\(name)-\(suffix)"))
-            }
+            try await drawFailedCard(snapshot([failed]), named: "card-long-failed-\(name)")
             let empty = WidgetScene(name: name, rows: .subs([failed]), empty: "causes")
             try await withApp(empty, appearance: finish, size: .medium, language: language) { app in
                 let view = try emptyCard(app.composition.dock)

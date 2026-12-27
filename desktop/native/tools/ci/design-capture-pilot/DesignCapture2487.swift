@@ -124,6 +124,9 @@ extension G1SettingsJourneys {
                     #if MODELPLAN_CAUSE_HELPERS
                     try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
                     #endif
+                    #if MODELPLAN_CAUSE_GLANCE
+                    try TEGlanceFaceTests.drawSavedKeyScenes(into: capture.output, dark: dark, chinese: locale == "zh-CN")
+                    #endif
                     for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -416,6 +419,9 @@ extension G1SettingsJourneys {
                     "quotaDisplay": [display]
                 ]
                 rows[0]["accounts"] = [account]
+                // The engine lists the place it holds on the Dock, which the Deck reads; the failure rows that the
+                // widget's empty card takes are not on it.
+                rows[0]["surfaces"] = ["dock", "menu", "settings"]
             }
         } else {
             let source = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
