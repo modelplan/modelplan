@@ -9,7 +9,7 @@ import { sessionTool } from '../../session-binding.js';
 import { historyRunningUntil } from '../../session-activity.js';
 import { teDuration, teRangeNames } from '../../strings/te/common.js';
 import { teUsageWords } from '../../strings/te/usage.js';
-import { teWhereWords } from '../../strings/te/where.js';
+import { teWhereWords, unconfirmedReason } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
 import { PAGE_SIZE, publishedModelLookup, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
@@ -65,10 +65,15 @@ export function updateWhereIndicator(top: HTMLElement) {
   const indicator = top.querySelector<HTMLElement>('[data-role=te-where-position]');
   if (!list || !indicator) return;
   const update = () => {
-    const total = list.querySelectorAll('.te-where-session').length;
-    const rowHeight = list.querySelector<HTMLElement>('.te-where-session')?.offsetHeight ?? 48;
-    const first = Math.min(total - rowsInView + 1, Math.round(list.scrollTop / rowHeight) + 1);
-    indicator.textContent = `${first}–${first + rowsInView - 1} / ${total}`;
+    const rows = [...list.querySelectorAll<HTMLElement>('.te-where-session')];
+    // The session rows really in view: the unconfirmed group's heading takes a row's place and counts for none.
+    const box = list.getBoundingClientRect();
+    const shown = rows.flatMap((row, index) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      const middle = (top + bottom) / 2;
+      return middle > box.top && middle < box.bottom ? [index + 1] : [];
+    });
+    if (shown.length) indicator.textContent = `${shown[0]}–${shown.at(-1)} / ${rows.length}`;
   };
   list.addEventListener('scroll', update);
   update();
@@ -117,6 +122,13 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // Running sessions first, then by most recent activity; token count does not order sessions (#2050).
   const sessionList = (usage?.sessions ?? []).filter(session => belongs(session.subscriptionRef) && session.tokens.total > 0)
     .sort((a, b) => Number(isRunning(b)) - Number(isRunning(a)) || Date.parse(b.lastObservedAt) - Date.parse(a.lastObservedAt));
+  // As on Usage, records without an account go by the selected tool alone, with or without a confirmed subscription.
+  const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null &&
+    (!selected || sessionTool(binding.source) === selected.row.id)) ?? [];
+  const unconfirmed = selected && unbound.length ?
+    (usage?.sessions ?? []).filter(session => session.subscriptionRef === null && session.tokens.total > 0 &&
+      sessionTool(session.source) === selected.row.id)
+      .sort((a, b) => Number(isRunning(b)) - Number(isRunning(a)) || Date.parse(b.lastObservedAt) - Date.parse(a.lastObservedAt)) : [];
   const subscriptionProjects = usage?.subscriptionProjects;
   const scopedRanking = selected ? subscriptionProjects : undefined;
   const selection = selected && members.has(selected.id) ? scopedRanking?.find(scope => scope.subscriptionRef === selected.id) : undefined;
@@ -154,13 +166,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     return running ? span : words.elapsed(minutes, span);
   };
   const modelNames = sessionList.map(session => session.model ? labels.get(session.model)?.name ?? '' : '');
-  const listedRows = sessionList.map(session => {
+  const renderSession = (session: WireCockpitUsageSession) => {
     const row = members.get(session.subscriptionRef ?? '');
     const running = isRunning(session);
-    if (running) active++;
+    if (running && (!selected || row)) active++;
     if (row && !selected && !visibleRefs.has(row.id)) return '';
     if (row) listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
-    const tool = row ? (appearance.locale === 'en' ? row.row.name.en : row.row.name.zh) : session.source;
+    const toolRow = row ?? selected;
+    const tool = toolRow ? (appearance.locale === 'en' ? toolRow.row.name.en : toolRow.row.name.zh) : session.source;
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
@@ -179,7 +192,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row?.id ?? 'unbound')}"
         ${!retained && (!row || !row.stale && !row.failed) ? `data-reading-value="${session.tokens.total}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens.total).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens.total)}</span></strong></div>`;
-  }).filter(Boolean);
+  };
+  const listedRows = sessionList.map(renderSession).filter(Boolean);
   const sessions = listedRows.join('');
   const projectReadings = partial ? [...scoped.values()].sort((a, b) => largest(a, b) || b.lastObservedAt - a.lastObservedAt) :
     (scopedRanking ? (selection?.projects ?? []).map(project => ({
@@ -206,18 +220,22 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const listClause = sessionNotice;
   let accountNotice: { line: string; full: string } | undefined;
   // #2610: with an account selected, only history from its tool's sources concerns it.
-  const unbound = usage?.bindings?.filter(binding => binding.subscriptionRef === null &&
-    (!selected || sessionTool(binding.source) === selected.row.id)) ?? [];
+  const unconfirmedCount = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
+  // Imports and background reviews have no listed session: without a session count the label names records.
+  const unboundLabel = (n: number, atLeast = false) => {
+    if (!n) return words.unboundHistory;
+    const label = atLeast ? words.unboundAtLeast : n === 1 ? words.unboundOne : words.unboundCount;
+    return label.replace('{n}', String(n));
+  };
+  const group = selected && unbound.length ? `<div class="te-where-unconfirmed" role="heading" aria-level="3">
+    <b>${html(unboundLabel(unconfirmedCount))}</b><br>
+    ${html(unconfirmedReason(appearance.locale, unbound))}</div>${unconfirmed.map(renderSession).join('')}` : '';
+  if (group && unconfirmedCount > unconfirmed.length) sessionNotice = words.moreSessions;
   if (unbound.length) {
-    const n = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
-    const reason = unbound.some(binding => binding.source === zcodeHistorySource) ? words.unboundZCode : words.unboundHistory;
-    const reasons = [...new Set(unbound.map(binding => words.bindingReasons[binding.reason as keyof typeof words.bindingReasons]).filter(Boolean))];
-    // Imported history has tokens but no session identity, so it adds nothing to the count.
-    const countLabel = n > 0 ? (n === 1 ? words.unboundOne : words.unboundCount).replace('{n}', String(n)) : '';
-    const notice = [reason, countLabel, ...reasons].filter(Boolean).join(' · ');
-    // The line states the sentence and the count; the reasons are read on hover, so nothing is ever cut.
-    accountNotice = { line: [reason, countLabel].filter(Boolean).join(' · '), full: notice };
-    sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
+    const line = unboundLabel(unconfirmedCount);
+    const notice = [line, unconfirmedReason(appearance.locale, unbound)].join(' · ');
+    accountNotice = { line, full: notice };
+    if (!group) sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
   } else if (!usage?.bindings && dated && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
     const zcodeOwner = zcodeHistorySource ? bindings.owner(zcodeHistorySource) : null;
@@ -225,9 +243,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       .some(entry => entry.source === zcodeHistorySource && entry.pricedTokens + entry.unpricedTokens > 0)) {
       const unbound = usage?.sessions.filter(session =>
         session.source === zcodeHistorySource && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
-      const countLabel = usage?.otherSessions.count ? words.unboundAtLeast :
-        unbound === 1 ? words.unboundOne : words.unboundCount;
-      sessionNotice = words.unboundZCode + (unbound ? ' · ' + countLabel.replace('{n}', String(unbound)) : '');
+      sessionNotice = unboundLabel(unbound, !!usage?.otherSessions.count);
     } else if (!sessionNotice && usageModelRows(bindings, range).some(entry => {
       const ref = bindings.owner(entry.source);
       return ref && belongs(ref) && (!pagedAll || visibleRefs.has(ref)) &&
@@ -273,7 +289,7 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
   // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;
-  const summaryCount = otherSessions && !scopedRanking || showsDate && listedSubtotal ?
+  const summaryCount = group && !sessionCount ? words.zeroConfirmed : otherSessions && !scopedRanking || showsDate && listedSubtotal ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   // A zero is a record too: none is claimed beside a history notice or a waiting tool, or when the day of the records is unknown.
   const noticeOnly = !rows.length && !listedRows.length;
@@ -282,7 +298,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // The first line of the lower area states the page's answer; activity and provenance stand grey at the right edge.
   const conclusion = teRangeNames[appearance.locale][range] + (uncounted ? '' : words.countSeparator + summaryCount +
     (projectTotal ? ' · ' + (projectTotal === 1 ? words.oneProject : words.projectCount).replace('{n}', String(projectTotal)) : ''));
-  const activity = active ? (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) : sessionList.length ? words.idle : '';
+  // A running unconfirmed row is not counted, and no "all idle" is written over it.
+  const activity = active ? (selected ? words.activeCount : words.activeFirstCount).replace('{n}', String(active)) :
+    sessionList.length && !unconfirmed.some(isRunning) ? words.idle : '';
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
   // The date leads the grey part, so a long line cuts the activity, never the day of the figures; the hover keeps the year.
   const asOf = (options: Intl.DateTimeFormatOptions) => html(teUsageWords[appearance.locale].asOf.replace('{date}',
@@ -290,10 +308,16 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const retainedLabel = showsDate ? `<span data-role="te-where-retained" title="${asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${
     asOf({ month: 'short', day: 'numeric' })}</span>${activity ? ' · ' : ''}` : '';
   // Unassigned rows are listed too, so count the rows drawn, not the subscriptions' tallies.
-  const listed = listedRows.length;
-  const overflow = listed > rowsInView;
-  const fixedNotice = listed >= rowsInView ? listClause : '';
-  const listNotice = listed < rowsInView ? sessionNotice : '';
+  const listed = listedRows.length + unconfirmed.length;
+  // The group's heading takes a row's height.
+  const drawnRows = listed + Number(!!group);
+  const overflow = drawnRows > rowsInView;
+  // A full list has no line left under its rows, so the notice floats at its foot.
+  const full = drawnRows >= rowsInView;
+  const fixedNotice = full ? (group ? sessionNotice : listClause) : '';
+  const listNotice = full ? '' : sessionNotice;
+  // At the top of the list the group's heading may hold one of the row places.
+  const shownAtTop = Math.min(listed, group && listedRows.length < rowsInView ? rowsInView - 1 : rowsInView);
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
@@ -307,16 +331,17 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
   ].join('');
   return {
-    header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${rowsInView} / ${listed}</small>${marker}</span>` : undefined,
+    header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${shownAtTop} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
-    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}
-      ${listNotice || !sessions ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(
-        (sessions ? listNotice : [historyNotice, listNotice].filter(Boolean).join(' · ')) || noRecords)}</p>` : ''}${floating}</div>`,
+    top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
+      ${listNotice || (!sessions && !group) ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(
+        (sessions || group ? listNotice : [historyNotice, listNotice].filter(Boolean).join(' · ')) || noRecords)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
       <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${retainedLabel}${html(activity)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : otherProjects ? '' :
         `<p class="te-muted">${legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
-          (waiting ? waitingHTML : currentDay ? words.noProjects : words.noToday)}</p>`}
+          // Beside unconfirmed records, projects may well be recorded; none is confirmed for this account.
+          (waiting ? waitingHTML : group ? words.noConfirmedProjects : currentDay ? words.noProjects : words.noToday)}</p>`}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
     labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
   };
