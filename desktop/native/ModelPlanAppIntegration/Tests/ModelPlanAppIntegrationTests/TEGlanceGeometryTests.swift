@@ -67,7 +67,11 @@ final class TEGlanceGeometryTests: XCTestCase {
         // Re-opened during that close: again from where it is, never a jump to closed.
         let back = TEGlanceMotion.progress(opening: false, from: mid, at: 0.03, reduceMotion: false)
         XCTAssertEqual(TEGlanceMotion.progress(opening: true, from: back, at: 0, reduceMotion: false), back)
-        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: back, reduceMotion: false), 0.08, accuracy: 1e-9)
+        let remaining = Double(1 - back)
+        XCTAssertGreaterThan(remaining, 0.4)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: back, reduceMotion: false),
+                       0.20 * max(0.4, remaining), accuracy: 1e-9)
+        XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0.9, reduceMotion: false), 0.08, accuracy: 1e-9)
         XCTAssertEqual(TEGlanceMotion.duration(opening: true, from: 0.9, reduceMotion: true), 0.06, accuracy: 1e-9)
     }
 }
