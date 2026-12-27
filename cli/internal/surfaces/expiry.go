@@ -10,8 +10,11 @@ import (
 )
 
 // A verdict can change for other reasons, including a forecast or the end of a hold.
-// Only a reading going stale or leaving the display needs a replacement before the next reply.
+// A retained reading can lose usability while its verdict and windows are already stale.
 func expires(before, after rows.QuotaDisplay) bool {
+	if before.ReadingUsable && !after.ReadingUsable {
+		return true
+	}
 	if before.State != rows.QuotaStateStale && after.State == rows.QuotaStateStale {
 		return true
 	}
