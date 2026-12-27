@@ -327,8 +327,8 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		return text("读取时间未知", "read time unknown"), text("读取时间未知", "read time unknown")
 	}
 	if m.State == rows.QuotaStateFailed || unread {
-		when := b.clock(*at)
-		return wordf("读不到 · 上次 %s", "Can't read · last %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+		return wordf("读不到 · 上次 %s", "Can't read · last %s", b.timeOrDate(*at)),
+			wordf("读不到，上次成功 %s", "can't read, last read %s", b.clock(*at))
 	}
 	if age := b.in.Now.Sub(*at); age < time.Hour {
 		minutes := int(age / time.Minute)

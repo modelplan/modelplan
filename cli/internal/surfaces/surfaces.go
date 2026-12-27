@@ -726,9 +726,6 @@ func expiredNotice(list []member) (heading, detail rows.Text) {
 // something used up, then the expiry notice, then whether the readings last (calm), then nothing usable. A fact each time,
 // never advice (D757). Its words are the Glance state table's (#3050). A sentence about one subscription says which one.
 func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, updates rows.Text) (sentence, note rows.Text, subject *wire.SurfaceSubject) {
-	about := func(m *member, mark wire.SurfaceMark, rest, note rows.Text) (rows.Text, rows.Text, *wire.SurfaceSubject) {
-		return plus(m.name, rest), note, &wire.SurfaceSubject{MemberID: m.id, Name: m.name, Rest: rest, Mark: mark, Spoken: plus(m.name, opensDeck)}
-	}
 	within := func(at *time.Time) bool {
 		if at == nil || !at.After(b.in.Now) {
 			return false
@@ -787,8 +784,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return list[0].headline().Text, rows.Text{}, nil
 	case room || len(metered) > 0 || slices.ContainsFunc(list, func(m member) bool { return m.countOnly }) ||
 		slices.ContainsFunc(list, member.headlineRoom):
-		sentence, note = b.calm(list)
-		return sentence, note, nil
+		return b.calm(list)
 	case state == wire.SurfaceLoading:
 		return readingLine, readingNote, nil
 	case state == wire.SurfaceEmpty:
@@ -808,8 +804,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case !slices.ContainsFunc(list, func(m member) bool { return !m.spentForGood() }):
 		return text("现在都用不了 · 恢复时间未知", "Nothing available · return unknown"), rows.Text{}, nil
 	case !slices.ContainsFunc(list, member.current):
-		sentence, note = b.calm(list)
-		return sentence, note, nil
+		return b.calm(list)
 	}
 	return text("现在都用不了", "Nothing usable right now"), rows.Text{}, nil
 }
@@ -859,9 +854,13 @@ func (m member) limited() bool {
 	return m.risk() || slices.ContainsFunc(m.plan(), func(w *rows.Window) bool { return *w.RemainingPercent <= 0 })
 }
 
+func about(m *member, mark wire.SurfaceMark, rest, note rows.Text) (rows.Text, rows.Text, *wire.SurfaceSubject) {
+	return plus(m.name, rest), note, &wire.SurfaceSubject{MemberID: m.id, Name: m.name, Rest: rest, Mark: mark, Spoken: plus(m.name, opensDeck)}
+}
+
 // calm is the line when nothing runs out and nothing is on its way back within the range. It says that quotas last only
 // for those the engine judged; a wallet, or ZCode's count alone, has no quota of a plan to judge.
-func (b *builder) calm(list []member) (sentence, note rows.Text) {
+func (b *builder) calm(list []member) (sentence, note rows.Text, subject *wire.SurfaceSubject) {
 	plans := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.api() || m.countOnly })
 	current := slices.DeleteFunc(slices.Clone(plans), func(m member) bool { return !m.current() })
 	quiet := text("7天内没有已知变化", "No known changes in the next 7 days")
@@ -870,21 +869,23 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 	}
 	switch {
 	case len(plans) == 0:
-		return quiet, rows.Text{}
+		return quiet, rows.Text{}, nil
 	case len(current) == 0:
-		return text("没有当前读数", "No current reading"), rows.Text{}
+		return text("没有当前读数", "No current reading"), rows.Text{}, nil
 	case slices.ContainsFunc(current, member.limited):
 		// Past the range: nothing to announce yet, and no "all last" over it.
-		return quiet, rows.Text{}
+		return quiet, rows.Text{}, nil
 	case slices.ContainsFunc(current, func(m member) bool { return !m.lasts() }):
-		return text("现在还看不出会不会提前用完", "Too early to tell if it lasts"), rows.Text{}
+		return text("现在还看不出会不会提前用完", "Too early to tell if it lasts"), rows.Text{}, nil
+	case len(current) == 1 && len(plans) > 1:
+		return about(&current[0], wire.SurfaceMarkNone, text("够用到下次重置，其余读不到", " lasts to its next reset; the rest can't be read"), rows.Text{})
 	case len(current) < len(plans):
 		count := same(strconv.Itoa(len(current)))
-		return wordf("读得到的 %s 个都够用到下次重置", "The %s that can be read last", count), paceBasis
+		return wordf("读得到的 %s 个都够用到下次重置", "The %s that can be read last", count), paceBasis, nil
 	case len(plans) == 1:
-		return text("够用到下次重置", "Lasts to the reset"), paceBasis
+		return text("够用到下次重置", "Lasts to the reset"), paceBasis, nil
 	}
-	return text("都够用到下次重置", "All last to their reset"), paceBasis
+	return text("都够用到下次重置", "All last to their reset"), paceBasis, nil
 }
 
 // tucked is the strip the widget leaves at the edge, read as one line in the Glance's order: what its marks show (D26 14),

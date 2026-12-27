@@ -387,6 +387,12 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			said("the full cause sentence", failedTip),
 		},
+		"failed-reading-earlier-day": {
+			anyRow("the short date without a question mark and the full time in the tooltip", func(r wire.SurfaceRow) bool {
+				return r.Mark == wire.SurfaceMarkNone && r.Plan == words("failed-reading-earlier-day", "")[0] &&
+					r.Tooltip != nil && *r.Tooltip == words("failed-reading-earlier-day", "tooltip")[0]
+			}),
+		},
 		"failed-reading-user-must-act": {
 			anyRow("the kept numbers, grey", func(r wire.SurfaceRow) bool { return len(cells(r)) > 0 && r.Emphasis == wire.SurfaceEmphasisNone }),
 			anyRow("the \"?\" mark", func(r wire.SurfaceRow) bool { return r.Mark == wire.SurfaceMarkQuestion && len(cells(r)) > 0 }),
@@ -419,6 +425,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 				return len(listed(s)) > 0 && !slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Emphasis != wire.SurfaceEmphasisNone || len(cells(r)) == 0 })
 			}),
 		},
+		"one-readable-rest-last":    {conclusion(tableText(t, "one-readable-rest-last", ""))},
 		"some-unreadable-rest-last": {conclusion(words("some-unreadable-rest-last", "")[0])},
 		"conclusion-calm":           {conclusion(pace(choice(calm, 0)), choice(calm, 1))},
 		"conclusion-run-out": {

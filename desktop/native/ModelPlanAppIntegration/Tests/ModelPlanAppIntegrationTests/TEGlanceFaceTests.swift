@@ -187,6 +187,7 @@ import XCTest
             ("five", try fiveSubscriptions()),
             ("eight", try shows("prepaid-balance").0),
             ("kept", try shows("failed-reading-user-must-act").0),
+            ("kept-earlier-day", try shows("failed-reading-earlier-day").0),
             // With five or more rows the mark and read time share the line with the name.
             ("dense-must-act", try denseMustAct(glance("eight").0, rows: 2)),
             // Read on earlier days, from the engine's own rows.
@@ -437,7 +438,7 @@ import XCTest
         XCTAssertEqual(surface.rows.map { $0.mark == .question }, [false, true])
         XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1)
         XCTAssertEqual(surface.rows.filter { $0.mark == .question }.map { $0.plan.en }, ["Sign-in expired"])
-        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last yesterday 23:30"])
+        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last 12/14"])
         let lane = channels(drawn, 110, 292.5)
         XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
     }
@@ -479,6 +480,21 @@ import XCTest
                 let lane = channels(drawn, 110, laneY)
                 XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "\(place): a kept lane is grey, not \(lane)")
             }
+        }
+    }
+
+    func testEarlierDayFitsBesideTheResetTimeInBothLanguages() throws {
+        let (surface, now) = try Self.shows("failed-reading-earlier-day")
+        XCTAssertEqual(surface.rows.count, 2)
+        for chinese in [true, false] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "kept-earlier-day")
+            let plan = chinese ? "读不到 · 上次 12/14" : "Can't read · last 12/14"
+            let reset = chinese ? "3时后" : "in 3h"
+            let line = try XCTUnwrap(drawn.lines.first { $0.text == plan })
+            let time = try XCTUnwrap(drawn.lines.first { $0.text == reset && $0.frame.midY == line.frame.midY })
+            XCTAssertFalse(line.cut, plan)
+            XCTAssertFalse(time.cut, reset)
+            XCTAssertGreaterThanOrEqual(time.frame.minX - line.frame.maxX, 12, plan)
         }
     }
 
@@ -754,6 +770,7 @@ import XCTest
             ("old", "12 分钟前", "12m ago"),
             ("kept-dense-old", "旧 09:20", "old 09:20"),
             ("some-unreadable-rest-last", "读得到的 2 个都够用到下次重置", "The 2 that can be read last"),
+            ("one-readable-rest-last", "够用到下次重置，其余读不到", "lasts to its next reset; the rest can't be read"),
             ("conclusion-calm", "都够用到下次重置", "All last to their reset"),
             ("conclusion-run-out", "每周额度约 周五 15:30 用完", "weekly runs out ~Fri 15:30"),
             ("everything-used-up", "周四 12:42 恢复", "back Thu 12:42"),
@@ -1059,7 +1076,7 @@ import XCTest
     }
 
     func testTheNameInTheConclusionOpensItsSubscription() throws {
-        for name in ["normal", "eight", "nine", "months", "announced", "used_up"] {
+        for name in ["normal", "eight", "nine", "months", "announced", "used_up", "failed_earlier_day"] {
             let (surface, now) = try Self.glance(name), subject = try XCTUnwrap(surface.subject, name)
             var face = TEGlanceFace(surface: surface, now: now, chinese: false, dark: true, zaiMarkEnabled: true, panelWord: "")
             let control = try XCTUnwrap(face.elements.first { $0.target == .conclusion }, name)

@@ -82,6 +82,7 @@ func tableScenes() []scene {
 		{Name: "some_judged_six", input: six(sub{tool: "zai", windows: []rows.WindowInput{week(71, 4*day)}})},
 		{Name: "dense_old", input: append([]sub{aged(lasting("codex"), read0920)}, six(lasting("zai"))[1:]...)},
 		{Name: "failed_kept", input: []sub{failed(lasting("codex"), rows.CodeTimeout, read0920), lasting("claude")}},
+		{Name: "failed_earlier_day", input: []sub{failed(lasting("claude"), rows.CodeNetwork, 11*hour), lasting("codex")}},
 		// Sign-ins that expired on earlier days, in seven rows: behind a dense name there is room for the date alone (#3320).
 		{Name: "dense_earlier_day", input: []sub{lasting("codex"),
 			failed(sub{tool: "claude", plan: "max", windows: []rows.WindowInput{week(71, 4*day)}}, rows.CodeLoginExpired, 11*hour),

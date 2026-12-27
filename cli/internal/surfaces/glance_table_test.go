@@ -24,7 +24,7 @@ var (
 )
 
 // tableFacts are one cell of one row of the table, as the table separates its facts, with its placeholders filled.
-func tableFacts(t *testing.T, id, field string, values ...string) []rows.Text {
+func tableText(t *testing.T, id, field string, values ...string) rows.Text {
 	t.Helper()
 	raw, err := os.ReadFile("../../../desktop/tests/shared/states/glance.json")
 	if err != nil {
@@ -38,7 +38,7 @@ func tableFacts(t *testing.T, id, field string, values ...string) []rows.Text {
 	if i < 0 {
 		t.Fatalf("the table has no row %q", id)
 	}
-	cell := func(lang string) []string {
+	cell := func(lang string) string {
 		key := lang
 		if field != "" {
 			key = field + "_" + lang
@@ -47,9 +47,16 @@ func tableFacts(t *testing.T, id, field string, values ...string) []rows.Text {
 		if !ok {
 			t.Fatalf("%s has no %s", id, key)
 		}
-		return regexp.MustCompile(`\s*[;；]\s*`).Split(strings.NewReplacer(values...).Replace(said), -1)
+		return strings.NewReplacer(values...).Replace(said)
 	}
-	zh, en := cell("zh"), cell("en")
+	return text(cell("zh"), cell("en"))
+}
+
+func tableFacts(t *testing.T, id, field string, values ...string) []rows.Text {
+	t.Helper()
+	said := tableText(t, id, field, values...)
+	separator := regexp.MustCompile(`\s*[;；]\s*`)
+	zh, en := separator.Split(said.ZH, -1), separator.Split(said.EN, -1)
 	if len(zh) != len(en) {
 		t.Fatalf("%s: %d facts in Chinese, %d in English", id, len(zh), len(en))
 	}
@@ -192,6 +199,12 @@ func TestGlanceTableCalm(t *testing.T) {
 }
 
 func TestGlanceTableSomeUnreadable(t *testing.T) {
+	const one = "one-readable-rest-last"
+	want := tableText(t, one, "", "{name}", "Codex")
+	g := sceneNamed(t, "failed_earlier_day").Surfaces.Glance
+	glanceRow(t, one).holds(g.Sentence == want && g.Subject != nil && g.Subject.Name == same("Codex"),
+		"one readable: %+v, want %+v", g.Sentence, want)
+
 	old := func(tool string) sub { s := lasting(tool); s.age = 45 * time.Minute; return s }
 	unjudged := sub{tool: "claude", windows: []rows.WindowInput{five(62, 3*hour), week(71, 4*day)}}
 	const id = "some-unreadable-rest-last"
@@ -243,6 +256,12 @@ func TestGlanceTableKeptDenseOld(t *testing.T) {
 }
 
 func TestGlanceTableFailedReading(t *testing.T) {
+	const earlier = "failed-reading-earlier-day"
+	kept := drawnRow(t, sceneNamed(t, "failed_earlier_day").Surfaces.Glance, "claude")
+	plan, tip := tableFacts(t, earlier, "")[0], tableFacts(t, earlier, "tooltip")[0]
+	glanceRow(t, earlier).holds(kept.Mark == wire.SurfaceMarkNone && kept.Plan == plan && kept.Tooltip != nil && *kept.Tooltip == tip,
+		"earlier day: %+v / %+v, want %+v / %+v", kept.Plan, kept.Tooltip, plan, tip)
+
 	want := tableFacts(t, "failed-reading-no-action", "")[0]
 	row := glanceRow(t, "failed-reading-no-action")
 	for name, age := range map[string]time.Duration{"within the hour": read0920, "a kept timeout": 11 * time.Minute} {
