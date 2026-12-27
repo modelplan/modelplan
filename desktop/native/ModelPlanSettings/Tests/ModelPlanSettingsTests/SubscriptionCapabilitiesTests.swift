@@ -70,6 +70,11 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(status("kiro", scopes: [], code: "schema_changed", stale: true).fix?.target, .checkUpdate)
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
         XCTAssertEqual(s.fix?.target, .checkUpdate, "a retry cannot fix a changed format")
+        // A card says it short and offers no bare next step; every other cause and tool keeps its whole entry there.
+        XCTAssertEqual(ReaderCauseTable.cardEntry(code: "schema_changed", tool: "kiro")?.reason, .init("Needs update", "需更新"))
+        XCTAssertEqual(ReaderCauseTable.cardEntry(code: "schema_changed", tool: "kiro")?.action, .init("", ""))
+        XCTAssertNil(ReaderCauseTable.cardEntry(code: "parse_error", tool: "kiro"))
+        XCTAssertNil(ReaderCauseTable.cardEntry(code: "schema_changed", tool: "codex"))
         XCTAssertEqual(s.diagnosis, "kiro · schema_changed")
         XCTAssertTrue(SubscriptionCapabilities.diagnosticsText(tool: "kiro", status: s).contains("diagnosis: kiro · schema_changed"))
         // Codex keeps its own rule: the CLI is outdated.

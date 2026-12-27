@@ -257,6 +257,13 @@ public enum ReaderCauseTable {
                       "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度"),
         action: .init("Paste key…", "粘贴密钥…"), target: .openSettings)
 
+    /// A card is narrow and its own button reads again: Kiro's changed format is said short there, with no bare next step,
+    /// which would read as a button that does nothing. Nil keeps the whole entry.
+    public static func cardEntry(code: String, tool: String?) -> ReaderCauseEntry? {
+        guard canonical(code) == "schema_changed", rowIsKiro(tool) else { return nil }
+        return .init(reason: .init("Needs update", "需更新"), action: .init("", ""), target: .guidance)
+    }
+
     /// "Last good reading 3h ago · cause: …" / "上次成功读取：3 小时前 · 原因：…" for a stale reading.
     public static func staleLine(entry: ReaderCauseEntry, ageSeconds: Int, language: SettingsLanguage) -> String {
         let age = ageText(ageSeconds, language)

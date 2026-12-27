@@ -524,7 +524,7 @@ public enum EngineDeadlineFacts {
                 : nil
             // D41: one plain sentence and one button, whatever the Keychain outcome was.
             let needsKeychain = row.id == "claude" && row.state == .needsKeychain
-            let cause = needsKeychain ? nil : causeLine(member, now: context.now)
+            let cause = needsKeychain ? nil : causeLine(member, now: context.now, onCard: true)
             let keychainReason: String = english ? "Keychain access needed" : "需要允许读取钥匙串"
             let messageReason: String = text(message.0.text)
             var reasonText: String
@@ -901,8 +901,9 @@ public enum EngineDeadlineFacts {
     }
     /// D87 slice 4: a failed or stale row says its own cause from the shared table, in place of the
     /// engine's generic sentence. A stale reading names its age and the cause of the failed refresh.
-    /// A code without a table entry returns nil and keeps the engine's text.
-    private func causeLine(_ member: EngineAccountMember, now: Date) -> (reason: String, nextStep: String)? {
+    /// A code without a table entry returns nil and keeps the engine's text. `onCard`: a kept reading on a card may say
+    /// its cause shorter than the menu does.
+    private func causeLine(_ member: EngineAccountMember, now: Date, onCard: Bool = false) -> (reason: String, nextStep: String)? {
         let row = member.row, account = member.account
         let language: SettingsLanguage = english ? .english : .chinese
         let name = member.name(english: english)
@@ -910,8 +911,9 @@ public enum EngineDeadlineFacts {
            let failure = account.lastFailure,
            let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(failure.code.rawValue), tool: row.id, toolName: name),
            let observed = date(account.observedAt) {
-            return (ReaderCauseTable.staleLine(entry: entry, ageSeconds: Int(max(0, now.timeIntervalSince(observed))), language: language),
-                    entry.action.value(language))
+            let said = (onCard ? ReaderCauseTable.cardEntry(code: failure.code.rawValue, tool: row.id) : nil) ?? entry
+            return (ReaderCauseTable.staleLine(entry: said, ageSeconds: Int(max(0, now.timeIntervalSince(observed))), language: language),
+                    said.action.value(language))
         }
         guard row.state == .failed || row.state == .needsAction,
               let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(message(row, now: now).0.code.rawValue), tool: row.id, toolName: name) else { return nil }
