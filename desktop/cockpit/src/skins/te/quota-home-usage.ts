@@ -54,8 +54,9 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       const usd = single ? usage?.usd : todaySpend.get(row.id);
       if (usd != null) {
         const money = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd);
+        const note = c.text('payAsYouGo') + ' · ' + c.text('noReset');
         return '<b class="te-home-line-one">$' + html(money) + ' <sup>' + (single ? range : c.text('today')) +
-          '</sup></b><small class="te-home-line-two te-home-spend-note" title="' + html(c.text('payAsYouGo') + ' · ' + c.text('noReset')) + '">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
+          '</sup></b><small class="te-home-line-two" title="' + html(note) + '">' + html(single ? c.text('noReset') : note) + '</small>';
       }
     }
     // #2991: midnight changes nothing for a tool that the totals do not count, so its state comes first.
@@ -119,8 +120,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + ' ' + effort) + '">' +
         (marker ? '<span class="te-name">' + words.mainModel + ' ' + html(short) + '</span>' + unlistedHTML(marker, effort) :
           words.mainModel + ' ' + html(short) + ' ' + star + html(effort)) + '</small>' : '') +
-      '<small class="te-home-line-two"' + (share ? ' data-share' : '') + '>' + (share ? html(share) + ' · ' : '') +
-      '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
+      '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
       '</button></small></span>';
   }
 

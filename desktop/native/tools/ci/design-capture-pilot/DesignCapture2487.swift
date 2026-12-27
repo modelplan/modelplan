@@ -10,6 +10,7 @@ import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
 @testable import ModelPlanTEShell
+import ModelPlanTEWindowLayout
 import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
