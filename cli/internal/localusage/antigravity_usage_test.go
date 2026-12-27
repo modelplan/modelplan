@@ -303,6 +303,20 @@ func TestAntigravityLinkedStepsKeepTheirGenerationAcrossModels(t *testing.T) {
 	}
 }
 
+func TestAntigravityLegacyLinkedStepKeepsUncoveredRetry(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "legacy.db")
+	answer := agFix{input: 100}
+	agWriteDB(t, path, agDB{
+		gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{7})},
+		steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &answer, agBase()), 28, agRetry(agFix{input: 5}))},
+	})
+	r := agRead(t, a, path)
+	if got := agInput(r.HistoryResult); r.Availability != "ok" || got != 105 {
+		t.Fatalf("want 105 input, got %d with availability %q", got, r.Availability)
+	}
+}
+
 func TestAntigravityRetryMirrorDroppedDistinctRetryKept(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "retry.db")

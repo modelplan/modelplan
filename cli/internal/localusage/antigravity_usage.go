@@ -528,7 +528,7 @@ func (m agMirrors) takeCounts(key agMirrorKey, u agUsage) *agGeneration {
 // shares an identity with a generation's is not marked: agDedupe merges the two and keeps the
 // larger of each counter and the better model name (ccusage deduplicate_events). ambiguous counts
 // the usage left out because no timestamp tells whether a generation counts it.
-func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGeneration, mirrors agMirrors, labels map[string]string) (primary bool, retries []bool, ambiguous int) {
+func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGeneration, mirrors agMirrors, labels map[string]string, typed bool) (primary bool, retries []bool, ambiguous int) {
 	retries = make([]bool, len(s.retries))
 	shared := func(u agUsage) bool {
 		return slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
@@ -603,8 +603,8 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 		case !r.tokenBearing() || shared(r):
 		case primary && r.sharesIdentity(*s.usage), recorded.take(r):
 			retries[n] = true
-		case answered:
-			// A link covers what has no identity of its own.
+		case answered && typed:
+			// Only typed steps treat a link as coverage for every unkeyed retry.
 			retries[n] = len(r.identityKeys()) == 0
 		case len(covering) == 0 || ambiguous > 0:
 			// A left-out primary names no generation, so an unlinked one may count this retry.
@@ -1503,7 +1503,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		copies := make([]bool, len(s.retries))
 		if !stepRows[i].compaction {
 			var ambiguous int
-			copied, copies, ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors, labels)
+			copied, copies, ambiguous = agStepCopies(s, links[stepRows[i].idx], named, mirrors, labels, typed)
 			dropped += ambiguous
 		}
 		c := agContext{labels: labels, modelID: s.modelID, trajectoryTS: trajectoryTS, session: session}
