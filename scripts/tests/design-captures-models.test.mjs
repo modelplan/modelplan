@@ -33,11 +33,21 @@ test('Models capture registration covers each state exactly once for both finish
   assert.equal(new Set(models.outputs).size, models.outputs.length);
   assert.equal(waiting.outputs.filter(name => name.startsWith('deck-waiting-models-')).length, 4);
 
-  // The Swift harness is copied from trusted main. Its literal image IDs must match the registry.
+  // The Swift harness's literal image IDs must match the registry.
   const harness = models.harnessFiles.map(file => readFileSync(new URL(file, root), 'utf8')).join('\n');
   assert.match(harness, /func testHostedDesignCaptureModels2525\(\)/);
   const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"\)/g)].map(match => match[1]);
   assert.deepEqual(captured, states);
+});
+
+test('Models capture waits for the current empty chart messages in both locales', () => {
+  const harness = readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8');
+  const words = readFileSync(new URL('desktop/cockpit/src/strings/te/models.ts', root), 'utf8');
+  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty'], ['noChart', 'noChart']]) {
+    const messages = [...words.matchAll(new RegExp(`\\b${key}: "([^"]+)"`, 'g'))].map(match => match[1]);
+    const wait = harness.match(new RegExp(`let ${variable} = locale == "en-US" \\? "([^"]+)" : "([^"]+)"`));
+    assert.deepEqual(wait?.slice(1), messages, key);
+  }
 });
 
 test('the mixed-history scene has one read tool, one that waits, and models of both', () => {

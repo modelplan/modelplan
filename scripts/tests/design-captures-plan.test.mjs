@@ -492,6 +492,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
+    "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
     "te-widget-held-preview": ["before", "refreshed", "dropped", "dropped-display"].map((state) => "widget-held-preview-" + state),
@@ -505,7 +506,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     assert.ok(harness.includes("func " + scenario.filter.split("/")[1] + "()"));
     const sizes = id === "te-widget-held-preview" ? ["-small", "-medium", "-large"] : [""];
     const expected = ["manifest.json"];
-    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows") {
+    if (id === "3229-te-deck-counted-used" || id === "3576-te-quota-status" || id === "3582-te-quota-rows") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
       expected.push("contact-sheet.html");
     }
@@ -531,6 +532,15 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const noon = "2026-12-24T12:00:00Z";
   const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
+  const [fresh, exhausted, old] = accounts("quota-counted-used");
+  assert.deepEqual(fresh.windows.map((window) => window.remainingPercent), [80, 100, 62]);
+  assert.equal(fresh.windows[0].resetsAt, "2026-12-24T13:00:00.000Z");
+  assert.notEqual(fresh.windows[2].poolKey, "main");
+  assert.equal(fresh.quotaDisplay[0].windows[2].state, "runs_out");
+  assert.equal(exhausted.windows[0].remainingPercent, 0);
+  assert.equal(old.valueState, "retained");
+  assert.match(harness, /showUsedPercent: area == "quota-counted-used"/);
+  assert.match(harness, /image\("quota-counted-used-all"\)[\s\S]*press\("key-sub-1"\)[\s\S]*image\("quota-counted-used-single"\)/);
   const countdowns = accounts("quota-all-named-countdown").map((account) => account.windows[2]);
   assert.deepEqual(countdowns.map((window) => [window.remainingPercent, (Date.parse(window.resetsAt) - Date.parse(noon)) / 3600000]), [[0, 2], [0, 92]]);
   assert.equal(countdowns[1].limitKey, "mcp");

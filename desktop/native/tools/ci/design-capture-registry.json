@@ -22,6 +22,7 @@
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "te-widget-held-preview",
+        "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
@@ -37,6 +38,7 @@
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "te-widget-held-preview",
+        "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-deck",
@@ -55,6 +57,7 @@
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "te-widget-held-preview",
+        "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-deck",
@@ -1806,6 +1809,31 @@
         "first-run-failed-black-zh-CN.png"
       ],
       "verifier": null
+    },
+    "3229-te-deck-counted-used": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3229",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "quota-counted-used-all-silver-en-US.png",
+        "quota-counted-used-all-silver-zh-CN.png",
+        "quota-counted-used-all-black-en-US.png",
+        "quota-counted-used-all-black-zh-CN.png",
+        "quota-counted-used-single-silver-en-US.png",
+        "quota-counted-used-single-silver-zh-CN.png",
+        "quota-counted-used-single-black-en-US.png",
+        "quota-counted-used-single-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
     "3576-te-quota-status": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture3576",
