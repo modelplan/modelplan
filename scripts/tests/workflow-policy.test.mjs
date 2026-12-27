@@ -14,12 +14,13 @@ import { latestPerSha } from "../train/train.mjs";
 import { NATIVE_HEADLESS_ROUTE, TRAIN_FALLBACK_IF, TRAIN_FALLBACK_ROUTE, TRUSTED_MAC_PATH, trainFallbackProblems, trustedMacCaptureProblems, trustedMacPinProblems } from "../workflow-policy.mjs";
 import { compileResult } from "../mac-compile/result.mjs";
 import { compileRunProblem, GATES_APP_BOT } from "../pr-review/sol.mjs";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { FALLBACK_LEGS } from "../train/fallback.mjs";
 import { SHARED_MAC_LEGS } from "../train/shared-mac.mjs";
 import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
 import { WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
 import { prGuiState, SUCCESS } from "../merge-gates/rules.mjs";
+import { matches, pathList } from "../ci-ok/queue-scope.mjs";
 
 // #3368: a test that reads product files. These run also when a pull request leaves the rest of this file out.
 const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
@@ -1353,6 +1354,66 @@ test("native-headless builds once into one scratch path and starts SwiftPM only 
 });
 
 const WF_DIR = new URL("../../.github/workflows/", import.meta.url);
+product.test("#3876: U10 push and queue scopes cover the contracts inputs", { skip: !HAVE_YAML }, () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  const workflow = read(".github/workflows/u10-candidate.yml");
+  const { doc } = parseWorkflowYaml(workflow);
+  const push = doc.on.push.paths;
+  const queue = pathList(workflow, "QUEUE_PATHS");
+  const tracked = new Set(execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0"));
+  // The repository-wide content scan in check-source-policy also runs in repo-checks.
+  // Here we track the files the checks specifically depend on.
+  const inputs = new Set(["source-policy.json", "reader/manifest.json", "AGENTS.md", "CLAUDE.md",
+    "cli/internal/render/quota_colour_generated.go"]);
+  const policy = JSON.parse(read("source-policy.json"));
+  inputs.add(policy.reservedVisuals.licenseText);
+  for (const file of Object.keys(policy.legacyVisuals)) inputs.add(file);
+  for (const file of Object.keys(JSON.parse(read("reader/manifest.json")).files)) inputs.add("reader/" + file);
+
+  const commands = doc.jobs.contracts.steps.map((step) => step.run ?? "").join("\n");
+  const scripts = new Set(Array.from(commands.matchAll(/^node (\S+\.mjs)/gm), (match) => match[1]));
+  for (const file of scripts) {
+    inputs.add(file);
+    const source = read(file);
+    for (const [, module] of source.matchAll(/from ["'](\.\/[^"']+\.mjs)["']/g)) {
+      scripts.add(path.join(path.dirname(file), module));
+    }
+    for (const [, input] of source.matchAll(/(?:read\(|resolve\(root, )["']([\w./-]+)["']/g)) {
+      if (tracked.has(input)) inputs.add(input);
+    }
+  }
+
+  // Read the tests themselves so a new workflow read becomes a new obligation.
+  const tests = fs.globSync(["tools/u10/tests/test*.py", "desktop/native/tools/distribution/test_*.py",
+    "tools/u14/tests/test_harness.py"], { cwd: root });
+  for (const file of tests) {
+    inputs.add(file);
+    for (const [, input] of read(file).matchAll(/['"]([^'"]+)['"]\)\.(?:read_text|read_bytes|exists)\(/g)) {
+      if (input.startsWith(".github/workflows/") || tracked.has(input)) inputs.add(input);
+    }
+  }
+  assert.ok(inputs.has(MACOS_RELEASE_PATH));
+  inputs.add(".github/workflows/u10-candidate.yml");
+  for (const file of inputs) {
+    assert.ok(push.some((pattern) => path.matchesGlob(file, pattern)), "push misses " + file);
+    assert.ok(matches(queue, file + "\0"), "QUEUE_PATHS misses " + file);
+  }
+  const condition = doc.jobs.contracts.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+    .replace("needs.queue-scope", 'needs["queue-scope"]');
+  const runs = new Function("github", "needs", "inputs", "cancelled", "failure", "return " + condition);
+  const enabled = (event_name, file) => {
+    const run = String(matches(queue, file + "\0"));
+    const shared = event_name === "merge_group";
+    return runs({ event_name }, { "queue-scope": { outputs: { run: shared ? "" : run } } },
+      { queue_run: shared ? run : "" }, () => false, () => false);
+  };
+  for (const event of ["pull_request", "merge_group"]) {
+    assert.equal(enabled(event, MACOS_RELEASE_PATH), true, event);
+    assert.equal(enabled(event, "docs/unrelated.txt"), false, event);
+  }
+});
+
 const workflows = () => fs.readdirSync(WF_DIR).filter((f) => /\.ya?ml$/.test(f)).map((f) => [f, fs.readFileSync(new URL(f, WF_DIR), "utf8")]);
 
 test("D254: every macOS PR leg has a path gate (workflow-level list excluding markdown, or a scope-output if)", () => {

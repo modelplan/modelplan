@@ -27,6 +27,34 @@ on:
       - desktop/third-party/**
       - desktop/package.json
       - .github/workflows/u10-candidate.yml
+      - .github/workflows/macos-release.yml
+      - .github/workflows/macos-distribution.yml
+      - .github/workflows/macos-publication-check.yml
+      - .github/workflows/macos-update.yml
+      - .github/workflows/desktop.yml
+      - .github/workflows/repo-checks.yml
+      - .github/workflows/trusted-mac.yml
+      - source-policy.json
+      - scripts/check-source-policy.mjs
+      - scripts/check-visual-pack.mjs
+      - scripts/check-font-pack.mjs
+      - scripts/check-porthole-pack.mjs
+      - scripts/visual-pack-format.mjs
+      - scripts/workflow-policy.mjs
+      - scripts/step-timeout-baseline.json
+      - scripts/dialog-policy.mjs
+      - scripts/quota-colour.mjs
+      - cli/internal/render/quota_colour_generated.go
+      - AGENTS.md
+      - CLAUDE.md
+      - data/manifest.json
+      - reader/manifest.json
+      - reader/LICENSE
+      - reader/public-reader.d.mts
+      - reader/public-reader.mjs
+      - LICENSES/LicenseRef-ModelPlan-Visuals-1.0.txt
+      - codex/ui/kit/**
+      - docs/assets/**
   workflow_dispatch:
 permissions:
   contents: read
@@ -56,7 +84,7 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
           EVENT: ${{ github.event_name }}
-          QUEUE_PATHS: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/u10-candidate\.yml$)
+          QUEUE_PATHS: ^(tools/u10/.*$|tools/u14/.*$|desktop/native/.*$|desktop/cockpit/.*$|desktop/official-visuals/.*$|desktop/third-party/.*$|desktop/package\.json$|\.github/workflows/(u10-candidate|macos-release|macos-distribution|macos-publication-check|macos-update|desktop|repo-checks|trusted-mac)\.yml$|source-policy\.json$|scripts/(check-source-policy|check-visual-pack|check-font-pack|check-porthole-pack|visual-pack-format|workflow-policy|dialog-policy|quota-colour)\.mjs$|scripts/step-timeout-baseline\.json$|cli/internal/render/quota_colour_generated\.go$|AGENTS\.md$|CLAUDE\.md$|data/manifest\.json$|reader/(manifest\.json|LICENSE|public-reader\.d\.mts|public-reader\.mjs)$|LICENSES/LicenseRef-ModelPlan-Visuals-1\.0\.txt$|codex/ui/kit/.*$|docs/assets/.*$)
         run: |
           set -eu
           full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
