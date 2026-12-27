@@ -9,6 +9,13 @@ public enum EngineRowsEventState:Equatable,Sendable {
     case available([EngineResetEvent])
 }
 
+/// The engine's answer for one account and one direct-reset event (`resetArrivalsV1`, #3494). The app never decides it.
+public enum EngineResetArrival: Equatable, Sendable {
+    /// The account's long period restarted ahead of its schedule. It says nothing about other accounts.
+    case arrived(since: Date)
+    case notArrived
+    case cannotTell
+}
 public struct EngineResetSourceLink: Equatable, Sendable {
     public let kind: String, url: URL
 }
@@ -26,12 +33,14 @@ public struct EngineResetEvent:Equatable,Sendable {
     public let confirmedAt: Date?
     /// "published", "observed" or "firstSeen" (an upper bound: the CLI first read it already confirmed).
     public let confirmedAtBasis: String?
+    /// The engine's answers, keyed by subscription ref.
+    public let arrivals: [String: EngineResetArrival]
     public var isResetCredit: Bool { kind == "reset_credit" }
-    public init(id:String,rowID:String,provider:String,status:String,publishedAt:Date,expiresAt:Date,planIDs:[String]?,confirms:String?,sourceLinks:[EngineResetSourceLink]=[],scheduledFrom:Date?=nil,scheduledThrough:Date?=nil,schedulePrecision:String?=nil,kind:String="direct_reset",confirmedAt:Date?=nil,confirmedAtBasis:String?=nil) {
+    public init(id:String,rowID:String,provider:String,status:String,publishedAt:Date,expiresAt:Date,planIDs:[String]?,confirms:String?,sourceLinks:[EngineResetSourceLink]=[],scheduledFrom:Date?=nil,scheduledThrough:Date?=nil,schedulePrecision:String?=nil,kind:String="direct_reset",confirmedAt:Date?=nil,confirmedAtBasis:String?=nil,arrivals:[String:EngineResetArrival]=[:]) {
         self.id=id;self.rowID=rowID;self.provider=provider;self.status=status
         self.publishedAt=publishedAt;self.expiresAt=expiresAt;self.planIDs=planIDs;self.confirms=confirms
         self.sourceLinks=sourceLinks;self.scheduledFrom=scheduledFrom;self.scheduledThrough=scheduledThrough;self.schedulePrecision=schedulePrecision
-        self.kind=kind;self.confirmedAt=confirmedAt;self.confirmedAtBasis=confirmedAtBasis
+        self.kind=kind;self.confirmedAt=confirmedAt;self.confirmedAtBasis=confirmedAtBasis;self.arrivals=arrivals
     }
 }
 
@@ -77,10 +86,19 @@ public enum EngineRowsEventDecoder {
             // A confirmation time is kept only on a confirmed event and never after its expiry.
             let confirmedAt = event.status == .confirmed ? event.confirmedAt.flatMap { date($0) }.flatMap { $0 < expires ? $0 : nil } : nil
             let basis = confirmedAt == nil ? nil : event.confirmedAtBasis.map(\.rawValue)
+            var arrivals: [String: EngineResetArrival] = [:]
+            for entry in event.arrivals ?? [] {
+                switch entry.state {
+                case .arrived:
+                    if let since = entry.arrivedAt.flatMap({ date($0) }) { arrivals[entry.subscriptionRef] = .arrived(since: since) }
+                case .notArrived: arrivals[entry.subscriptionRef] = .notArrived
+                case .cannotTell, .unknown: break
+                }
+            }
             return .init(id:event.id,rowID:event.rowId,provider:event.provider,status:event.status.rawValue,
                          publishedAt:published,expiresAt:expires,planIDs:event.planIds,confirms:event.confirms,
                          sourceLinks:sourceLinks,scheduledFrom:scheduled ? from:nil,scheduledThrough:scheduled ? through:nil,schedulePrecision:scheduled ? event.schedule?.precision:nil,
-                         kind:kind,confirmedAt:confirmedAt,confirmedAtBasis:basis)
+                         kind:kind,confirmedAt:confirmedAt,confirmedAtBasis:basis,arrivals:arrivals)
         }
         return .available(decoded)
     }
@@ -108,17 +126,6 @@ extension EngineResetEvent {
 }
 
 extension EngineResetEvent {
-    /// DOCK-3.7-03 / C19 (D474, macrev2-1289-4 round 4): evidence that this account's quota really restarted after the
-    /// confirmation, the one rule the widget shares with the cockpit (`newsRetired` in news-clock.ts): a current reading
-    /// of a current window LONGER than five hours, whose reset is still ahead, and whose current cycle (its reset minus its
-    /// duration) began at or after the confirmation, within `restartSkew`. A five-hour window restarts on its own schedule
-    /// many times a week, so it is never evidence; nor is a routine refresh of a cycle that began earlier. Reset credits
-    /// never restart a window by themselves (the user redeems them), so they never claim one.
-    /// The tolerance is clock skew only, the same as the cockpit's `NEWS_RESTART_SKEW_MS`. A window whose computed cycle
-    /// start lies after `now` never counts (a cycle cannot begin in the future).
-    public static let restartSkew: TimeInterval = 60
-    /// Windows of this length or shorter never prove a reset (the cockpit's `span<=18000`).
-    public static let restartMinimumWindow: Int64 = 18000
     /// Reset lifecycle (design-audit-1202; the cockpit's NEWS_PENDING_RETIRE_MS and NEWS_UNDATED_RETIRE_MS): a dated
     /// announcement is kept 24 h past the end of its window (awaiting confirmation), an undated one 48 h after publication.
     public static let pendingRetention: TimeInterval = 24 * 3600
@@ -132,15 +139,18 @@ extension EngineResetEvent {
         }
         return now >= publishedAt.addingTimeInterval(Self.undatedRetention)
     }
-    public func restartedReading(in account: RowsAccount, at now: Date) -> Bool {
-        guard !isResetCredit, account.valueState == .current else { return false }
-        let confirmed = confirmedAt ?? publishedAt
-        return account.windows.contains { window in
-            guard window.current, let duration = window.durationSeconds, duration > Self.restartMinimumWindow,
-                  let resets = EngineResetTimestampContract.date(window.resetsAt), resets > now else { return false }
-            // R11 round 5: a cycle cannot begin in the future; a computed start after now is an inconsistent reading.
-            let start = resets.addingTimeInterval(-TimeInterval(duration))
-            return start <= now && start >= confirmed.addingTimeInterval(-Self.restartSkew)
-        }
+}
+
+extension EngineResetEvent {
+    /// What the engine says for this account. A banked reset has no arrival, and an answer the engine did not give (an
+    /// older engine, an account it cannot name, a state this build does not know) is "cannot tell", never "not arrived".
+    public func arrival(for account: RowsAccount) -> EngineResetArrival {
+        guard !isResetCredit, let ref = account.subscriptionRef else { return .cannotTell }
+        return arrivals[ref] ?? .cannotTell
+    }
+    public var hasArrival: Bool { arrivals.values.contains { if case .arrived = $0 { return true } else { return false } } }
+    public func arrivedAt(for account: RowsAccount) -> Date? {
+        if case .arrived(let since) = arrival(for: account) { return since }
+        return nil
     }
 }

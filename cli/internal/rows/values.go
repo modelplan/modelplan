@@ -316,6 +316,9 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			w.expiredValue = w.RemainingPercent != nil
 			w.RemainingPercent = nil
 		}
+		if key == "mcp" && w.RemainingPercent != nil && v.MCPRemaining != nil && *v.MCPRemaining >= 0 {
+			w.MCPRemaining = v.MCPRemaining
+		}
 		result = append(result, w)
 	}
 	sort.SliceStable(result, func(i, j int) bool {

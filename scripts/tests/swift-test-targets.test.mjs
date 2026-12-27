@@ -114,6 +114,18 @@ test("a target whose only class --skip takes out is red", () => {
   assert.deepEqual(check(two).problems, []);
 });
 
+test("#3646: method skips must leave at least one test in the target", () => {
+  const files = (skip) => fixture(["ci", "  push:\n", `${RUN} --skip OnlyTests/${skip}`])
+    .set(SOURCE, "final class OnlyTests: XCTestCase {\n  func testOne() {}\n  func testTwo() {}\n}\n");
+  assert.match(check(files("test.*")).problems[0], /no workflow runs it/);
+  assert.deepEqual(check(files("testOne")).problems, []);
+  const extension = files("testOne").set(SOURCE, "final class OnlyTests: XCTestCase {}\n")
+    .set(SOURCE.replace("ATests.swift", "More.swift"), "extension OnlyTests { func testOne() {} }\n");
+  assert.match(check(extension).problems[0], /no workflow runs it/);
+  extension.set(SOURCE, "final class OnlyTests: XCTestCase { func testTwo() {} }\n");
+  assert.deepEqual(check(extension).problems, []);
+});
+
 test("a target whose only class preexistingSkip takes out is red", () => {
   const partition = JSON.stringify({ packages: { a: { packagePath: "desktop/native/A", preexistingSkip: ["OnlyTests"] } } });
   const files = (run) => fixture(["ci", "  push:\n", run])
