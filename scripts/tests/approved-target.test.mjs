@@ -12,7 +12,7 @@ import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { summary } from "../data-sync.mjs";
-import { REVERT_BRANCH } from "../train/red.mjs";
+import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
 import { revertBody } from "../train/revert.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -605,6 +605,39 @@ test("#3052: the three generated pull requests pass without an issue; the same b
     }
   }
   assert.equal(isExempt({ ref: "claude/work", own: true, bot: true }), false);
+});
+
+test("#3781: the author token's recorded train revert passes at its exact head only", (t) => {
+  const f = fixture(t);
+  const { ref, body } = GENERATED[2];
+  f.merge({ [ADR]: "new\n", ...code() }, {}, { from: `modelplan/${ref}` });
+  const head = f.git("rev-parse", "HEAD^2");
+  const base = f.git("rev-parse", "HEAD^1");
+  f.git("update-ref", "refs/remotes/origin/main", base);
+  const pr = { ...pull(7, body, "OPEN", { ref }), headRefOid: head };
+  const state = { green: SHA, red: SHA, latest: SHA, run: 1, attempt: 2,
+    attribution: { kind: "culprit", culprit: { pr: 12, sha: SHA } }, revertPr: 7, revertHead: head };
+  const incident = (over = {}) => ({
+    ...issue(9, { body: renderIncident({ ...state, ...over }, REPO), milestone: null }),
+    author: { __typename: "Bot", login: "github-actions" },
+  });
+  const events = [pullEvent(body, { ref }), { merge_group: { base_sha: base } }];
+  for (const event of events) {
+    serve(world({ pulls: [pr], issues: [incident()] }));
+    const accepted = f.step(event);
+    assert.equal(accepted.status, 0, accepted.log);
+    assert.match(accepted.log, /not asked, opened by a workflow of this repository/);
+    serve(world({ pulls: [{ ...pr, headRefOid: SHA }], issues: [incident()] }));
+    assert.equal(f.step(event).status, 1, "a later push requires the ordinary checks");
+    for (const invalid of [incident({ revertPr: 8 }), incident({ revertHead: SHA }), incident({ revertHead: null }),
+      { ...incident(), author: pr.author }]) {
+      serve(world({ pulls: [pr], issues: [invalid] }));
+      const rejected = f.step(event);
+      assert.equal(rejected.status, 1, rejected.log);
+      assert.match(rejected.log, /names no issue/);
+      assert.match(rejected.log, /changes the approved target/);
+    }
+  }
 });
 
 test("#3645: a person on a train revert branch still needs both checks", (t) => {

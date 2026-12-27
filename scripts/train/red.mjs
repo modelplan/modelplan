@@ -162,7 +162,8 @@ export function publicState(s) {
     previous: Array.isArray(s.previous) ? s.previous.map(publicLeg) : null,
     range: (s.range ?? []).map((c) => ({ sha: sha40(c.sha), pr: int(c.pr), inert: !!c.inert })),
     attribution: { kind: ["none", "await-rerun", "infrastructure", "ambiguous", "culprit"].includes(a.kind) ? a.kind : "ambiguous", culprit: ref(a.culprit), suspects: (a.suspects ?? []).map(ref).filter(Boolean), why: String(a.why ?? "").slice(0, 600) },
-    revertPr: int(s.revertPr), plannedAt: typeof s.plannedAt === "string" ? s.plannedAt.slice(0, 40) : null,
+    revertPr: int(s.revertPr), revertHead: s.revertPr ? sha40(s.revertHead) : null,
+    plannedAt: typeof s.plannedAt === "string" ? s.plannedAt.slice(0, 40) : null,
   };
 }
 export function renderIncident(input, repo) {
@@ -223,7 +224,8 @@ export function nextState({ incident, assessed, prev, carry, revertOn, now }) {
   const attribution = assessed.attribution;
   const s = { fingerprint: incident.fingerprint, green: incident.green, red: incident.red, latest: incident.latest, run: incident.run, attempt: incident.attempt,
     failed: assessed.failed.map(publicLeg), previous: Array.isArray(assessed.previous) ? assessed.previous.map(publicLeg) : null, range: assessed.range.map(({ sha, pr, files }) => ({ sha, pr: pr ?? null, inert: Array.isArray(files) && files.length > 0 && files.every(inert) })),
-    attribution, revertPr: prev?.revertPr ?? carry?.revertPr ?? null, plannedAt: prev?.plannedAt ?? carry?.plannedAt ?? null };
+    attribution, revertPr: prev?.revertPr ?? carry?.revertPr ?? null, revertHead: prev?.revertPr ? prev.revertHead : carry?.revertHead ?? null,
+    plannedAt: prev?.plannedAt ?? carry?.plannedAt ?? null };
   const revert = attribution.kind === "culprit" && revertOn && !s.revertPr;
   if (revert && !s.plannedAt) s.plannedAt = now;
   return { state: s, revert };
