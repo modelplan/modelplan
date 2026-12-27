@@ -585,7 +585,15 @@
         "focus-language-black.png",
         "focus-rocker-black.png",
         "focus-key-black.png",
-        "disabled-black.png"
+        "disabled-black.png",
+        "subscriptions-paused-en-silver.png",
+        "subscriptions-paused-zh-silver.png",
+        "subscriptions-paused-en-black.png",
+        "subscriptions-paused-zh-black.png",
+        "subscriptions-manager-reading-en-silver.png",
+        "subscriptions-manager-reading-zh-silver.png",
+        "subscriptions-manager-reading-en-black.png",
+        "subscriptions-manager-reading-zh-black.png"
       ],
       "verifier": null
     },
@@ -1652,7 +1660,15 @@
         "settings-diag-unconfirmed-silver-en-US.png",
         "settings-diag-unconfirmed-silver-zh-CN.png",
         "settings-diag-unconfirmed-black-en-US.png",
-        "settings-diag-unconfirmed-black-zh-CN.png"
+        "settings-diag-unconfirmed-black-zh-CN.png",
+        "settings-subs-reading-on-silver-en-US.png",
+        "settings-subs-reading-on-silver-zh-CN.png",
+        "settings-subs-reading-on-black-en-US.png",
+        "settings-subs-reading-on-black-zh-CN.png",
+        "settings-subs-reading-off-silver-en-US.png",
+        "settings-subs-reading-off-silver-zh-CN.png",
+        "settings-subs-reading-off-black-en-US.png",
+        "settings-subs-reading-off-black-zh-CN.png"
       ],
       "verifier": null
     },

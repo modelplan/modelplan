@@ -114,7 +114,7 @@ extension SubscriptionRowsView {
     }
 
     private func hostedShell(_ row: SubscriptionRow, look: any SettingsHostedLook, name: NSView, controls: [NSView],
-                             below: [NSView]) -> SubscriptionDropRow {
+                             below: [NSView], readingSwitch: Bool = false) -> SubscriptionDropRow {
         let mark = SettingsGrid.cell(configuration.mark(row.tool), width: Self.hostedMark)
         var titles: [NSView] = [name]
         if !row.plan.isEmpty {
@@ -126,7 +126,18 @@ extension SubscriptionRowsView {
             titles.append(plan)
         }
         let title = NSStackView(views: titles)
-        title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 6
+        if readingSwitch {
+            // The caption takes width from the title. Give the name and plan the full remaining width each.
+            title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
+            for case let field as NSTextField in titles {
+                field.lineBreakMode = .byWordWrapping
+                field.maximumNumberOfLines = 0
+                field.widthAnchor.constraint(equalTo: title.widthAnchor).isActive = true
+                wrappingLabels.append(field)
+            }
+        } else {
+            title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 6
+        }
         title.setContentHuggingPriority(.init(1), for: .horizontal)
         title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         let flexible = NSView(); flexible.translatesAutoresizingMaskIntoConstraints = false
@@ -211,11 +222,7 @@ extension SubscriptionRowsView {
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
         visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
         if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
-        if reads {
-            visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
-            visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"
-            visibility.setAccessibilityHelp(visibility.toolTip)
-        }
+        if readingSwitch { describeReadingSwitch(visibility, row: row, reads: reads) }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) {
@@ -235,8 +242,8 @@ extension SubscriptionRowsView {
         if !editable { handle.alphaValue = 0.35 }
         let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."), first: stateLine(row, look: look))
         var controls: [NSView] = [visibility, handle, up, down]
-        if readingSwitch { controls.insert(readingLabel(for: row), at: 0) }
-        let line = hostedShell(row, look: look, name: name, controls: controls, below: below)
+        if readingSwitch { controls.insert(readingLabel(for: row, reads: reads), at: 0) }
+        let line = hostedShell(row, look: look, name: name, controls: controls, below: below, readingSwitch: readingSwitch)
         guard editable else { return }
         let move = configuration.handlers.move
         line.onDrop = { source, target in

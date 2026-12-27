@@ -93,7 +93,10 @@ test("the 2404 scenarios run both opt-in captures from the head's harness and re
   }
   const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
-  assert.deepEqual(pages.outputs, ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)));
+  const pagesByFinish = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
+  const reading = ["subscriptions-paused", "subscriptions-manager-reading"].flatMap((name) =>
+    ["silver", "black"].flatMap((finish) => ["en", "zh"].map((locale) => `${name}-${locale}-${finish}.png`)));
+  assert.deepEqual(pages.outputs, [...pagesByFinish, ...reading]);
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
     .map((name) => `${name}.png`));
 });
@@ -517,7 +520,8 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-reading-on", "subs-reading-off",
+    "models", "privacy", "diag", "diag-unconfirmed", "about",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));

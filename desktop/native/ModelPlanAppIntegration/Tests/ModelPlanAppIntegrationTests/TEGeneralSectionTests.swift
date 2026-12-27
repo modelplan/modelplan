@@ -8,6 +8,7 @@ import ModelPlanCockpitWeb
 import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 import ModelPlanWire
+import ModelPlanEngineStore
 @testable import ModelPlanAppIntegration
 
 /// P2-40 General: the page reads and writes the saved preferences, and a real window of it can be captured.
@@ -1132,10 +1133,47 @@ import ModelPlanWire
             }
         }
         try capturePausedRows(to: out, surface: surface, device: device, panes: panes)
+        try await captureReadingGrid(to: out)
         try captureRetryAnswers(to: out, surface: surface, device: device, panes: panes)
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
         try await TERetryAnswerPictures.write(to: out)
+    }
+
+    /// #3714: the fallback window at its own default size, including its sidebar, insets and scroll bar.
+    private func captureReadingGrid(to out: URL) async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        for (finish, language) in TEWindowFrame.Finish.allCases.flatMap({ [($0, SettingsLanguage.english), ($0, .chinese)] }) {
+            let editor = try await editor()
+            try await editor.store.update { preferences in
+                preferences.language = language
+                preferences.followsSystemLanguage = false
+            }
+            let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows),
+                                          ready: { true }, language: language)
+            entry.markImage = { ScopeConsentMarks.image(for: $0) }
+            try SettingsWindowCaptureTests.installReadingRows(editor: editor, entry: entry, reads: true)
+            let controller = SettingsWindowController(editor: editor, scopeConsentEntry: entry)
+            await controller.present(paneID: "subscriptions")
+            let window = try XCTUnwrap(controller.window)
+            defer { window.close() }
+            window.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            let content = try XCTUnwrap(window.contentView)
+            content.layoutSubtreeIfNeeded()
+            let views = entry.view.arrangedSubviews
+            let grid = try XCTUnwrap(views.first { $0.accessibilityIdentifier() == "subscriptions.rows" })
+            grid.scrollToVisible(grid.bounds)
+            content.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let bounds = content.bounds
+            let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: bounds))
+            content.cacheDisplay(in: bounds, to: bitmap)
+            let suffix = (language == .english ? "en-" : "zh-") + finish.rawValue
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: out.appendingPathComponent("subscriptions-manager-reading-\(suffix).png"))
+        }
     }
 
     /// #3001: the Subscriptions rows of paused tools as the new window draws them. This test is the one opt-in capture a
@@ -1165,8 +1203,7 @@ import ModelPlanWire
     }
 
     /// The rows at the new window's one column width, in both finishes and both languages, with the app's maker marks.
-    /// The former window's grid rows, which could be narrower and cut names, are not pictured: the app opens only the
-    /// new window (#3387).
+    /// The fallback grid is captured separately at the former window's own width.
     private func captureRows(_ subscriptions: [SettingsSubscription], notices: [String: SettingsText], name: String, to out: URL,
                              surface: TELayout.Surface, device: MTLDevice, panes: [String: String]) throws {
         let model = SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: [], tools: [],

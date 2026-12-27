@@ -89,7 +89,8 @@ test('#3714 only pending and unverified subscriptions label the reading switch i
   const settings = name => readFileSync('desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/' + name + '.swift', 'utf8');
   const grid = settings('SubscriptionRowsView');
   assert.match(settings('SubscriptionCapabilities'), /static let allowReading = SettingsText\("Allow reading", "允许读取"\)/);
-  assert.match(grid, /func readingLabel\(for row: SubscriptionRow\) -> NSTextField \{\s*let words = text\(SubscriptionCapabilities\.allowReading\)/);
+  assert.match(grid, /func readingLabel\(for row: SubscriptionRow, reads: Bool\) -> NSTextField \{\s*let words = text\(reads \? SubscriptionCapabilities\.allowReading : SettingsText\("Reading off", "读取已关"\)\)/);
+  assert.match(grid, /func describeReadingSwitch[^\n]+\{\s*visibility\.setAccessibilityLabel\(language == \.english \? "Read \\\(row\.name\.english\)" : "读取 \\\(row\.name\.chinese\)"\)/);
   assert.match(grid, /func text\(_ value: SettingsText\) -> String \{ value\.value\(language\) \}/);
   assert.match(settings('Catalogue'), /func value\(_ language: SettingsLanguage\) -> String \{ language == \.english \? english : chinese \}/);
 
@@ -98,10 +99,13 @@ test('#3714 only pending and unverified subscriptions label the reading switch i
   for (const layout of [grid, settings('SubscriptionRowsView+Hosted')]) {
     assert.match(layout, /let pending = row\.isPending\s+let locked = configuration\.lockedReason\(row\.id\)/);
     assert.match(layout, /let readingSwitch = pending \|\| locked != nil\s/);
-    assert.equal(layout.match(/readingLabel\(for: row\)/g)?.length, 1);
+    assert.match(layout, /let reads = readingSwitch && configuration\.mayRead\(row\.tool\)/);
+    assert.match(layout, /if readingSwitch \{ describeReadingSwitch\(visibility, row: row, reads: reads\) \}/);
+    assert.equal(layout.match(/readingLabel\(for: row, reads: reads\)/g)?.length, 1);
   }
-  assert.match(grid, /if readingSwitch \{\s*(?:\/\/[^\n]*\s*)?let column = NSStackView\(views: \[alias, readingLabel\(for: row\)\]\)/);
-  assert.match(settings('SubscriptionRowsView+Hosted'), /if readingSwitch \{ controls\.insert\(readingLabel\(for: row\), at: 0\) \}/);
+  assert.match(grid, /if readingSwitch \{\s*(?:\/\/[^\n]*\s*)?let label = readingLabel\(for: row, reads: reads\)/);
+  assert.match(grid, /let pair = NSStackView\(views: \[label, visibility\]\)/);
+  assert.match(settings('SubscriptionRowsView+Hosted'), /if readingSwitch \{ controls\.insert\(readingLabel\(for: row, reads: reads\), at: 0\) \}/);
 });
 
 test('D796 native dialogs use the accepted titles and actions', () => {

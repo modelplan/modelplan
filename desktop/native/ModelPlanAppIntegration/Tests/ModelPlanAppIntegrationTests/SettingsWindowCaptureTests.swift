@@ -202,6 +202,23 @@ private actor SettingsSceneEngine: EngineClient {
         await editor.reload()
     }
 
+    /// #3714: a verified row for alignment, an unverified account and a detected tool waiting for its first account.
+    static func installReadingRows(editor: SettingsEditor, entry: ScopeConsentEntry, reads: Bool) throws {
+        let scopes = try ["kiro", "claude", "cursor"].map { tool in
+            try WireConsentScope(scope: tool + ".local_history", tool: tool, route: .localLog,
+                                 detected: true, retired: false, state: reads || tool == "kiro" ? .allowed : .denied,
+                                 defaultCheck: false, cleanupPending: false)
+        }
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: scopes))
+        var context = editor.context
+        context.subscriptions = [
+            SettingsSubscription(id: "kiro", name: .init("Kiro", "Kiro"), source: .fresh, tool: "kiro"),
+            SettingsSubscription(id: "claude", name: .init("Claude Code", "Claude Code"), plan: "Max · 20× usage",
+                                 source: reads ? .fresh : .denied, isUnstable: true, tool: "claude")
+        ]
+        editor.update(context: context)
+    }
+
     private func control(_ id: String, in view: NSView) -> NSView? {
         if view.accessibilityIdentifier() == id { return view }
         for child in view.subviews { if let found = control(id, in: child) { return found } }
@@ -235,10 +252,13 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// Opens a section through the app's own entry and writes the whole window, title bar included, at 2x.
     private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
-                         permission: String? = nil, nineSubscriptions: Bool = false,
+                         permission: String? = nil, nineSubscriptions: Bool = false, reading: Bool? = nil,
                          prepare: (@MainActor (NSView) async throws -> Void)? = nil, file: String, into folder: URL) async throws -> [String: Any] {
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
+        if let reading {
+            try Self.installReadingRows(editor: app.settingsHost.application.editor, entry: app.scopeConsentEntry, reads: reading)
+        }
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
@@ -254,6 +274,7 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(100))
         frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        if let reading { try checkReadingRows(in: frame, reads: reading) }
         let chrome = try XCTUnwrap(frame.superview, file)
         let bounds = chrome.bounds
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
@@ -269,6 +290,27 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    private func checkReadingRows(in frame: TEWindowFrame, reads: Bool) throws {
+        let rows = try XCTUnwrap(control("subscriptions.rows", in: frame))
+        XCTAssertEqual(frame.bounds.width, 640, accuracy: 0.5)
+        XCTAssertEqual(rows.bounds.width, 432, accuracy: 0.5)
+        let verified = try XCTUnwrap(control("subscriptions.visible.kiro", in: rows))
+        XCTAssertNil(control("subscriptions.allowReading.kiro", in: rows))
+        for id in reads ? ["claude", "cursor"] : ["claude"] {
+            let label = try XCTUnwrap(control("subscriptions.allowReading." + id, in: rows) as? NSTextField)
+            let toggle = try XCTUnwrap(control("subscriptions.visible." + id, in: rows) as? NSButton)
+            XCTAssertEqual(toggle.state, reads ? .on : .off)
+            XCTAssertEqual(toggle.convert(toggle.bounds, to: rows).minX, verified.convert(verified.bounds, to: rows).minX, accuracy: 1)
+            XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1)
+            XCTAssertEqual(label.convert(label.bounds, to: rows).midY, toggle.convert(toggle.bounds, to: rows).midY, accuracy: 1)
+        }
+        for id in ["subscriptions.alias.locked.claude", "subscriptions.plan.claude"] {
+            let field = try XCTUnwrap(control(id, in: rows) as? NSTextField)
+            let size = try XCTUnwrap(field.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000))
+            XCTAssertLessThanOrEqual(size.width, field.bounds.width + 1, id)
+        }
     }
 
     /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.
@@ -358,6 +400,13 @@ private actor SettingsSceneEngine: EngineClient {
                         nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
                 app.settingsHost.suspend()
+                for reading in [true, false] {
+                    let sample = try await launch(scenes, finish: finish, english: english)
+                    defer { sample.settingsHost.suspend() }
+                    let state = reading ? "on" : "off"
+                    images.append(try await picture(sample, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                        reading: reading, file: "settings-subs-reading-\(state)-\(suffix)", into: folder))
+                }
                 // Its own launch, so the other Diagnostics picture keeps the page without the table.
                 let unmatched = try await launch(scenes, finish: finish, english: english)
                 images.append(try await unconfirmedPicture(unmatched, scenes: scenes,

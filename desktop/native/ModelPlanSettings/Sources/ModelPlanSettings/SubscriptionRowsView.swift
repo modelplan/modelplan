@@ -401,8 +401,8 @@ import AppKit
         return field
     }
 
-    func readingLabel(for row: SubscriptionRow) -> NSTextField {
-        let words = text(SubscriptionCapabilities.allowReading)
+    func readingLabel(for row: SubscriptionRow, reads: Bool) -> NSTextField {
+        let words = text(reads ? SubscriptionCapabilities.allowReading : SettingsText("Reading off", "读取已关"))
         let label: NSTextField
         if let look = configuration.look {
             label = SettingsHostedLabel(labelWithString: words)
@@ -415,6 +415,14 @@ import AppKit
         return label
     }
 
+    func describeReadingSwitch(_ visibility: NSButton, row: SubscriptionRow, reads: Bool) {
+        visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
+        if reads {
+            visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"
+            visibility.setAccessibilityHelp(visibility.toolTip)
+        }
+    }
+
     private func addedRow(_ row: SubscriptionRow) {
         if let look = configuration.look { return hostedAddedRow(row, look: look) }
         // Reading by default, no engine row yet (Cursor, Grok Build): the same columns, because there is no subscription to
@@ -425,13 +433,7 @@ import AppKit
         // #3001: with no verified account there is nothing to show or hide, so the switch is the tool's reading: on while it
         // may be read, and off refuses its reading permissions (after the same confirmation as anywhere else).
         let readingSwitch = pending || locked != nil
-        var alias = aliasCell(row, locked: readingSwitch)
-        if readingSwitch {
-            // Keep the disabled alias and the caption in the same column so the switches stay aligned.
-            let column = NSStackView(views: [alias, readingLabel(for: row)])
-            column.orientation = .vertical; column.alignment = .trailing; column.spacing = 2
-            alias = column
-        }
+        let alias = aliasCell(row, locked: readingSwitch)
         let reads = readingSwitch && configuration.mayRead(row.tool)
         let visibility = ConnectionSwitchButton(title: "", identifier: "subscriptions.visible." + row.id) { [handlers = configuration.handlers] in
             if readingSwitch { handlers.stopReading(row.tool) } else { handlers.setVisible(row.id, !row.visible) }
@@ -442,11 +444,7 @@ import AppKit
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
         visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
         if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
-        if reads {
-            visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
-            visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"
-            visibility.setAccessibilityHelp(visibility.toolTip)
-        }
+        if readingSwitch { describeReadingSwitch(visibility, row: row, reads: reads) }
         let movable = Self.movableOrder(configuration.model) { configuration.lockedReason($0) != nil }
         let index = movable.firstIndex(of: row.id)
         let up = button(.init("↑", "↑"), id: "subscriptions.up." + row.id, enabled: editable && (index.map { $0 > 0 } ?? false)) { [handlers = configuration.handlers] in handlers.move(row.id, -1) }
@@ -467,8 +465,19 @@ import AppKit
         if !editable { handle.alphaValue = 0.35 }
         visibility.translatesAutoresizingMaskIntoConstraints = false
         visibility.widthAnchor.constraint(equalToConstant: SettingsGrid.toggle).isActive = true
+        var controls: [NSView] = [alias, visibility]
+        if readingSwitch {
+            // The caption occupies the alias column on the switch's centre line. Keep the disabled field below it.
+            let label = readingLabel(for: row, reads: reads)
+            label.widthAnchor.constraint(equalToConstant: SettingsGrid.alias).isActive = true
+            let pair = NSStackView(views: [label, visibility])
+            pair.orientation = .horizontal; pair.alignment = .centerY; pair.spacing = SettingsGrid.gap
+            let column = NSStackView(views: [pair, alias])
+            column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
+            controls = [column]
+        }
         let line = rowShell(row, prefix: "subscriptions.", fix: fixButton(row, prefix: "subscriptions."),
-                            cells: capabilityCells(row) + [alias, visibility, handle, up, down])
+                            cells: capabilityCells(row) + controls + [handle, up, down])
         guard editable else { return }
         let move = configuration.handlers.move
         line.onDrop = { source, target in
