@@ -210,6 +210,36 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertFalse(entry.controller.canMutate)
         XCTAssertTrue(entry.controller.canInspect, "An online engine must allow consent recovery after clear")
     }
+    private func checkLegacySettings(edition: ProductionEdition, official: Data?, community: Data?,
+                                     expected: SettingsDockEdge) async throws {
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let officialFile = support.appendingPathComponent("ModelPlan/Beta07/settings-v1.json")
+        let communityFile = support.appendingPathComponent("ModelPlan/Native/settings-v1.json")
+        for (file, data) in [(officialFile, official), (communityFile, community)] {
+            guard let data else { continue }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file)
+        }
+
+        let first = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
+        let initial = await first.snapshot()
+        XCTAssertEqual(initial.preferences.dockEdge, expected)
+        let restarted = try EngineRowsEntry.makeSettingsStore(applicationSupport: support, edition: edition)
+        let after = await restarted.snapshot()
+        XCTAssertEqual(after.preferences.dockEdge, expected)
+    }
+    func testNormalEntryPrefersItsEditionOnFirstStartAndKeepsTheSharedEdge() async throws {
+        let left = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"left"}}"#.utf8)
+        let right = Data(#"{"schemaVersion":1,"preferences":{"dockEdge":"right"}}"#.utf8)
+        try await checkLegacySettings(edition: .official, official: left, community: right, expected: .left)
+        try await checkLegacySettings(edition: .neutral, official: left, community: right, expected: .right)
+
+        for missingOrDamaged in [nil, Data("invalid".utf8)] {
+            try await checkLegacySettings(edition: .official, official: missingOrDamaged, community: right, expected: .right)
+            try await checkLegacySettings(edition: .neutral, official: left, community: missingOrDamaged, expected: .left)
+        }
+    }
     func testNormalEntryStoreReadsMigratedSettingsAndCoreAfterRestart() async throws {
         let support = FileManager.default.temporaryDirectory.appendingPathComponent("u6-migration-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: support) }

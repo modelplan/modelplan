@@ -18,9 +18,10 @@ import ModelPlanResources
     /// One foundation document backs the normal Settings and Core entry.
     public static func makeSettingsStore(applicationSupport: URL, rowIDMap: [String: String] = [:],
                                          preferredLanguages: [String] = Locale.preferredLanguages,
-                                         defaultOpenAtLogin: Bool? = nil) throws -> SettingsStore {
+                                         defaultOpenAtLogin: Bool? = nil,
+                                         edition: ProductionEdition = .current) throws -> SettingsStore {
         let language = SettingsLanguage.resolve(preferredLanguages: preferredLanguages)
-        return try SettingsStore(foundationAt: applicationSupport, product: .community,
+        return try SettingsStore(foundationAt: applicationSupport, product: edition == .official ? .official : .community,
                                  rowIDMap: rowIDMap, defaultLanguage: language, preferredLanguages: preferredLanguages,
                                  defaultOpenAtLogin: defaultOpenAtLogin)
     }
