@@ -105,6 +105,7 @@ extension CommunityCockpitEntryTests {
         func recorded(_ ref: String, source: String, last: Double) -> [String: Any] {
             ["ref": ref, "key": "synthetic-" + ref, "source": source, "firstAt": at(last - 600), "lastAt": at(last),
              "days": [["day": "2026-11-01", "model": "unverified-synthetic-alias", "effortStatus": "reported", "effort": "high", "observedRequests": 1, "observedOutputTokens": 10]],
+             "lastRequests": [["model": "unverified-synthetic-alias", "effort": "high", "at": at(last)]], // only a dated request says which effort ran last
              "grantEpoch": ["storeEpoch": epoch, "revokedGeneration": 0]]
         }
         let ledger: [String: Any] = ["schemaVersion": 1, "since": at(-9 * 86400), "rows": [], "live": [
