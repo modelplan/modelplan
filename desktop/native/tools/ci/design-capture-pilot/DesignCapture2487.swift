@@ -232,42 +232,7 @@ extension G1SettingsJourneys {
     function reviewScene(teEdgeFixture, scene, clock, vendor, title) {
       const now = Date.parse(clock);
       const at = minutes => new Date(now + minutes * 60000).toISOString();
-      if (scene === 'extreme' || scene === 'none') {
-        const data = teEdgeFixture('models-five', clock);
-        const { publishedModels, publication, effortComparisons, recentSessions } = data.details;
-        const levels = [
-          ['low', 'Low', 30, 1], ['medium', 'Medium', 40, 2], ['high', 'High', 50, 3],
-          ['xhigh', 'Extra high', 55, 4], ['max', 'Max', 60, 5],
-        ].map(([effort, label, ability, cost]) => ({ effort, label, ability, cost, time: 60, star: effort === 'high' }));
-        const compared = { effort: scene, label: scene === 'none' ? 'None' : 'Extreme',
-          ability: scene === 'none' ? 20 : 65, cost: scene === 'none' ? 0.5 : 6, time: 15, star: false };
-        if (scene === 'none') levels.unshift(compared);
-        else levels.push(compared);
-        for (const model of [publishedModels[0], publication.models[0]]) {
-          model.efforts = levels;
-          model.recommended = 'high';
-        }
-        const id = publishedModels[0].id;
-        for (const range of ['today', 'recent7d', 'recent30d']) {
-          for (const scope of effortComparisons[range]) {
-            for (const entry of scope.models) if (entry.model === id && entry.current) entry.current.effort = scene;
-          }
-        }
-        recentSessions.find(session => session.model === id).effort = scene;
-        for (const ladder of effortComparisons.ladders.filter(item => item.model === id)) {
-          ladder.current = scene;
-          ladder.efforts = levels.map(level => level.effort);
-          ladder.targets = levels.map(level => {
-            const delta = level.ability - compared.ability;
-            return { effort: level.effort, abilityBaseline: compared.ability, abilityTarget: level.ability,
-              abilityDelta: delta, abilityRelative: delta / compared.ability, abilityRatio: level.ability / compared.ability,
-              abilityPercent: Math.round(delta / compared.ability * 100), costCurrent: compared.cost, costTarget: level.cost,
-              costRatio: level.cost / compared.cost, timeCurrent: compared.time, timeTarget: level.time,
-              speedRatio: compared.time / level.time };
-          });
-        }
-        return data;
-      }
+      if (scene === 'extreme' || scene === 'none') return teEdgeFixture('models-' + scene, clock);
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;

@@ -2917,11 +2917,8 @@ async function expectTableReasons(page, scene) {
 }
 
 test('#3998 the outside-tier capture waits for the selected High point, without a preview', async ({ page }) => {
-  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
-  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
-  const reviewScene = Function(script + '\nreturn reviewScene')();
   for (const tier of ['extreme', 'none']) {
-    const data = reviewScene(teEdgeFixture, tier, edgeClock);
+    const data = teEdgeFixture('models-' + tier);
     await openEntry(page, entryNamed('all-subscriptions'), 'en', data);
     await expect(page.locator('[data-role=te-base]')).toHaveText('vs Model 1 ★H');
     await expect(page.locator('[data-role=te-preview-point]')).toHaveCount(0);

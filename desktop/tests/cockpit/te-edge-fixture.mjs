@@ -178,7 +178,29 @@ function afterRemove(clock) {
   return data;
 }
 
+// The current effort falls outside the five detents. The folded chart still uses recommended High.
+function outsideTier(clock, tier) {
+  const data = teEdgeFixture('models-five', clock);
+  const { publishedModels, publication, recentSessions } = data.details;
+  const levels = [
+    ['low', 'Low', 30, 1], ['medium', 'Medium', 40, 2], ['high', 'High', 50, 3],
+    ['xhigh', 'Extra high', 55, 4], ['max', 'Max', 60, 5],
+  ].map(([effort, label, ability, cost]) => ({ effort, label, ability, cost, time: 60, star: effort === 'high' }));
+  const below = tier === 'none';
+  const current = { effort: tier, label: below ? 'None' : 'Extreme',
+    ability: below ? 20 : 65, cost: below ? .5 : 6, time: 15, star: false };
+  if (below) levels.unshift(current);
+  else levels.push(current);
+  for (const model of [publishedModels[0], publication.models[0]]) {
+    model.efforts = levels;
+    model.recommended = 'high';
+  }
+  recentSessions.find(session => session.model === publishedModels[0].id).effort = tier;
+  return withEffortComparisons(data);
+}
+
 export function teEdgeFixture(scenario, clock = edgeClock) {
+  if (scenario === 'models-extreme' || scenario === 'models-none') return outsideTier(clock, scenario.slice(7));
   if (scenario === 'after-remove') return afterRemove(clock);
   const data = mutators.rich(scenes['edge-base']().data);
   const now = Date.parse(clock);
