@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"os"
 	"path/filepath"
@@ -173,6 +174,24 @@ func TestResetStaysInsideAProfileRoot(t *testing.T) {
 	if !present(filepath.Join(root, "notes.txt")) || !present(filepath.Join(config, "consent.json")) {
 		t.Error("reset reached outside the selected profile")
 	}
+}
+
+// The contract generator runs this test binary on hosts without the Mac app.
+// Only the platform gate is simulated. The CLI dispatch, plan and file removal
+// run against a dedicated profile inside the generator's synthetic home.
+func TestAppResetFilesCapture(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 2 || args[0] != "app-reset-files" {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || filepath.Base(home) != "app-reset" {
+		t.Fatal("app reset capture requires an isolated profile")
+	}
+	// ambient_profile_test.go clears inherited overrides before any test runs.
+	t.Setenv(profile.RootEnv, filepath.Join(home, "profile"))
+	resetKeychain = true
+	os.Exit(run(args, os.Stdin, os.Stdout, os.Stderr))
 }
 
 func TestAppResetFilesAfterKeychainDeletion(t *testing.T) {
