@@ -27,7 +27,17 @@ var kimiHosts = map[string]string{"china": "https://api.kimi.com", "internationa
 
 const kimiKeyName = "KIMI_CODE_API_KEY"
 
-var kimiReader = &nativeReader{Name: "Kimi Code", Regions: []string{"china", "international"}, KeyEnv: kimiKeyName, Fetch: fetchKimi, Managed: collectKimiLogin, Profiles: kimiLoginProfiles, BudgetPath: kimiBudgetPath, LoginFiles: kimiLoginFiles}
+var kimiReader = &nativeReader{
+	Name:            "Kimi Code",
+	Regions:         []string{"china", "international"},
+	KeyEnv:          kimiKeyName,
+	Fetch:           fetchKimi,
+	Managed:         collectKimiLogin,
+	Profiles:        kimiLoginProfiles,
+	BudgetPath:      kimiBudgetPath,
+	LoginFiles:      kimiLoginFiles,
+	AttemptRecorded: true,
+}
 
 // KimiKeyEnv returns only the route name, and only for a non-blank key.
 // Used at grant time and to reject a competing login mode during a read.
