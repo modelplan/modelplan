@@ -8,16 +8,19 @@ import ModelPlanSettings
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-/// An engine that publishes one subscription's rows once it starts.
+/// An engine that can hold the first rows until the test releases them.
 private actor NoticeClickEngine: EngineClient {
     let store: EngineStore, rows: WireRowsSnapshot
+    let holdRows: Bool
     let context = EngineDeliveryContext(sessionID: "notice-click", floor: .init(storeEpoch: "notice-click", generation: 1), revision: 1)
-    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    init(store: EngineStore, rows: WireRowsSnapshot, holdRows: Bool = false) {
+        self.store = store; self.rows = rows; self.holdRows = holdRows
+    }
     nonisolated func isCurrent(_ value: EngineDeliveryContext) -> Bool { value.sessionID == "notice-click" }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         try await publishLifecycleConsent(store, for: context)
-        try await replaceRows(rows)
+        if !holdRows { try await replaceRows(rows) }
         return context
     }
     func replaceRows(_ rows: WireRowsSnapshot) async throws {
@@ -140,7 +143,7 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
     }
 
     /// The official edition with its TE surfaces: the one that has a Glance.
-    private func startedApp(rows initial: WireRowsSnapshot? = nil) async throws -> Running {
+    private func startedApp(rows initial: WireRowsSnapshot? = nil, holdRows: Bool = false) async throws -> Running {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("notice-click-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await completedOnboarding(expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"]))
@@ -156,7 +159,7 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
-            makeClient: { _, store in NoticeClickEngine(store: store, rows: rows) },
+            makeClient: { _, store in NoticeClickEngine(store: store, rows: rows, holdRows: holdRows) },
             makeSettingsSurface: { _ in settings }, makeConsole: { _ in deck }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close() }
         app.usesPackagedTEDeck = true
@@ -167,11 +170,19 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         app.selectTEDeckScope = { scopes.append($0) }
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
-        for _ in 0..<300 where app.lifecyclePaused || app.composition.store.snapshot.rows == nil {
-            try await Task.sleep(for: .milliseconds(10))
+        if holdRows {
+            for _ in 0..<300 where app.lifecycleState?.reason != .awaitingRows {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(app.lifecycleState?.reason, .awaitingRows)
+            XCTAssertNil(app.composition.store.snapshot.acceptedRows)
+        } else {
+            for _ in 0..<300 where app.lifecyclePaused || app.composition.store.snapshot.rows == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(app.lifecyclePaused, "the lifecycle is ready")
+            XCTAssertNotNil(app.composition.store.snapshot.rows)
         }
-        XCTAssertFalse(app.lifecyclePaused, "the lifecycle is ready")
-        XCTAssertNotNil(app.composition.store.snapshot.rows)
         return Running(app: app, notifier: try XCTUnwrap(app.composition.desktopNotifier),
                        deck: deck, glance: glance, settings: settings, scopes: { scopes })
     }
@@ -241,12 +252,15 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         let content = try await resetContent(running, after: scene.rows([event]))
         try await running.click(content.userInfo)
         XCTAssertEqual(running.scopes(), [.subscription(ref)])
-        // The row still names the account, but the reader's permission has been withdrawn.
+        let member = try XCTUnwrap(running.app.composition.accountMembers.members.first { $0.id == ref })
+        // A withdrawn reader keeps its row and must drop all accounts on the wire.
         var data = try scene.reply([])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
         rows[0]["consent"] = "denied"
         rows[0]["state"] = "needs_consent"
+        rows[0]["accounts"] = []
+        rows[0]["nextStep"] = ["action": "open_settings_consent", "text": ["en": "Review consent", "zh": "检查授权"]]
         rows[0]["expiresAt"] = NSNull()
         rows[0]["stateAfterExpiry"] = NSNull()
         rows[0]["reason"] = ["code": "consent_denied", "text": ["en": "Denied", "zh": "已拒绝"]]
@@ -254,8 +268,42 @@ private let shownSubscription = "aaaaaaaaaaaaaaaa"
         data["projection"] = projection
         let client = try XCTUnwrap(running.app.composition.client as? NoticeClickEngine)
         try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: data)))
-        XCTAssertTrue(running.app.composition.accountMembers.members.contains { $0.id == ref })
+        let withdrawn = try XCTUnwrap(running.app.composition.store.snapshot.rows?.projection.rows.first)
+        XCTAssertEqual(withdrawn.id, member.rowID)
+        XCTAssertFalse(withdrawn.invalid)
+        XCTAssertEqual(withdrawn.consent, .denied)
+        XCTAssertTrue(withdrawn.accounts.isEmpty)
+        XCTAssertFalse(running.app.composition.accountMembers.members.contains { $0.id == ref })
         try await running.click(content.userInfo)
+        XCTAssertEqual(running.scopes().last, .all)
+    }
+
+    func testClickBeforeFirstRowsSelectsTheSubscriptionWhenTheyArrive() async throws {
+        let running = try await startedApp(holdRows: true)
+        let client = try XCTUnwrap(running.app.composition.client as? NoticeClickEngine)
+        try await running.click(try delivered("deck"))
+        XCTAssertTrue(running.scopes().isEmpty)
+        try await client.replaceRows(client.rows)
+        XCTAssertFalse(running.app.lifecyclePaused)
+        let member = try XCTUnwrap(running.app.composition.accountMembers.members.first { $0.subscriptionRef == shownSubscription })
+        assertOpened(running, deck: 1)
+        XCTAssertEqual(running.scopes().last, .subscription(member.id))
+    }
+
+    func testOverviewClickOpensBeforeFirstRows() async throws {
+        let running = try await startedApp(holdRows: true)
+        let content = EngineDesktopNotifier.content(title: "Reset", body: "Reset", form: .deck, subscription: "")
+        try await running.click(content.userInfo)
+        assertOpened(running, deck: 1)
+        XCTAssertEqual(running.scopes(), [.all])
+    }
+
+    func testPendingClickOpensOverviewWhenRowsFail() async throws {
+        let running = try await startedApp(holdRows: true)
+        try await running.click(try delivered("deck"))
+        await running.app.composition.store.consume(.featureFailure(.rows, .unsupportedCapability))
+        XCTAssertEqual(running.app.lifecycleState?.reason, .rowsUnavailable)
+        assertOpened(running, deck: 1)
         XCTAssertEqual(running.scopes().last, .all)
     }
 

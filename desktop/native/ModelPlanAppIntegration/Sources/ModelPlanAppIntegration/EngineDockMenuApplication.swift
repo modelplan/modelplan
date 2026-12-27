@@ -788,10 +788,7 @@ struct StatusNoticePresentation {
     }
 
     private func noticeScope(subscription: String, locator: String?) -> TEDeckScope {
-        let snapshot = composition.store.snapshot
-        guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
-              composition.client.isCurrent(delivery),
-              let member = composition.accountMembers.members.first(where: { $0.id == subscription }),
+        guard let member = composition.accountMembers.members.first(where: { $0.id == subscription }),
               member.isStable, member.subscriptionRef != nil || locator != nil,
               locator == nil || (member.account.accountLocator ?? "") == locator,
               member.account.lastFailure?.code != .notSignedIn,
@@ -804,11 +801,30 @@ struct StatusNoticePresentation {
 
     private func revealDesktopNoticeIfReady() {
         guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !setupActive,
-              lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
+              let lifecycle = lifecycleState, settingsAvailable else { return }
+        if lifecyclePaused, form != .diagnostics {
+            // Only an overview can open without readings. Keep a named click until the
+            // current delivery arrives or the engine reports that it cannot read.
+            guard form == .deck, cockpitEntryEnabled, !onboardingUnresolved else { return }
+            switch lifecycle.presentation {
+            case .unavailable: break
+            case .recovering where subscription.isEmpty: break
+            default: return
+            }
+            pendingDesktopNotice = nil
+            presentConsole(rackEntrance: false, openPoint: nil, acted: actedNow(openPoint: nil), fromMenu: false)
+            selectTEDeckScope?(.all)
+            return
+        }
+        if form == .deck, !subscription.isEmpty {
+            let snapshot = composition.store.snapshot
+            guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
+                  composition.client.isCurrent(delivery) else { return }
+        }
         pendingDesktopNotice = nil
         switch form {
         case .deck:
-            let scope = noticeScope(subscription: subscription, locator: locator)
+            let scope = subscription.isEmpty ? TEDeckScope.all : noticeScope(subscription: subscription, locator: locator)
             teEntry.handle(.noticeDeck(scope), display: teStatusDisplay)
         case .glance:
             teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
@@ -1024,10 +1040,14 @@ struct StatusNoticePresentation {
         let acted = kept ?? actedNow(openPoint: openPoint)
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
+        presentConsole(rackEntrance: rackEntrance, openPoint: openPoint, acted: acted, fromMenu: kept != nil)
+    }
+
+    private func presentConsole(rackEntrance: Bool, openPoint: CGPoint?, acted: StatusItemAnchor.Acted, fromMenu: Bool) {
         cockpitOpenPoint = openPoint
         // A Deck whose close still runs is closed, as the entry rule counts it: this open aims at its own display.
         let showing = console?.isShowing == true && console?.isClosing != true
-        if console?.isDetached == true, !usesTEMenuBar, kept == nil || showing {
+        if console?.isDetached == true, !usesTEMenuBar, !fromMenu || showing {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
             // opened it. The TE Deck has a place on every display, so it opens on the display of the press (#2624).
             cockpitActed = nil
@@ -1400,8 +1420,11 @@ struct StatusNoticePresentation {
             renderMenu()
             if setupActive { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
         }
-        if case .unavailable = current.presentation, previous.presentation != current.presentation, setupActive {
-            scopeConsentEntry.controller.setFirstRunEngineFailed(true)
+        if case .unavailable = current.presentation, previous.presentation != current.presentation {
+            if setupActive { scopeConsentEntry.controller.setFirstRunEngineFailed(true) }
+            revealDesktopNoticeIfReady()
+        } else if current.presentation == .recovering, previous.presentation != .recovering {
+            revealDesktopNoticeIfReady()
         }
     }
 
