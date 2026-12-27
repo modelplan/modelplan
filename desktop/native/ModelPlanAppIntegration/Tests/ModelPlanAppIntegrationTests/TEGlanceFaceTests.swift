@@ -375,9 +375,10 @@ import XCTest
         let pictured = Set(Self.picturesByRow.values).union(["top-key-full-panel", "top-key-alerts"])
         let withoutPicture: Set<String> = [
             "rows-2-4", "lanes-rest", "second-column-mixed", "monthly-mcp", "old", "failed-reading-no-action",
-            "failed-without-last-reading", "failed-no-information-no-action", "some-unreadable-rest-last",
+            "failed-reading-earlier-day", "failed-without-last-reading", "failed-no-information-no-action",
+            "some-unreadable-rest-last", "one-readable-rest-last",
             "conclusion-calm", "conclusion-run-out", "used-up-unknown-return", "everything-used-up",
-            "everything-used-up-unknown", "paid-use-api", "paid-use-overage", "confirmed-reset", "strip",
+            "everything-used-up-unknown", "paid-use-api", "paid-use-overage", "tight-announced-reset", "confirmed-reset", "strip",
             "running", "hidden-one", "all-hidden", "some-hidden-rest-empty", "nothing-readable-none-has-information",
             "readers-off", "consent-later",
         ]

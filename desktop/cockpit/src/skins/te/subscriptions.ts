@@ -170,6 +170,9 @@ export function subscriptionPanel(post: (message: string) => void) {
             tool.status !== 'reading' ? stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
         const plate = hidden || tool.status === 'reading' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
+        // A Retry answer shares the state column with the old reading. Keep its time visible.
+        const lastRead = !hidden && tool.notice && tool.last && tool.status === 'failed'
+          ? `<small>${html(words.last)} ${html(tool.last)}</small>` : '';
         const currentRoute = tool.activeRoute ?? tool.routes[0];
         const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         // Prototype row: grip, display checkbox, brand mark and name on one line.
@@ -186,7 +189,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
-            ${signIn ? `<small>${words.relogin}</small>` : ''}${tool.notice && !hidden ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
+            ${signIn ? `<small>${words.relogin}</small>` : ''}${lastRead}${tool.notice && !hidden ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',
             signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div></div>${selected ? opened(tool, currentRoute, primary) : ''}`;

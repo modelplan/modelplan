@@ -872,7 +872,7 @@ struct WidgetTableRow: Decodable {
 
     // MARK: - Pictures
 
-    private func bitmap(_ size: CGSize, scale: CGFloat) throws -> CGContext {
+    private static func bitmap(_ size: CGSize, scale: CGFloat) throws -> CGContext {
         try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
@@ -880,7 +880,7 @@ struct WidgetTableRow: Decodable {
     /// The widget at 2x, as DesignCaptureWidget draws it.
     private func draw(_ view: NSView) throws -> CGImage {
         let scale: CGFloat = 2
-        let context = try bitmap(view.bounds.size, scale: scale)
+        let context = try Self.bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.saveGraphicsState()
@@ -893,6 +893,10 @@ struct WidgetTableRow: Decodable {
     /// The card with its subviews at 2x. Its rules and time-left markers are plain views whose colour sits on a layer,
     /// which caching a view outside a window leaves out, so those are filled in on top.
     private func draw(card: NSView) throws -> CGImage {
+        try Self.cardImage(card)
+    }
+
+    static func cardImage(_ card: NSView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
@@ -920,6 +924,10 @@ struct WidgetTableRow: Decodable {
     }
 
     private func write(_ image: CGImage, to file: URL) throws {
+        try Self.writePNG(image, to: file)
+    }
+
+    static func writePNG(_ image: CGImage, to file: URL) throws {
         let writer = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(writer, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(writer), "Could not write \(file.lastPathComponent)")

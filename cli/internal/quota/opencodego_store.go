@@ -167,8 +167,15 @@ func plainOpenCodeKey(key string) string {
 
 // openCodeGoStorePresent: OpenCode's store has an opencode-go entry (existence only, as detection checks it).
 func openCodeGoStorePresent() bool {
+	return Paths{}.openCodeGoStorePresent()
+}
+
+func (p Paths) openCodeGoStorePresent() bool {
 	home, _ := os.UserHomeDir()
-	return detect.Env{Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB")}.OpenCodeGoStorePresent()
+	return detect.Env{
+		Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"),
+		OpenCodeStoreFilesOnly: p.diagnosticsOnly,
+	}.OpenCodeGoStorePresent()
 }
 
 // OpenCode Go key sources (D90 order, D529 last). Each source is sent only under its own scope.
@@ -281,27 +288,28 @@ func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent
 
 // A fresh salt per reading lets us verify the request key after restart
 // without creating a subscription or a stable identifier across readings.
-type openCodeGoKeyCheck struct {
+type nativeKeyCheck struct {
 	Salt   []byte `json:"salt"`
 	Digest string `json:"digest"`
 }
 
-func newOpenCodeGoKeyCheck(basis, key string) *openCodeGoKeyCheck {
+func newNativeKeyCheck(basis, key string) *nativeKeyCheck {
 	salt := randomBytes(32)
 	if salt == nil {
 		return nil
 	}
-	return &openCodeGoKeyCheck{Salt: salt, Digest: keyedReaderHash(salt, basis, strings.TrimSpace(key))}
+	return &nativeKeyCheck{Salt: salt, Digest: keyedReaderHash(salt, basis, strings.TrimSpace(key))}
 }
 
-func (check *openCodeGoKeyCheck) matches(basis, key string) bool {
-	return check != nil && len(check.Salt) == 32 &&
+func (check *nativeKeyCheck) matchesReading(e codexbarEntry, basis, key string) bool {
+	return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0 &&
+		strings.TrimSpace(key) != "" && check != nil && len(check.Salt) == 32 &&
 		check.Digest == keyedReaderHash(check.Salt, basis, strings.TrimSpace(key))
 }
 
 // Only the store route may open the store. Compare existing references without
 // allocating one, including when a reading survives a restart.
-func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *openCodeGoKeyCheck) bool {
+func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *nativeKeyCheck) bool {
 	var key, basis string
 	switch openCodeGoSource(p, x.KeyEnv) {
 	case openCodeGoFromManual:
@@ -309,6 +317,10 @@ func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *openCo
 	case openCodeGoFromEnv:
 		key, basis = nativeDetectedKey(p, x), nativeIdentityBasis(x)
 	case openCodeGoFromStore:
+		if p.diagnosticsOnly {
+			// Selection checked file presence and the join checked the capture stamp.
+			return x.KeySet
+		}
 		live := openCodeGoStoreLive(admissionFor(p).Fence())
 		if !live() {
 			return false
@@ -324,7 +336,7 @@ func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *openCo
 		return false
 	}
 	if IdentityOff() {
-		return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0 && check.matches(basis, key)
+		return check.matchesReading(e, basis, key)
 	}
 	return e.SubscriptionRef != "" && lookupSubscription(p.Cache, basis, key) == e.SubscriptionRef
 }

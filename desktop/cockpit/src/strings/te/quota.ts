@@ -282,6 +282,11 @@ export function teReserveText(locale: keyof typeof teCopy, count: number) {
   return locale === 'zh-CN' ? `可重置 ${count} 次` : `${count} spare ${count === 1 ? 'reset' : 'resets'}`;
 }
 
+/** #3543: the spare count beside a plan name, where the whole words would cut the plan. */
+export function teShortReserveText(locale: keyof typeof teCopy, count: number) {
+  return locale === 'zh-CN' ? `可重置 ${count}` : `res. ${count}`;
+}
+
 /** D759: the estimate and its smaller pace qualifier share one conclusion line. */
 export function teEarlyRunOut(locale: keyof typeof teCopy, window: string, time: string) {
   if (locale === 'zh-CN') {

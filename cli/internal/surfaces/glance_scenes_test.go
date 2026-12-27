@@ -54,9 +54,8 @@ func tableScenes() []scene {
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
 	two := []sub{lasting("codex"), lasting("claude")}
-	// The card's week has 30% of its quota and 61% of its time left. The long-name
-	// scene has four days left, which would give the card 57% instead.
-	cardRunOut := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(30, 366600*time.Second), 190200*time.Second)}}
+	// The card shows a return in 4d 7h, with 30% of the quota and 61% of the week left.
+	cardRunOut := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(30, 4*day+7*hour+10*time.Minute), 190200*time.Second)}}
 	// kept: a row whose 5-hour cell says more than a countdown, under the longest cause of the table.
 	kept := func(short rows.WindowInput) []sub {
 		return []sub{failed(sub{tool: "codex", windows: []rows.WindowInput{short, judged(week(71, 4*day))}}, rows.CodeKeychainDenied, read0920), lasting("claude")}
@@ -108,6 +107,8 @@ func tableScenes() []scene {
 		{Name: "used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(five(0, hour)), week(40, 4*day)}}, lasting("claude")}},
 		{Name: "all_used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(week(0, hour))}}, {tool: "claude", windows: []rows.WindowInput{noReturn(week(0, hour))}}}},
 		{Name: "overage", input: []sub{{tool: "cursor", windows: []rows.WindowInput{paid}}, lasting("claude")}},
+		{Name: "tight_announced", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}, lasting("claude")},
+			ResetEvents: []rows.ResetEvent{tightAnnouncement()}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday2042))}},
 		{Name: "announced_claude", input: two, ResetEvents: []rows.ResetEvent{func() rows.ResetEvent {
 			e := reset("announced", "announced", now.Add(29*hour))

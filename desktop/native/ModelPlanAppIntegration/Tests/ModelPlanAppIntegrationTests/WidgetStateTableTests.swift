@@ -15,11 +15,11 @@ import ModelPlanWire
 /// name (desktop/tests/shared/glance-scenes.json). Headless: no window.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
-    /// Keep the scene's elapsed times independent of the machine's wall clock.
+    /// A Wednesday at 10:40 local time. The lost sign-in scene last succeeded three days earlier, on December 18.
     private let now: Date = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        return calendar.date(from: DateComponents(year: 2037, month: 12, day: 23, hour: 10, minute: 40))!
+        return calendar.date(from: DateComponents(year: 2039, month: 12, day: 21, hour: 10, minute: 40))!
     }()
     private let languages: [SettingsLanguage] = [.english, .chinese]
     /// The widget strings read last, shown when a check fails.
@@ -271,9 +271,7 @@ import ModelPlanWire
                   try contains(text(try card(expired)), "card-failed-must-act-kept", language))
 
             let gone = try await launch("card-failed-must-act-no-reading", language: language)
-            let id = try XCTUnwrap(gone.surface.rows.first?.memberId)
-            let missing = try gone.app.composition.dock.cardContent(for: id, at: now)
-            check("card-failed-must-act-no-reading", language, missing != nil)
+            check(gone.id, language, try contains(text(try card(gone)), gone.id, language))
         }
     }
 
