@@ -37,10 +37,10 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // #2914: the failed subscription's page keeps the reading and its bar. The cause below gives the only time, the last good read.
   const failedDetail = c.scope === row.id && (row.failed || keptAfterFailure(row));
   const remaining = projectedRemaining(window, stale ? now : now + readingOffset(c, now), now)!;
+  // #3229: only the number follows the basis. The bar shows quota left and the tick shows time left.
   const amount = c.showUsed ? 100 - remaining : remaining;
-  // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
-  // window the engine calls full may run over (AUD-07), so it is never written as used up.
-  const number = !window.full && !c.showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
+  // A window the engine calls full may run over (AUD-07), so it is never written as used up.
+  const number = !window.full && !c.showUsed && remaining === 0 ? c.text('used') : String(Math.round(amount));
   const until = window.reset - now - readingOffset(c, now);
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
@@ -87,7 +87,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
       data-remaining="${remaining}" data-reset="${window.reset}" data-reading-owner="${html(row.id)}">
       <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
-      ${bar(amount, 12, needle)}
+      ${bar(remaining, 12, needle)}
       ${failedDetail ? (overage ? `<small class="te-overage-reset">${html(description)}</small>` : '') :
         keptWindow ? `<small class="te-kept-line"${whole(keptLine)}>${html(keptLine)}</small>` :
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
