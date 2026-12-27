@@ -251,17 +251,72 @@ test("#3032 review 4: a job that waited for its lane builds only an open head th
   writeFileSync(path.join(dir, "gh"), `#!/bin/bash\njq -r "$4" "${dir}/pull.json"\n`, { mode: 0o755 });
   const sha = "a".repeat(40);
   const builds = (over = {}, event = "pull_request") => {
-    writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha }, state: "open", draft: false, labels: [], ...over }));
+    writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha }, base: { ref: "main", sha }, state: "open", draft: false, labels: [], ...over }));
     return spawnSync("bash", ["-c", `set -eo pipefail\n${check.run}`], { env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_ENV: path.join(dir, "env"),
-      GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, PR: "7", SHA: sha } }).status === 0;
+      GITHUB_OUTPUT: path.join(dir, "outputs"), GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, PR: "7", SHA: sha } }).status === 0;
   };
   assert.equal(builds(), true);
+  assert.equal(builds({ base: { ref: "main", sha: "invalid" } }), false);
   assert.equal(builds({ head: { sha: "b".repeat(40) } }), false, "superseded");
   assert.equal(builds({ state: "closed" }), false);
   assert.equal(builds({ draft: true }), false);
   assert.equal(builds({ draft: true, labels: [{ name: "pictures" }] }), true);
   assert.equal(builds({ draft: true }, "workflow_dispatch"), true, "asked by hand");
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YAML }, (t) => {
+  const steps = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
+  const [check] = steps;
+  const merge = steps.find((s) => s.name?.startsWith("Merge head "));
+  assert.equal(merge["timeout-minutes"], 1);
+  assert.ok(steps.indexOf(merge) < steps.findIndex((s) => s.name === "Build"));
+  assert.equal(steps.find((s) => s.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
+  assert.equal(merge.env.BASE, "${{ steps.live.outputs.base }}");
+  assert.equal(merge.env.KIND, "${{ steps.live.outputs.kind }}");
+  const dir = mkdtempSync(path.join(tmpdir(), "mac-merge-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
+    { cwd: dir, encoding: "utf8" }).trim();
+  const commit = (file, text) => {
+    writeFileSync(path.join(dir, file), text);
+    git("add", file);
+    git("commit", "-qm", text);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-qb", "main");
+  const planned = commit("test", "broken");
+  git("checkout", "-qb", "parent");
+  const parent = commit("parent", "lower layer");
+  git("checkout", "-qb", "head");
+  const head = commit("feature", "upper layer");
+  git("checkout", "-q", "main");
+  const repaired = commit("test", "repaired");
+  const conflict = commit("feature", "incompatible");
+  const run = (ref, sha, COMPARISON) => {
+    git("checkout", "-qf", "--detach", head);
+    const env = { PATH: `${dir}:${process.env.PATH}`, PR: "7", SHA: head, GITHUB_REPOSITORY: "o/r",
+      RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), GITHUB_OUTPUT: path.join(dir, "outputs"),
+      GITHUB_STEP_SUMMARY: path.join(dir, "summary") };
+    writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha: head }, base: { ref, sha }, state: "open", draft: false, labels: [] }));
+    writeFileSync(path.join(dir, "gh"), '#!/bin/bash\njq -r "$4" pull.json\n', { mode: 0o755 });
+    writeFileSync(env.GITHUB_OUTPUT, "");
+    const shell = (script) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(shell(check.run).status, 0);
+    return shell(`source "$GITHUB_OUTPUT"\nBASE=$base KIND=$kind COMPARISON=${COMPARISON}\n${merge.run}`);
+  };
+  const result = run("main", repaired, `main:${planned}`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git("show", "HEAD:test"), "repaired");
+  assert.equal(git("show", "HEAD:feature"), "upper layer");
+  assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${repaired}\n${head}`);
+  assert.match(readFileSync(path.join(dir, "summary"), "utf8"), new RegExp(`${head} merged into main ${repaired}`));
+  assert.equal(run("parent", parent, `parent:${parent}`).status, 0);
+  assert.equal(git("rev-parse", "HEAD"), head);
+  assert.equal(git("show", "HEAD:test"), "broken");
+  const failed = run("main", conflict, `main:${planned}`);
+  assert.equal(failed.status, 1);
+  assert.equal(failed.stdout.trim(), "::error::Merge the base into your branch to resolve the conflict.");
 });
 
 test("#3032 review 5: the run summary names the chosen Xcode", () => {
@@ -401,21 +456,21 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
     }
   } finally { rmSync(old, { recursive: true, force: true }); }
 
-  // The merge base: a commit that is read and fetched, or nothing at all (the script then runs the whole share).
+  // Selection compares the live base to the checkout, or asks for the whole share if the checkout cannot be read.
   const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
   const bin = (name, body) => writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
-  bin("bash", `echo "BASE=$BASE SCRATCH=$SCRATCH TOKEN=$GH_TOKEN"`);
-  const base = (gh, git) => {
-    bin("gh", gh);
+  bin("bash", `echo "BASE=$BASE HEAD=$HEAD SCRATCH=$SCRATCH TOKEN=$GH_TOKEN"`);
+  assert.equal(step.env.BASE, "${{ steps.live.outputs.base }}");
+  const base = (git) => {
     bin("git", git);
-    const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", HEAD: "b", GH_TOKEN: "t", HEADLESS_SCRATCH: "h" } });
+    const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, BASE: sha, HEADLESS_SCRATCH: "h" } });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
   const sha = "a".repeat(40);
-  assert.equal(base(`echo ${sha}`, "exit 0"), `BASE=${sha} SCRATCH=h TOKEN=`);
-  for (const [gh, git] of [["exit 1", "exit 0"], ["echo null", "exit 0"], [`echo ${sha}`, "exit 1"]])
-    assert.equal(base(gh, git), "BASE= SCRATCH=h TOKEN=");
+  const merged = "b".repeat(40);
+  assert.equal(base(`test "$*" = "rev-parse HEAD" && echo ${merged}`), `BASE=${sha} HEAD=${merged} SCRATCH=h TOKEN=`);
+  assert.equal(base("exit 1"), "BASE= HEAD= SCRATCH=h TOKEN=");
 
   const say = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs.result.steps.at(-1);
   assert.equal(say.env.GUI, "${{ needs.mac.outputs.gui }}");
