@@ -824,7 +824,7 @@ extension G1SettingsJourneys {
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
-                try await waitDOM("[...document.querySelectorAll('.te-window-label')].some(el => el.textContent.includes('MCP'))")
+                try await waitDOM("[...document.querySelectorAll('.te-window-row [role=rowheader]')].some(el => el.textContent.includes('MCP'))")
             } else {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
