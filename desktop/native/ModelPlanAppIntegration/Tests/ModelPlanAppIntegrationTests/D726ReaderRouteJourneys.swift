@@ -175,6 +175,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
 
         let routes = fixtureRoutes(in: registry)
         XCTAssertEqual(Set(routes.map(\.id)).count, routes.count, "Fixture names must be unique")
+        for id in ["kimi-saved-login", "kimi-api-key"] {
+            let route = try XCTUnwrap(routes.first { $0.id == id })
+            XCTAssertTrue(route.steps.contains { $0.withheldOnStart == true }, id + " must exercise an automatic read")
+        }
         for route in routes {
             XCTAssertTrue(route.scope.hasPrefix(route.tool + "."), route.id)
             XCTAssertTrue(route.quota.isValid, route.id)

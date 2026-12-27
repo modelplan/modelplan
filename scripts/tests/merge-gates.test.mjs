@@ -681,8 +681,24 @@ test("2422: a draft family result cannot supply ready-only proof", () => {
       { ...ready, display_title: "unmarked success" },
     ]) assert.equal(decide([prior, other]).state, R.PENDING);
   }
-  assert.equal(decide([ready, { ...deferred, id: 4 }]).state, R.PENDING);
+  assert.equal(decide([ready, { ...deferred, id: 4 }]).state, R.SUCCESS);
   assert.equal(decide([{ ...ready, conclusion: "skipped" }]).state, R.PENDING, "ready pushes also need a successful ready run");
+});
+
+test("#4022: the same-second draft deferral on #3990 cannot hide the newest ready run", () => {
+  const path = ".github/workflows/u4-swift-wire.yml";
+  const created_at = "2026-12-27T16:40:06Z";
+  const ready = run(path, "success", 52139152354, "completed", { created_at, display_title: R.READY_PROOF_TITLE });
+  const deferred = run(path, "skipped", 52139152991, "completed", { created_at, display_title: R.DRAFT_DEFERRED_TITLE });
+  const decide = (runs) => evalPr({ runs: [...greenCi, ...runs], comments: [comment(v("merge"))] });
+  assert.equal(decide([deferred, ready]).state, R.SUCCESS);
+  const newer = { ...ready, id: ready.id + 1 };
+  for (const latest of [
+    { ...newer, conclusion: "failure" },
+    { ...newer, status: "in_progress", conclusion: null },
+  ]) {
+    assert.match(decide([ready, latest, deferred]).why, /waiting for ready-only CI: u4-swift-wire result/);
+  }
 });
 
 test("#2451: only active ready-only CI keeps a merge group pending", () => {
@@ -2512,11 +2528,178 @@ test("a failed queue ref read reports an incomplete stacked refresh", async () =
   });
 });
 
+test("#4002: idle drafts, holds and overlaps add no requests to a full pass", async (t) => {
+  await gateReplay(async ({ replay, requests, pulls, setRefs }) => {
+    setRefs([]);
+    const count = async () => {
+      const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+      assert.equal(result.code, 0, result.out);
+      return requests.length;
+    };
+    pulls.length = 0;
+    let baseline;
+    for (let number = 1; number <= 90; number++) {
+      const sha = number.toString(16).padStart(40, "0");
+      pulls.push(pr({ number, head: { ...pr().head, sha }, draft: number <= 88,
+        labels: number <= 88 ? [] : [{ name: number === 89 ? "hold" : "overlap" }] }));
+      if (number === 1) baseline = await count();
+    }
+    assert.equal(await count(), baseline);
+    t.diagnostic(`Requests for one idle draft and for 90 idle PRs: ${baseline} each`);
+    assert.equal(requests.filter((path) => path === "/graphql").length, 1);
+    assert.ok(!requests.some((path) => path.startsWith("/pulls/")));
+  });
+});
+
+test("#4002: named PR and head wakes still handle an idle hold", async () => {
+  await gateReplay(async ({ replay, posts, pulls, setRefs, headRun, first }) => {
+    setRefs([]);
+    pulls[0].labels = [{ name: "hold" }];
+    for (const event of ["issue_comment", "workflow_run"]) {
+      const result = await replay(headRun, event);
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(first), R.PENDING);
+    }
+  });
+});
+
+test("#4002: withdraw before ready PRs, including a stacked member and an unreadable gate", async (t) => {
+  await gateReplay(async ({ replay, posts, statuses, pulls, setRefs, refs, first, second, other, descendant,
+    evaluationFile, setPulls, intercept, requests }) => {
+    setRefs([refs[1]]);
+    pulls[0].labels = [{ name: "hold" }];
+    pulls[1].labels = [{ name: "overlap" }];
+    const add = (number, change) => {
+      const sha = String(number).padStart(40, "0");
+      pulls.push(pr({ number, head: { ...pr().head, sha }, ...change }));
+      return sha;
+    };
+    const auto = add(10, { draft: true, auto_merge: {}, node_id: "PR_10" });
+    const unknown = add(11, { draft: true });
+    statuses.set(unknown, { context: R.CONTEXT, state: R.SUCCESS });
+    const oldest = add(12, {});
+    const green = add(13, { draft: true });
+    statuses.set(green, { context: R.CONTEXT, state: R.SUCCESS });
+    writeFileSync(evaluationFile, JSON.stringify({ [other]: 200, [oldest]: 100 }));
+    setPulls((data) => {
+      data.repository.pullRequests.nodes.find((p) => p.number === 11).commits.nodes = [];
+      return data;
+    });
+    let disabled = 0;
+    intercept((path) => {
+      if (path === "/graphql") {
+        disabled++;
+        return { data: { disablePullRequestAutoMerge: { pullRequest: { number: 10 } } } };
+      }
+      if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+    });
+    const result = await replay(undefined, "schedule", undefined, evaluationFile, { GATE_SCHEDULE_MODE: "pr" });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(disabled, 1);
+    t.diagnostic(`Requests for five withdrawals and two ready PRs: ${requests.length}`);
+    for (const sha of [first, second, auto, unknown, green, descendant]) assert.equal(posts.get(sha), R.PENDING);
+    // One ref listing for serveHeadGroup and one for the full PR pass before any withdrawals.
+    const refsRead = (path) => path === "/git/matching-refs/heads/gh-readonly-queue/main/";
+    assert.equal(requests.slice(0, requests.indexOf("/pulls/13")).filter(refsRead).length, 2);
+    for (const sha of [green, unknown, auto, second, first]) {
+      const write = requests.indexOf(`/statuses/${sha}`);
+      assert.ok(write >= 0 && refsRead(requests[write + 1]), `fresh group lookup after withdrawing ${sha}`);
+    }
+    assert.equal(requests.filter(refsRead).length, 7);
+    const order = [...new Set(requests.filter((path) => /^\/pulls\/\d+$/.test(path)))];
+    assert.deepEqual(order, ["/pulls/13", "/pulls/11", "/pulls/10", "/pulls/8", "/pulls/7", "/pulls/12", "/pulls/9"]);
+  });
+});
+
+test("#4002: a queued hold withdraws groups that return after the bulk scan", async () => {
+  for (const state of [R.PENDING, R.SUCCESS]) {
+    await gateReplay(async ({ replay, posts, statuses, pulls, setRefs, refs, first, other, group, descendant, setPulls, intercept }) => {
+      setRefs([]);
+      pulls[0].labels = [{ name: "hold" }];
+      pulls[2].draft = true;
+      pulls.splice(1, 1);
+      statuses.set(first, { context: R.CONTEXT, state });
+      for (const sha of [other, group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+      setPulls((data) => {
+        data.repository.pullRequests.nodes.find((p) => p.number === 7).isInMergeQueue = true;
+        return data;
+      });
+      intercept((path) => {
+        // The newer draft is withdrawn first, after the empty ref listing.
+        if (path === "/pulls/9") setRefs(refs.slice(0, 2));
+        if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+      });
+      const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(other), R.PENDING);
+      assert.equal(posts.get(first), R.PENDING);
+      for (const sha of [group, descendant]) assert.equal(posts.get(sha), R.PENDING, state);
+    });
+  }
+});
+
+test("#4002: a queued hold withdraws a group missing only from the withdrawal listing", async () => {
+  for (const state of [R.PENDING, R.SUCCESS]) {
+    await gateReplay(async ({ replay, posts, statuses, requests, pulls, setRefs, refs, first, group, descendant, setPulls, intercept }) => {
+      setRefs([]);
+      pulls.splice(1);
+      pulls[0].labels = [{ name: "hold" }];
+      statuses.set(first, { context: R.CONTEXT, state });
+      for (const sha of [group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+      setPulls((data) => {
+        data.repository.pullRequests.nodes[0].isInMergeQueue = true;
+        return data;
+      });
+      intercept((path) => {
+        // Both refs appear after head serving. Only the descendant remains visible at withdrawal.
+        if (path === "/pulls") setRefs(refs.slice(0, 2));
+        if (path === "/pulls/7") setRefs([refs[1]]);
+        if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+      });
+      const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+      assert.equal(result.code, 0, result.out);
+      for (const sha of [group, descendant]) {
+        assert.equal(posts.get(sha), R.PENDING, state);
+        assert.equal(requests.filter((path) => path === `/statuses/${sha}`).length, 1);
+      }
+    });
+  }
+});
+
+test("#4002: a merge after the bulk scan preserves main and the remaining queued descendant", async () => {
+  await gateReplay(async ({ replay, posts, statuses, pulls, setRefs, refs, first, other, group, descendant, git, intercept }) => {
+    setRefs([]);
+    pulls[0].labels = [{ name: "hold" }];
+    pulls[2].draft = true;
+    pulls.splice(1, 1);
+    for (const sha of [first, other, group, descendant]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
+    intercept((path) => {
+      // The groups appear after head serving and are still live at the bulk scan.
+      if (path === "/pulls") setRefs(refs.slice(0, 2));
+      if (path === "/pulls/9" && !pulls[0].merged_at) {
+        git("update-ref", "refs/heads/main", group);
+        Object.assign(pulls[0], { state: "closed", merged_at: "2026-12-27T16:45:00Z", merge_commit_sha: group });
+        setRefs([refs[1]]);
+      }
+      if (path.endsWith("/status")) return { statuses: [statuses.get(path.split("/")[2])].filter(Boolean) };
+    });
+    const result = await replay(undefined, "schedule", undefined, undefined, { GATE_SCHEDULE_MODE: "pr" });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(posts.get(other), R.PENDING);
+    assert.equal(posts.get(first), R.PENDING);
+    for (const sha of [group, descendant]) {
+      assert.equal(posts.has(sha), false);
+      assert.equal(statuses.get(sha).state, R.SUCCESS);
+    }
+  });
+});
+
 test("gate batch voids drafts and held PRs until ready or unheld", async () => {
-  await gateReplay(async ({ replay, posts, requests, pulls, headRun, setRefs, base, first, second, other }) => {
+  await gateReplay(async ({ replay, posts, statuses, requests, pulls, headRun, setRefs, base, first, second, other }) => {
     setRefs([]);
     pulls[0].draft = true;
     pulls[1].labels = [{ name: "hold" }];
+    for (const sha of [first, second]) statuses.set(sha, { context: R.CONTEXT, state: R.SUCCESS });
     const firstBatch = await replay(headRun, "workflow_dispatch", { wake: "1" });
     assert.equal(firstBatch.code, 0, firstBatch.out);
     assert.equal(posts.get(first), R.PENDING);
@@ -8841,6 +9024,11 @@ test("#3594: a process change that reaches a gate path lands only on a merge of 
   const unreviewed = gate([]);
   assert.equal(unreviewed.state, R.PENDING);
   assert.match(unreviewed.why, asks);
+  const fenced = comment(`Independent review of ${H}\n\n> - ~~~text\n> - ~~~\n\nVERDICT: merge`);
+  assert.match(gate([fenced]).why, /review contains a code block; post it again without one/);
+  assert.doesNotMatch(unreviewed.why, /code block/);
+  assert.equal(gate([own("merge"), fenced]).state, R.SUCCESS);
+  assert.equal(gate([fenced, own("merge")]).state, R.SUCCESS);
   assert.equal(R.evaluateGroup({ steps: [{ pr: 7, prResult: unreviewed, mergeProof: { ok: true } }], queueRuns: greenQueue }).state, R.FAILURE);
   for (const comments of [[own("block")], [own("block"), own("merge")], [own("merge"), own("block")]]) assert.equal(gate(comments).state, R.FAILURE, gate(comments).why);
   // A push after the merge verdict.
@@ -8887,19 +9075,21 @@ test("#3594: an independent block holds its head whatever the label or the descr
     }
 });
 
-test("#3594: only the last line outside a code fence of a review of this full head is its verdict", () => {
+test("#3594 and #3973: any block holds the head and only a final bare merge can approve", () => {
   const said = (...bodies) => R.independentVerdict(R.feed(bodies.map((b) => comment(b)), []), H);
   const of = (...rest) => [`Independent review of ${H}`, "", ...rest].join("\n");
   const merge = "VERDICT: merge", block = `VERDICT: block at ${H}`;
   for (const [body, want] of [
     [of(merge), "merge"], [of(`${merge}  `, "", ""), "merge"], [of(merge).replaceAll("\n", "\r\n"), "merge"], [of(`${merge} at ${H}`), "merge"],
     [of(block), "block"], [of("VERDICT: block"), "block"],
-    // An example in the middle proves nothing, in either direction.
-    [of(merge, "Review incomplete."), null], [of("VERDICT: block", "is how a block looks.", merge), "merge"], [of(merge, block), "block"],
-    // Fenced examples, a longer or other fence around one, and a fence that never closes.
-    [of("```", block, "```", merge), "merge"], [of("```", merge, "```", block), "block"], [of("```", merge, "```"), null], [of("```", block, "```"), null],
-    [of("````", "```", block, "```", "````", merge), "merge"], [of("~~~", "```", merge, "~~~", "Review incomplete."), null],
-    [of("````", "```", merge), null], [of("```", "``` text", merge), null], [of("```inline``` code", merge), "merge"],
+    // Blocks anywhere win. Only the last non-empty line can approve.
+    [of(merge, "Review incomplete."), null], [of("VERDICT: block", "is how a block looks.", merge), "block"], [of(merge, block), "block"],
+    // Any fence line prevents approval, even when the example is closed.
+    [of("```", block, "```", merge), "block"], [of("```", merge, "```", block), "block"], [of("```", merge, "```"), null], [of("```", block, "```"), "block"],
+    [of("````", "```", block, "```", "````", merge), "block"], [of("~~~", "```", merge, "~~~", "Review incomplete."), null],
+    [of("````", "```", merge), null], [of("```", "``` text", merge), null], [of("```inline``` code", merge), null],
+    [of("```", merge, "```", "Review incomplete."), null], [of("```", merge, "```", merge), null],
+    [of("```", `VERDICT: block at ${OLD}`, "```", merge), null], [of(merge, "```", "example", "```"), null],
     [of(`> ${merge}`), null], [of(`    ${merge}`), null], [of(`${merge} once the finding is repaired`), null],
     // The reviewed head: whole, the only one in the first line, and the one in the verdict.
     [`Independent review of ${H.slice(0, 12)}\n\n${merge}`, null], [`Independent review of ${H}0\n\n${merge}`, null],
@@ -8907,15 +9097,76 @@ test("#3594: only the last line outside a code fence of a review of this full he
     [`Independent review of ${OLD.slice(0, 9)}, not ${H}\n\n${merge}`, null], [`Independent review of ${H} is still open\n\n${merge}`, null],
     [of(`VERDICT: block at ${OLD}`), null], [of(`VERDICT: merge at ${H.slice(0, 12)}`), null],
   ]) assert.equal(said(body), want, body);
-  // A genuine block wins over a merge in either order; an example of a block does not.
+  // A block wins over a merge in either order, including in an example.
   assert.equal(said(of(merge), of(block)), "block");
   assert.equal(said(of(block), of(merge)), "block");
-  assert.equal(said(of("```", block, "```", "Review incomplete."), of(merge)), "merge");
-  // The two replayed outcomes, through both gates.
-  const gate = (body) => {
-    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), comment(body)] });
+  assert.equal(said(of("```", block, "```", "Review incomplete."), of(merge)), "block");
+  // Replay the outcomes through both gates.
+  const gate = (...bodies) => {
+    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), ...bodies.map((body) => comment(body))] });
     return [prResult.state, R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue }).state];
   };
   assert.deepEqual(gate(of(merge, "Review incomplete.")), [R.PENDING, R.FAILURE]);
-  assert.deepEqual(gate(of("```", block, "```", merge)), [R.SUCCESS, R.SUCCESS]);
+  const intro = "Review incomplete. Expected comment source:";
+  const unfinished = [intro, "````markdown", "```text", merge];
+  for (const body of [of(...unfinished), of(...unfinished, "```", "````", merge)]) {
+    assert.equal(said(body), null);
+    assert.deepEqual(gate(body), [R.PENDING, R.FAILURE]);
+  }
+  assert.deepEqual(gate(of(intro, merge)), [R.SUCCESS, R.SUCCESS]);
+  for (const suffix of ["  ", "\t"]) {
+    const refusal = `Independent review of ${H}${suffix}\n\n${block}`;
+    assert.deepEqual(gate(of(merge), refusal), [R.FAILURE, R.FAILURE], JSON.stringify(suffix));
+  }
+  assert.deepEqual(gate(of(merge), of(`__${block}__`)), [R.FAILURE, R.FAILURE]);
+  assert.equal(said(of(`__VERDICT: block at ${OLD}__`)), null);
+  assert.deepEqual(gate(of("```", merge, "```", merge)), [R.PENDING, R.FAILURE]);
+  assert.deepEqual(gate(of("```", block, "```", merge)), [R.FAILURE, R.FAILURE]);
+  for (const review of [
+    ["- Outer", "  - Inner", "    ```text", "    pending", "    ```"],
+    ["1. Actual output:", "   - ```text", "     pending", "     ```"],
+  ]) {
+    const body = of(...review, "", "Expected output:", "```", merge, "```", "Review incomplete.");
+    assert.equal(said(body), null);
+    assert.deepEqual(gate(body), [R.PENDING, R.FAILURE]);
+    assert.deepEqual(gate(body + "\n" + merge), [R.PENDING, R.FAILURE]);
+  }
+  for (const prefix of ["> ", "- ", "* ", "+ ", "1. ", "> 2. - **", "`", "__"]) {
+    assert.equal(said(of(prefix + block, merge)), "block");
+    assert.equal(said(of(prefix + `VERDICT: block at ${OLD}`, merge)), "merge");
+    assert.equal(said(of(prefix + merge)), null);
+    assert.equal(said(of(prefix + "~~~", merge)), null);
+  }
+  assert.deepEqual(gate(of(merge), of("> " + block)), [R.FAILURE, R.FAILURE]);
+  // #3973: the second fence starts on a continuation of the numbered item.
+  for (const indent of ["    ", "   "]) {
+    const review = [
+      "1. ```text", "   input", "   ```",
+      "2. Actual output:", indent + "```text", "    pending", "   ```",
+      "", "Expected output:", "```", merge, "```", "", "Review incomplete.",
+    ];
+    assert.equal(said(of(...review)), null, JSON.stringify(indent));
+    assert.deepEqual(gate(of(...review)), [R.PENDING, R.FAILURE]);
+    assert.equal(said(of(...review, "", merge)), null);
+    assert.deepEqual(gate(of(...review, "", merge)), [R.PENDING, R.FAILURE]);
+    assert.equal(said(of(...review, "", block)), "block");
+    assert.deepEqual(gate(of(...review, "", block)), [R.FAILURE, R.FAILURE]);
+  }
+  // #3973: the second review blocks the same head after a fenced list item.
+  const example = ["- ```text", "  example", "  ```"];
+  assert.deepEqual(gate(of(merge), of(...example, "", block)), [R.FAILURE, R.FAILURE]);
+  for (const [open, close] of [
+    ["- ```text", "  ```"], ["10. ~~~", "    ~~~"], ["> ```", "> ```"], ["> - ~~~", ">   ~~~"],
+  ]) {
+    assert.equal(said(of(open, close.slice(0, -3) + block, close)), "block");
+    assert.equal(said(of(open, close.slice(0, -3) + merge, close, block)), "block");
+    assert.equal(said(of(merge), of(open, block, "more text")), "block");
+  }
+  assert.equal(said(of("```", block, "more text")), "block");
+  assert.equal(said(of("- ```", block, "  ```", merge)), "block");
+  assert.equal(said(of("> ```", block, "> ```", merge)), "block");
+  assert.equal(said(of("- ```", "  example", "```", block, "```", merge)), "block");
+  assert.equal(said(of("```", block, "> ```", merge)), "block");
+  assert.equal(said(of("- ```", block, "```", merge)), "block");
+  assert.equal(said(of("```", `VERDICT: block at ${OLD}`)), null);
 });

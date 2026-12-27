@@ -11,14 +11,28 @@ import ModelPlanWire
 actor S4RowsClient: EngineClient {
     nonisolated func isCurrent(_ context:EngineDeliveryContext) -> Bool { true }
     let store:EngineStore, rows:WireRowsSnapshot
-    let context=EngineDeliveryContext(sessionID:"s4-fixture",floor:.init(storeEpoch:"s4-fixture",generation:1),revision:1)
+    private var context=EngineDeliveryContext(sessionID:"s4-fixture",floor:.init(storeEpoch:"s4-fixture",generation:1),revision:1)
     var revision:UInt64=1
     init(store:EngineStore,rows:WireRowsSnapshot) { self.store=store;self.rows=rows }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context)))
         await store.consume(.context(context))
-        await store.consume(.rowsChanged(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:1,data:rows),delivery:context),invalidRowCount:rows.projection.invalidRowCount))
+        await store.consume(.rowsChanged(.init(envelope:try .init(sessionId:context.sessionID,storeEpoch:context.floor.storeEpoch,consentGeneration:context.floor.generation,data:rows),delivery:context),invalidRowCount:rows.projection.invalidRowCount))
         return context
+    }
+    func restart(advanceConsent: Bool) async throws {
+        let retiring = context
+        revision += 1
+        await store.consume(.clearPrivateViews(.init(revision: revision, reason: .connectionLost,
+            previous: retiring, nextFloor: retiring.floor)))
+        try await S4QuotaJourney.require(store.snapshot.rows == nil, "connection loss must clear the rows")
+        let handshake = EngineDeliveryContext(sessionID: "s4-restarted", floor: retiring.floor, revision: revision)
+        let floor = EngineConsentFloor(storeEpoch: retiring.floor.storeEpoch,
+            generation: retiring.floor.generation + (advanceConsent ? 1 : 0))
+        revision += 1
+        await store.consume(.clearPrivateViews(.init(revision: revision, reason: .generationAdvanced,
+            previous: handshake, nextFloor: floor)))
+        context = EngineDeliveryContext(sessionID: handshake.sessionID, floor: floor, revision: revision)
     }
     func replaceRows(_ rows:WireRowsSnapshot) async throws {
         revision += 1
@@ -854,7 +868,8 @@ actor S4RowsClient: EngineClient {
     }
     /// A current Codex window read twice: the second reading reports the next reset instant after
     /// the first one passed. "Quota reset" on → delivered once per episode; off → not delivered.
-    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false,failedReading:Bool = false) async throws {
+    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false,
+                                   advanceConsent:Bool = false,failedReading:Bool = false) async throws {
         var root=try JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as! [String:Any]
         var projection=root["projection"] as! [String:Any],row=(projection["rows"] as! [[String:Any]])[0]
         var account=(row["accounts"] as! [[String:Any]])[0],window=(account["windows"] as! [[String:Any]])[0]
@@ -894,12 +909,10 @@ actor S4RowsClient: EngineClient {
         try require(deliveries.isEmpty,"the first reading of a window must not notify")
         if disconnect {
             let engine = entry.composition.store
-            let before = try XCTUnwrapOrThrow(engine.snapshot.delivery)
             try require(engine.snapshot.rows?.projection.rows.first?.accounts.first?.accountLocator != nil,
                         "the reconnect fixture needs an account locator")
-            await engine.consume(.clearPrivateViews(.init(revision:before.revision + 1,reason:.connectionLost,
-                                                         previous:before,nextFloor:nil)))
-            try require(engine.snapshot.rows == nil,"connection loss must clear the rows")
+            try await client.restart(advanceConsent: advanceConsent)
+            try require(engine.snapshot.rows == nil,"the restart must clear the rows")
             now = start
         }
         if switchAccount {
@@ -926,6 +939,12 @@ actor S4RowsClient: EngineClient {
         }
         let second=try rows(observed:start.addingTimeInterval(-60),resets:start.addingTimeInterval(4*3600),remaining:100)
         try await client.replaceRows(second)
+        if advanceConsent {
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"a consent change or Forget during restart must clear the baseline: \(deliveries)")
+            await entry.composition.stop()
+            return
+        }
         if switchAccount {
             try await Task.sleep(for:.milliseconds(100))
             try require(deliveries.isEmpty,"the new account's first reading must not announce the previous account's reset: \(deliveries)")

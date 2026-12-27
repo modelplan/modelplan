@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Grant is the engine mutation boundary. Only Allow is subject to detection,
@@ -264,6 +266,11 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 			// Tools retains route descriptors for legacy collectors, never scope authority.
 			tool := s.Tools[d.Tool]
 			tool.ReaderID, tool.Backend, tool.Region, tool.KeyEnv = r.ReaderID, r.Backend, r.Region, r.KeyEnv
+			// First run can grant login, history and key together. A present key
+			// wins regardless of the order in which the admitted map is visited.
+			if d.Tool == toolid.Kimi && admitted[ScopeKimiAccountUsageAPIKey].KeyEnv != "" {
+				tool.KeyEnv = admitted[ScopeKimiAccountUsageAPIKey].KeyEnv
+			}
 			tool.Allowed, tool.ConsentTextVersion = true, TextVersion
 			// Only Claude's tool record carries the legacy Keychain fields; ZCode's choice (D380)
 			// lives on its scope record alone, so the shared GLM tool record is left as it was.
