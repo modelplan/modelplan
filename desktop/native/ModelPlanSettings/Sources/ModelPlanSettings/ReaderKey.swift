@@ -179,7 +179,7 @@ public extension ReaderKeyBackend {
     public private(set) var message: SettingsText?
     public private(set) var isBusy = false
     public var onChange: (() -> Void)?
-    /// Remove took the key away; called before `onChange` reports that none is saved.
+    /// Remove or a refused replacement took the key away; called before `onChange` reports that none is saved.
     public var onRemoved: (() -> Void)?
     private let backend: ReaderKeyBackend
     /// The typed text that last passed a Test.
@@ -242,7 +242,12 @@ public extension ReaderKeyBackend {
         finish(reply)
     }
     private func finishSave(_ reply: ReaderKeyReply) async {
-        guard reply.outcome == .saved else { finish(reply); return }
+        guard reply.outcome == .saved else {
+            // Keep the field and failure on the row even if the account moves to the collapsed list.
+            if status.inKeychain && !reply.status.hasKey { onRemoved?() }
+            finish(reply)
+            return
+        }
         typed = ""; verifiedKey = nil
         let allowed = await backend.allowReading(provider)
         isBusy = false; status = reply.status

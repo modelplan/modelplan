@@ -27,10 +27,13 @@ import ModelPlanWire
     @MainActor private final class RemovableKeyBackend: ReaderKeyBackend {
         private var present: Bool
         init(present: Bool) { self.present = present }
-        private var now: ReaderKeyStatus { .init(present: present, region: nil) }
+        private var now: ReaderKeyStatus { .init(present: present, region: nil, inKeychain: present) }
         func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { now }
-        func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: now) }
-        func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: now) }
+        func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply {
+            present = false
+            return .init(outcome: .failed, status: now)
+        }
+        func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .ok, status: now) }
         func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { present = false; return .init(outcome: .removed, status: now) }
         func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: now) }
         func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { false }
@@ -189,6 +192,22 @@ import ModelPlanWire
         let said = views(row).compactMap { ($0 as? NSTextField)?.stringValue }
         XCTAssertTrue(said.contains("Add a key"), "\(said)")
         XCTAssertFalse(said.contains("Add a key (optional)"), "\(said)")
+    }
+
+    func testRefusedReplacementKeepsTheFailureAndFieldOnTheRow() async throws {
+        let added = SettingsSubscription(id: "deepseek", name: .init("DeepSeek API", "DeepSeek API"), vendor: "deepseek",
+                                         source: .fresh, tool: "deepseek")
+        let view = try deepSeekPage(keySaved: true, subscriptions: [added])
+        for _ in 0..<200 where element(view, "readerkey.deepseek") == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let entry = try XCTUnwrap(element(view, "readerkey.deepseek") as? ReaderKeyEntryView)
+        entry.entry.setTyped("synthetic")
+        await entry.entry.save()
+        XCTAssertFalse(entry.entry.status.hasKey)
+        view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+        XCTAssertEqual(text(view, "readerkey.deepseek.result"), ReaderKeyOutcome.failed.message.english)
+        let field = try XCTUnwrap(element(view, "readerkey.deepseek.field") as? NSSecureTextField)
+        XCTAssertEqual(field.placeholderString, "Paste your API key")
+        XCTAssertTrue(field.isEnabled)
     }
 
     /// #3404: after Remove the key area stays on the row, also when the row then moves into the collapsed list,

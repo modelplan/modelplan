@@ -2025,6 +2025,24 @@
       ],
       "verifier": null
     },
+    "3812-te-reader-key-refused-replacement": {
+      "filter": "SettingsWindowCaptureTests/testHostedDesignCapture3812RefusedReplacement",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3812.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ReaderKeyVaultTests.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "manifest.json",
+        "settings-reader-key-refused-silver-en-US.png",
+        "settings-reader-key-refused-silver-zh-CN.png",
+        "settings-reader-key-refused-black-en-US.png",
+        "settings-reader-key-refused-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
     "settings-about-native": {
       "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsAboutNative",
       "harnessFiles": [

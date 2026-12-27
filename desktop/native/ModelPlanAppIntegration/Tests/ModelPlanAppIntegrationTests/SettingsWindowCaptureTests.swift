@@ -220,13 +220,42 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(200))
     }
 
+    /// Drive the secure field through Test and Save, then wait for the refused replacement on the same row.
+    private func refuseReplacement(_ frame: NSView, english: Bool) async throws {
+        try await openSavedDeepSeekRow(frame)
+        let field = try XCTUnwrap(control("readerkey.deepseek.field", in: frame) as? NSSecureTextField)
+        try await wait("the saved key is shown") {
+            (control("readerkey.deepseek.remove", in: frame) as? NSButton)?.isEnabled == true
+        }
+        field.stringValue = "synthetic"
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+        let save = try XCTUnwrap(control("readerkey.deepseek.save", in: frame) as? NSButton)
+        XCTAssertTrue(save.isEnabled)
+        save.performClick(nil)
+        let message = ReaderKeyOutcome.failed.message.value(english ? .english : .chinese)
+        try await wait("the refused paste leaves a field for a new key") {
+            let result = control("readerkey.deepseek.result", in: frame) as? NSTextField
+            let remove = control("readerkey.deepseek.remove", in: frame) as? NSButton
+            return result?.stringValue == message && remove?.isEnabled == false && field.isEnabled
+        }
+        XCTAssertEqual(field.placeholderString, english ? "Paste your API key" : "粘贴你的密钥")
+        XCTAssertTrue((control("readerkey.deepseek.usefound", in: frame) as? NSButton)?.isHidden == true)
+    }
+
+    private func openSavedDeepSeekRow(_ frame: NSView) async throws {
+        let id = "subscriptions.notInstalled.toggle"
+        try await wait(id) { (control(id, in: frame) as? NSButton)?.isEnabled == true }
+        try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
+        frame.layoutSubtreeIfNeeded()
+    }
+
     /// Removes the saved DeepSeek key with the button a user presses, the collapsed list opened first.
     private func removeDeepSeekKey(_ frame: NSView) async throws {
-        for id in ["subscriptions.notInstalled.toggle", "readerkey.deepseek.remove"] {
-            try await wait(id) { (control(id, in: frame) as? NSButton)?.isEnabled == true }
-            try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
-            frame.layoutSubtreeIfNeeded()
-        }
+        try await openSavedDeepSeekRow(frame)
+        let id = "readerkey.deepseek.remove"
+        try await wait(id) { (control(id, in: frame) as? NSButton)?.isEnabled == true }
+        try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
+        frame.layoutSubtreeIfNeeded()
         try await wait("Remove says what it did") {
             let said = (control("readerkey.deepseek.result", in: frame) as? NSTextField)?.stringValue
             return said == "Key removed." || said == "密钥已移除。"
@@ -269,6 +298,27 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    func drawRefusedReplacement(into folder: URL, makeBackend: @MainActor () async -> any ReaderKeyBackend) async throws {
+        let application = NSApplication.shared
+        let appearance = application.appearance
+        defer { application.appearance = appearance }
+        let scenes = try engineScenes()
+        var images = [[String: Any]]()
+        for finish in TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for english in [true, false] {
+                let app = try await launch(scenes, finish: finish, english: english, deepSeek: true)
+                defer { app.settingsHost.suspend() }
+                app.scopeConsentEntry.readerKeys = await makeBackend()
+                let file = "settings-reader-key-refused-\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
+                images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in try await self.refuseReplacement(frame, english: english) }, file: file, into: folder))
+            }
+        }
+        let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"))
     }
 
     /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.

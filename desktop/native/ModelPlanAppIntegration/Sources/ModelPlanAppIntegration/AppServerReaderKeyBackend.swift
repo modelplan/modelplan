@@ -74,9 +74,14 @@ import ModelPlanWire
             if recorded.inKeychain { signedAppKeys.insert(provider) } else { signedAppKeys.remove(provider) }
             return recorded.inKeychain ? recorded.keptBySignedBuild() : recorded
         }
-        let unrecorded: Bool
-        if recorded.present { unrecorded = false } else { unrecorded = await vault.holdsItem(wire(provider).rawValue) }
+        // A file record stands on its own. For a Keychain record, check both names without reading a key.
+        let holdsItem = recorded.present && !recorded.inKeychain ? false : await vault.holdsItem(wire(provider).rawValue)
+        let unrecorded = !recorded.present && holdsItem
         if unrecorded { found.insert(provider) } else { found.remove(provider) }
+        if recorded.inKeychain && !holdsItem {
+            refused.remove(provider)
+            return .init(present: false, region: nil)
+        }
         return unrecorded ? .init(present: false, region: nil, foundInKeychain: true) : recorded
     }
     /// For work that already runs in the vault's one line of saves and removals.
@@ -113,10 +118,15 @@ import ModelPlanWire
         guard let result = await call(.kept, provider, key: "", region: region) else {
             return .init(outcome: .failed, status: await current(provider))
         }
-        if outcome(result.outcome) != .saved {
+        let outcome = outcome(result.outcome)
+        if outcome != .saved {
             await vault.restore(kept, for: wire(provider).rawValue, hasRecord: result.present)
         }
-        return .init(outcome: outcome(result.outcome), status: await compared(provider, result))
+        let status = await compared(provider, result)
+        if outcome != .saved && result.inKeychain && !status.present {
+            return await dropRecord(provider, because: outcome)
+        }
+        return .init(outcome: outcome, status: status)
     }
     /// Whether a save may read the key it replaces: only while the engine's live consent allows the key's own scope.
     /// The answer holds as long as its delivery is current, which a consent change ends; no answer means no. That end
