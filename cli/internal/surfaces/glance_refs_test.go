@@ -26,9 +26,6 @@ type glanceRef struct {
 	ID    string         `json:"id"`
 	Scene sceneNames     `json:"scene"`
 	Gaps  map[string]int `json:"gaps,omitempty"`
-	// The approved row can name a preliminary scene before the engine supplies
-	// its dedicated fixture. The shared scene must still prove every fact.
-	TableScene sceneNames `json:"tableScene,omitempty"`
 }
 
 type glanceFact = sceneFact
@@ -91,14 +88,10 @@ func glanceRowIDs(t *testing.T) []string {
 	refs := readGlanceRefs(t)
 	for _, row := range table {
 		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool {
-			if r.ID != row.ID {
+			if r.ID != row.ID || !slices.Equal(r.Scene, row.Scene) {
 				return false
 			}
-			if r.TableScene != nil {
-				return r.ID == "tight-announced-reset" && slices.Equal(r.TableScene, row.Scene) &&
-					slices.Equal(r.Scene, sceneNames{"tight_announced"}) && len(r.Gaps) == 0
-			}
-			return slices.Equal(r.Scene, row.Scene)
+			return r.ID != "tight-announced-reset" || (slices.Equal(r.Scene, sceneNames{"tight_announced"}) && len(r.Gaps) == 0)
 		}) {
 			t.Errorf("%s: table scene %q does not match the shared reference", row.ID, row.Scene)
 		}
@@ -587,11 +580,6 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 			continue
 		}
 		ref := refs[i]
-		for _, name := range ref.TableScene {
-			if _, known := scenes[name]; !known {
-				add("%s: no table scene %q", id, name)
-			}
-		}
 		out = append(out, sceneProblems(id, ref.Scene, scenes, facts[id], ref.Gaps, marks.differs[id])...)
 	}
 	slices.Sort(out)

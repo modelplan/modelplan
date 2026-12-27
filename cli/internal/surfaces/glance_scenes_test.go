@@ -57,6 +57,8 @@ func tableScenes() []scene {
 	older.PublishedAt = now.Add(-2 * time.Hour)
 	older.RowID, older.ConfirmedAt, older.ConfirmedAtBasis = "claude", in(-2*time.Hour), "publication"
 	two := []sub{lasting("codex"), lasting("claude")}
+	// The card shows a return in 4d 7h, with 30% of the quota and 61% of the week left.
+	cardRunOut := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(30, 4*day+7*hour+10*time.Minute), 190200*time.Second)}}
 	// kept: a row whose 5-hour cell says more than a countdown, under the longest cause of the table.
 	kept := func(short rows.WindowInput) []sub {
 		return []sub{failed(sub{tool: "codex", windows: []rows.WindowInput{short, judged(week(71, 4*day))}}, rows.CodeKeychainDenied, read0920), lasting("claude")}
@@ -118,6 +120,8 @@ func tableScenes() []scene {
 		}()}},
 		{Name: "run_out_long_name", Aliases: []wire.SurfaceAlias{{MemberID: ref(0), Alias: "Claude Code of the research group"}},
 			input: []sub{{tool: "claude", plan: "max", windows: []rows.WindowInput{five(62, 130*time.Minute), runsOut(week(30, 4*day), 53*hour)}}, lasting("codex")}},
+		{Name: "card_run_out", input: []sub{cardRunOut},
+			Forecasts: wire.ProjectForecasts(project(cardRunOut), func(string) bool { return true }, now)},
 		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done, older}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
