@@ -2,7 +2,7 @@
 // #3422: what the Quota page of the Deck draws, for the reader journeys. This file is a function body: the native
 // journey (D726ReaderRouteJourneys.swift) runs it in the app's own page and te-audit-fast.spec.mjs in a browser, so both
 // read the same places. It answers with JSON: the figures the user can see, each under the role of its window, and how
-// many subscriptions stand as lost readings.
+// many subscriptions stand as lost readings. For a signed-out subscription it also reads the text left on All.
 // The host has to admit this display's rendered receipt and deliver its scope first. An empty All page in the
 // meantime is not a drawing of the requested subscription, even if a previous display was already drawn.
 if (!rendered) return null;
@@ -36,4 +36,12 @@ const figures = [...deck.querySelectorAll('[data-role=quota-value]')].flatMap(va
   return text.endsWith('%') ? [{ role, text }] : [];
 });
 const lost = [...deck.querySelectorAll('[data-role=never-read]')].filter(seen).length;
-return JSON.stringify({ figures, lost });
+// D943 removes the signed-out row. The journey keeps other tools, whose consent lines still fill Quota All.
+// Settings names the cause. Here the host supplies the name only from this display's signed-out row.
+let spoken;
+if (signedOutName) {
+  const names = [...deck.querySelectorAll('.te-reading-name, .te-first-row .te-name')].map(node => node.innerText.trim());
+  const line = [...deck.querySelectorAll('.te-consent-link, .te-lower h2')].find(node => seen(node) && written(node));
+  if (!names.includes(signedOutName) && line) spoken = line.innerText.trim();
+}
+return JSON.stringify({ figures, lost, spoken });

@@ -289,7 +289,8 @@ extension G1SettingsJourneys {
         Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
           nextStep: null, expiresAt: null, stateAfterExpiry: null });
         delete row.refreshNotBefore;
-        for (const key of ['activity', 'today', 'credits', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        account.credits = null;
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
         const kept = failed || scene === 'rows-old';
@@ -323,7 +324,8 @@ extension G1SettingsJourneys {
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
         Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
-          limitingWindowId: limiting, tightestWindowId: limiting, cells: windows.slice(0, 2).map(w => ({ windowId: w.id })),
+          limitingWindowId: limiting, tightestWindowId: limiting, cells:
+            [0, 1].map(position => windows[position] ? { windowId: windows[position].id } : {}),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
         if (reserve) {

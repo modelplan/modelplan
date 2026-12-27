@@ -65,7 +65,10 @@ export async function tellReports({ gh, order, trains, judge, repo, dryRun = fal
     "- commit: [" + found.sha.slice(0, 12) + "](https://github.com/" + repo + "/commit/" + found.sha + "), train run " + found.run,
     ...found.reports.map((r) => "- " + r.key + ": " + r.conclusion + " on " + r.runner + ", attempt " + r.attempt + (r.url ? ", [job](" + r.url + ")" : "")),
     "",
-    "A later failure updates this issue. Close it once the failure is understood.",
+    "A later failure updates this issue.",
+    "",
+    "## Done when",
+    "The cause of the measurement failure is understood.",
     "<!-- train-report-failed run=" + found.run + " attempt=" + found.attempt + " -->",
   ].join("\n");
   const open = issues.find((i) => i.state === "open");
@@ -124,7 +127,10 @@ export function render({ latest, since, candidates, state = "unknown" }, repo) {
       + ". While this commit is the head of main, reserve it with `gh workflow run train-ok.yml --ref main -f candidate_sha=" + sha
       + "`. The reservation requests owner hardware for a new train subject to the three-hour window."),
     "",
-    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence. This issue closes when a later full train passes and no release candidate owes owner evidence.",
+    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence.",
+    "",
+    "## Done when",
+    "A later full train passes and no release candidate owes owner evidence.",
     `<!-- train-owner-deferred since=${since} -->`,
   ].join("\n");
 }

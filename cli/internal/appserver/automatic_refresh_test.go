@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 func TestAutomaticRefreshStartsGrantedCodexOnce(t *testing.T) {
@@ -75,14 +76,23 @@ func TestAutomaticRefreshSyntheticClockProviders(t *testing.T) {
 		consent.ScopeCodexRuntimeUsage, consent.ScopeClaudeAccountUsageSavedLogin,
 		consent.ScopeGeminiAccountUsageSavedLogin, consent.ScopeCursorAccountUsageSavedLogin,
 		consent.ScopeCopilotRuntimeUsage, consent.ScopeKimiAccountUsageSavedLogin,
+		consent.ScopeKimiAccountUsageAPIKey,
 		consent.ScopeGrokAccountUsageSavedLogin, consent.ScopeKiroRuntimeUsage,
 		consent.ScopeAntigravityRuntimeUsage, consent.ScopeZaiAccountUsageAPIKey,
 		consent.ScopeMiniMaxAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageAPIKey,
 	} {
 		t.Run(scope, func(t *testing.T) {
 			backend, paths, _ := refreshFixture(t, scope)
+			if scope == consent.ScopeKimiAccountUsageAPIKey {
+				t.Setenv("KIMI_CODE_API_KEY", "synthetic-key")
+			}
 			if err := consent.Change(consent.Path(), func(state *consent.State) error {
 				state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+				if scope == consent.ScopeKimiAccountUsageAPIKey {
+					tool := state.Tools[toolid.Kimi]
+					tool.KeyEnv = quota.KimiKeyEnv()
+					state.Tools[toolid.Kimi] = tool
+				}
 				return nil
 			}); err != nil {
 				t.Fatal(err)

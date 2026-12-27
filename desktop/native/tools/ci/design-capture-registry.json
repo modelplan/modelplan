@@ -25,6 +25,7 @@
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
         "3515-te-reset-arrival-deck",
+        "3515-te-reset-arrival-card-states",
         "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
       ]
@@ -2036,6 +2037,23 @@
       "verifier": null
     },
     "3515-te-reset-arrival-card": {
+      "filter": "DesignCapture3515/testHostedDesignCapture3515ConfirmedNotSeen",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift"
+      ],
+      "swiftFlags": ["-DCAPTURE_CONFIRMED_NOT_SEEN"],
+      "npmBuild": true,
+      "outputs": [
+        "card-confirmed-not-seen-silver-en-US.png",
+        "card-confirmed-not-seen-silver-zh-CN.png",
+        "card-confirmed-not-seen-black-en-US.png",
+        "card-confirmed-not-seen-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3515-te-reset-arrival-card-states": {
       "filter": "DesignCapture3515/testHostedDesignCapture3515ResetArrivalCard",
       "harnessFiles": [
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
