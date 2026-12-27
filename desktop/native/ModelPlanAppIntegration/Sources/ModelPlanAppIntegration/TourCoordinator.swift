@@ -31,10 +31,6 @@ import OSLog
         var openCockpit: @MainActor () -> Void
         var windowPolicy: @MainActor () -> (NSWindow.SharingType, NSWindow.CollectionBehavior)?
     }
-    /// D631 (porthole closed by default, real-time 3D) has not landed: the porthole is open on main, so step 3
-    /// circles both controls at once. Flip this when D631 lands; the bubble then waits for the porthole to open.
-    static let portholeClosedByDefault = false
-
     private let env: Environment
     private let presenter = TourPresenter()
     private let footer = TourPresenter()
@@ -44,7 +40,7 @@ import OSLog
     private var lastInviteLog: String?
     private var inviteUnmetSince: Date?, inviteStallLogged = false
     private static let logger = Logger(subsystem: "org.modelplan.community", category: "tour")
-    private var cockpitWasShowing = false, fieldWasOpen = false
+    private var cockpitWasShowing = false
     private var isRefreshing = false, again = false, disposed = false
     private(set) var inviteVisible = false
     var onReplayFromMap: (() -> Void)?
@@ -110,17 +106,12 @@ import OSLog
         case .done, .skipped: stop()
         }
     }
-    /// The cockpit and the Model Fleet open and close by themselves; the reducer decides what that means.
+    /// The reducer handles opening and closing the cockpit.
     private func observeCockpit() {
         let showing = env.cockpitShowing()
         if showing != cockpitWasShowing {
             cockpitWasShowing = showing
             apply(showing ? .cockpitOpened : .cockpitClosed)
-        }
-        let field = fieldOpen
-        if field != fieldWasOpen {
-            fieldWasOpen = field
-            apply(field ? .modelMapOpened : .modelMapClosed)
         }
     }
 
@@ -182,8 +173,6 @@ import OSLog
         case .launchButton: return env.launchButtonFrame()
         case .menuBarIcon: return env.menuBarIconFrame()
         case .floatKey: return env.cockpitAttachmentKey()?.frame
-        case .portholeShutter: return Self.onCockpit(env.cockpitTourFrames(), "shutter")
-        case .expandKey: return Self.onCockpit(env.cockpitTourFrames(), "expand")
         case .firstEffortSliderCap: return Self.onCockpit(env.cockpitTourFrames(), "cap")
         }
     }
@@ -205,14 +194,13 @@ import OSLog
         inviteVisible = false; invitePoller.cancel()
         guard env.cockpitEntryAvailable() else { presenter.hide(); return }
         if tour.step == .launchButton, env.cockpitShowing() { apply(.cockpitOpened); return }
-        // Steps 2 to 4 describe the open cockpit; a closed cockpit, or the open Model Fleet, pauses them.
+        // Steps 2 and 3 describe the open cockpit. Hide the bubble while the Model Fleet is open.
         if tour.step != .launchButton, !env.cockpitShowing() { presenter.hide(); return }
         if fieldOpen { presenter.hide(); return }
         env.refreshCockpitFrames(); startPolling()
         var context = TourContext()
         context.gaugesOff = env.widgetTurnedOff()
         context.floating = env.cockpitAttachmentKey()?.attached == false
-        context.portholeClosedByDefault = Self.portholeClosedByDefault
         let bubble = TourText.bubble(tour.step, context)
         let circles = bubble.circles.compactMap { circle in
             frame(for: circle.anchor).map { TourPanelModel.Circle(frame: $0, dashed: circle.dashed) }
@@ -226,7 +214,7 @@ import OSLog
         default: primaryID = "tour.next"
         }
         let model = TourPanelModel(title: text(bubble.title), body: text(bubble.body), footnote: bubble.footnote.map(text),
-                                   counter: "\(bubble.step.rawValue)/\(bubble.count)",
+                                   counter: "\(bubble.step.number)/\(bubble.count)",
                                    primary: .init(id: primaryID, title: text(bubble.primary)),
                                    skip: .init(id: "tour.skip", title: text(bubble.skip)),
                                    circles: placed.circles, target: placed.target)

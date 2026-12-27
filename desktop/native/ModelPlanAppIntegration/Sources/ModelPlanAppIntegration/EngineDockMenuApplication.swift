@@ -1530,7 +1530,7 @@ struct StatusNoticePresentation {
                     if hasReadings { revealFirstWidget(find: find) } else { pendingFirstWidget = find }
                 case .returnToSettings: Task { [weak self] in await self?.settingsHost.present() }
                 case .openCockpit: showConsole()
-                // D641: "See what's here" starts the four-step tour; a build without the cockpit entry keeps the Help map.
+                // D641: "See what's here" starts the three-step tour; a build without the cockpit entry keeps the Help map.
                 case .latchOptionHelp: if dockHelp?.startTourFromFirstRun() != true { showHelp() }
                 case .closeFirstRunPopup: break
                 }

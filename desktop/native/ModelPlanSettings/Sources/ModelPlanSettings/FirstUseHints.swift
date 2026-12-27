@@ -219,8 +219,9 @@ public struct FirstUseHints: Sendable {
             // D641: drag is a standing v1 hint; the tour-owned hints return only for the steps that were skipped.
             case .drag: return context.dockReveal != nil && preferences.reveals >= 2 && !v1IgnitionPending
             case .ignition: return context.dockReveal != nil && v1IgnitionPending
-            case .shutter: return context.cockpitOpen != nil && context.captureReady && preferences.opens >= 2 && preferences.tourEnablesHint(.shutter)
-            case .field, .trial: return context.cockpitOpen != nil && context.captureReady && preferences.tourEnablesHint(kind)
+            case .shutter: return context.cockpitOpen != nil && context.captureReady && preferences.opens >= 2 && preferences.tour.isFinished
+            case .field: return context.cockpitOpen != nil && context.captureReady && preferences.tour.isFinished
+            case .trial: return context.cockpitOpen != nil && context.captureReady && preferences.tourEnablesHint(kind)
             default: return false
             }
         }
