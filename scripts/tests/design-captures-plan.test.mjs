@@ -10,7 +10,7 @@ const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
 
 test("the scenes and surface assignments on main before #3787 still produce the same plans", () => {
-  // Captured on 2c99c1116. New scenes can join a surface without changing this fixture.
+  // Captured on 461541590. New scenes can join a surface without changing this fixture.
   const baseline = JSON.parse(fs.readFileSync(new URL("fixtures/design-captures-3787.json", import.meta.url)));
   assert.equal(plan("", registry).scenarios[0].id, baseline.default);
   for (const [id, digest] of Object.entries(baseline.plans)) {
@@ -615,17 +615,25 @@ test("the review scenarios require every finish, language and widget size (#3660
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
-    "te-widget-held-preview": ["before", "refreshed", "dropped", "dropped-display"].map((state) => "widget-held-preview-" + state),
+    "te-widget-held-preview": ["before", "refreshed", "dropped"].map((state) => "widget-held-preview-" + state),
   };
   for (const [id, names] of Object.entries(states)) {
     const p = plan("Design-captures: " + id, registry);
     assert.equal(p.error, undefined);
-    assert.equal(p.npm, true);
+    const widget = id === "te-widget-held-preview";
+    assert.equal(p.npm, !widget);
     const [scenario] = p.scenarios;
     const harness = scenario.harnessFiles.map((file) => fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8")).join("\n");
     assert.ok(harness.includes("func " + scenario.filter.split("/")[1] + "()"));
-    const sizes = id === "te-widget-held-preview" ? ["-small", "-medium", "-large"] : [""];
-    const expected = ["manifest.json"];
+    if (widget) {
+      assert.deepEqual(scenario.harnessFiles, ["desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"]);
+      assert.equal(scenario.filter, "DesignCaptureWidget/testHostedDesignCaptureHeldPreview");
+      assert.ok(harness.includes("dock.setTETapePreview(instant)"));
+      assert.ok(harness.includes("dock.setTETapePreview(nil)"));
+      for (const state of ["before", "refreshed", "dropped"]) assert.ok(harness.includes('try save("' + state + '")'));
+    }
+    const sizes = widget ? ["-small", "-medium", "-large"] : [""];
+    const expected = widget ? [] : ["manifest.json"];
     if (id === "3576-te-quota-status" || id === "3582-te-quota-rows") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
       expected.push("contact-sheet.html");
@@ -639,7 +647,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     }
     assert.deepEqual(scenario.outputs, expected, id);
     for (const surface of registry.surfaces) {
-      assert.equal(surface.scenarios.includes(id), !surface.path.includes("ModelPlanSettings/") || id === "3593-te-kiro-format");
+      assert.equal(surface.scenarios.includes(id), !widget && (!surface.path.includes("ModelPlanSettings/") || id === "3593-te-kiro-format"));
     }
   }
 });
@@ -672,9 +680,6 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   assert.equal(accounts("rows-top")[0].plan.name.en, "Pro 200");
   assert.equal(accounts("rows-old")[0].valueState, "retained");
   assert.equal(accounts("rows-failed")[0].lastFailure.code, "network");
-  const preview = scene("held-preview");
-  assert.equal(preview.projection.rows[0].accounts[0].windows[0].remainingPercent, 60);
-  assert.equal(preview.details.forecasts[0].runsOutAt, "2026-12-24T15:00:00.000Z");
   for (const [tier, ability, cost] of [["extreme", 65, 6], ["none", 20, 0.5]]) {
     const { publishedModels, recentSessions, effortComparisons } = scene(tier).details;
     const model = publishedModels[0];

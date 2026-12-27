@@ -22,8 +22,7 @@
       "3582-te-quota-rows",
       "3593-te-kiro-format",
       "3664-te-alerts-keychain-busy",
-      "3691-te-no-usage-source",
-      "te-widget-held-preview"
+      "3691-te-no-usage-source"
     ],
     "desktop/native/ModelPlanCockpitShell/Sources/": [
       "2487-te-deck",
@@ -34,8 +33,7 @@
       "3582-te-quota-rows",
       "3593-te-kiro-format",
       "3664-te-alerts-keychain-busy",
-      "3691-te-no-usage-source",
-      "te-widget-held-preview"
+      "3691-te-no-usage-source"
     ],
     "desktop/native/ModelPlanCockpitWeb/Sources/": [
       "2487-te-alerts",
@@ -50,8 +48,7 @@
       "3582-te-quota-rows",
       "3593-te-kiro-format",
       "3664-te-alerts-keychain-busy",
-      "3691-te-no-usage-source",
-      "te-widget-held-preview"
+      "3691-te-no-usage-source"
     ]
   },
   "plans": {
@@ -93,7 +90,7 @@
     "glance-face": "89f5e06fb163c0b172d1bd1ca92712116ecae0617ab15a94528d81a54ce88707",
     "settings-about-native": "2e7b795298f44fb1ddadb4ca9f260134c55d7a9e5960e41d4822112b82dfcf0d",
     "settings-general": "08244c2c27d630496ea932beac53d5fa3b6ae6ee898afb03a6cacae4c1aa884d",
-    "te-widget-held-preview": "a715459e133d3aba4c5275d4c524babcae63bd0eb1bb72f2b749caaac13faca7",
+    "te-widget-held-preview": "054622f8b56957d1dcaf9fdb45fc9a6f7218d1e0bb89c0208b894093d3d66163",
     "widget-medium-face": "112064cb76ef50a222eaae211b7bf501332fbdd7a5859cf48887548aee0fadfe"
   }
 }
