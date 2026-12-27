@@ -980,12 +980,21 @@ extension NativeDeckMountTests {
                 NSGraphicsContext.restoreGraphicsState()
                 let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
                 let coverage = (0..<side * side).map { pixels[$0*4+3] }
+                // The crop is at the key's absolute slot. A second origin offset moves the ink outside it.
+                let ink = coverage.indices.filter { coverage[$0] >= 90 }
+                let columns = ink.map { $0 % side }
+                let rows = ink.map { $0 / side }
+                let key = "Key \(index + 1), \(id) at \(scale)x"
+                let left = try XCTUnwrap(columns.min(), "\(key): no ink in the slot")
+                let right = try XCTUnwrap(columns.max(), key)
+                let top = try XCTUnwrap(rows.min(), key)
+                let bottom = try XCTUnwrap(rows.max(), key)
+                XCTAssertEqual(Double(left + right + 1) / 2, Double(side) / 2, accuracy: 1, key)
+                XCTAssertEqual(Double(top + bottom + 1) / 2, Double(side) / 2, accuracy: 1, key)
                 let partial = coverage.filter { (8...247).contains($0) }.count
                 XCTAssertGreaterThan(partial, side, "\(id) at \(scale)x needs antialiased edges")
                 if id == "openai", scale == 2 {
-                    let ink = coverage.indices.filter { coverage[$0] >= 90 }
-                    let columns = ink.map { $0 % side }
-                    let width = try XCTUnwrap(columns.max()) - XCTUnwrap(columns.min()) + 1
+                    let width = right - left + 1
                     XCTAssertEqual(width, 15 * scale)
                 }
                 if let path = ProcessInfo.processInfo.environment["TE_MARK_PROOF"] {

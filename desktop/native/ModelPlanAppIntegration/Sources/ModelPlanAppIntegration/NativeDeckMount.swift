@@ -712,7 +712,7 @@ private func deckColor(_ rgb: [Double]) -> CGColor {
         let center = CGPoint(x: x + P.markSize / 2, y: y + P.markSize / 2)
         let rect = TEProviderMark.frame(artwork, center: center, side: P.markSize)
         ctx.saveGState()
-        ctx.translateBy(x: x + rect.minX, y: y + rect.maxY)
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
         ctx.scaleBy(x: 1, y: -1)
         let target = CGRect(origin: .zero, size: rect.size)
         ctx.interpolationQuality = .high
