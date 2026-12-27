@@ -23,6 +23,10 @@ async function atomic(path,bytes){
 // (AUD-01), by the rules of the CLI's StateFor and mergeState (cli/internal/publication/sync.go). Only
 // a new publication makes its source the displayed one; a repair of the one it has does not.
 const ownOnly=({sources,otherBase,otherAttemptAt,otherNextCheckAt,otherFailures,...own})=>own;
+export function sameRevision(a,b){
+  return !!a&&a.base===b.base&&a.component===b.component&&a.publicationId===b.publicationId&&
+    a.manifestHash===b.manifestHash&&a.componentHash===b.componentHash;
+}
 function stateFor(s,base){
   if(!s.base||s.base===base)return ownOnly(s);
   if(s.sources?.[base])return {...ownOnly(s.sources[base]),base};
@@ -46,8 +50,9 @@ export function diskCache({dir=cacheDirectory(),base,now=Date.now}={}){
       if(n!==size)throw Error('publication_cache_short_read');return b;}
     finally{await f.close();}
   }
-  async function load(){
-    const s=await state();if(s.base!==base||s.component!=='client'||!releaseID.test(s.publicationId??'')||!hashID.test(s.componentHash??'')||!hashID.test(s.manifestHash??''))return null;
+  async function load(s){
+    s??=await state();
+    if(s.base!==base||s.component!=='client'||!releaseID.test(s.publicationId??'')||!hashID.test(s.componentHash??'')||!hashID.test(s.manifestHash??''))return null;
     // The manifest must be the one state.json names (the Go CLI keeps another source's copy beside it by hash).
     let mb=null;
     for(const p of [manifestPath(s.publicationId),join(dir,'releases',s.publicationId,s.manifestHash+'.json')]){
@@ -80,10 +85,25 @@ export function diskCache({dir=cacheDirectory(),base,now=Date.now}={}){
       await atomic(path,bytes);
     }else await atomic(join(dirname(path),manifestHash+'.json'),bytes);
     await atomic(statePath,JSON.stringify(next));
+    return stateFor(next,base);
   }
-  async function note({errorCode,etag}){
+  async function note({errorCode,etag,revision}){
     const all=await index(),stamp=new Date(now()).toISOString();
-    await atomic(statePath,JSON.stringify(mergeState(all,{...stateFor(all,base),base,lastAttemptAt:stamp,lastError:errorCode??'',...(!errorCode?{checkedAt:stamp}:{}),...(etag?{etag}:{})},false)));
+    const own=stateFor(all,base);
+    // Older writers could attach a pointer tag to a failed download. Only a verified
+    // check can bind a tag to the manifest, including when the pointer returns 304.
+    delete own.etag;
+    delete own.etagManifestHash;
+    if(sameRevision(revision,own)){
+      if(!errorCode)own.checkedAt=stamp;
+      if(etag){
+        own.etag=etag;
+        own.etagManifestHash=own.manifestHash;
+      }
+    }
+    const next={...own,base,lastAttemptAt:stamp,lastError:errorCode??''};
+    await atomic(statePath,JSON.stringify(mergeState(all,next,false)));
+    return next;
   }
   async function lock(){
     await mkdir(dir,{recursive:true});const path=join(dir,'sync.lock'),token=randomUUID();

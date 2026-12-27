@@ -426,6 +426,13 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot):last-child::before { right:0 }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]) { position:absolute; bottom:24px; width:100%;
   height:max(1px,var(--te-bar-height)); background:var(--te-past) }
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-split] :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]) { width:45%; left:0 }
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-unconfirmed],[data-snapshot-role=te-usage-unconfirmed]) {
+  position:absolute; bottom:24px; right:0; width:45%; height:max(3px,var(--te-grey-height)); box-sizing:border-box; border:1px solid var(--te-muted) }
+/* On labelled columns keep the amount over the solid bar and leave at least 6 pt before the outline. */
+.te-deck :is(.te-usage-slot,.te-snapshot-usage-slot)[data-split]:has(> small) :is([data-role=te-usage-unconfirmed],[data-snapshot-role=te-usage-unconfirmed]) {
+  right:-4px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) :is(.te-usage-slot,.te-snapshot-usage-slot)[data-split] > small { left:auto; right:55%; min-width:0; margin:0 }
 .te-deck[data-contrast=true] :is(.te-usage-slot,.te-snapshot-usage-slot) :is([data-role=te-usage-bar],[data-snapshot-role=te-usage-bar]):not([data-future=true]):not([data-current=true]) { background:var(--te-muted) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-current=true] { background:var(--te-ink) }
 .te-deck :is(.te-usage-slot,.te-snapshot-usage-slot) [data-current=true] ~ :is(span,small) { color:var(--te-ink) }
@@ -833,6 +840,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-sessions { height:193px; margin-left:-30px; padding-left:30px; overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y mandatory }
 .te-deck .te-where-sessions:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
 .te-deck .te-where-session { scroll-snap-align:start }
+.te-deck .te-where-unconfirmed { height:48px; box-sizing:border-box; padding-top:9px; line-height:14px; color:var(--te-muted); scroll-snap-align:start }
 /* A clipped cell is a scroll box: under the deck's `overscroll-behavior: none` it would keep the wheel from the list. */
 .te-deck .te-where-sessions * { overscroll-behavior:auto }
 .te-deck .te-where-title-markers { display:flex; gap:6px; align-items:baseline }
@@ -1232,6 +1240,11 @@ button.te-first-open { cursor:pointer }
   display:block; margin-top:9px; color:var(--te-muted); font:500 11px/14px var(--te-font); white-space:nowrap }
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) [role=cell] > .te-muted + small, .te-deck .te-where-status > span, .te-deck .te-where-model > .te-name ~ span { display:block; margin-top:8px }
 .te-deck .te-where-model > .te-name { max-width:88px }
+/* Two series, told apart by shape and not by shade, which Increase Contrast removes: the account's bars are filled, the
+   unconfirmed ones are outlined, and each key is drawn as its bars are. */
+.te-deck .te-usage-grey-key::before { content:''; display:inline-block; width:9px; height:9px; box-sizing:border-box; border:1px solid var(--te-muted); margin-right:5px }
+.te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2.te-usage-own-key::before { content:''; flex:none; width:9px; height:9px; background:var(--te-past) }
+.te-deck[data-contrast=true] :is(.te-usage-chart,.te-snapshot-usage-chart) h2.te-usage-own-key::before { background:var(--te-muted) }
 /* The unassigned-history sentence takes a whole row, so the rows under it stay on the grid. */
 .te-deck [data-role=te-usage-unbound], .te-deck [data-snapshot-role=te-usage-unbound] { height:48px; margin:0; padding-top:9px; line-height:14px }
 .te-deck .te-usage-price b { display:block; margin-top:5px; color:var(--te-muted); font:700 14px/20px var(--te-font) }

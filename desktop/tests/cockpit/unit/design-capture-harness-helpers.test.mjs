@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // #3660: the capture job restores the subject head's test directory and copies in only a scenario's harnessFiles
-// (.github/workflows/mac-compile-pr-job.yml). The subject head is older than main, so a staged file that calls a helper
-// from a file the scenario does not stage fails to compile as soon as that helper is new. No Swift is compiled here: the
+// (.github/workflows/mac-compile-pr-job.yml). Both sets of files come from the same head. No Swift is compiled here: the
 // test reads names. It reports every name that a staged file takes from an unstaged file of the test target or of the
 // harness directory, unless the name is in `onSubjectHeads`. It does not see a helper that keeps its name and changes
 // its parameters.
@@ -17,19 +16,20 @@ const registry = JSON.parse(read('desktop/native/tools/ci/design-capture-registr
 const sources = new Map([TESTS, PILOT].flatMap(dir => readdirSync(new URL(dir, root), { recursive: true })
   .filter(name => name.endsWith('.swift')).map(name => [dir + name, read(dir + name)])));
 
-// Helpers that staged files take from unstaged ones, and that subject heads already have: each was declared in the test
-// target of main at 355503394. Add a name only after you have seen it on the heads that declare the scenario; otherwise
-// list its file in that scenario's harnessFiles.
+// Helpers that staged files take from unstaged files in the head's integration test target.
 const onSubjectHeads = `
   CommunityCockpitEntryTests CommunityCockpitEntryTests.repoRoot
+  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.drawKiroKeptCard DesignCapture3051.failureRows
+  DesignCapture3051.providerID
+  SettingsWindowCaptureTests SettingsWindowCaptureTests.drawKiroSettings
   RouteClient RouteClient.cockpit RouteClient.cockpitPending RouteClient.cockpitWaiter RouteClient.refresh RouteClient.stop
   RouteClient.suspendCockpit
   SettingsJourneyClient SettingsJourneyClient.cockpit SettingsJourneyClient.context SettingsJourneyClient.refresh
   SettingsJourneyClient.stop SettingsJourneyClient.store
   TEGlanceFaceTests TEGlanceFaceTests.drawCaptureScenes TEWidgetTileFaceTests TEWidgetTileFaceTests.drawCaptureScenes
-  WP15Engine WP15Engine.asked WP15Engine.context WP15Engine.previewedAt WP15Engine.rows WP15Engine.start
-  WP15Engine.stop WP15Engine.store WP15Rows WP15Rows.Member WP15Rows.snapshot Member.name Member.ref Member.tight
-  engineTile engineWidget expandedWidgetSettingsStore g1Wait normalEntryTestEnvironment presentSyntheticHostCard
+  WP15Engine WP15Engine.context WP15Engine.rows WP15Engine.start
+  WP15Engine.stop WP15Rows WP15Rows.Member WP15Rows.snapshot Member.name Member.ref Member.tight
+  engineTile engineWidget expandedWidgetSettingsStore normalEntryTestEnvironment presentSyntheticHostCard
   publishLifecycleConsent teWidgetScene
 `.trim().split(/\s+/);
 
@@ -223,7 +223,13 @@ test('every capture scenario stages the files of the helpers its harness takes f
 });
 
 test('each name listed as present on subject heads is still taken from an unstaged file (#3660)', () => {
-  const taken = new Set(Object.values(registry.scenarios).flatMap(scenario => [...borrowed(scenario).keys()]));
+  const taken = new Set();
+  for (const scenario of Object.values(registry.scenarios)) {
+    for (const [symbol, { declaredIn }] of borrowed(scenario)) {
+      if (onSubjectHeads.includes(symbol)) assert.ok(declaredIn.startsWith(TESTS), `${symbol} in ${declaredIn}`);
+      taken.add(symbol);
+    }
+  }
   assert.deepEqual(onSubjectHeads.filter(symbol => !taken.has(symbol)), []);
 });
 

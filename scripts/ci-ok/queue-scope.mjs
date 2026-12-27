@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #2312: the one scope decision of a merge group. ci.yml's shared-queue-scope job runs this on the exact group commit and
-// hands each output to the workflow family that ci.yml calls. The path lists stay in the family workflows, which also apply
-// them to pull requests, so there is no second copy that could drift.
+// hands each output to the workflow family that ci.yml calls. #3876: every required Linux family runs on every group.
+// Only the visual comparison and Mac decisions still need the family workflows' path lists.
 //
 // Fail closed: another commit than the event's group, an unreadable diff, a missing or repeated path list and a failed
 // match all exit non-zero. No output is written then, so no family starts and no decision is recorded.
@@ -11,11 +11,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { fullQueueCI } from "./producer-scope.mjs";
+import results from "./results.json" with { type: "json" };
 
 const SHA = /^[0-9a-f]{40}$/;
-// Linux families: a producer change (producer-scope.mjs) runs them whatever the paths say.
-const LINUX = ["official-visuals", "transport-fuzz", "u10-candidate", "u11-cockpit", "u11a-aggregate", "u14-engine-drive",
-  "u14-harness", "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"];
 // Families with macOS jobs only: their own paths decide.
 const MAC = ["dock-host-port", "macos-distribution", "official-dock", "u11-native", "u14-macos", "u7-credential-agent",
   "u7-helper-producer", "verification-pointer-helper"];
@@ -43,15 +41,17 @@ export function queueScope({ base, mode = "" }) {
   const own = changed(base);
   const full = fullQueueCI();
   const list = (family, key = "QUEUE_PATHS") => pathList(workflow(family), key, family);
-  const out = { "ci-run": true, "repo-checks-run": true };
-  for (const family of LINUX) out[`${family}-run`] = matches(list(family), own) || full;
+  const out = {};
+  for (const path of Object.keys(results)) {
+    const family = path.slice(".github/workflows/".length, -".yml".length);
+    out[`${family}-run`] = true;
+  }
   for (const family of MAC) out[`${family}-run`] = matches(list(family), own);
   // The visual job has its own list, exactly the gate's (scripts/merge-gates/visual.mjs VISUAL_PATHS).
   out["u11-cockpit-visual"] = matches(list("u11-cockpit", "VISUAL_PATHS"), own) || full;
 
   const desktop = list("desktop");
   const ownDesktop = matches(desktop, own);
-  out["desktop-run"] = ownDesktop || full;
   // The required smoke follows this candidate's own diff in both modes.
   out["desktop-smoke_mac"] = matches(list("desktop", "MAC_PATHS"), changed(base, ":(exclude,glob)**/*.md"));
   // D587: train mode takes the full macOS and GUI legs off the group. Otherwise they follow the whole group window (D547).
