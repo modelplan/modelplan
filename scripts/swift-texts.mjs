@@ -33,7 +33,6 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ownNumbers } from './repair-marks.mjs';
-import { visible } from './approved-target.mjs';
 
 const NATIVE_ROOT = 'desktop/native/';
 const APP = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
@@ -153,9 +152,10 @@ function renames(root, base, head) {
 
 // The `Swift-texts:` lines of a body: the number each surface may grow by, and the lines that are not readable.
 export function declared(body) {
+  const prose = String(body ?? '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/(```|~~~)[\s\S]*?\1/g, ' ');
   const allowed = new Map(), unreadable = [];
   const form = new RegExp(`^ {0,3}Swift-texts:\\s*\\+([1-9]\\d*)\\s+(${Object.keys(SURFACES).join('|')})\\s*,\\s*\\S.*$`);
-  for (const line of visible(body).split('\n')) {
+  for (const line of prose.split(/\r?\n/)) {
     if (!/^ {0,3}Swift-texts\s*:/i.test(line)) continue; // indented further is a Markdown code block
     const found = form.exec(line);
     if (found && !allowed.has(found[2])) allowed.set(found[2], Number(found[1]));
@@ -213,7 +213,7 @@ export function judge(root, base, head, body, warnings = []) {
     const grown = now.map(path => [path, count(head, path) - (was.includes(renamed.get(path) ?? path) ? count(base, renamed.get(path) ?? path) : 0)])
       .filter(([, more]) => more > 0).map(([path, more]) => `${path} +${more}`);
     found.push(`${surface}: ${total} texts chosen in Swift, ${atBase} at the base (${grown.join(', ')}). Let the engine send the new text (ADR 0002). `
-      + `If it has to stay for a while, put this on its own line before any examples or comments in the pull request body: Swift-texts: +${delta} ${surface}, <reason>`);
+      + `If it has to stay for a while, say so in the pull request body: Swift-texts: +${delta} ${surface}, <reason>`);
   }
   return found;
 }

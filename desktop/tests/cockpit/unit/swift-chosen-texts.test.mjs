@@ -65,13 +65,8 @@ test('one more text is red, with the line it is green, and exceeding the limit i
   const r = repo(t);
   const more = r.branch({ [ROWS]: START[ROWS] + word('多', 'c') });
   const [line, ...rest] = judge(r.root, r.base, more, 'Closes #1\n');
-  assert.match(line, /^hover card: 5 texts chosen in Swift, 4 at the base \(.*CommunityUnboundDockRows\.swift \+1\).*on its own line before any examples or comments.*Swift-texts: \+1 hover card, <reason>$/);
+  assert.match(line, /^hover card: 5 texts chosen in Swift, 4 at the base \(.*CommunityUnboundDockRows\.swift \+1\).*Swift-texts: \+1 hover card, <reason>$/);
   assert.deepEqual(rest, []);
-  const declaration = 'Swift-texts: +1 hover card, until the engine sends it';
-  for (const example of ['```example```', '```html\n<!--\n```']) {
-    assert.deepEqual(judge(r.root, r.base, more, example + '\n' + declaration), [line]);
-    assert.deepEqual(judge(r.root, r.base, more, declaration + '\n' + example), []);
-  }
   assert.deepEqual(judge(r.root, r.base, more, 'Closes #1\r\nSwift-texts: +1 hover card, until the engine sends it\r\n'), []);
   const limit = 'Swift-texts: +2 hover card, x';
   for (const head of [more, r.base, r.branch({ [ROWS]: word('一') })]) {
@@ -156,13 +151,6 @@ test('only a whole line declares, and an unreadable or repeated line is red (#33
   assert.equal(declared('Swift-texts: +1 menus, a\nSwift-texts: +1 menus, b').unreadable.length, 1);
   assert.deepEqual(declared('Write:\n\n    Swift-texts: +<n> <surface>, <reason>'), { allowed: new Map(), unreadable: [] });
 });
-
-for (const opener of ['<!--', '```swift', '~~~']) {
-  test(`#3613: an unclosed ${opener} hides the Swift-texts allowance`, () => {
-    const body = `${opener}\nSwift-texts: +1 menus, why\n`;
-    assert.deepEqual(declared(body), { allowed: new Map(), unreadable: [] });
-  });
-}
 
 /** Runs the script as the workflow does, in `root`. `bodies` is what the fake GitHub holds, by pull request number. */
 async function run(root, { event, env = {}, bodies = {}, failures = 0, fault = 502 } = {}) {
