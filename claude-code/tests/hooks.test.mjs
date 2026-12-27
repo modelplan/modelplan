@@ -80,6 +80,9 @@ test('not fetched yet: quiet, no question; a failed fetch says why, at most week
   await fetchFailed('download failed (curl: (6) Could not resolve host; network, proxy or GitHub unreachable)');
   const n = JSON.parse(sh('modelplan-quota-hints.sh'));
   assert.match(n.systemMessage, /没能下载插件配套的 modelplan CLI[\s\S]*download failed[\s\S]*\/modelplan:setup/);
+  const [zh, en] = n.systemMessage.split('\n');
+  assert.match(zh, /运行 \/modelplan:setup 重试。$/);
+  assert.match(en, /Run \/modelplan:setup to retry\.$/);
   assert.equal(n.hookSpecificOutput, undefined, 'shown to the user only; the model never hears of setup');
   assert.equal(sh('modelplan-quota-hints.sh'), '', 'not again within a week');
   assert.match(sh('setup-status.sh', ''), /^cli: fetch of the plugin's CLI [\d.]+ failed: download failed/m);

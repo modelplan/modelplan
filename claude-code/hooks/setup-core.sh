@@ -6,12 +6,17 @@ ago() { # minutes since a file changed
   echo $(( ($(date +%s) - t) / 60 ))
 }
 echo "plugin: $plugin $(plugin_version) (answering: this check ran)"
-sh "$here/automatic-hints.sh" status
+hints_status=$(sh "$here/automatic-hints.sh" status)
+echo "$hints_status"
 cli=$(sh "$here/find-cli.sh" "$min_cli")
 why=$(fetch_error)
 if [ -z "$cli" ]; then
   if [ "${MODELPLAN_PLUGIN_CLI:-}" = off ]; then echo "cli: missing; fetching is off (MODELPLAN_PLUGIN_CLI=off) and none is installed"
+  elif [ "$host" = codex ] && [ "$hints_status" = 'automatic-hints: off' ]; then
+    echo "cli: the plugin's CLI $min_cli is not fetched yet. Nothing downloads it while hints are off. Turn hints on and send a message, or install modelplan yourself."
   elif [ -n "$why" ]; then echo "cli: fetch of the plugin's CLI $min_cli failed: $why"
+  elif [ "$host" = codex ] && ! hook_current; then
+    echo "cli: the plugin's CLI $min_cli is not fetched yet. Allow the hook in Codex and send a message to start the background download."
   else echo "cli: the plugin's CLI $min_cli is not fetched yet (it downloads in the background after a message)"; fi
 else
   out=$("$cli" version </dev/null 2>&1); cliv=$(printf '%s' "$out" | awk 'NR == 1 {print $2}')
@@ -37,7 +42,7 @@ if m=$(ago "$state/hook-ran"); then
   case $r in failed*) if s=$(ago "$state/hook-ok"); then echo "hook-last-success: ${s} min ago"; else echo "hook-last-success: never"; fi ;; esac
 else echo "hook: has not run yet (it runs when you send a message; disabled hooks or a managed policy stop it)"; fi
 r=$(head -1 "$state/hook-result" 2>/dev/null)
-if [ "$(cat "$HOME/.config/modelplan/$host/automatic-hints" 2>/dev/null)" = off ]; then
+if [ "$hints_status" = 'automatic-hints: off' ]; then
   echo "hints: off by choice; explicit questions still work"
 elif ! hook_current; then
   echo "hints: allow the hook in Codex"
