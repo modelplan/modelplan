@@ -13,7 +13,7 @@ import {calendarFromCockpit,cardFacts} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {newsClock,newsMark,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
-import {appliesToMember,withoutConfirmedAnnouncements} from './reset-events.js';
+import {appliesToMember,memberArrivalTime,withoutConfirmedAnnouncements} from './reset-events.js';
 import {stateOf} from './reset-evidence.js';
 import {accountLabel} from './account-line.js';
 import {undated,type ResetStage,type AccountNote} from './reset-lifecycle.js';
@@ -97,7 +97,9 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
-  const mine=[...members.entries()].filter(([,m])=>appliesToMember(e,m)).map(([sub,m])=>({sub,m,state:stateOf(data,m,e,now)})).filter(x=>x.state.stage!=='expired');
+  const mine=[...members.entries()].filter(([,m])=>appliesToMember(e,m)).map(([sub,m])=>({
+   sub,m,state:stateOf(data,m,e,now),arrival:memberArrivalTime(e,m)
+  })).filter(x=>x.state.stage!=='expired');
   const first=mine[0];if(!first)continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
   const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
@@ -108,12 +110,18 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   }
   const timed=e.schedule&&e.schedule.precision!=='date'?from:null;
   const day=dated??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
-  const at=timed??day;if(at>=end)continue;
+  const at=timed??day;
   const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
   // One announcement is one entry while the accounts read alike; where they differ, each entry names its account.
-  const alike=mine.every(x=>x.state.stage===first.state.stage&&x.state.note===first.state.note);
-  for(const {sub,m,state} of alike?[first]:mine)items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news:state.stage!=='observed'&&newsClock.isNews(e,now),mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced',
-   ...(alike?{also:mine.slice(1).map(x=>x.sub)}:{who:{en:accountName(m,'en'),zh:accountName(m,'zh-CN')}})}));
+  const alike=mine.every(x=>x.state.stage===first.state.stage&&x.state.note===first.state.note&&x.arrival===first.arrival);
+  for(const {sub,m,state,arrival} of alike?[first]:mine){
+   const owner=alike?{also:mine.slice(1).map(x=>x.sub)}:{who:{en:accountName(m,'en'),zh:accountName(m,'zh-CN')}};
+   if(state.stage==='observed'){
+    if(arrival!==null&&arrival<=now)items.push(item({sub,kind:'official',at:arrival,stage:state.stage,...owner}));
+    continue;
+   }
+   if(at<end)items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news:newsClock.isNews(e,now),mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced',...owner}));
+  }
  }
  // The reserve's expiry: one all-day item per known expiry day (never a bar from now to it). A partial inventory states
  // only its own earliest expiry, so no later date is invented.

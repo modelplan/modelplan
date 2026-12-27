@@ -22,6 +22,11 @@ export function memberArrival(e:WireResetEvent,m:ResetMember):WireResetArrival['
 }
 
 const ms=(v:string|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
+/** The account's own arrival, never the public schedule or confirmation time. */
+export function memberArrivalTime(e:WireResetEvent,m:ResetMember):number|null {
+ if(memberArrival(e,m)!=='arrived')return null;
+ return ms(e.arrivals?.find(a=>a.subscriptionRef===m.account.subscriptionRef)?.arrivedAt);
+}
 /** The ids of announcements that a later confirmation names. */
 export function confirmedAnnouncementIds(events:readonly WireResetEvent[]):ReadonlySet<string> {
  const ids=new Set<string>();

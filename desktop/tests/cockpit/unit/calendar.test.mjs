@@ -460,15 +460,15 @@ test('the calendar shows the engine answer for each subscription, independently 
   ]})];
  });
  const event=data.details.resetEvents[0];
- const items=()=>calendarModel(data,NOW).items.filter(x=>x.kind==='official').map(x=>[x.stage,x.note,x.news]);
- assert.deepEqual(items(),[['observed','weeklyObserved',false],['confirmed','weeklyNotSeen',true]]);
+ const items=()=>calendarModel(data,NOW).items.filter(x=>x.kind==='official').sort((a,b)=>a.sub-b.sub).map(x=>[x.stage,x.note,x.news]);
+ assert.deepEqual(items(),[['observed',null,false],['confirmed','weeklyNotSeen',true]]);
  event.arrivals[1].state='cannot_tell';
  assert.deepEqual(items()[1],['confirmed',null,true]);
  event.arrivals.pop();
  assert.deepEqual(items()[1],['confirmed',null,true]);
  event.status='announced';
  event.publishedAt=new Date(NOW-3*3600e3).toISOString();
- assert.deepEqual(items()[0],['observed','weeklyObserved',false]);
+ assert.deepEqual(items()[0],['observed',null,false]);
  delete event.arrivals;
  assert.deepEqual(items()[0],['announced',null,true]);
 });
@@ -569,6 +569,30 @@ test('ghglm-1589-1 the store/consent clear erases the reserve readings: a baseli
  forgetReserveReadings();
 });
 
+test('an arrival with an old or unreadable account names the engine time in both languages',async()=>{
+ globalThis.document??={documentElement:{}};
+ linkCompiledStudy();
+ const {setLanguage}=await import('../../../cockpit/shared/runtime/i18n.js');
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const {itemWords}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
+ const table=JSON.parse((await import('node:fs')).readFileSync(new URL('../../shared/states/widget.json',import.meta.url),'utf8'));
+ const words=table.find(row=>row.id==='card-reset-on-account');
+ for(const valueState of ['retained','none']){
+  const data=lifecycle(({data,account,ev,iso})=>{
+   account.valueState=valueState;
+   account.freshUntil=iso(NOW-HOUR);
+   account.windows=[];
+   data.details.resetEvents=[ev('a','announced',{arrivals:[{subscriptionRef:account.subscriptionRef,state:'arrived',arrivedAt:iso(NOW-600e3)}]})];
+  });
+  const item=calendarModel(data,NOW).items.find(x=>x.kind==='official');
+  assert.equal(item.note,null);
+  for(const locale of ['zh-CN','en']){
+   setLanguage(locale);
+   assert.equal(itemWords(item,locale),words[locale==='en'?'en':'zh'].replace('{time}','11:10'));
+  }
+ }
+});
+
 test('one announcement is one entry while two same-named accounts read alike, and names each account where they differ',async()=>{
  const {calendarModel,filterModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
  let refs;
@@ -588,9 +612,29 @@ test('one announcement is one entry while two same-named accounts read alike, an
  event.arrivals[0]={subscriptionRef:refs[0],state:'arrived',arrivedAt:new Date(NOW-600e3).toISOString()};
  const differ=items();
  assert.deepEqual(differ.map(x=>[x.sub,x.stage,x.also]),[[0,'observed',[]],[1,'due',[]]]);
+ const {nextLines,stripItems}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
+ const {within}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const strip=sub=>stripItems(calendarModel(data,NOW),sub).filter(x=>x.kind==='official').length;
+ const upcoming=()=>within(items(),NOW,NOW+24*HOUR).map(x=>x.sub);
+ const hover=sub=>nextLines(calendarModel(data,NOW),sub,'en').lines.filter(x=>x.time===hhmm(NOW+3*HOUR));
+ assert.equal(differ[0].at,NOW-600e3);
+ assert.deepEqual(upcoming(),[1]);
+ assert.deepEqual([strip(0),strip(1)],[0,1]);
+ assert.equal(hover(0).length,0);
+ assert.equal(hover(1).length,1);
  // The two share a plan, so the second is numbered as the widget numbers it.
  const [one,two]=differ.map(x=>x.who.en);
  assert.equal(two,one+' · 2');
  event.arrivals[1]={...event.arrivals[0],subscriptionRef:refs[1]};
  assert.deepEqual(items().map(x=>[x.sub,x.also,x.who,x.stage]),[[0,[1],null,'observed']]);
+ assert.deepEqual(upcoming(),[]);
+ assert.deepEqual([strip(0),strip(1)],[0,0]);
+ assert.equal(hover(0).length+hover(1).length,0);
+ event.arrivals[1].arrivedAt=new Date(NOW-300e3).toISOString();
+ assert.deepEqual(items().map(x=>x.at),[NOW-600e3,NOW-300e3]);
+ event.arrivals[0].arrivedAt=new Date(NOW).toISOString();
+ assert.deepEqual([strip(0),strip(1)],[0,0],'arrival at the current tick is history');
+ assert.equal(nextLines(calendarModel(data,NOW),0,'en').lines.some(x=>x.time===hhmm(NOW)),false);
+ delete event.arrivals[0].arrivedAt;
+ assert.equal(items().some(x=>x.sub===0),false,'an answer without a time cannot borrow the schedule');
 });

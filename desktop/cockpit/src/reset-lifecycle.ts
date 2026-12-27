@@ -8,7 +8,7 @@ import type {WireResetArrival,WireResetEvent} from '../generated/wire.js';
 
 export type ResetStage='announced'|'due'|'awaiting'|'confirmed'|'observed'|'expired';
 /** Account evidence is independent of public confirmation. */
-export type AccountNote='weeklyNotSeen'|'weeklyObserved'|'creditNotSeen'|'creditObserved'|'readingStale'|'readingUnreadable';
+export type AccountNote='weeklyNotSeen'|'creditNotSeen'|'creditObserved'|'readingStale'|'readingUnreadable';
 
 /** Evidence from this Mac's own reading. `readable` false: the account cannot be read now. `fresh`: the reading is current. */
 export interface LocalEvidence {
@@ -61,7 +61,7 @@ export function resetState(e:WireResetEvent,now:number,local:LocalEvidence=NO_EV
  const credit=e.kind==='reset_credit',confirmed=e.status==='confirmed';
  const expires=confirmed?ms(e.expiresAt)??Infinity:pendingUntil(e);
  if(now>=expires)return {stage:'expired',note:null};
- if(!credit&&arrival==='arrived')return {stage:'observed',note:'weeklyObserved'};
+ if(!credit&&arrival==='arrived')return {stage:'observed',note:null};
  if(confirmed){
   if(!credit)return {stage:'confirmed',note:arrival==='not_arrived'?'weeklyNotSeen':null};
   if(creditObserved(local))return {stage:'observed',note:'creditObserved'};

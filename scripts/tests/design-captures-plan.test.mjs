@@ -608,19 +608,36 @@ test("the reset arrival scenarios run the pull request's captures from a harness
     ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
       ["alerts-one-arrived", "quota-one-arrived", "alerts-all-arrived", "quota-all-arrived"]],
     ["rocket-reset-arrival-calendar", "testCaptureTheResetArrivalCalendar", "ROCKETARRIVAL_CALENDAR_OUTPUT",
-      ["week-one-arrived", "day-one-arrived", "month-one-arrived", "day-no-answer"], ["graphite", "grey"]],
+      ["week-one-arrived", "day-one-arrived", "month-one-arrived", "day-no-answer", "day-arrived-old-reading", "day-all-arrived"], ["graphite", "grey"]],
   ]) {
     const p = plan("Design-captures: " + id, registry);
     assert.equal(p.error, undefined);
     assert.equal(p.npm, true);
     const [scenario] = p.scenarios;
     assert.deepEqual(scenario.harnessFiles, [file]);
+    if (id !== "3515-te-reset-arrival-card") assert.ok(scenario.swiftFlags.includes("-DMODELPLAN_TEST_ONLY_SPI"));
     // The registered outer test hands its own child test the directory, under the name that test reads.
     const outer = harness.split(`func ${scenario.filter.split("/")[1]}()`)[1].split("\n    }")[0];
     assert.ok(outer.includes(`run("D3515ResetArrivalCaptureTests/${test}", writingTo: "${variable}")`), id);
     assert.deepEqual(scenario.outputs, names.flatMap((name) => finishes.flatMap((finish) =>
       ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`))), id);
   }
+});
+
+test("the reset pictures check the whole calendar and the waiting Deck lane before capture", () => {
+  const scene = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D3515ResetArrivalCaptureTests.swift", import.meta.url), "utf8");
+  for (const name of ["day-arrived-old-reading", "day-all-arrived"]) {
+    assert.ok(scene.includes('CalendarShot(name: "' + name + '"'));
+    assert.ok(fs.readFileSync(new URL("../../docs/design-captures.md", import.meta.url), "utf8").includes(name + "-*"));
+  }
+  assert.match(scene, /configuration\.rect = web\.bounds/);
+  assert.match(scene, /window\.setContentSize\(size\)/);
+  assert.match(scene, /web\.frame = NSRect\(origin: \.zero, size: size\)/);
+  assert.match(scene, /configuration\.snapshotWidth = .*web\.bounds\.width.*\* 2/);
+  assert.match(scene, /getBoundingClientRect\(\)[\s\S]*innerWidth[\s\S]*innerHeight/);
+  assert.match(scene, /"quotaDisplay"\] = \[/);
+  assert.match(scene, /\.te-tape-announced\[data-confirmed="false"\]/);
+  assert.match(scene, /\.te-quota-conclusion/);
 });
 
 test("manual update results and refresh counts cover both finishes and languages (#3687)", () => {

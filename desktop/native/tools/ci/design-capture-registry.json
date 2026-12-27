@@ -2015,7 +2015,7 @@
       "harnessFiles": [
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
       ],
-      "swiftFlags": [],
+      "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
       "npmBuild": true,
       "outputs": [
         "alerts-one-arrived-silver-en-US.png",
@@ -2042,7 +2042,7 @@
       "harnessFiles": [
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
       ],
-      "swiftFlags": [],
+      "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
       "npmBuild": true,
       "outputs": [
         "week-one-arrived-graphite-en-US.png",
@@ -2060,7 +2060,15 @@
         "day-no-answer-graphite-en-US.png",
         "day-no-answer-graphite-zh-CN.png",
         "day-no-answer-grey-en-US.png",
-        "day-no-answer-grey-zh-CN.png"
+        "day-no-answer-grey-zh-CN.png",
+        "day-arrived-old-reading-graphite-en-US.png",
+        "day-arrived-old-reading-graphite-zh-CN.png",
+        "day-arrived-old-reading-grey-en-US.png",
+        "day-arrived-old-reading-grey-zh-CN.png",
+        "day-all-arrived-graphite-en-US.png",
+        "day-all-arrived-graphite-zh-CN.png",
+        "day-all-arrived-grey-en-US.png",
+        "day-all-arrived-grey-zh-CN.png"
       ],
       "verifier": null
     },

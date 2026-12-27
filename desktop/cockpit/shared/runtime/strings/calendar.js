@@ -32,7 +32,8 @@ register('cal', {
   creditAwait: ['line', '官方额外重置 · 待确认', 'Official banked reset · awaiting confirmation'],
   timeTbd: ['line', '时间待定', 'Time to be set'],
   noteWeeklyNotSeen: ['line', '本机每周额度尚未见重置', 'This Mac has not seen the weekly reset yet'],
-  noteWeeklyObserved: ['line', '本机读到新的每周周期', 'This Mac now reads a new weekly period'],
+  // widget.json · card-reset-on-account
+  resetOnAccount: ['text', '本账号 {time} 起已重置', 'Reset on this account since {time}'],
   noteCreditNotSeen: ['line', '本机尚未读到新增次数', 'This Mac has not read the extra reset yet'],
   noteCreditObserved: ['line', '本机储备已增加', 'This Mac reserve has grown'],
   noteReadingStale: ['line', '本机读数过期，变化待核对', 'This Mac reading is out of date; change to be checked'],

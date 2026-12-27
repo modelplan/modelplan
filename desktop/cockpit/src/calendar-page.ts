@@ -21,15 +21,16 @@ const nameOf=(model:CalModel,sub:number,locale:Locale)=>{const s=model.subs[sub]
 /** Whose an item is: the tool, or the account where one announcement reads differently for two of them. */
 const itemName=(model:CalModel,x:CalItem,locale:Locale)=>x.who?(locale==='en'?x.who.en:x.who.zh):nameOf(model,x.sub,locale);
 /** D466/D519: an announcement chip says its state in one whole short word (never a cut "官方重"); the dot beside it is hollow (announced) or solid (confirmed). */
-const officialWord=(x:CalItem)=>t(x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
+const officialWord=(x:CalItem)=>t(x.stage==='observed'?'cal.legReset':x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
 /** The account sentence, when the event has an account note. */
-const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',weeklyObserved:'cal.noteWeeklyObserved',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
+const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
 export const noteWords=(x:CalItem):string=>x.note?t(NOTE[x.note]!):'';
-const stateClass=(x:CalItem)=>x.kind==='official'||x.kind==='credit'?(x.status==='confirmed'?' conf':' ann'):'';
+const stateClass=(x:CalItem)=>x.status===null?'':x.status==='confirmed'?' conf':' ann';
 const weekday=(at:number)=>t('plugin.calWd'+new Date(at).getDay());
 
 /** What an item says, without its time and subscription. */
 export function itemWords(x:CalItem,locale:Locale):string {
+ if(x.kind==='official'&&x.stage==='observed')return t('cal.resetOnAccount',{time:hhmm(x.at)});
  switch(x.kind){
   case 'reset5h':return t('cal.reset5h');
   case 'resetWeek':return t('cal.resetWeek');
@@ -54,6 +55,8 @@ const tone=(x:CalItem)=>x.kind==='peak'?'peak':x.kind==='runout'?'warn':x.kind==
 /** §5.3: strip marks sit on a 10-minute grid, so the strip redraws only when a mark would move (the host's deadline scheduler). */
 export const STRIP_STEP=10*60_000;
 export const quantise=(at:number)=>Math.floor(at/STRIP_STEP)*STRIP_STEP;
+export const stripItems=(model:CalModel,sub:number)=>within(model.items,model.now,model.now+24*HOUR)
+ .filter(x=>covers(x,sub)&&!x.allDay&&x.stage!=='observed');
 /** Draws the calm strip of subscription `sub` into `column` (replacing an earlier one): no now bar, no track. A reset is a
  *  notch the rail's width (ink-3), a peak a maker-tint block (≈ 38 %), a run-out an amber dashed tick, a timed official reset
  *  a blue tick. Nothing falls in 24 h: nothing is drawn (the faint rail shows on column hover or focus, so the empty strip
@@ -65,7 +68,7 @@ export function paintStrip(column:HTMLElement,model:CalModel,sub:number,locale:L
  hit.setAttribute('aria-label',t('cal.stripAria',{s:nameOf(model,sub,locale)}));
  const bar=el('span','ec-strip-bar');bar.setAttribute('aria-hidden','true');hit.append(bar);
  const mark=(className:string,at:number,end?:number)=>{const m=el('i',className);m.style.top=pct(Y(at));if(end!==undefined)m.style.height=pct(Y(end)-Y(at));bar.append(m);return m;};
- const own=within(model.items,model.now,model.now+24*HOUR).filter(x=>covers(x,sub)&&!x.allDay);
+ const own=stripItems(model,sub);
  for(const x of own){
   if(x.kind==='peak'){const p=mark('st-peak'+(x.tentative?' tent':''),Math.max(x.at,span.from),Math.min(x.end??span.to,span.to));p.style.setProperty('--c',model.subs[sub]!.colour);}
   else if(x.kind==='runout')mark('st-run',x.at);
@@ -77,7 +80,7 @@ export function paintStrip(column:HTMLElement,model:CalModel,sub:number,locale:L
 }
 /** The hover card's lines for one subscription: the next 24 h, else "nothing" and the next two items after it. */
 export function nextLines(model:CalModel,sub:number,locale:Locale):{title:string;now:string|null;lines:{time:string;text:string;tone:string;mark:string|null}[];empty:boolean} {
- const now=model.now,s=model.subs[sub]!,mine=model.items.filter(x=>covers(x,sub)&&!x.allDay&&!x.projected);
+ const now=model.now,s=model.subs[sub]!,mine=model.items.filter(x=>covers(x,sub)&&!x.allDay&&!x.projected&&x.stage!=='observed');
  const soon=within(mine,now,now+24*HOUR).sort((a,b)=>a.at-b.at);
  const line=(x:CalItem)=>{
   if(x.kind!=='peak')return {time:itemTime(x),text:itemWords(x,locale),tone:tone(x),mark:x.news?x.mark:null};
@@ -197,7 +200,8 @@ function popovers(box:HTMLElement){
  const place=(n:HTMLElement,anchor:HTMLElement)=>{
   const b=box.getBoundingClientRect(),r=anchor.getBoundingClientRect(),w=n.offsetWidth,h=n.offsetHeight;
   const left=Math.max(3,Math.min(b.width-w-3,r.left-b.left+r.width/2-w/2));
-  const below=r.bottom-b.top+4,top=below+h<=b.height-3?below:r.top-b.top-4-h>=3?r.top-b.top-4-h:Math.max(3,b.height-h-3);
+  const below=r.bottom-b.top+4,above=r.top-b.top-4-h;
+  const top=above>=3&&(anchor.matches('.ag-rc.official.past')||below+h>b.height-3)?above:Math.min(below,Math.max(3,b.height-h-3));
   n.style.left=left.toFixed(1)+'px';n.style.top=top.toFixed(1)+'px';
  };
  const hide=()=>{cur?.remove();cur=null;sticky=false;};
@@ -247,10 +251,11 @@ function newsLine(ctx:Ctx){
 }
 /** Rows placed at their time never overlap: one that would sit on the one above moves down, and the last ones move up to stay inside. */
 function settle(rows:readonly HTMLElement[],want:readonly number[],h:number,lh:number){
- lh=Math.min(lh,h/Math.max(1,rows.length));// more rows than fit: they overlap a little but all stay inside
+ const heights=rows.map(row=>Math.max(lh,row.offsetHeight+1));
+ const scale=Math.min(1,h/Math.max(1,heights.reduce((sum,height)=>sum+height,0)));
  const ys=[...want];
- for(let i=0;i<ys.length;i++)ys[i]=Math.max(ys[i]!,i?ys[i-1]!+lh:0);
- for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!,i===ys.length-1?h-lh:ys[i+1]!-lh));
+ for(let i=0;i<ys.length;i++)ys[i]=Math.max(ys[i]!,i?ys[i-1]!+heights[i-1]!*scale:0);
+ for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!, (ys[i+1]??h)-heights[i]!*scale));
  rows.forEach((r,i)=>{r.style.top=ys[i]!.toFixed(1)+'px';});
 }
 const allDayText=(x:CalItem,locale:Locale)=>x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'&&x.stage==='observed'?t('cal.creditChip'):officialWord(x);
@@ -291,11 +296,11 @@ function agenda(ctx:Ctx){
  const nt=el('b','ag-nt',hhmm(now));nt.style.top=nowAt;area.append(nt);
  area.append(lane);day.append(ad,scroller);
  // The next 24 hours.
- const upcoming=within(model.items,now,now+24*HOUR).filter(x=>!x.allDay&&!(x.kind==='peak'&&x.at<=now)).sort((a,b)=>a.at-b.at);
+ const upcoming=within(model.items,now,now+24*HOUR).filter(x=>!x.allDay&&x.stage!=='observed'&&!(x.kind==='peak'&&x.at<=now)).sort((a,b)=>a.at-b.at);
  const state=model.subs.map((s,i)=>s.rules?nextLines(model,i,L).now:null).map((v,i)=>v?(many?nameOf(model,i,L)+' ':'')+v:'').filter(Boolean);
  const words=el('div','ag-words'),nowRow=el('p','ag-now-pill');nowRow.textContent=t('cal.nowLabel')+' '+hhmm(now)+(state.length?' · '+state.join(' · '):'');
  for(const x of upcoming){
-  const p=marked(el('p','ag-w '+tone(x)),x);p.style.setProperty('--c',model.subs[x.sub]!.colour);
+  const p=marked(el('p','ag-w '+tone(x)+(x.kind==='official'?' official':'')),x);p.style.setProperty('--c',model.subs[x.sub]!.colour);
   const when=x.kind==='peak'?hhmm(x.at)+'–'+(x.end===null?'…':hhmm(x.end)):hhmm(x.at),prefix=x.at>=tomorrow?t('cal.tomorrow')+' ':'';
   const top=el('span','aw-t');top.append(el('b','',prefix+when));if(x.kind!=='peak')top.append(el('em','',t('cal.in',{t:rel(x.at-now)})));
   p.append(top,el('span','aw-w',itemName(model,x,L)+' '+itemWords(x,L)));words.append(p);
@@ -310,7 +315,7 @@ function agenda(ctx:Ctx){
  keepScroll(ctx.page,scroller,area,wallHours(now)/24);
  // Chips never overlap: laid out once drawn (the lane's height is known only then).
  const h=lane.clientHeight||24*HOUR_PX;chips.sort((a,b)=>a.y-b.y);
- settle(chips.map(c=>c.e),chips.map(c=>c.y*h-6.5),h,14);
+ settle(chips.map(c=>c.e),chips.map(c=>c.y*h-c.e.offsetHeight/2),h,14);
 }
 const DAYS=7;
 /** 7天: the Apple week view: day headers, an all-day lane, a 0–24 grid with peak blocks, reset chips and run-out lines, the now line. */

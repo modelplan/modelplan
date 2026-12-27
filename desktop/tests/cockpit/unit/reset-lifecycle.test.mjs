@@ -44,7 +44,7 @@ test('confirmation alone says nothing about the account',()=>{
 test('an arrival can precede confirmation and never changes the public status',()=>{
  for(const status of ['announced','confirmed']){
   const c=ev('c',status,{schedule:exact(T+H)});
-  assert.deepEqual(resetState(c,T+2*H,NO_EVIDENCE,'arrived'),{stage:'observed',note:'weeklyObserved'});
+  assert.deepEqual(resetState(c,T+2*H,NO_EVIDENCE,'arrived'),{stage:'observed',note:null});
   assert.equal(c.status,status);
   assert.equal(resetState(c,T+31*24*H,NO_EVIDENCE,'arrived').stage,'expired');
  }
