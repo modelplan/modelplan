@@ -398,6 +398,10 @@ func TestAntigravityStepsBesideGenerations(t *testing.T) {
 			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), []agFix{{input: 5}}, nil)},
 			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(agFix{input: 5}))},
 		}, 105},
+		{"unlinked retry and answer swapped in the step", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), []agFix{{input: 5}}, nil)},
+			steps: map[int64][]byte{7: agPutBytes(agStepBlob("", &agFix{input: 5}, agBase()), 28, agRetry(answer))},
+		}, 105},
 		// A retry with an ID that no generation has is a call of its own, linked or not.
 		{"linked retry with its own response", agDB{
 			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, []uint64{7})},
@@ -502,6 +506,37 @@ func TestAntigravityRetriesBesideAnAmbiguousPrimary(t *testing.T) {
 				r := agRead(t, a, path)
 				if got := agInput(r.HistoryResult); r.Availability != "partial" || got != tc.want {
 					t.Errorf("typed %t, want partial with %d input, got %s with %d", typed, tc.want, r.Availability, got)
+				}
+			}
+		})
+	}
+}
+
+// Two calls with different response IDs stay two without a step timestamp.
+func TestAntigravityUndatedStepWithItsOwnResponse(t *testing.T) {
+	a := agAccess(t)
+	gen := agFix{input: 100, response: "a"}
+	for _, tc := range []struct {
+		name, response, availability string
+		want                         int64
+	}{
+		{"own response", "b", "ok", 200},
+		{"no ID", "", "partial", 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			agWriteDB(t, path, agDB{
+				gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &gen, agBase(), nil, nil)},
+				steps: map[int64][]byte{7: agStepBlob("", &agFix{input: 100, response: tc.response}, 0)},
+				traj:  [][]byte{agPutBytes(nil, 2, agTS(agBase(), 0))},
+			})
+			for _, typed := range []bool{false, true} {
+				if typed {
+					agTypeSteps(t, path)
+				}
+				r := agRead(t, a, path)
+				if got := agInput(r.HistoryResult); r.Availability != tc.availability || got != tc.want {
+					t.Errorf("typed %t, want %s with %d input, got %s with %d", typed, tc.availability, tc.want, r.Availability, got)
 				}
 			}
 		})

@@ -449,7 +449,7 @@ type agMirror struct {
 type agMirrors struct {
 	byID           map[string]*agMirror
 	keyed, unkeyed map[agMirrorKey][]*agMirror
-	counts         map[agUsage]bool
+	counts         map[agUsage]bool // true when a generation without an ID has these counters
 }
 
 func newAgMirrors() agMirrors {
@@ -466,9 +466,9 @@ func (m agMirrors) add(g *agGeneration, u agUsage) {
 		return
 	}
 	key := agMirrorKey{g.ts, u.counters()}
-	m.counts[key.counts] = true
 	entry := &agMirror{gen: g}
 	ids := u.identityKeys()
+	m.counts[key.counts] = m.counts[key.counts] || len(ids) == 0
 	if len(ids) == 0 {
 		m.unkeyed[key] = append(m.unkeyed[key], entry)
 		return
@@ -505,7 +505,8 @@ func agTakeMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey) *agGenerat
 func (m agMirrors) take(ts int64, u agUsage) (gen *agGeneration, ambiguous bool) {
 	key := agMirrorKey{ts, u.counters()}
 	if ts == 0 {
-		return nil, m.counts[key.counts]
+		unkeyed, found := m.counts[key.counts]
+		return nil, unkeyed || (found && len(u.identityKeys()) == 0)
 	}
 	gen = m.takeCounts(key, u)
 	if gen != nil {
@@ -538,24 +539,23 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 	answered := slices.ContainsFunc(linked, (*agGeneration).answered)
 	covering := map[*agGeneration]bool{}
 	var recorded agRecorded
-	cover := func(g *agGeneration) {
+	cover := func(g *agGeneration, stands bool) {
 		if covering[g] {
 			return
 		}
 		covering[g] = true
 		n := len(recorded)
-		// The step's own primary stands for the generation's.
-		if own {
-			recorded.add(agAttempts(nil, g.retries))
-		} else {
-			recorded.add(agAttempts(g.usage, g.retries))
+		usage := g.usage
+		if stands { // the step's own primary stands for the generation's
+			usage = nil
 		}
+		recorded.add(agAttempts(usage, g.retries))
 		for _, u := range attempts {
 			recorded[n:].reserve(u)
 		}
 	}
 	for _, g := range linked {
-		cover(g)
+		cover(g, own)
 	}
 	if own && !shared(*s.usage) {
 		// Without IDs, a step and the generation that lists it share the step's identity.
@@ -578,17 +578,16 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 			}
 			if g != nil {
 				primary = true
-				cover(g)
-				if !g.answered() {
-					recorded.take(*s.usage)
-				}
+				// It may have matched a retry: record every attempt and use up the match.
+				cover(g, false)
+				recorded.take(*s.usage)
 			}
 		}
 	}
 	for _, u := range attempts {
 		for _, id := range u.identityKeys() {
 			if g := named[id]; g != nil {
-				cover(g)
+				cover(g, own)
 			}
 		}
 	}
