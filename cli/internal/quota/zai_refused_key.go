@@ -66,6 +66,12 @@ func (r zaiRefusedKeys) pasted() bool {
 	return ok && k.Revision == manualKeyRevision(manualKeyGenerations(r.cache)[zaiVendor])
 }
 
+// A saved key can pass its test without changing generation or the quota cache.
+func (r zaiRefusedKeys) matchesPastedRefusal(e codexbarEntry) bool {
+	k := r.Routes[routeZaiManualKey]
+	return k.Revision == manualKeyRevision(e.ManualKeyGeneration) && k.Code == e.ErrorCode
+}
+
 // providerFile: ZCode's provider file is the very revision whose key was refused. Metadata only.
 func (r zaiRefusedKeys) providerFile(path string) bool {
 	return r.file(routeZCodeProviderFile, path)

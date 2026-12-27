@@ -41,26 +41,18 @@ type failureRecord struct {
 	Recovering bool `json:"recovering,omitempty"`
 }
 
-// ObserveNetwork lets ordinary requests supply the same evidence as a system
-// return for failure pacing. A response does not change the system route or
-// release a hold installed by a loss report.
+// ObserveNetwork lets a completed answer end a failure back-off. Only a system
+// return can also lift a first-read pause or release a hold from a loss report.
 func (s *RefreshScheduler) ObserveNetwork(ctx context.Context) context.Context {
 	return netproxy.WithAnswerObserver(ctx, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.noteNetworkReturn(s.now()) {
+		at := s.now()
+		if last := s.networkAnsweredAt.Load(); last == nil || at.After(*last) {
+			s.networkAnsweredAt.Store(&at)
 			s.wakeAutomatic()
 		}
 	})
-}
-
-// The caller holds s.mu. A delayed system report cannot move the clock back.
-func (s *RefreshScheduler) noteNetworkReturn(at time.Time) bool {
-	if last := s.networkReturnedAt.Load(); last != nil && !at.After(*last) {
-		return false
-	}
-	s.networkReturnedAt.Store(&at)
-	return true
 }
 
 // Signal applies one report from the app. It may arrive with the handshake or later.
@@ -109,7 +101,9 @@ func (s *RefreshScheduler) applySignal(signal wire.SystemSignal) {
 		}
 	case wire.SignalNetworkReturned:
 		s.networkLostAt = time.Time{}
-		s.noteNetworkReturn(at)
+		if last := s.networkReturnedAt.Load(); last == nil || at.After(*last) {
+			s.networkReturnedAt.Store(&at)
+		}
 	case wire.SignalUnlock:
 		// Only a read that stopped at a temporarily unavailable Keychain goes early, and only once
 		// per unlock: the reader state decides that from the instant (quota.Paths.UnlockedAt). A

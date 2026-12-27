@@ -17,6 +17,7 @@ import (
 // scenes (schema/app-cli/surfaces/scenes.json), written by the producer's own tests.
 func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	text := rows.Text{EN: "Weekly", ZH: "周"}
+	opened := true
 	vendor, needle := "openai", 0.5
 	band := wire.SurfaceBand{Usable: true, Until: &now, Time: &text, TimeShort: &text}
 	peak := wire.SurfacePeak{From: now, Until: &now, Tentative: true}
@@ -42,7 +43,7 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	alias := wire.SurfaceAlias{MemberID: row.MemberID, Alias: "Work"}
 	for _, value := range []any{card, speech, subject, peak, single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, At: &now},
 		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, Aliases: []wire.SurfaceAlias{alias},
-			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8, At: &now}} {
+			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8, GlanceOpened: &opened, At: &now}} {
 		if reflect.TypeOf(value) == t {
 			return reflect.ValueOf(value), true
 		}

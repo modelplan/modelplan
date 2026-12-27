@@ -14,7 +14,7 @@ import (
 // lockFile takes the kernel lock that ModelPlan's own writers take on path (consent/lock_unix.go).
 // The file is the open lock file, for clearMark.
 func lockFile(path string) (*os.File, func(), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, nil, err
 	}
