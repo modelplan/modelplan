@@ -217,7 +217,7 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   const window = { bindings: [unassigned] };
   data.history.usage = { today: window, recent7d: window };
   // Unassigned history takes precedence over both a local count and a missing record.
-  shares(/50% of assigned usage/, /占已归到账号用量的 50%/);
+  shares(/50% of assigned usage/, /占已归属用量的 50%/);
   rows.pop();
   data.subscriptions.pop();
   delete data.history.usage;
@@ -228,7 +228,7 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   data.history.subscriptions.push({ subscriptionRef: row.id, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
   data.history.usage = { today: window, recent7d: window };
   assert.match(home(true).column(row), /Unassigned history/);
-  shares(/50% of assigned usage/, /占已归到账号用量的 50%/);
+  shares(/50% of assigned usage/, /占已归属用量的 50%/);
   // Only the week has unassigned tokens. Today's empty binding is harmless.
   const empty = { ...unassigned, sessions: 0 };
   const unlisted = { ...unassigned, source: 'codex' };
@@ -238,7 +238,7 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(today, /50% of all subscriptions/);
   assert.match(week, /50% of assigned usage/);
   data.history.usage.today = { bindings: [{ ...empty, tokens: { ...empty.tokens, output: 42 } }] };
-  shares(/50% of assigned usage/, /占已归到账号用量的 50%/);
+  shares(/50% of assigned usage/, /占已归属用量的 50%/);
   data.history.subscriptions.pop();
   delete data.history.usage;
   // The only measured subscription has no share to draw.

@@ -312,7 +312,7 @@ export const teHomeQuotaWords = {
     shareOf: (percent: number) => `占全部订阅的 ${percent}%`,
     shareOfMeasured: (percent: number) => `占已统计用量的 ${percent}%`,
     shareExcludingLocal: (percent: number) => `不含本地计数占 ${percent}%`,
-    shareOfAssigned: (percent: number) => `占已归到账号用量的 ${percent}%`,
+    shareOfAssigned: (percent: number) => `占已归属用量的 ${percent}%`,
     seeUsage: '看「{page}」页',
     reserve: '可重置', reserveUnit: ' 次', reserveExpires: '{when}后到期', windows: '额度窗口',
   },

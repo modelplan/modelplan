@@ -1014,7 +1014,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
   for (const [scenario, en, zh] of [
     ['share-no-record', '50% of measured usage', '占已统计用量的 50%'],
     ['share-local-count', '50% excl. local counts', '不含本地计数占 50%'],
-    ['share-unassigned', '50% of assigned usage', '占已归到账号用量的 50%'],
+    ['share-unassigned', '50% of assigned usage', '占已归属用量的 50%'],
   ]) test(`Deck share fits beside Usage (${scenario}, ${finish}, ${locale})`, async ({ page }) => {
     const data = teEdgeFixture(scenario);
     const d = deck(page, locale);
