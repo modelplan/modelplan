@@ -16,7 +16,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
-import { PAGE_SIZE, modelKeys, quotaRows, selectedModelID, type QuotaRow } from './quota.js';
+import { PAGE_SIZE, modelKeys, planWide, quotaRows, selectedModelID, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
 import { followMonth, paintTapeCursor, resetTape } from './tape-input.js';
@@ -92,6 +92,11 @@ export function refresh(c: TE, deliveredAt: number) {
   paintNav(c, selected, maxPage);
   const reminderView = paintReminderKey(c, now);
   paintKeys(c, selected, detectionList, visible, visiblePending);
+  const exhausted = selected?.windows.some(window => planWide(window) && window.remaining === 0);
+  if (exhausted && c.refill) {
+    c.refill.timer.cancel();
+    c.refill = undefined;
+  }
   const showingPreview = paintDot(c, key, displayedEffort);
   const firstRun = c.scope === 'all' && detectionList;
   const pageContext: PageContext = {
@@ -183,7 +188,7 @@ export function refresh(c: TE, deliveredAt: number) {
     c.top.dataset.html = topHTML;
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
-  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c, selected);
+  if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c, selected, !exhausted);
   const touringTape = c.root.dataset.tourStep === '4' ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
   if (c.lower.dataset.html !== shownLower) {
@@ -292,7 +297,7 @@ export function fitQuotaConclusion(c: TE) {
   if (line.right - fact.getBoundingClientRect().right < line.width * .15) more.style.display = 'none';
 }
 
-function animateReadings(c: TE, selected: QuotaRow | undefined) {
+function animateReadings(c: TE, selected: QuotaRow | undefined, canShowFull: boolean) {
   const previousReadings = new Map(c.numbers);
   c.numbers.clear();
   if (!c.active || c.tapeOffset) return;
@@ -310,7 +315,7 @@ function animateReadings(c: TE, selected: QuotaRow | undefined) {
         selected && selected.id === reading.dataset.readingOwner && canPlayRefill(c)) {
       [...segments].slice(previous.lit).forEach((segment, index) =>
         segment.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 60, delay: index * 30, fill: 'backwards' }));
-      if (next.remaining === 100) showFull(c, c.local(selected.row.name));
+      if (next.remaining === 100 && canShowFull) showFull(c, c.local(selected.row.name));
     }
     if (next.unit === undefined || previous.unit !== next.unit || previous.text === next.text ||
         previous.value === next.value || !Object.is(previous.reset, next.reset)) continue;
