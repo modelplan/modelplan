@@ -578,10 +578,12 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
+                   holdingComparison: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
+            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
+                                       holdingComparison: holdingComparison)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: area == "no-usage-source" ? 2 : scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
@@ -959,7 +961,7 @@ extension G1SettingsJourneys {
                     """)
             }
             try await holdComparison("Model A", tier: "M")
-            images.append(try await image("deck-models-off-dock-history-level"))
+            images.append(try await image("deck-models-off-dock-history-level", holdingComparison: true))
             try space(.keyUp)
             try await g1Wait("the preview returns after the hold") { mount.lastFrame?.previewTier != nil }
             try await press("key-model-2")
@@ -968,7 +970,7 @@ extension G1SettingsJourneys {
                 mount.lastFrame?.legends?.first { $0.partId == "key-model-2" }?.detail == "H"
             }
             try await holdComparison("Model B", tier: "H")
-            images.append(try await image("deck-models-off-dock-session-level"))
+            images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
             try space(.keyUp)
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
@@ -1085,7 +1087,8 @@ extension G1SettingsJourneys {
     /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
     private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
-                                  hullCovered: Bool = false, seconds: Double = 10) async throws {
+                                  hullCovered: Bool = false, holdingComparison: Bool = false,
+                                  seconds: Double = 10) async throws {
         /// What differs now; nil when all lamps agree.
         func difference() async -> String? {
             let page = (try? await web.callAsyncJavaScript(edgePageLamps, arguments: [:], in: nil, contentWorld: .page)) as? [String: String]
@@ -1096,7 +1099,15 @@ extension G1SettingsJourneys {
                     .map { "\($0) \(seen[$0] ?? "absent"), not \(wanted[$0] ?? "absent")" }.joined(separator: "; ")
             }
             if native != page { return "native frame has " + list(native, page) }
-            if !mount.input.pressed.isEmpty { return "a key is still pressed" }
+            // Space keeps the cap down throughout A/B. Wait for the needle to settle at A and require
+            // the held cap alone. Releasing it here would restore the preview before the picture.
+            if holdingComparison {
+                let knob = mount.input.knob
+                guard knob.holdingSpace, knob.comparing, knob.shown == knob.real, knob.nextDeadlineMs == nil,
+                      frame.previewTier == nil, mount.input.pressed == ["knob": .knob] else {
+                    return "the knob alone must be held at the comparison tier"
+                }
+            } else if !mount.input.pressed.isEmpty { return "a key is still pressed" }
             if hullCovered { return nil }
             guard let image = try? await captureSingleWindow(window, scale: 1) else { return "no window image yet" }
             // A disabled key dims its lamp, so its colour is not compared.

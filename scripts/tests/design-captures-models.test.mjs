@@ -46,8 +46,23 @@ test('Models capture registration covers each state exactly once for both finish
   assert.deepEqual(hidden.harnessFiles, models.harnessFiles);
   assert.match(harness, /func testHostedDesignCaptureModels2525\(\)/);
   assert.match(harness, /func testHostedDesignCaptureModels3987\(\).*edgeCaptures\("models-off-dock"\)/);
-  const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"\)/g)].map(match => match[1]);
+  const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"(?:, holdingComparison: true)?\)/g)].map(match => match[1]);
   assert.deepEqual(captured, [...states, ...offDock]);
+});
+
+test('only the two held comparisons require the knob alone to be pressed while the lamps settle', () => {
+  const harness = readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8');
+  const scene = harness.split('case "models-off-dock":')[1].split('case "deck-waiting":')[0];
+  const captures = [...scene.matchAll(/image\("deck-models-off-dock-([\w-]+)"(, holdingComparison: true)?\)/g)];
+  assert.deepEqual(captures.map(([, name, held]) => [name, !!held]), [
+    ['order', false], ['history-level', true], ['session-level', true],
+  ]);
+  assert.match(harness, /edgeLampsSettled\(window, mount, web, scenario: [^\n]+\n\s*holdingComparison: holdingComparison/);
+  const settle = harness.split('private func edgeLampsSettled')[1].split('let end = ContinuousClock')[0];
+  assert.match(settle, /if holdingComparison \{[\s\S]*knob\.holdingSpace, knob\.comparing/);
+  assert.match(settle, /pressed == \["knob": \.knob\]/);
+  assert.match(settle, /else if !mount\.input\.pressed\.isEmpty/);
+  assert.match(settle, /native != page[\s\S]*drawn == expected/);
 });
 
 test('off the Dock, unbound usage moves A onto the first key and only B has a session', () => {
