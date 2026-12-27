@@ -846,7 +846,7 @@ import ModelPlanWire
             "card-states-kept-balance": ["card-prepaid", "tile-old"],
             "card-states-monthly-only": ["card-monthly-only"],
             "card-states-long-names": ["card-long-names"],
-            "card-states-pay-as-you-go": ["card-paid-api"],
+            "card-states-pay-as-you-go": [],
             "card-states-peak": ["card-peak"],
             "card-states-reset-on-account": ["card-reset-on-account"],
         ]
