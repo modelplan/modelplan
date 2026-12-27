@@ -146,13 +146,23 @@ const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function visible(text) {
   const prose = String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ");
   const shown = [];
-  let fence;
+  let fence, indent = 0;
   for (const line of prose.split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    // A list item can open a fence on its marker line. Its continuation lines
+    // are indented by the width of the marker and the spaces following it.
+    if (indent && line.trim() && !line.startsWith(" ".repeat(indent))) {
+      fence = undefined;
+      indent = 0;
+    }
+    const list = !fence && /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]{1,4}(?=`{3,}|~{3,})/.exec(line);
+    if (list) indent = list[0].length;
+    const content = line.slice(indent);
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(content);
     if (!fence && !marker) shown.push(line);
     else if (!fence) fence = marker[1];
-    else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !line.slice(marker[0].length).trim()) {
+    else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !content.slice(marker[0].length).trim()) {
       fence = undefined;
+      indent = 0;
     }
   }
   return shown.join("\n");

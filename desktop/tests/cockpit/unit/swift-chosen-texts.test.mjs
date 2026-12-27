@@ -152,6 +152,16 @@ test('only a whole line declares, and an unreadable or repeated line is red (#33
   assert.deepEqual(declared('Write:\n\n    Swift-texts: +<n> <surface>, <reason>'), { allowed: new Map(), unreadable: [] });
 });
 
+test('#3613: list examples grant no Swift-texts allowance and prose after the list still counts', () => {
+  for (const [prefix, fence] of [['- ', '```'], ['* ', '~~~'], ['+ ', '````'], ['1. ', '```'], ['2) ', '~~~']]) {
+    const indent = ' '.repeat(prefix.length);
+    const example = `${prefix}${fence}text\n${indent}Swift-texts: +1 menus, example only\n${indent}${fence}`;
+    assert.deepEqual(declared(example), { allowed: new Map(), unreadable: [] }, example);
+    const body = `${example}\n\nSwift-texts: +2 widget, why`;
+    assert.deepEqual(declared(body), { allowed: new Map([['widget', 2]]), unreadable: [] }, body);
+  }
+});
+
 for (const opener of ['<!--', '```swift', '~~~']) {
   test(`#3613: an unclosed ${opener} hides the Swift-texts allowance`, () => {
     const body = `${opener}\nSwift-texts: +1 menus, why\n`;
