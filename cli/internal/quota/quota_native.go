@@ -908,7 +908,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// subscription); the key itself is read on this Mac, never sent, logged or stored.
 			e.DetectedKeyRef = assignSubscription(p.Cache, zaiKeyBasis, detectedZaiKey(p, x), now)
 		}
-		if e.Status == "ok" && !hasManual && IdentityOff() {
+		if e.Status == "ok" && IdentityOff() && (!hasManual || x.Provider == toolid.OpenCodeGo && e.ManualKeyGeneration == 0) {
 			switch x.Provider {
 			case toolid.OpenCodeGo:
 				s.OpenCodeKeyCheck = newNativeKeyCheck(nativeKeyBasis(x, stampScope), key)
@@ -1518,7 +1518,13 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 	if x.Provider == "zai" {
 		g, granted := p.ReaderAccessGrant(x.Provider)
 		login := zcodeLoginRoute(p, x.Provider)
-		_, pasted, err := p.pastedKey(x.Provider)
+		var pasted bool
+		var err error
+		if p.diagnosticsOnly {
+			pasted = !p.ZaiPastedKeyPassed && ManualKeyPresent(p.Cache, x.Provider)
+		} else {
+			_, pasted, err = p.pastedKey(x.Provider)
+		}
 		switch {
 		case login:
 			ctx := productionReaderContext(context.Background(), p, x.Provider)
