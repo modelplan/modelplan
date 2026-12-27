@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（62 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（63 个状态）
 
 ## 1. tile-current-s-m
 
@@ -572,7 +572,19 @@
 - 引擎场景：confirmed_reset
 - 代码与设计不同处：main only.
 
-## 48. card-long-names
+## 48. card-reset-on-account
+
+- 中文字样：本账号 {time} 起已重置
+- 英文字样：Reset on this account since {time}
+- 情形：The account's own reading shows that an official limit reset has arrived, with or without public confirmation
+- 要看到：The reset row gives the time the reset reached this account
+- 操作：none
+- 不能出现：The wait for confirmation on this account
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
+- 出处：coordinator 2026-12-26 (#3553)
+- 引擎场景：reset-on-account
+
+## 49. card-long-names
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -584,7 +596,7 @@
 - 出处：design v5
 - 引擎场景：run_out_long_name
 
-## 49. card-suppressed
+## 50. card-suppressed
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -597,7 +609,7 @@
 - 引擎场景：empty
 - 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
 
-## 50. strip-rest
+## 51. strip-rest
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -610,7 +622,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
 
-## 51. strip-hover
+## 52. strip-hover
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -623,7 +635,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
 
-## 52. strip-keyboard-focus
+## 53. strip-keyboard-focus
 
 - 中文字样：挂件（已收起）
 - 英文字样：Widget (tucked away)
@@ -636,7 +648,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848). [differs: native]
 
-## 53. strip-run-out
+## 54. strip-run-out
 
 - 中文字样：会提前用完
 - 英文字样：runs out early
@@ -649,7 +661,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
 
-## 54. strip-used-up
+## 55. strip-used-up
 
 - 中文字样：已用完
 - 英文字样：used up
@@ -662,7 +674,7 @@
 - 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
 
-## 55. strip-failed
+## 56. strip-failed
 
 - 中文字样：读不到
 - 英文字样：unreadable
@@ -675,7 +687,7 @@
 - 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
 
-## 56. strip-old
+## 57. strip-old
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -687,7 +699,7 @@
 - 出处：design v5
 - 引擎场景：old
 
-## 57. strip-unread
+## 58. strip-unread
 
 - 中文字样：2 条未读
 - 英文字样：2 unread
@@ -700,7 +712,7 @@
 - 引擎场景：unread_alerts
 - 代码与设计不同处：main: no unread mark on the strip. [differs: native]
 
-## 58. strip-refill
+## 59. strip-refill
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -713,7 +725,7 @@
 - 引擎场景：refill
 - 代码与设计不同处：main: notice pulse.
 
-## 59. strip-label
+## 60. strip-label
 
 - 中文字样：挂件（已收起）：2 条未读；Codex 会提前用完；Claude 已用完
 - 英文字样：Widget (tucked away): 2 unread; Codex runs out early; Claude used up
@@ -726,7 +738,7 @@
 - 引擎场景：strip_marks
 - 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读提醒". [differs: native]
 
-## 60. a11y-cell
+## 61. a11y-cell
 
 - 中文字样：Codex，周额度剩 34%，4天14时后重置，运行中
 - 英文字样：Codex, weekly quota 34% left, resets in 4d 14h, running
@@ -738,7 +750,7 @@
 - 出处：design v5
 - 引擎场景：spoken
 
-## 61. a11y-cell-states
+## 62. a11y-cell-states
 
 - 中文字样：预计 1天2时后用完；周额度用完，1天2时后恢复；读不到 · 上次成功 09:20；读不到额度。重新登录 Gemini 后再读；按量付费，今天 $3.40
 - 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go, today $3.40
@@ -751,7 +763,7 @@
 - 引擎场景：strip_marks,network_kept,login_lost,spent_today
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
-## 62. a11y-key-and-add
+## 63. a11y-key-and-add
 
 - 中文字样：打开完整面板；收起完整面板；接入订阅
 - 英文字样：Open the Deck; Close the Deck; Add a subscription
