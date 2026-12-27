@@ -177,7 +177,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     // While A/B is held the pair is fixed; a level reported meanwhile is not a new choice.
     if (!tier || c.holdingDial || !available(dial)) return;
     const effort = tier === 'UNMARKED' ? dialModel(c)?.ladder?.efforts[ladderIndex ?? -1] : tiers.find(([name]) => name === tier)?.[1];
-    if (effort && (tier !== 'UNMARKED' || !tierOf(effort))) c.act('effort:' + effort);
+    if (!effort || (tier === 'UNMARKED' && tierOf(effort))) return;
+    const before = c.preview;
+    c.act('effort:' + effort);
+    if (c.preview && c.preview !== before && focusPart !== KNOB) requestFocus(KNOB);
   }
 
   /** What the knob is turning. A preview the drag did not leave there means that the page moved on. */
