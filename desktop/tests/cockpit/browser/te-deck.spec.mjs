@@ -838,12 +838,81 @@ test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus st
   await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
-  await expect(target).toBeFocused();
+  await expect(page.locator('[data-lcd-key="1"]')).toBeFocused();
   await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgb(240, 240, 236)');
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
 });
+
+for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '返回']]) {
+  test(`#3295 Quota row, cancellation, keyboard and return in ${locale}`, async ({ page }, info) => {
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const screen = page.locator('.te-screen'), row = screen.locator('[data-lcd-key="1"]');
+    const title = screen.locator('.te-screen-title b'), button = screen.getByRole('button', { name: back });
+    const overview = await title.innerText();
+    const capture = async name => {
+      const path = info.outputPath(`${theme}-${name}.png`);
+      await screen.screenshot({ animations: 'disabled', path });
+      await info.attach(`${theme}-${name}`, { path, contentType: 'image/png' });
+    };
+    await expect(row.locator('.te-lead-name')).toContainText('›');
+    await expect(screen.locator('[tabindex="0"]')).toHaveCount(0);
+    await expect(screen).toHaveAttribute('tabindex', '0');
+    await page.mouse.move(0, 0);
+    await capture('rest');
+    await row.hover();
+    await expect(row).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.075)');
+    await expect(row.locator('.te-lead-name > :last-child')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await capture('hover');
+    await page.mouse.down();
+    await expect(row).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.17)');
+    await expect(title).toHaveText(overview);
+    await capture('pressed');
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(title).toHaveText(overview);
+    await page.mouse.down();
+    await page.mouse.move(0, 0);
+    await row.hover();
+    await page.mouse.up();
+    await expect(title).toHaveText(overview);
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+    await expect(row).toHaveCSS('outline', 'rgb(255, 241, 222) solid 1px');
+    await capture('focus');
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Claude Code');
+    await expect(button).toHaveText('‹');
+    await capture('back');
+    await button.click();
+    await expect(title).toHaveText(overview);
+    await expect(row).toBeFocused();
+    await row.click({ position: { x: 350, y: 30 } });
+    await expect(title).toContainText('Claude Code');
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await row.click();
+    await page.keyboard.press('0');
+    await expect(button).toHaveCount(0);
+    await expect(title).toHaveText(overview);
+    const conclusion = screen.locator('.te-quota-conclusion');
+    await expect(conclusion.locator('.te-lead-name')).toContainText('›');
+    await expect(conclusion.locator('button')).toHaveCount(0);
+    await conclusion.click({ position: { x: 260, y: 8 } });
+    await expect(title).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(conclusion).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(conclusion).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await button.click();
+    await expect(conclusion).toBeFocused();
+  });
+}
 
 for (const form of ['deck']) {
   test(`D772: ${form} suppresses browser chrome while preserving text input and keyboard focus`, async ({ page }) => {
@@ -2390,7 +2459,7 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(conclusion.locator('i[aria-hidden="true"]')).toBeVisible();
     await expect(conclusion.locator('small')).toHaveCSS('font-size', '11px');
     await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCSS('font-size', '14px');
-    const parts = await conclusion.locator(':scope > .te-tape-event-name, :scope > [data-role=deck-run-out], :scope > small').evaluateAll(nodes =>
+    const parts = await conclusion.locator('.te-tape-event-name, :scope > [data-role=deck-run-out], :scope > small').evaluateAll(nodes =>
       nodes.map(node => ({
         id: node.matches('.te-tape-event-name') ? 'name' : node.matches('small') ? 'basis' : 'event',
         pos: node.getBoundingClientRect().left,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
-import { lastColumnHTML, modelNameHTML, nameHTML } from './label.js';
+import { lastColumnHTML, leadName, leadRow, modelNameHTML, nameHTML } from './label.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
@@ -76,7 +76,8 @@ export function updateWhereIndicator(top: HTMLElement) {
 
 export function whereHTML(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, range: CockpitRange, appearance: Appearance, now: number,
-  deliveredAt: number, brand: (row: QuotaRow) => string, detected: Parameters<typeof historyWaiting>[3] = []) {
+  deliveredAt: number, brand: (row: QuotaRow) => string, detected: Parameters<typeof historyWaiting>[3] = [],
+  modelIDs: ReadonlySet<string> = new Set()) {
   const words = teWhereWords[appearance.locale];
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const visibleRefs = new Set(visible.map(row => row.id));
@@ -167,12 +168,14 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const observed = observedModelName(published ? published.name : null, session.modelDisplay);
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
+    const member = !selected && row && !row.consent ? row.id : undefined;
+    const modelID = selected && session.model && modelIDs.has(session.model) ? session.model : undefined;
+    const model = (observed.kind === 'published' ? leadName(modelNameHTML(observed.name, modelNames), !!modelID) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
       nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort || !published ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${html(mark)}</span>`);
-    return `<div class="te-where-session" role="row"><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
-      <small class="te-where-tool">${nameHTML(tool)}</small></span>
+    return `<div class="te-where-session" role="row"${leadRow(session.sessionRef, member, modelID)}><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
+      <small class="te-where-tool">${leadName(nameHTML(tool), !!member)}</small></span>
       <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + '<i aria-hidden="true"></i>' +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : ''}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"

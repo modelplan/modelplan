@@ -264,11 +264,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const { activeElement } = document;
     if (activeElement !== document.body && !c.screen.contains(activeElement)) return;
     event.preventDefault();
-    const stops = [...c.screen.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')]
-      .filter(element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible');
-    const index = stops.indexOf(activeElement as HTMLElement);
-    const next = index < 0 ? (event.shiftKey ? stops.length - 1 : 0) : index + (event.shiftKey ? -1 : 1);
-    if (stops[next]) { stops[next].focus({ preventScroll: true }); return; }
+    if (activeElement === document.body) { c.screen.focus({ preventScroll: true }); return; }
     if (activeElement instanceof HTMLElement) activeElement.blur();
     focusPart = undefined;
     focus = { kind: 'focusExit', partId: LCD, direction: event.shiftKey ? 'prev' : 'next' };

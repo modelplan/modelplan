@@ -10,7 +10,7 @@ globalThis.document ??= { documentElement: {} };
 const { act } = await import('../../../cockpit/.tmp/compiled/src/skins/te/input.js');
 const { paintReminderKey } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/reminders.js');
 
-test('TE uses the opening engine IDs and waits for the engine to change the lamp', () => {
+test('TE waits for the engine to change the lamp and leaves unread records alone on close', () => {
   const now = Date.parse('2026-11-04T12:30:00Z');
   const data = sampleWithDetails();
   const [row] = data.projection.rows;
@@ -29,7 +29,7 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   const batches = [];
   const key = { dataset: {}, setAttribute() {}, querySelector: () => null, focus() {} };
   const glass = { cloneNode: () => ({}) };
-  const c = { root: { dataset: {}, hasAttribute: () => false }, active: true, top: glass, lower: glass, alerts: false, openedAlertIDs: null, appearance,
+  const c = { root: { dataset: {}, hasAttribute: () => false }, active: true, top: glass, lower: glass, alerts: false, appearance,
     legends: new Map(), text: () => 'Alerts', get: () => key, rows: [], pages: { models: {} },
     screenPage: 0, model: { data }, redBelow: 15,
     reminderMemory: createCautionMemory(() => assert.fail('TE sent local caution identities')),
@@ -45,13 +45,13 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   data.projection.unread.records.push(next);
   assert.equal(c.refresh().unreadCount, 2);
   act(c, 'alerts');
-  assert.deepEqual(batches, [[first.id]]);
+  assert.deepEqual(batches, []);
   assert.equal(c.refresh().unreadCount, 2, 'sending a request leaves the lamp lit');
   data.projection.unread.records = [next];
   assert.equal(c.refresh().unreadCount, 1);
   act(c, 'alerts');
   act(c, 'alerts');
-  assert.deepEqual(batches, [[first.id], [next.id]]);
+  assert.deepEqual(batches, []);
   data.projection.unread.records = [];
   assert.equal(c.refresh().unreadCount, 0);
 });

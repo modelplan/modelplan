@@ -49,7 +49,7 @@ async function openReminders(page, data) {
 const reminderKey = page => page.locator('[data-role=te-alert]');
 const acks = page => page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck'));
 
-test('TE reminders open in the lower screen and only the second Alerts press acknowledges the current quota cycle', async ({ page }) => {
+test('TE reminders acknowledge the pressed quota cycle alone, including a new arrival', async ({ page }) => {
   const data = reminderFixture();
   const receive = await openReminders(page, data);
   const [account] = data.projection.rows[0].accounts;
@@ -71,21 +71,26 @@ test('TE reminders open in the lower screen and only the second Alerts press ack
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '2');
   await key.press('Enter');
+  expect(await acks(page)).toHaveLength(0);
+  await key.press('Enter');
+  await page.locator('[data-unread-id="' + weeklyID + '"]').click();
   expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
   await expect(key).toHaveAttribute('data-unread', '2');
+  await page.keyboard.press('Escape');
 
   unread.records.shift();
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '1');
-  await key.press('Enter');
-  await key.press('Enter');
+  await page.keyboard.press('End');
+  await expect(page.locator('[data-unread-id="' + dailyID + '"]')).toBeFocused();
+  await page.keyboard.press('Enter');
   expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID], [dailyID]]);
   unread.records = [];
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '0');
 });
 
-test('B1: holding L never acknowledges until the next physical press', async ({ page }) => {
+test('B1: holding L and closing the list leave the reminders unread', async ({ page }) => {
   const data = reminderFixture();
   const receive = await openReminders(page, data);
   const key = page.locator('[data-role=te-alert]');
@@ -105,7 +110,7 @@ test('B1: holding L never acknowledges until the next physical press', async ({ 
   await page.keyboard.press('l');
   await expect(key).toHaveAttribute('aria-pressed', 'false');
   await expect(key).toHaveAttribute('data-unread', '1');
-  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+  expect(await acks(page)).toHaveLength(0);
   data.projection.unread.records = [];
   expect(await receive('display', { data })).toBe(true);
   await expect(key).toHaveAttribute('data-unread', '0');
@@ -283,7 +288,7 @@ test('ghglm-1709-6: acknowledging survives reopening and reload until the consen
   expect(await key.evaluate(node => getComputedStyle(node, '::after').content)).toBe('none');
   await key.press('Enter');
   await expect(lamp).toHaveCSS('background-color', 'rgb(223, 96, 76)');
-  await key.press('Enter');
+  await page.locator('[data-unread-id]').click();
   expect((await acks(page)).map(message => message.ids)).toEqual([[record.id]]);
   data.projection.unread.records = [];
   expect(await receive('display', { data })).toBe(true);
@@ -307,7 +312,7 @@ test('ghglm-1709-6: acknowledging survives reopening and reload until the consen
     await expect(key).toHaveAttribute('data-unread', '1');
     await expect(lamp).toHaveCSS('background-color', 'rgb(240, 240, 236)');
     await key.press('Enter');
-    await key.press('Enter');
+    await page.locator('[data-unread-id]').click();
     expect((await acks(page)).at(-1).ids).toEqual([context.viewRevision.repeat(32)]);
     data.projection.unread.records = [];
     expect(await receive('display', { ...context, data })).toBe(true);
@@ -387,12 +392,11 @@ for (const [locale, title, label] of [['en', 'All read', 'A ModelPlan update is 
     await expect(key).toHaveAttribute('data-unread', '1');
     await key.press('Enter');
     await expect(update).toHaveAttribute('data-unread', 'true');
-    await key.press('Enter');
+    await update.locator('button').click();
     expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').map(m => m.key))).toEqual([offer]);
 
     expect(await look({ teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
     await expect(key).toHaveAttribute('data-unread', '0');
-    await key.press('Enter');
     await expect(list.locator('h2 .te-unread-count')).toHaveText(title);
     await expect(update).toHaveAttribute('data-unread', 'false');
     await key.press('Enter');

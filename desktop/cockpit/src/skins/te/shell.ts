@@ -50,11 +50,12 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
   };
   buildControls(c);
   c.screen = c.get('te-screen');
+  c.screen.tabIndex = 0;
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
   c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
     const { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover,
-      alerts, openedAlertIDs, more, gap, widgetTapeMinute, monthRange } = c;
+      alerts, navigation, more, gap, widgetTapeMinute, monthRange } = c;
     const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
     const wireframe = c.pages.models.wireframe;
     return () => {
@@ -64,7 +65,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       c.tapeTimer?.cancel();
       const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
       Object.assign(c, { page, screenPage, scope, range, modelID, pickedModelID, preview, tapeHome, tapeHover, tapeOffset,
-        alerts, openedAlertIDs, more, gap, widgetTapeMinute, monthRange });
+        alerts, navigation, more, gap, widgetTapeMinute, monthRange });
       if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
       restoreTapeReading(c);
       keepTape(c);
@@ -151,6 +152,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
         // Nor is the 30 days a page of monthly quotas stands on (#2607).
         const chosen = nextRange !== (c.monthRange?.home ?? c.tapeHome ?? c.range);
         if (nextScope !== c.scope || chosen) {
+          c.navigation = undefined;
           resetDial();
           c.preview = null;
         }
@@ -218,6 +220,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       if (currentOwner === 'help' || currentOwner === 'tour' || !pendingTools(c).some(entry => entry.id === tool)) return;
       if (c.screenPage !== 0) { c.pages.models.onLeave(); c.screenPage = 0; }
       c.scope = 'consent:' + tool;
+      c.navigation = undefined;
       resetDial();
       resetTape(c); c.preview = null; c.more = false; c.alerts = false; c.modelID = ''; c.clearModelComparison?.(); c.gap = null;
       c.refresh();
@@ -238,7 +241,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'reset' }));
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = null;
-      c.openedAlertIDs = null;
+      c.navigation = undefined;
       c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; c.alerts = false; c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();
     },

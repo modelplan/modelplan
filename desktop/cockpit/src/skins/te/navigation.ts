@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+import { focusElement, type TE } from './state.js';
+import { keepTape, resetTape } from './tape-input.js';
+import type { TEKey } from './input.js';
+
+const sessions = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions');
+const rows = (c: TE) => [...(c.alerts ? c.lower : c.screen).querySelectorAll<HTMLElement>('[data-lead]')]
+  .filter(row => !row.closest('.te-ghost') && getComputedStyle(row).visibility === 'visible');
+
+export function clearNavigation(c: TE) {
+  if (!c.navigation) return;
+  c.navigation = undefined;
+  c.top.querySelector('[data-back]')?.remove();
+}
+
+export function followRow(c: TE, row: HTMLElement) {
+  const { screenPage, page, scope, range, alerts, modelID, pickedModelID } = c;
+  c.navigation = { back: {
+    row: row.dataset.lead!, screenPage, page, scope, range, alerts, modelID, pickedModelID,
+    top: c.top.scrollTop, lower: c.lower.scrollTop, sessions: sessions(c)?.scrollTop ?? 0,
+  } };
+  if (row.dataset.unreadId) c.actions.acknowledgeUnread([row.dataset.unreadId]);
+  if (row.dataset.model) c.modelID = c.pickedModelID = row.dataset.model;
+}
+
+function open(c: TE, row: HTMLElement) {
+  if (!c.active || !rows(c).includes(row) || c.root.hasAttribute('data-tour-step')) return;
+  c.act(row.dataset.model ? 'page3' : 'member', row);
+  if (c.navigation?.back) focusElement(c, c.screen);
+}
+
+function back(c: TE) {
+  const saved = c.navigation?.back;
+  if (!saved || !c.active) return;
+  c.endKnobDrag?.();
+  c.screenMotion?.cancel();
+  c.pages.models.onLeave();
+  resetTape(c);
+  const { screenPage, page, scope, range, alerts, modelID, pickedModelID } = saved;
+  if (scope !== c.scope && (scope === 'all' || c.rows.some(row => row.id === scope))) {
+    c.scope = scope;
+    c.actions.action('scopeSelect', scope);
+  }
+  Object.assign(c, { screenPage, page, range, alerts, modelID, pickedModelID, preview: null, more: false });
+  c.navigation = { row: saved.row };
+  keepTape(c);
+  c.refresh();
+  c.top.scrollTop = saved.top;
+  c.lower.scrollTop = saved.lower;
+  const list = sessions(c);
+  if (list) list.scrollTop = saved.sessions;
+  const row = rows(c).find(item => item.dataset.lead === saved.row);
+  focusElement(c, row ?? c.screen);
+  c.root.dispatchEvent(new Event('cockpit-deadline'));
+}
+
+export function rowKey(c: TE, event: TEKey, target: Element) {
+  if (event.key === 'Escape' && c.navigation?.back) {
+    if (!event.repeat) back(c);
+    return true;
+  }
+  if (target.closest('[data-role=te-dial],[data-role=te-detent-key], [data-role=te-model-point]')) return false;
+  const list = rows(c);
+  const current = list.findIndex(row => row === target || row.dataset.lead === c.navigation?.row);
+  if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && current >= 0 && c.screen.contains(target)) {
+    if (!event.repeat) open(c, list[current]);
+    return true;
+  }
+  const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 4, PageUp: -4, Home: -Infinity, End: Infinity };
+  const step = steps[event.key];
+  if (!step || !list.length) return false;
+  const start = current < 0 && step < 0 ? list.length : current;
+  const next = list[Math.max(0, Math.min(list.length - 1, start + step))];
+  c.navigation = { ...c.navigation, row: next.dataset.lead };
+  c.root.dataset.kbdNav = '';
+  focusElement(c, next);
+  next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  return true;
+}
+
+/** The glass gets one Tab stop. Repainted rows keep the focus of the same reading. */
+export function paintNavigation(c: TE, focused: boolean) {
+  for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) control.setAttribute('tabindex', '-1');
+  if (!focused) return;
+  const row = rows(c).find(item => item.dataset.lead === c.navigation?.row);
+  (row ?? c.screen).focus({ preventScroll: true });
+}
+
+export function wireRows(c: TE) {
+  const { signal } = c.abort;
+  let press: { row: HTMLElement; pointer: number } | undefined;
+  const cancel = () => {
+    press?.row.removeAttribute('data-pressed');
+    press = undefined;
+  };
+  c.screen.addEventListener('pointerdown', event => {
+    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element) || event.target.closest('button, [data-act]')) return;
+    const row = event.target.closest<HTMLElement>('[data-lead]');
+    if (!row || !rows(c).includes(row)) return;
+    cancel();
+    press = { row, pointer: event.pointerId };
+    row.dataset.pressed = '';
+    event.preventDefault();
+  }, { signal });
+  const inside = (event: PointerEvent) => press?.row.contains(document.elementFromPoint(event.clientX, event.clientY));
+  window.addEventListener('pointermove', event => {
+    if (press?.pointer === event.pointerId && !inside(event)) cancel();
+  }, { signal });
+  window.addEventListener('pointerup', event => {
+    if (press?.pointer !== event.pointerId) return;
+    const row = inside(event) ? press.row : undefined;
+    cancel();
+    if (row) open(c, row);
+  }, { signal });
+  window.addEventListener('pointercancel', cancel, { signal });
+  window.addEventListener('blur', cancel, { signal });
+  window.addEventListener('keydown', event => {
+    if (press && event.key === 'Escape') {
+      cancel();
+      event.preventDefault();
+    }
+  }, { signal, capture: true });
+  c.screen.addEventListener('click', event => {
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    if (event.target.closest('[data-back]')) back(c);
+    else if (!event.detail && !event.target.closest('button')) {
+      const row = event.target.closest<HTMLElement>('[data-lead]');
+      if (row) open(c, row);
+    }
+  }, { signal });
+}

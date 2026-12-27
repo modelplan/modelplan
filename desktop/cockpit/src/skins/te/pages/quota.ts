@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { nameHTML } from '../label.js';
+import { leadName, leadRow, nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
@@ -327,7 +327,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     pace ? `<small data-role="pace-lead">${html(pace)}</small>` : ''}${
-    selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
+    selected ? '' : `${leadName(nameHTML(eventName!, 'span', 'te-tape-event-name'), true)} `
   }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}"${tight ? ` data-tight="${html(lead(tight))}"` : ''} title="${html(eventText)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventText)}</span>` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
@@ -354,7 +354,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
       ${previewAt ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
-  return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}">${lineHTML}</h2>${navigation}` +
+  const link = !selected && event && eventText ? leadRow('conclusion', event.row.id) : '';
+  return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}"${link}>${lineHTML}</h2>${navigation}` +
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 
@@ -426,7 +427,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
     const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, !selected) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
     const summary = `<strong>${rowBrand(c, row)}<span>
-        ${nameHTML(name, 'span', 'te-reading-name')}
+        ${leadName(nameHTML(name, 'span', 'te-reading-name'), !selected && !row.consent)}
         ${nameHTML(status, 'small')}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
@@ -458,7 +459,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
       const shown = planSlot(row, window, index);
       return shown === window && window === extra && window && !planWide(window) ? undefined : shown;
     });
-    const key = selected ? '' : ` data-lcd-key="${index}"`;
+    const key = selected ? '' : ` data-lcd-key="${index}"${row.consent ? '' : leadRow(row.id, row.id)}`;
     return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}

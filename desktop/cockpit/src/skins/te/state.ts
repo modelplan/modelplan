@@ -22,8 +22,22 @@ export interface TE extends TapeState {
   readonly actions: CockpitActions;
   readonly abort: AbortController;
   readonly keyClick: ReturnType<typeof createTEKeyClick>;
-  /** IDs in the Alerts list on its opening paint. */
-  openedAlertIDs: string[] | null;
+  navigation?: {
+    row?: string;
+    back?: {
+      row: string;
+      screenPage: number;
+      page: number;
+      scope: string;
+      range: CockpitRange;
+      alerts: boolean;
+      modelID: string;
+      pickedModelID: string;
+      top: number;
+      lower: number;
+      sessions: number;
+    };
+  };
   readonly reduced: MediaQueryList;
   readonly numbers: Map<string, { text: string; value: number; unit?: string; remaining: number; reset: number }>;
   readingContext?: string;
@@ -125,7 +139,7 @@ export interface TE extends TapeState {
   hardware?: TEHardware;
   /** Set by the shell, so modules can ask for a repaint or an action without importing each other. */
   refresh: () => void;
-  act: (action: string, button?: HTMLButtonElement) => void;
+  act: (action: string, button?: HTMLElement) => void;
   readonly text: (key: keyof typeof teCopy.en) => string;
   readonly local: (value: { en: string; zh: string }) => string;
   readonly shortTime: (at: number) => string;
@@ -140,7 +154,6 @@ export function createTE(root: HTMLElement, actions: CockpitActions): TE {
     root, actions,
     abort: new AbortController(),
     keyClick: createTEKeyClick(),
-    openedAlertIDs: null,
     reduced: matchMedia('(prefers-reduced-motion: reduce)'),
     numbers: new Map(),
     legends: new Map(),

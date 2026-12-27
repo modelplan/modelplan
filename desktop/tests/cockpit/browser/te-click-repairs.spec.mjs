@@ -87,7 +87,7 @@ async function moveTo(page, locator) {
   await page.mouse.move(point.x, point.y);
 }
 
-test('A-03 closes only the reminders visible when opened', async ({ page }) => {
+test('A-03 a click acknowledges only its reminder when a new one arrives', async ({ page }) => {
   const data = readings(sampleWithDetails(), 8);
   const claude = data.projection.rows[1];
   const [account] = claude.accounts;
@@ -104,14 +104,14 @@ test('A-03 closes only the reminders visible when opened', async ({ page }) => {
   unread(data, 0, 1);
   await receive('display', { data });
   await expect(key).toHaveAttribute('data-unread', '2');
-  await click(page, key);
+  await click(page, page.locator('[data-unread-id="' + openedID + '"]'));
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck').map(message => message.ids)))
     .toEqual([[openedID]]);
   await expect(key).toHaveAttribute('data-unread', '2');
   unread(data, 1);
   await receive('display', { data });
   await expect(key).toHaveAttribute('data-unread', '1', { timeout: 1200 });
-  await expect(key).toBeFocused();
+  await expect(role(page, 'te-screen')).toBeFocused();
 });
 
 test('K-15 turns the bank on pointer down and leaves the title drawn', async ({ page }) => {

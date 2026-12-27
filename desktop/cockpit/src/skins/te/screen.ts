@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
+import { paintNavigation } from './navigation.js';
 import { teParams } from '../../../generated/te-params.js';
 import { hasConnected, hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
@@ -28,6 +29,7 @@ import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
+  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.hasAttribute('data-lead');
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
@@ -143,7 +145,8 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageMarker = emptyQuota || !bank ? '' : `<small data-role="page-index">${bank}</small>`;
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
-  const topHTML = `<header class="te-screen-title">${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+  const back = c.navigation?.back ? `<button type="button" data-back aria-label="${locale === 'en' ? 'Back' : '返回'}">‹</button>` : '';
+  const topHTML = `<header class="te-screen-title">${back}${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;
   // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
@@ -230,6 +233,7 @@ export function refresh(c: TE, deliveredAt: number) {
       c.lower.querySelector<HTMLElement>('[data-role="' + focusedRole + '"]')?.focus({ preventScroll: true });
     }
   }
+  paintNavigation(c, !!focusedRow && !c.screen.contains(document.activeElement));
   fitHistoryNotices(c.screen);
   synchronizeActivityLamps(c);
   paintTapeCursor(c);
@@ -248,6 +252,8 @@ export function fitQuotaConclusion(c: TE) {
   // the verb and the time stay whole.
   const detail = heading.querySelector<HTMLElement>('[data-compact]');
   const name = heading.querySelector<HTMLElement>('.te-tape-event-name');
+  const link = name?.parentElement;
+  if (link?.classList.contains('te-lead-name')) link.style.maxWidth = 'none';
   if (name) name.style.maxWidth = 'none';
   // Text that only runs on after the fact is cut at the end of the line; it takes no room from the name or the window.
   const more = heading.querySelector<HTMLElement>('.te-conclusion-more');
@@ -345,8 +351,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     // The old page sits under the new content (z-index -1 above the glass colour) and is removed when the wipe is done.
     old.querySelector('[data-role=te-knob-hint]')?.remove();
     // A role also selects paint (chart bars, trend, page index), so it stays under a name that no live query reads.
-    const liveAttributes = ['id', 'data-role', 'data-act'];
-    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act]')]) {
+    const liveAttributes = ['id', 'data-role', 'data-act', 'data-lead', 'data-back'];
+    for (const node of [old, ...old.querySelectorAll<HTMLElement>('[id], [data-role], [data-act], [data-lead], [data-back]')]) {
       if (node.dataset.role) node.dataset.snapshotRole = node.dataset.role;
       liveAttributes.forEach(name => node.removeAttribute(name));
     }

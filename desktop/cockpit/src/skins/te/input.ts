@@ -12,6 +12,7 @@ import { gapStart } from './pages/quota.js';
 import { moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
+import { clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
 import type { TE } from './state.js';
 import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
 import { tapeStep, type TapeNote } from './tape.js';
@@ -88,14 +89,17 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
-    (action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
+    (action === 'member' || action === 'read-update' ||
+      action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) ||
           action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
 
-export function act(c: TE, action: string, button?: HTMLButtonElement) {
+export function act(c: TE, action: string, button?: HTMLElement) {
   if (!allowsAction(c, action, button)) return;
+  if (button?.dataset.lead) followRow(c, button);
+  else if (!button || button.classList.contains('te-key')) clearNavigation(c);
   c.entryUntil = 0;
   const disabledKey = (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
@@ -143,16 +147,12 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
   } else if (action === 'alerts') {
-    if (c.alerts) {
-      const ids = c.openedAlertIDs ?? [];
-      const records = ids.filter(id => id.length === 32);
-      if (records.length) c.actions.acknowledgeUnread(records);
-      const offer = c.appearance.teUpdateReminder;
-      if (offer && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
-    } else {
-      c.alertsOpener = button ?? c.get<HTMLButtonElement>('te-alert');
-    }
+    if (!c.alerts) c.alertsOpener = button?.tagName === 'BUTTON' ? button as HTMLButtonElement : c.get<HTMLButtonElement>('te-alert');
     c.alerts = !c.alerts; c.preview = null; c.more = false;
+  }
+  else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
+    c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
+    return;
   }
   else if (action === 'dial') c.preview = null;
   else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
@@ -200,7 +200,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
   }
   else if (action === 'permission') c.actions.action('openReaderPermissions');
   else if (action === 'tape-now') resetTape(c, true);
-  else if (action === 'tape-member') {
+  else if (action === 'member') {
     const index = c.rows.findIndex(row => row.id === button?.dataset.member);
     if (index < 0) return;
     c.page = Math.floor(index / PAGE_SIZE);
@@ -272,7 +272,7 @@ export function releaseKey(c: TE, button: HTMLButtonElement) {
 }
 
 function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
-  if (target.closest('button, a, input, select, textarea, [data-act]')) return;
+  if (target.closest('button, a, input, select, textarea, [data-act], [data-lead]')) return;
   const slot = target.closest<HTMLElement>('[data-lcd-key]')?.dataset.lcdKey;
   if (slot !== undefined) return c.subKeys[Number(slot)];
 }
@@ -283,6 +283,10 @@ export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey'
 export function keyInput(c: TE, event: TEKey, target: Element) {
   const owner = inputOwner(c);
   if (owner === 'help' || owner === 'tour' && !c.tour.allows(target)) return;
+  if (!event.metaKey && !event.altKey && !event.ctrlKey && owner !== 'tour' && rowKey(c, event, target)) {
+    event.preventDefault();
+    return;
+  }
   const leavesAlerts = !event.altKey && (event.metaKey ? /^[1-4]$/ : /^[0-4]$/).test(event.key);
   if (owner === 'alerts' && !leavesAlerts) {
     const key = event.key.toLowerCase();
@@ -374,20 +378,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else return;
   }
   else if (event.altKey && key === 'arrowdown') c.act('next');
-  else if (key === 'arrowdown' || key === 'arrowup') {
-    if (c.screenPage === 0 && c.scope === 'all' && c.top.querySelector('[data-lcd-key]')) {
-      const keys = c.subKeys.filter(button => !button.disabled);
-      const index = keys.indexOf(target as HTMLButtonElement);
-      const next = index < 0 ? 0 : Math.max(0, Math.min(keys.length - 1, index + (key === 'arrowdown' ? 1 : -1)));
-      focusElement(c, keys[next]);
-      event.preventDefault();
-      return;
-    }
-    const position = c.rows.every(row => row.consent) ? pendingTools(c).findIndex(tool => 'consent:' + tool.id === c.scope) :
-      c.rows.findIndex(row => row.id === c.scope);
-    const index = position < 0 ? -1 : position - c.page * PAGE_SIZE;
-    select(c, Math.max(0, Math.min(PAGE_SIZE - 1, index + (key === 'arrowdown' ? 1 : -1))));
-  } else if (actionsByKey[key]) {
+  else if (actionsByKey[key]) {
     const action = actionsByKey[key];
     const button = c.root.querySelector<HTMLButtonElement>(`.te-key[data-act="${action}"]`);
     if (button) { pressKey(c, button); releaseKey(c, button); }
@@ -914,6 +905,7 @@ const activatesOnPress = (button: HTMLButtonElement) =>
   ['te-range-key', 'te-page-key', 'te-next', 'te-alert'].includes(button.dataset.role ?? '');
 
 export function wireKeyPress(c: TE) {
+  wireRows(c);
   c.root.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>('button.te-key') ?? lcdRowKey(c, event.target);
