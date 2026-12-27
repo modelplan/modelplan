@@ -395,6 +395,13 @@ extension NativeDeckInputTests {
             XCTAssertNil(deck.input.focusRing)
 
             deck.apply(focusFrame("key-page-quota"))
+            // Tab after a pointer starts again from the end of the order. An arrow first turns
+            // the focused key into a keyboard focus.
+            let arrow = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{F702}",
+                charactersIgnoringModifiers: "\u{F702}", isARepeat: false, keyCode: 123))
+            XCTAssertTrue(deck.routeKey(arrow))
+            XCTAssertEqual(deck.input.focusRing, "key-page-quota")
             let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\t",
                 charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
