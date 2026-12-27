@@ -50,6 +50,7 @@ extension CockpitWindowController {
     updateAppearance(appearance)
     onShellChanged?()
     onPresenceChanged?(userInitiated)
+    if let window { dragRegion?.movePutBack(to: window.frame) }
   }
   /// P2-50 rule 7: Put back clears the record of the display the panel is on.
   func forgetPlace(_ frame: CGRect) {

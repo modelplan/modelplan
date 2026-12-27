@@ -142,6 +142,16 @@ func (r *refusedKeyRig) wantPercent(step string, want float64) *Account {
 
 var refusedKeyScanLogin = zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true}
 
+func (r *refusedKeyRig) row() *rows.Row {
+	r.t.Helper()
+	now := r.now.Add(time.Second)
+	row := replayRow(r.t, ReadPermitted(r.paths(), now), "zai", now)
+	if row == nil {
+		r.t.Fatal("missing GLM row")
+	}
+	return row
+}
+
 func TestRefusedPastedKeyGivesWayToTheAllowedScanLogin(t *testing.T) {
 	for _, code := range []int{401, 403} {
 		for _, recorded := range []bool{false, true} {
@@ -167,6 +177,9 @@ func TestRefusedPastedKeyGivesWayToTheAllowedScanLogin(t *testing.T) {
 				if got := r.route(); got != "zcode.signin" {
 					t.Fatalf("next route %s, want the allowed scan login", got)
 				}
+				if row := r.row(); row.Reason.Code == rows.CodeHTTP401 || row.Reason.Code == rows.CodeSavedKeyRefused {
+					t.Fatalf("before the first sign-in read: %+v", row.Reason)
+				}
 				if got := r.read(); got != zcodeAccountCanary {
 					t.Fatalf("second read sent %q", got)
 				}
@@ -190,6 +203,55 @@ func TestRefusedPastedKeyGivesWayToTheAllowedScanLogin(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPassedSavedKeyTestSupersedesRefusalBeforeRefresh(t *testing.T) {
+	r := newRefusedKeyRig(t)
+	r.paste()
+	r.grantKey()
+	r.status[fakeZaiKey] = 401
+	if got := r.read(); got != fakeZaiKey {
+		t.Fatalf("first read sent %q", got)
+	}
+	if row := r.row(); row.Reason.Code != rows.CodeSavedKeyRefused {
+		t.Fatalf("before the test: %+v", row.Reason)
+	}
+	before, err := readReaderAttempt(r.cache, zaiVendor)
+	if err != nil || before.NextAttemptAt.IsZero() {
+		t.Fatalf("before the test: budget %+v, %v", before, err)
+	}
+	r.status[fakeZaiKey] = 0
+	if got := TestStoredManualKey(context.Background(), nil, r.cache, "zai", r.now, nil); got != ManualKeyOK {
+		t.Fatalf("test of the saved key: %s", got)
+	}
+	if row := r.row(); row.Reason.Code == rows.CodeHTTP401 || row.Reason.Code == rows.CodeSavedKeyRefused {
+		t.Fatalf("after the test, before refresh: %+v", row.Reason)
+	}
+	after, err := readReaderAttempt(r.cache, zaiVendor)
+	if err != nil || !after.NextAttemptAt.Equal(before.NextAttemptAt) {
+		t.Fatalf("the test moved the next attempt from %v to %v, %v", before.NextAttemptAt, after.NextAttemptAt, err)
+	}
+}
+
+func TestPassedSavedKeyTestKeepsEarlierWindows(t *testing.T) {
+	r := newRefusedKeyRig(t)
+	r.paste()
+	r.grantKey()
+	r.read()
+	r.wantPercent("before refusal", 25)
+	r.status[fakeZaiKey] = 401
+	r.read()
+	r.status[fakeZaiKey] = 0
+	if got := TestStoredManualKey(context.Background(), nil, r.cache, "zai", r.now, nil); got != ManualKeyOK {
+		t.Fatalf("test of the saved key: %s", got)
+	}
+	row := r.row()
+	if len(row.Accounts) != 1 || row.Accounts[0].LastFailure != nil {
+		t.Fatalf("after the test: %+v", row)
+	}
+	if _, a := r.source(); a == nil || !a.Stale || len(a.Windows) != 1 || a.Windows[0].UsedPercent == nil || *a.Windows[0].UsedPercent != 25 {
+		t.Fatalf("expected the stale reading: %+v", a)
 	}
 }
 

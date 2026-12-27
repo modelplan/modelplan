@@ -50,15 +50,24 @@ test("an approved, green, trusted PR is armed at its head", () => {
   assert.equal(decide(pr({ reviewDecision: "APPROVED" }), ctx()).action, "arm");
 });
 
-test("CLEAN P2 and P3 fill free places, wait for P1, and stop under freeze", () => {
+test("P2 and P3 submit with failed or pending advisory checks and respect required checks and holds", async () => {
   for (const priority of ["P2", "P3"]) {
-    const candidate = pr({ labels: [`priority:${priority}`] });
+    const labels = [`priority:${priority}`];
+    for (const advisory of [checkRun("advisory", "FAILURE"), { ...checkRun("advisory", null), status: "IN_PROGRESS" }]) {
+      const candidate = pr({ labels, mergeStateStatus: "UNSTABLE", contexts: [gate(), checkRun("linux", "SUCCESS"), advisory] });
+      const { gh } = await lander([candidate], "on", {}, { rules: LINUX });
+      assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]], `${priority} ${advisory.status}`);
+    }
+    const candidate = pr({ labels, mergeStateStatus: "UNKNOWN" });
     assert.equal(decide(candidate, ctx()).action, "arm");
+    const failed = pr({ labels, contexts: [gate(), checkRun("linux", "FAILURE")] });
+    assert.match(decide(failed, ctx({ required: ["modelplan-gates", "linux"] })).why, /linux/);
+    assert.equal(decide({ ...candidate, mergeable: "CONFLICTING" }, ctx()).why, "merge conflict with main");
+    assert.equal(decide(pr({ labels: [...labels, "hold"] }), ctx()).why, "label hold");
     assert.deepEqual(decide(candidate, ctx({ higherWaiting: true })), { action: "none", why: "waits-for-higher-priority" });
     assert.deepEqual(decide(candidate, ctx({ releaseFreeze: true })), { action: "none", why: "freeze" });
     assert.equal(decide(candidate, ctx({ higherWaiting: undefined })).action, "none");
     assert.equal(decide(candidate, ctx({ releaseFreeze: undefined })).action, "none");
-    assert.equal(decide({ ...candidate, mergeStateStatus: "UNKNOWN" }, ctx()).action, "none");
     assert.equal(decide({ ...candidate, ...armed }, ctx({ higherWaiting: true })).action, "disarm");
   }
 });
@@ -1715,12 +1724,13 @@ test("#2480 a delayed queue retry is not carried past its end", async () => {
 
 test("#2480 malformed, foreign or future evidence is ignored and the file is consumed by the read", () => {
   const entry = { number: 8, mark: "a".repeat(64), by: 8, stack: null, gate: null, at: NOW, until: NOW + EVIDENCE_TTL, why: "label hold" };
-  const parse = over => parseEvidence(JSON.stringify({ version: 6, entries: [{ ...entry, ...over }] }), NOW).size;
+  const parse = over => parseEvidence(JSON.stringify({ version: 7, entries: [{ ...entry, ...over }] }), NOW).size;
   assert.equal(parse({}), 1);
   for (const over of [{ number: "8" }, { number: 0 }, { mark: "x" }, { at: NOW + 1 }, { until: NOW }, { until: NOW + EVIDENCE_TTL + 1 }, { at: null }, { why: 1 },
     { by: undefined }, { by: 0 }, { by: 7 }, { stack: "x" }, { stack: undefined }, { gate: "x" }, { gate: undefined }])
     assert.equal(parse(over), 0, JSON.stringify(over));
-  for (const raw of ["", "null", "[]", JSON.stringify({ version: 5, entries: [entry] }), '{"version":6}']) assert.equal(parseEvidence(raw, NOW).size, 0, raw);
+  for (const raw of ["", "null", "[]", JSON.stringify({ version: 5, entries: [entry] }), JSON.stringify({ version: 6, entries: [entry] }), '{"version":7}'])
+    assert.equal(parseEvidence(raw, NOW).size, 0, raw);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lander-readiness-"));
   try {
     const file = path.join(dir, "evidence.json");
@@ -1750,6 +1760,13 @@ test("#2480 a readiness mark follows every input that can make a PR ready", () =
   assert.notEqual(mark(base, [{ context: "other", integrationId: 1 }]), mark(base));
   // An advisory check changes nothing.
   assert.equal(mark(other({ contexts: [...base.commits.nodes[0].commit.statusCheckRollup.contexts.nodes, { __typename: "CheckRun", name: "advisory", conclusion: "FAILURE" }] })), mark(base));
+  for (const priority of ["P2", "P3"]) {
+    const labels = [`priority:${priority}`];
+    const contexts = [gate(), checkRun("linux", "SUCCESS")];
+    const green = pr({ labels, contexts: [...contexts, checkRun("advisory", "SUCCESS")] });
+    const red = pr({ labels, mergeStateStatus: "UNSTABLE", contexts: [...contexts, checkRun("advisory", "FAILURE")] });
+    assert.equal(mark(red), mark(green));
+  }
   assert.notEqual(readinessMark(other({ stack: { id: "ST_1" } }), linux, false), readinessMark(other({ stack: { id: "ST_1" } }), linux, true));
   // Missing or mismatched inputs give no mark, so such a PR is always evaluated.
   assert.equal(mark(other({ pageInfo: firstRollup })), null, "incomplete check pages");
