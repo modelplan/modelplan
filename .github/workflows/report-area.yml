@@ -1,0 +1,50 @@
+name: Label report area
+on:
+  issues:
+    types: [opened, edited]
+permissions:
+  issues: write
+concurrency:
+  group: report-area-${{ github.event.issue.number }}
+jobs:
+  area:
+    if: contains(github.event.issue.labels.*.name, 'user-report')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Apply the selected area
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require("node:child_process")
+          const areas = new Map([
+            ["Mac app / Mac 应用", "area:app"],
+            ["Website / 网站", "area:website"],
+            ["Command line / 命令行", "area:cli"],
+            ["Agent plugin or Skill / Agent 插件或 Skill", "area:agent"],
+          ])
+          function applyArea() {
+            // The dropdown precedes every free-text field. Ignore later headings.
+            const lines = process.env.ISSUE_BODY.split(/\r?\n/).filter(line => line.trim())
+            if (lines[0] !== "### Area / 出错位置") return
+            const selected = areas.get(lines[1])
+            if (!selected) return
+
+            const endpoint = "repos/" + process.env.GITHUB_REPOSITORY + "/issues/" + process.env.ISSUE_NUMBER + "/labels"
+            const gh = (...args) => execFileSync("gh", ["api", ...args], { encoding: "utf8" })
+            const current = gh(endpoint, "--paginate", "--jq", ".[].name").split("\n")
+            if (!current.includes("user-report")) return
+            for (const label of areas.values()) {
+              if (label !== selected && current.includes(label)) {
+                gh(endpoint + "/" + encodeURIComponent(label), "--method", "DELETE")
+              }
+            }
+            if (!current.includes(selected)) {
+              gh(endpoint, "--method", "POST", "-f", "labels[]=" + selected)
+            }
+          }
+          applyArea()
+          NODE

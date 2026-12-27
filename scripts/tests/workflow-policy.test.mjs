@@ -4,6 +4,7 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_PR_PATH, MAC_PR_JOB_PATH, MAC_PR_PLAN_IF, macPrProblems, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
@@ -27,6 +28,81 @@ const product = { test: (title, ...rest) => test(`reads product files: ${title}`
 // PyYAML is optional locally and on hosted images; repo-checks installs it and sets MODELPLAN_REQUIRE_YAML=1, where an
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
+
+function reportYaml(file) {
+  const text = fs.readFileSync(new URL("../../.github/" + file, import.meta.url), "utf8");
+  const parsed = parseWorkflowYaml(text);
+  assert.ok(parsed.doc, parsed.error);
+  return parsed.doc;
+}
+
+product.test("the feedback form accepts every field in the Swift feedback link", { skip: !HAVE_YAML }, () => {
+  const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FeedbackIssue.swift", import.meta.url), "utf8");
+  const template = swift.match(/static let template = "([^"]+)"/)[1];
+  assert.equal(template, "beta-feedback.yml");
+  const form = reportYaml("ISSUE_TEMPLATE/" + template);
+  const fields = Array.from(swift.matchAll(/Field\(name: "([^"]+)"/g), match => match[1]);
+  assert.deepEqual(fields, ["title", "app", "cli", "macos", "readers", "what-happened", "diagnostics"]);
+  for (const field of fields.slice(1)) {
+    assert.ok(form.body.some(item => item.id === field), field);
+  }
+  assert.deepEqual(form.body.filter(item => item.validations?.required).map(item => item.id), ["area", "what-happened"]);
+  assert.deepEqual(form.labels, ["user-report", "bug"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/data-problem.yml").labels, ["user-report", "data", "area:data"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/feature.yml").labels, ["user-report", "enhancement"]);
+});
+
+product.test("report area uses the first dropdown and changes only its four labels", { skip: !HAVE_YAML }, () => {
+  const workflow = reportYaml("workflows/report-area.yml");
+  assert.deepEqual(workflow.permissions, { issues: "write" });
+  assert.deepEqual(workflow.on, { issues: { types: ["opened", "edited"] } });
+  const [step] = workflow.jobs.area.steps;
+  assert.equal(step.env.ISSUE_BODY, "${{ github.event.issue.body }}");
+  const script = step.run.match(/^node <<'NODE'\n([\s\S]+)\nNODE\n$/)[1];
+  const area = reportYaml("ISSUE_TEMPLATE/beta-feedback.yml").body[1];
+  assert.equal(area.id, "area");
+  const heading = "### " + area.attributes.label;
+  const options = area.attributes.options;
+
+  function run(body, labels = ["user-report", "bug"]) {
+    const calls = [];
+    const env = { ISSUE_BODY: body, GITHUB_REPOSITORY: "example/project", ISSUE_NUMBER: "12" };
+    function execFileSync(command, args) {
+      assert.equal(command, "gh");
+      const [api, endpoint, flag, method, , value] = args;
+      assert.equal(api, "api");
+      const path = "repos/example/project/issues/12/labels";
+      if (flag === "--paginate") {
+        assert.equal(endpoint, path);
+        return labels.join("\n");
+      }
+      assert.equal(flag, "--method");
+      if (method === "DELETE") {
+        assert.ok(endpoint.startsWith(path + "/"));
+        calls.push("-" + decodeURIComponent(endpoint.slice(path.length + 1)));
+      } else {
+        assert.equal(method, "POST");
+        assert.equal(endpoint, path);
+        calls.push(value);
+      }
+    }
+    runInNewContext(script, { process: { env }, require: () => ({ execFileSync }) });
+    return calls;
+  }
+
+  const expected = ["area:app", "area:website", "area:cli", "area:agent"];
+  assert.equal(options.length, expected.length);
+  for (const [index, option] of options.entries()) {
+    const body = [heading, option, "### What happened?", "Error"].join("\r\n\r\n");
+    assert.deepEqual(run(body), ["labels[]=" + expected[index]]);
+  }
+  const hostile = [heading, options[0], "### What happened?", '$(echo bad) `echo bad` "; & |', heading, options[1]].join("\n\n");
+  assert.deepEqual(run(hostile, ["user-report", "area:cli", "area:data", "bug"]), ["-area:cli", "labels[]=area:app"]);
+  assert.deepEqual(run(hostile, ["user-report", "area:app"]), []);
+  assert.deepEqual(run(hostile, ["bug"]), []);
+  assert.deepEqual(run("### Idea\n\n" + heading + "\n\n" + options[1]), []);
+  assert.deepEqual(run(heading + "\n\nready:ao"), []);
+});
 
 test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
   const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
