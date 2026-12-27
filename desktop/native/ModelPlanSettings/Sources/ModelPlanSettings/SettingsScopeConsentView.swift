@@ -843,6 +843,8 @@ import ModelPlanWire
     public static let zcodeKeychainLine = SettingsText(
         "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
         "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。")
+    public static let cleanupPendingLine = SettingsText(
+        "Permission cleanup is pending. Check current permissions to follow progress.", "权限清理尚未完成，可检查当前权限查看进度。")
     private func keychainAllowButton() -> ScopeConsentButton {
         button(.init("Allow reading", "允许读取"), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
     }
@@ -893,7 +895,7 @@ import ModelPlanWire
         case .requestFailed: label(.init("The request could not finish. Check the engine connection and current permissions.", "请求未能完成，请检查引擎连接和当前权限。"))
         case .checking: label(.init("Checking current permissions…", "正在检查当前权限…"))
         case .waitingForFacts: label(.init("Waiting for current permission facts. No change has been assumed.", "等待当前权限信息；尚未假定变更成功。"))
-        case .cleanupPending: label(.init("Permission cleanup is pending. Check current permissions to follow progress.", "权限清理尚未完成，可检查当前权限查看进度。"))
+        case .cleanupPending: label(Self.cleanupPendingLine)
         }
         let inspect = button(.init("Check current permissions", "检查当前权限"), id: "scope.inspect", enabled: controller.canInspect) { [weak self] in await self?.controller.inspectConsent() }
         if firstRun { line([inspect]) }

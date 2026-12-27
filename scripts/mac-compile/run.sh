@@ -26,7 +26,10 @@ script_dir=$(dirname "${BASH_SOURCE[0]}")
 # Standalone runs read the trusted file before invoking any PR code. Seed
 # jobs only build tests and their sparse checkout contains no partition.
 if [ "$SEED_WRITE" = 0 ] && [ -z "${MAC_COMPILE_PARTITION+x}" ]; then
-  MAC_COMPILE_PARTITION=$(<"$script_dir/../../desktop/native/tools/ci/native-test-partition.json") || exit 1
+  # PR code runs between separate phases and could write that file: a phase without the job's snapshot (a job
+  # definition older than the snapshot) reads nothing and allows no skip.
+  if [ "$PHASE" = all ]; then MAC_COMPILE_PARTITION=$(<"$script_dir/../../desktop/native/tools/ci/native-test-partition.json") || exit 1
+  else MAC_COMPILE_PARTITION='{"packages":{"app-integration":{"packagePath":""}}}'; fi
 fi
 readonly MAC_COMPILE_PARTITION
 . "$script_dir/seedlib.sh"
