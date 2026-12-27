@@ -622,7 +622,16 @@ export function wireInput(c: TE) {
     if (!c.active || !event.isTrusted || event.defaultPrevented || event.ctrlKey ||
       !(target instanceof Element) || (target !== document.body && !c.root.contains(target))) return;
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
-    if (event.key === 'Tab' && inputOwner(c) !== 'alerts') return;
+    if (event.key === 'Tab' && inputOwner(c) !== 'alerts') {
+      if (!event.shiftKey && target.matches('[data-role=consent-title]')) {
+        const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]:not(:disabled)');
+        if (primary) {
+          event.preventDefault();
+          focusElement(c, primary);
+        }
+      }
+      return;
+    }
     if (event.key === 'Escape' && drag) {
       cancelDrag(true);
       event.preventDefault();

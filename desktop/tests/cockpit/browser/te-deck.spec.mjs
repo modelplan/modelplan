@@ -854,7 +854,7 @@ for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '
     const overview = await title.innerText();
     const capture = async name => {
       const path = info.outputPath(`${theme}-${name}.png`);
-      await screen.screenshot({ animations: 'disabled', path });
+      await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
       await info.attach(`${theme}-${name}`, { path, contentType: 'image/png' });
     };
     await expect(row.locator('.te-lead-mark')).toBeVisible();
