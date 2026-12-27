@@ -1557,7 +1557,7 @@ test("CI duplicate cancellation #1965: the legacy queue evaluator reads GUI evid
   });
 });
 
-test("#2296 the trusted evaluator reads one shared scope and reusable job records at the exact queue SHA", async () => {
+async function replaySharedQueue(firstPaths, verify) {
   await gateReplay(async ({ replay, posts, intercept, group, refs, setRefs, requests }) => {
     setRefs(refs.slice(0, 1));
     const ci = qrun(R.ANCHOR_WORKFLOW, "success", 100, "completed", {
@@ -1594,12 +1594,13 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
       if (job.name === SHARED_SCOPE_JOB) job.steps[0].name = SHARED_SCOPE_SHA(later.head_sha);
       if (job.name === "macos-distribution / mac-tail / defer") job.steps = [{ name: R.MAC_RAN_STEP, conclusion: "success" }];
     }
+    const covers = [later];
     intercept((path, query) => {
       if (path === "/actions/runs" && query.get("head_sha") === group) return { workflow_runs: [ci] };
       if (path === "/actions/runs" && query.get("head_sha") === later.head_sha) return { workflow_runs: [later] };
       if (path === endpoint) return { jobs };
       if (path === "/actions/workflows/macos-distribution.yml/runs") return { workflow_runs: [] };
-      if (path === "/actions/workflows/ci.yml/runs") return { workflow_runs: [later] };
+      if (path === "/actions/workflows/ci.yml/runs") return { workflow_runs: covers };
       if (path === `/actions/runs/${later.id}/attempts/1/jobs`) return { jobs: coverJobs };
     });
     const check = async (state, QUEUE_MAC_MODE) => {
@@ -1608,6 +1609,12 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
       assert.equal(posts.get(group), state, result.out);
       assert.ok(requests.includes(endpoint));
     };
+    await verify({ check, group, steps, jobs, requests, later, covers, coverJobs });
+  }, { firstPaths });
+}
+
+test("#2296 the trusted evaluator reads one shared scope and reusable job records at the exact queue SHA", async () => {
+  await replaySharedQueue([], async ({ check, group, steps, jobs, requests, later, coverJobs }) => {
     for (const mode of ["legacy", "train"]) {
       await check(R.SUCCESS, mode);
       steps[0].name = SHARED_SCOPE_SHA(OLD);
@@ -1625,6 +1632,18 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
     assert.ok(requests.includes(`/actions/runs/${later.id}/attempts/1/jobs`));
     coverJobs.find((j) => j.name === "macos-distribution / neutral-build").conclusion = "failure";
     await check(R.FAILURE, "train");
+  });
+});
+
+test("#3658 legacy producer changes require a verified distribution cover for a deferred build", async () => {
+  await replaySharedQueue([".github/workflows/macos-distribution.yml"], async ({ check, jobs, covers, coverJobs }) => {
+    jobs.find((j) => j.name === "macos-distribution / neutral-build").conclusion = "skipped";
+    jobs.find((j) => j.name === "macos-distribution / mac-tail / defer").steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }];
+    await check(R.SUCCESS, "legacy");
+    coverJobs.find((j) => j.name === "macos-distribution / neutral-build").conclusion = "failure";
+    await check(R.FAILURE, "legacy");
+    covers.length = 0;
+    await check(R.FAILURE, "legacy");
   });
 });
 

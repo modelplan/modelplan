@@ -717,7 +717,9 @@ async function readQueueCommit(sha, macExempt, requireProducerJobs) {
   const familyDesktopJobs = desktopFamily?.jobs ?? desktopJobs;
   const guiCover = familyDesktopJobs && queueMac !== TRAIN ? await readGuiCover(sha, familyDesktopJobs) : null;
   if (queueMac !== TRAIN) await readMacCovers(sha, familyRuns);
-  return { queueRuns: familyRuns, scopeRuns: requireProducerJobs ? selected : undefined, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs: familyDesktopJobs, guiCover, desktopRunId: desktopFamily?.id ?? null };
+  // Legacy covers are attached to the family views, not the original shared CI run.
+  const scopeRuns = queueMac === TRAIN ? selected : layout.runs;
+  return { queueRuns: familyRuns, scopeRuns: requireProducerJobs ? scopeRuns : undefined, queueStatuses: combined.statuses ?? [], queueCheckRuns, desktopJobs: familyDesktopJobs, guiCover, desktopRunId: desktopFamily?.id ?? null };
 }
 
 const QUEUE_BRANCH = "gh-readonly-queue/main/";
@@ -1118,7 +1120,7 @@ async function groupResultOnce(groupSha, reads) {
   const { scopeRuns, ...own } = await readQueueCommit(groupSha, macExempt, requireProducerJobs);
   const producer = requireProducerJobs ? producerJobsState(scopeRuns, groupSha, {
     allowSmokeRetry: queueMac === TRAIN && macExempt, candidatePaths: ownDiff?.split("\0") ?? null,
-    hasMacCover: queueMac === TRAIN ? verifiedMacCover(groupSha, repo) : undefined,
+    hasMacCover: verifiedMacCover(groupSha, repo),
   }) : null;
   const visual = await readQueueVisual(groupSha, own.queueRuns);
   // Earlier entries report their own required CI and Mac results. Re-read only
