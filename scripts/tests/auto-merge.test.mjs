@@ -860,13 +860,15 @@ test("#3949 a dispatch with only the child in scope names its blocking parent on
   }
 });
 
-test("#3949 a closed middle layer leaves the bottom eligible and the top's request withdrawable", async () => {
-  const prs = layers(3, { 101: { state: "CLOSED" }, 102: { ...armed, labels: ["priority:P1", "hold"] } });
-  const stacks = [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: prs.map(p => restPull(p, prs)) }];
-  const { gh, result } = await lander(prs, "on", stacked(), { stacks });
-  assert.deepEqual(disarms(gh), ["PR_102"]);
-  assert.deepEqual(submissions(gh), [["/pulls/100/merge-async", sha(100)]]);
-  assert.deepEqual(result.acted.find(a => a.action === "submitted").members, [100]);
+test("#3949 a request above a closed middle layer leaves the bottom eligible on the first sweep", async () => {
+  for (const top of [armed, { ...armed, labels: ["priority:P1", "hold"] }]) {
+    const prs = layers(3, { 101: { state: "CLOSED" }, 102: top });
+    const stacks = [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: prs.map(p => restPull(p, prs)) }];
+    const { gh, result } = await lander(prs, "on", stacked(), { stacks });
+    assert.deepEqual(disarms(gh), []);
+    assert.deepEqual(submissions(gh), [["/pulls/100/merge-async", sha(100)]]);
+    assert.deepEqual(result.acted.map(a => a.members), [[100]]);
+  }
 });
 
 test("#3949 a dispatch only submits the requested prefix when it fits the evaluation budget", async () => {

@@ -815,7 +815,6 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       action = "disarm";
       await withdrawAutoMerge(gh, fresh);
       acted.push({ number: pr.number, action: "disarm", head: fresh.headRefOid, why: next.why });
-      return true;
     } catch (e) {
       failures.record(pr.number, action, e, pr.headRefOid);
     }
@@ -842,12 +841,6 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       && (only === null || pr.number === only));
     for (const entry of withdrawals) await withdrawMember(entry);
     if (entries.some(({ decision }) => decision.action === "disarm")) return;
-    // A blocked suffix cannot land, but its open members can still have requests.
-    for (const member of stack.blocked ?? []) {
-      const pr = cheap.get(member.number);
-      if (!member.live || !pr?.autoMergeRequest || !inScope(stacks, pr.number) || only !== null) continue;
-      if (pr.headRefOid !== member.live || !await withdrawMember({ pr, unit })) return;
-    }
     // A dispatch submits exactly the prefix that ends at the requested member: never a member above it, and never a
     // shorter prefix in its place.
     if (unit.top < 0 || unit.pending) return;
