@@ -1652,6 +1652,21 @@ test('B5-KNOB: both finishes and languages align every detent and reset to the c
         await releaseKnown();
         await dial.press('ArrowRight');
         await expect(badge).toHaveText(preview + 'XH');
+        // #3875: the current H marker must clear its caption in every preview column.
+        const columns = deck.locator('.te-comparison > div');
+        await expect(columns.locator('em')).toHaveText(Array(3).fill(zh ? '当前 H' : 'now H'));
+        const rows = await columns.evaluateAll(nodes => nodes.map(column => {
+          const marker = column.querySelector('em').getBoundingClientRect();
+          const caption = column.querySelector('small').getBoundingClientRect();
+          return {
+            gap: caption.top - marker.bottom,
+            remaining: column.getBoundingClientRect().bottom - caption.bottom,
+          };
+        }));
+        for (const row of rows) {
+          expect(row.gap, 'space below the marker').toBeGreaterThan(0);
+          expect(row.remaining, 'space below the caption').toBeGreaterThanOrEqual(0);
+        }
         await dial.click();
         await expect(badge).toHaveCount(0);
         await expectDetent('H');
@@ -1906,7 +1921,8 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
     expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 237, 1]);
     near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
     near(m.gap, 10, state + ' plate to name');
-    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 344 };
+    // #3875 moves the caption baseline down 3 px to clear the marker.
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 347 };
     for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
     near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
     near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
@@ -1925,7 +1941,7 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   await check('3d');
 });
 
-test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 344, plate text at 251.5 in a box that does not move', async ({ page }) => {
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 347 (#3875), plate text at 251.5 in a box that does not move', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
@@ -1956,7 +1972,7 @@ test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plat
     for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
     for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
     expect(m.nows.length, state).toBeGreaterThan(0);
-    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 344, state + ' note baseline');
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 347, state + ' note baseline');
   };
   const release = await holdCurrentLevel(page);
   await check('rest');
