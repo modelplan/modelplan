@@ -392,6 +392,12 @@ func Test3968OpenCodeGoRemovedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	openCodeSavedLogin(t)
+	// Confirm the removal while the pasted-key scope is live. The subsequent
+	// store-only refresh must use only the verdict for this file revision.
+	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey}, nil)
+	if _, err := Selections(p); err != nil {
+		t.Fatal(err)
+	}
 	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageOpenCodeStore}, []string{
 		consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeZaiAccountUsageAPIKey,
 	})

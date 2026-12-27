@@ -238,9 +238,10 @@ func savedManualKeyProviders(dir string) map[string]string {
 	return presence
 }
 
-// A schema 1 file may predate both metadata files, or its counters may
-// describe a removal. Inspect only the provider names for an admitted route.
-// In particular, a store grant permits checking priority, never loading a key.
+// Only an admitted inspection can confirm a removal. Keep the file revision
+// alone so a later store-only read can use that fact without opening the file.
+var openCodeGoAbsentRevisions sync.Map // cache directory -> file revision
+
 func openCodeGoManualPresence(dir string, admission consent.Admission, status string) string {
 	if dir == "" || status == manualKeySaved {
 		return status
@@ -256,9 +257,17 @@ func openCodeGoManualPresence(dir string, admission consent.Admission, status st
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 		return ManualKeyMigrationNeeded
 	}
+	revision := readerFileRevision(path)
+	if absent, ok := openCodeGoAbsentRevisions.Load(dir); ok && revision != "" && absent == revision {
+		return ""
+	}
 	state, mode := consent.Current()
-	if state.Fence() != admission.Fence() || !openCodeGoKeyScopeAllowed(state, mode) &&
-		!state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+	if state.Fence() != admission.Fence() || !openCodeGoKeyScopeAllowed(admission.State(), admission.Mode()) ||
+		!openCodeGoKeyScopeAllowed(state, mode) {
+		// A store grant cannot establish absence from ambiguous counters.
+		if state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
+			return ManualKeyMigrationNeeded
+		}
 		return status
 	}
 	var index struct {
@@ -271,6 +280,9 @@ func openCodeGoManualPresence(dir string, admission consent.Admission, status st
 	}
 	if _, ok := index.Providers[toolid.OpenCodeGo]; ok {
 		return manualKeySaved
+	}
+	if revision != "" && readerFileRevision(path) == revision {
+		openCodeGoAbsentRevisions.Store(dir, revision)
 	}
 	return ""
 }
