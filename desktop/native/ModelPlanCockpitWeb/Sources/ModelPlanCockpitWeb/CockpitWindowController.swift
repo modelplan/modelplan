@@ -33,6 +33,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   public static let aboveCockpitLevel = NSWindow.Level(rawValue: widgetLevel.rawValue + 1)
   /// D88: help and hint panels carry this identifier; a press on one is not an outside click.
   public static let helpOverlayIdentifier = NSUserInterfaceItemIdentifier("modelplan.help-overlay")
+  public static let fieldWindowIdentifier = NSUserInterfaceItemIdentifier("modelplan.field")
   #if DEBUG && !MODELPLAN_E2E_JOURNEY
   public static let debugFeelTuningIdentifier = NSUserInterfaceItemIdentifier("modelplan.te-feel-tuning")
   #endif

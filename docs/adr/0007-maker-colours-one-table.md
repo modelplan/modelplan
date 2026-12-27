@@ -4,7 +4,7 @@ Status: accepted by the owner (D131 and D197; Set 1 as D211 on 2026-11-12). Supe
 
 > **Superseded in part by D250 (owner, 2026-11-13).** UI accents (`colour`: tabs, fader strips, record chips, chart series) are the old pastel palette, completed ("Old+"), not Set 1 (D211). Values and alternates are in `desktop/cockpit/README.md`. Rockets keep the website livery, and the one-table rule, fields and checks below still hold. The Set 1 values named below are kept as history.
 >
-> **Rocket livery removed (#2524, 2026-12-25).** The Rocket skin and its art were deleted, so `rocket`, `rocketColour()` and the checks of the rocket/UI split are gone. `livery-shared.json` stays a verbatim copy of the website table. The `rocket` text below is history.
+> **Rocket skin retired (#2524).** The standalone 3D field still uses `rocketColour()` and the website livery. The cockpit no longer opens the field. The shared table and the separation between field colours and UI accents remain in effect.
 
 ## Context
 

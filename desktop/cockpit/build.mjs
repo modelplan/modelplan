@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { cp,readFile,writeFile,mkdir,rm } from 'node:fs/promises';
+import { cp,readFile,writeFile,mkdir,rm,readdir } from 'node:fs/promises';
+import { verifyVisualPack } from '../../scripts/check-visual-pack.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve,relative,dirname,sep } from 'node:path';
@@ -40,9 +41,23 @@ const notices=['MIT: cockpit bridge, schema adapter and community layout.'];
 if (official) {
   // Only this explicit edition reads reserved artwork; the default never does.
   const assets=resolve(repo,'desktop/official-visuals');
+  verifyVisualPack(repo);
+  await cp(resolve(assets,'runtime'),resolve(output,'runtime'),{recursive:true});
+  await cp(resolve(here,'web/field.html'),resolve(output,'field.html'));
+  // D207: the field's fleet r4 rockets read their albedo/material atlases under its asset base, ./assets/art/rockets/, and
+  // (WP-22) the 2D fallback its sprites under ./assets/art/rockets/flat/. They move there from the copied pack (no second
+  // copy), each checked against the reserved-visuals registry.
+  const rocketPack=resolve(output,'runtime/field-scene/rockets'),rocketOut=resolve(output,'assets/art/rockets');await mkdir(resolve(rocketOut,'flat'),{recursive:true});
+  const visualPolicy=JSON.parse(await readFile(resolve(repo,'source-policy.json'),'utf8'));
+  for(const name of [...(await readdir(rocketPack)).filter(name=>name!=='flat'),...(await readdir(resolve(rocketPack,'flat'))).map(name=>'flat/'+name)]){
+    const bytes=await readFile(resolve(rocketPack,name)),expected=visualPolicy.reservedVisuals.binaries['desktop/official-visuals/runtime/field-scene/rockets/'+name];
+    if(!name.endsWith('.webp')||!expected||createHash('sha256').update(bytes).digest('hex')!==expected)throw Error('Unapproved launch-field rocket atlas: '+name);
+    await writeFile(resolve(rocketOut,name),bytes);
+  }
+  await rm(rocketPack,{recursive:true});
   // D43: every provider's mark (src/provider-marks.ts) ships under ./assets/brands/, the filled tiles as their glyphs (#2987).
   const marks=resolve(repo,'desktop/third-party/dock-resources/Resources/Marks'),brands=resolve(output,'assets/brands');await mkdir(brands,{recursive:true});
-  for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','grok.svg':'grok.svg','kiro.svg':'kiro-glyph.svg','amp.svg':'amp.svg','droid.png':'droid-glyph.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
+  for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude-rounded.svg':'claude.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','grok.svg':'grok.svg','kiro.svg':'kiro-glyph.svg','amp.svg':'amp.svg','droid.png':'droid-glyph.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
   await cp(resolve(assets,'LICENSE.md'),resolve(output,'VISUAL-LICENSE.md'));
   // Fonts are independently public OFL assets; keep their notices beside them.
   await cp(resolve(repo,'desktop/third-party/fonts'),resolve(output,'fonts'),{recursive:true});
@@ -55,6 +70,8 @@ if (official) {
   notices.push('Official appearance/artwork: LicenseRef-ModelPlan-Visuals-1.0; see VISUAL-LICENSE.md.','Fonts: OFL-1.1; see fonts/*/OFL.txt and fonts/README.md.','Vendor marks: third-party trademarks, not under our licences; see assets/brands/SOURCES.md.');
 } else {
   notices.push('Community edition excludes reserved artwork.');
+  // The launch field is official only; its page has no place in this edition.
+  await rm(resolve(output,'src/field-page.js'),{force:true});
 }
 await writeFile(resolve(output,'cockpit.css'),css);
 await cp(resolve(repo,'LICENSE'),resolve(output,'LICENSE.txt'));

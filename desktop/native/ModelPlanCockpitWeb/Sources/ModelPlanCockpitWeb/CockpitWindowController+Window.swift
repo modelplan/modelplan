@@ -626,7 +626,7 @@ extension CockpitWindowController {
     #if DEBUG && !MODELPLAN_E2E_JOURNEY
     if id == debugFeelTuningIdentifier, window?.parent is CockpitPanel { return true }
     #endif
-    return id == helpOverlayIdentifier
+    return id == helpOverlayIdentifier || id == fieldWindowIdentifier
   }
   /// macrev2-845-1: a detached cockpit that lands on another display without a drag (the system moved it) is fitted
   /// to that display, as a drop is.

@@ -6,7 +6,8 @@ import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {MAKERS,TOOLS} from '../../../cockpit/.tmp/compiled/src/livery-table.js';
-import {brandColour,resolveColours,deltaE,COLLISION_DELTA_E,NEUTRAL} from '../../../cockpit/.tmp/compiled/src/livery.js';
+import {fieldModel} from '../../../cockpit/.tmp/compiled/src/field-model.js';
+import {rocketColour,brandColour,resolveColours,deltaE,COLLISION_DELTA_E,NEUTRAL} from '../../../cockpit/.tmp/compiled/src/livery.js';
 const cockpit=fileURLToPath(new URL('../../../cockpit/',import.meta.url));
 const lum=hex=>{const [r,g,b]=[1,3,5].map(i=>{const c=parseInt(hex.slice(i,i+2),16)/255;return c<=0.03928?c/12.92:((c+0.055)/1.055)**2.4;});return 0.2126*r+0.7152*g+0.0722*b;};
 const ratio=(a,b)=>{const [x,y]=[lum(a),lum(b)].sort((p,q)=>q-p);return (x+0.05)/(y+0.05);};
@@ -17,7 +18,7 @@ test('COL-2.1-18 D250 (owner 11-13, supersedes D211 Set 1): the old pastel palet
  assert.deepEqual([TOOLS.cursor.colour,TOOLS.copilot.colour,TOOLS.opencode.colour],['#eef2f6','#c08cff','#b5d65a']);
  assert.deepEqual([brandColour('openai'),brandColour('glm'),brandColour('xai'),brandColour('cursor'),brandColour('claude')],['#6aa8ff','#0096ae','#8594a4','#eef2f6','#ff9a6a']);
  assert.equal(brandColour('no-such-vendor'),NEUTRAL);
- const text=readFileSync(new URL('../../../cockpit/src/livery-table.ts',import.meta.url),'utf8');
+ const text=readFileSync(new URL('../../../cockpit/src/livery-table.ts',import.meta.url),'utf8').replace(/,rocket:'#[0-9a-f]{6}'/g,''); // the website colour survives only as `rocket`
  for(const old of ['#10a37f','#3859ff','#f5e642','#f79dcb','#d97757','#8dabfd','#978c0d','#ececec','#b9c2cc','#8f96a0'])assert.ok(!text.includes(old),'old colour '+old);
 });
 test('COL-2.1-18 D250 alternates: same tone, clearly darker; Cursor takes a mid grey; collisions use them',()=>{
@@ -31,7 +32,7 @@ test('COL-2.1-18 D250 alternates: same tone, clearly darker; Cursor takes a mid 
  assert.deepEqual(resolveColours(['openai','glm','cursor','claude']),['#6aa8ff','#0096ae','#eef2f6','#ff9a6a']);
 });
 test('COL-2.1-18 no cockpit source hard-codes the old per-vendor colours',()=>{
- for(const file of ['session-binding']){
+ for(const file of ['field-model','session-binding']){
   const text=readFileSync(new URL('../../../cockpit/src/'+file+'.ts',import.meta.url),'utf8');
   for(const old of ['#6aa8ff','#ff9a6a','#8f7dff','#63d69c','#c08cff','#eef2f6','#b5d65a','#ececec','#b9c2cc'])assert.ok(!text.includes(old),file+' still names '+old);
  }
@@ -60,7 +61,15 @@ test('COL-2.1-18 contrast: every colour reads on the night metal (3:1); on the d
   assert.ok(ratio(s.alt,night)>=2.5||ratio(s.alt,day)>=1.8,key+' alternate readable on one theme');
  }
 });
-test('COL-2.1-18 the vendored copy stays the website table: no app-only colours or alternates in it',()=>{
+test('COL-2.1-18 owner 11-12: D250 palette is UI accents only; rockets keep the website livery, the shared copy stays verbatim',()=>{
+ assert.deepEqual([rocketColour('openai'),rocketColour('glm'),rocketColour('xai')],['#ececec','#b9c2cc','#8f96a0']);
+ assert.deepEqual([brandColour('openai'),brandColour('glm'),brandColour('xai')],['#6aa8ff','#0096ae','#8594a4']);
+ assert.deepEqual([rocketColour('claude'),rocketColour('kimi'),rocketColour('cursor')],['#d97757','#007cff','#f79dcb']);
+  // The launch-field scene paints rockets: its developer colours are the rocket colours, not the UI accents.
+ const m=dev=>fieldModel({id:'a',name:'Synthetic',developerId:dev,recommended:'medium',efforts:[{effort:'medium',label:'Med',star:true,ability:40,cost:.2,time:30}]});
+ assert.equal(m('openai').colour,'#ececec');assert.equal(m('zhipuai').colour,'#b9c2cc');assert.equal(m('anthropic').colour,'#d97757');
+ const field=readFileSync(new URL('../../../cockpit/src/field-model.ts',import.meta.url),'utf8');
+ assert.ok(!/brandColour\(/.test(field),'field-model must not take UI accents');
  const shared=JSON.parse(readFileSync(new URL('../../../cockpit/src/livery-shared.json',import.meta.url),'utf8')).makers;
  assert.equal(shared.openai.colour,'#ececec');assert.equal(shared.zhipuai.colour,'#b9c2cc');assert.equal(shared.xai.colour,'#8f96a0');
  assert.ok(!('alt' in shared.zhipuai)&&!('alt' in shared.xai),'the vendored copy carries no app-only alternates');
@@ -71,5 +80,5 @@ test('D545: GLM #0096ae and DeepSeek #576fff stay >= COLLISION_DELTA_E from ever
   for(const [o,s] of all)if(o!==k)assert.ok(deltaE(MAKERS[k].colour,s.colour)>=COLLISION_DELTA_E,k+' vs '+o);
   assert.ok(deltaE(MAKERS[k].colour,'#62d5ff')>=COLLISION_DELTA_E,k+' vs the news blue');
  }
- assert.equal(MAKERS.zhipuai.colour,'#0096ae');assert.equal(MAKERS.deepseek.colour,'#576fff');
+ assert.equal(MAKERS.zhipuai.colour,'#0096ae');assert.equal(MAKERS.deepseek.colour,'#576fff');assert.equal(MAKERS.deepseek.rocket,'#4d6bfe');
 });

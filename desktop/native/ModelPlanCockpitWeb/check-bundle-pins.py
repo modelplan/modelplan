@@ -19,6 +19,8 @@ GENERATED = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegrat
 COMMITTED_PIN = re.compile(r'"(community|official)"\s*:\s*"[a-f0-9]{64}"')
 # Official bundle prefixes copied from the reserved visuals, and their source paths under the register's prefix.
 RESERVED_SOURCES = (
+    ('runtime/', 'runtime/'),
+    ('assets/art/rockets/', 'runtime/field-scene/rockets/'),
     ('assets/te/', 'te/'),
 )
 THIRD_PARTY = ('assets/brands/', 'assets/SOURCES.md')

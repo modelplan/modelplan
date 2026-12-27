@@ -39,12 +39,42 @@ test('both editions have reproducible bounded manifests; community excludes rese
     const html=readFileSync(root+'index.html','utf8');
     for(const rule of ["connect-src 'none'","frame-src 'none'","object-src 'none'","base-uri 'none'","form-action 'none'"])assert.ok(html.includes(rule));
     // The page runs no timer of its own: every repaint comes from the native side or an input.
-    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')))assert.doesNotMatch(readFileSync(root+name,'utf8'),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);
+    const scene='runtime/field-scene/launch-field.js';
+    assert.equal(Object.hasOwn(manifest.files,scene),edition==='official',scene);
+    assert.equal(Object.hasOwn(manifest.files,'runtime/field-scene/cockpit-scene.bundle.js'),false,'the D39 scene is gone');
+    // Only the field's own page (script and stylesheet link) names the component, and the script imports it dynamically
+    // (glm-618-2: the ban covers every other file).
+    for(const name of Object.keys(manifest.files).filter(name=>/\.(?:js|html|css)$/.test(name)&&name!==scene&&name!=='src/field-page.js'&&name!=='field.html'&&!name.startsWith('runtime/')))assert.doesNotMatch(readFileSync(root+name,"utf8"),/field-scene|cockpit-scene/,name);
+    assert.equal(Object.hasOwn(manifest.files,'field.html'),edition==='official','field.html');
+    if(edition==='official'){
+      assert.match(readFileSync(root+'src/field-page.js','utf8'),/await import\(url\)/);
+      assert.match(readFileSync(root+'src/field-page.js','utf8'),/dim:false/,'native paints the dim (D298)');
+      assert.match(readFileSync(root+'field.html','utf8'),/href="runtime\/field-scene\/launch-field\.css"/);
+    }
+    else for(const gone of ['src/field-page.js','src/field-shape.js'])assert.equal(Object.hasOwn(manifest.files,gone),false);
+    // D207: the scene flies the website's fleet r4 rockets; their atlases ship once, beside the vendor marks under the
+    // scene's base URL (./assets/), byte-equal to the reserved registry, and the community edition has none.
+    const atlases=Object.keys(manifest.files).filter(name=>name.startsWith('assets/art/rockets/'));
+    if(edition==='official'){
+      const policy=JSON.parse(readFileSync(project+'../../source-policy.json','utf8')).reservedVisuals.binaries;
+      const vehicles=['falcon9','falcon-heavy','new-glenn','vulcan','long-march-2f','long-march-5','long-march-3b','starship'];
+      const sprites=atlases.filter(name=>name.startsWith('assets/art/rockets/flat/'));
+      assert.deepEqual(atlases.filter(name=>!sprites.includes(name)).sort(),vehicles.flatMap(v=>['512','256','mat'].map(p=>`assets/art/rockets/${v}-${p}.webp`)).sort());
+      assert.equal(sprites.length,114,'WP-22: the 2D fallback sprites ship with the official edition');
+      for(const name of atlases)assert.equal(manifest.files[name],policy['desktop/official-visuals/runtime/field-scene/rockets/'+name.slice(19)],name);
+      assert.ok(!Object.keys(manifest.files).some(name=>name.startsWith('runtime/field-scene/rockets/')),'atlases ship once');
+      const code=readFileSync(root+scene,'utf8');assert.match(code,/art\/rockets\//);assert.match(code,/art\/rockets\/flat\//);
+      // Offline only: the component names no network host but the three.js shader citation and the SVG/XHTML namespaces.
+      assert.deepEqual([...new Set(code.match(/https?:\/\/[a-z0-9.-]+/gi))].sort(),['http://www.w3.org','https://jcgt.org']);
+    } else assert.deepEqual(atlases,[]);
+    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')&&name!==scene))assert.doesNotMatch(readFileSync(root+name,'utf8'),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);
     if(edition==='official'){assert.ok(Object.hasOwn(manifest.files,'assets/brands/SOURCES.md'));assert.match(readFileSync(root+'NOTICES.txt','utf8'),/Vendor marks: third-party trademarks.*assets\/brands\/SOURCES[.]md/);}
     else assert.equal(existsSync(root+'assets/brands'),false,'community has no vendor marks');
     for(const name of Object.keys(manifest.files)){
-      assert.doesNotMatch(name,/workbench-data|three[.]|^runtime\/|^study\/|^prototype\/|[.]webp$/i);
-      const brands=['openai-white','claude','cursor','copilot','opencode','zai-white','zhipu','x-white','qwen','alibaba','deepseek','kimi-white','minimax','gemini','xiaomi','grok','kiro','amp'].map(mark=>`assets/brands/${mark}.svg`);
+      if(name.startsWith('runtime/'))assert.ok(edition==='official'&&/^runtime\/(manifest\.json|field-scene\/(README\.md|launch-field\.(js|css)))$/.test(name),name);
+      if(name.endsWith('.webp'))assert.ok(atlases.includes(name),name);
+      assert.doesNotMatch(name,/workbench-data|three[.]|^study\/|^prototype\//i);
+      const brands=['openai-white','claude-rounded','claude','cursor','copilot','opencode','zai-white','zhipu','x-white','qwen','alibaba','deepseek','kimi-white','minimax','gemini','xiaomi','grok','kiro','amp'].map(mark=>`assets/brands/${mark}.svg`);
       if(name.endsWith('.svg'))assert.ok(edition==='official'&&['assets/te/deck-silver.svg','assets/te/deck-black.svg','assets/te/logo/ring-silver-ink-24.svg','assets/te/logo/ring-silver-ink-32.svg','assets/te/logo/ring-black-ink-24.svg','assets/te/logo/ring-black-ink-32.svg',...brands].includes(name),`unapproved SVG: ${name}`);
     }
     execFileSync(process.execPath,[project+'build.mjs',...(edition==='official'?['--official']:[])],{stdio:'pipe',env:buildEnv});

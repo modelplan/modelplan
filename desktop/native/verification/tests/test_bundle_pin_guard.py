@@ -104,6 +104,23 @@ class BundlePinGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reserved source: assets/te/deck-silver.svg'):
             guard.write(self.root)
 
+    def test_standalone_field_sources_and_relocated_atlases_are_pinned(self):
+        outputs = {
+            'runtime/field-scene/launch-field.js': ('runtime/field-scene/launch-field.js', b'export {};'),
+            'runtime/field-scene/launch-field.css': ('runtime/field-scene/launch-field.css', b'body{}'),
+            'assets/art/rockets/a.webp': ('runtime/field-scene/rockets/a.webp', PNG + b'atlas'),
+            'assets/art/rockets/flat/f.webp': ('runtime/field-scene/rockets/flat/f.webp', PNG + b'flat'),
+        }
+        for origin, data in outputs.values():
+            self.reserve(origin, data, registered=not guard.is_text(data))
+        build(self.root, 'official', {name: data for name, (_, data) in outputs.items()})
+        guard.write(self.root)
+        for name, (origin, data) in outputs.items():
+            self.reserve(origin, data + b'edited', registered=False)
+            with self.assertRaisesRegex(ValueError, 'reserved source: ' + name):
+                guard.write(self.root)
+            self.reserve(origin, data, registered=False)
+
     def test_third_party_marks_are_outside_the_register(self):
         build(self.root, 'official', {'assets/brands/openai-white.svg': b'<svg/>', 'assets/SOURCES.md': b'sources'})
         guard.write(self.root)
