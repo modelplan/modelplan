@@ -3,6 +3,7 @@ import type { HardwareDisabledPart, HardwareFocus, HardwareFrame, HardwareInput,
 import { COCKPIT_RANGES } from '../../range.js';
 import { keepTape } from './tape-input.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
+import { ladderAngles } from './controls.js';
 import { effortMark } from './dot.js';
 import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
 import type { TE } from './state.js';
@@ -118,10 +119,24 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       owner = next;
     }
     const model = dialModel(c);
+    const efforts = model?.ladder?.efforts;
+    const preview = c.holdingDial ? undefined : c.preview;
+    const ladder = !dial.disabled && efforts?.some(effort => !tierOf(effort)) ? efforts : undefined;
+    const angles = ladder ? ladderAngles(ladder) : [];
+    const currentIndex = ladder?.indexOf(model?.current ?? '') ?? -1;
+    const previewIndex = ladder?.indexOf(preview ?? '') ?? -1;
+    const knobLadder = ladder && {
+      stops: ladder.map((effort, index) => {
+        const tier = tierOf(effort);
+        return { angle: angles[index], ...(tier ? { tier } : { label: effortMark(effort) }) };
+      }),
+      ...(currentIndex >= 0 ? { currentIndex } : {}),
+      ...(previewIndex >= 0 ? { previewIndex } : {}),
+    };
     const currentTier = dial.disabled ? undefined : tierOf(model?.current);
-    const previewTier = dial.disabled || c.holdingDial ? undefined : tierOf(c.preview);
+    const previewTier = dial.disabled ? undefined : tierOf(preview);
     const recommendedTier = tierOf(model?.model.recommended);
-    const fallbackTier = !dial.disabled && !currentTier && !recommendedTier && model?.ladder?.baseline?.basis === 'fallback' ?
+    const fallbackTier = !dial.disabled && currentIndex < 0 && !currentTier && !recommendedTier && model?.ladder?.baseline?.basis === 'fallback' ?
       tierOf(model.base) : undefined;
     const tour = c.tour.frame();
     const words = teHardwareWords[c.appearance.locale];
@@ -133,6 +148,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         owner === 'tour' ? { allowedParts: tourParts } : {}) } : undefined;
     const frame: HardwareFrame = {
       ...current, lamps: lamps(), disabled: disabled(), legends: legends(),
+      ...(knobLadder ? { knobLadder } : {}),
       ...(inputLock ? { inputLock } : {}),
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
@@ -157,9 +173,11 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     focusPart = partId;
   }
 
-  function turn(tier: HardwareTier | undefined) {
+  function turn(tier: HardwareTier | undefined, ladderIndex?: number) {
     // While A/B is held the pair is fixed; a level reported meanwhile is not a new choice.
-    if (tier && !c.holdingDial && available(dial)) c.act('effort:' + tiers.find(([name]) => name === tier)![1]);
+    if (!tier || c.holdingDial || !available(dial)) return;
+    const effort = tier === 'UNMARKED' ? dialModel(c)?.ladder?.efforts[ladderIndex ?? -1] : tiers.find(([name]) => name === tier)?.[1];
+    if (effort && (tier !== 'UNMARKED' || !tierOf(effort))) c.act('effort:' + effort);
   }
 
   /** What the knob is turning. A preview the drag did not leave there means that the page moved on. */
@@ -231,10 +249,10 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
           if (event.phase === 'cancelled') { cancelDrag(held); return true; }
           // Its own turn repaints too, and must not end it.
           drag = undefined;
-          turn(event.tier);
+          turn(event.tier, event.ladderIndex);
           if (event.phase === 'changed') drag = { ...held, subject: subject() }; }
         return true;
-      case 'knobStep': case 'knobScroll': turn(event.tier); return true;
+      case 'knobStep': case 'knobScroll': turn(event.tier, event.ladderIndex); return true;
       case 'knobHold': hold(event.phase === 'started'); return true;
       case 'knobPreviewExit':
         hold(false);

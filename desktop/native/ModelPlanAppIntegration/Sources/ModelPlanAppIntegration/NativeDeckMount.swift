@@ -109,7 +109,7 @@ import WebKit
     private func knobHintText(_ target: KnobHintTarget, english: Bool) -> String {
         switch target {
         case .cap:
-            if lastFrame?.previewTier != nil {
+            if lastFrame?.previewLevel != nil {
                 return english ? "Hold to see current, release to compare · Click to return" : "按住看当前，松开继续比较 · 点一下回当前"
             }
             if knobLearned { return english ? "Turn the edge or scroll to try a tier" : "沿边转或滚动试档" }
@@ -269,10 +269,10 @@ import WebKit
             input.clear()
             controls.legends = []
         }
-        if frame.tour != previous?.tour || frame.currentTier != previous?.currentTier || frame.previewTier != previous?.previewTier ||
+        if frame.tour != previous?.tour || frame.currentLevel != previous?.currentLevel || frame.previewLevel != previous?.previewLevel ||
             frame.recommendedTier != previous?.recommendedTier || frame.fallbackTier != previous?.fallbackTier ||
             frame.disabled != previous?.disabled { dismissKnobHint() }
-        knobLearned = knobLearned || frame.previewTier != nil
+        knobLearned = knobLearned || frame.previewLevel != nil
         lastFrame = frame
         tourOverlay.tour = frame.tour
         if let legends = frame.legends { controls.legends = legends }
@@ -300,12 +300,13 @@ import WebKit
         }
         // Main tracks the presented knob angle. With no known current effort the needle follows the preview
         // or the published resting detent.
-        let known = frame.currentTier != nil
+        let known = frame.currentLevel != nil
         let fallback = input.knob.enabled && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
-        let displayed = (frame.previewTier ?? frame.recommendedTier).flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
+        let displayed = frame.previewLevel ?? frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
         let level = known ? input.knob.shown : displayed
         let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
-        let angle = local ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
+        let angle = local || (input.knob.enabled && level == input.knob.shown)
+            ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition

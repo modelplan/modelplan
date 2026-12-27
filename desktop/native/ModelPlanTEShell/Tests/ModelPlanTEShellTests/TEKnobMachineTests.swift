@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanShellInterface
 import XCTest
 @testable import ModelPlanTEShell
 
@@ -81,6 +82,35 @@ final class TEKnobMachineTests: XCTestCase {
   }
 
   // MARK: rim drag
+
+  func testUnmarkedLastTierDragsBackToXHighAndReturns() {
+    let extra = TEEffortLevel.unmarked(index: 4, label: "EXTR", angle: 120)
+    let k = knob()
+    k.resetSubject(real: extra, enabled: true, offered: [.low, .medium, .high, .xhigh, extra])
+    XCTAssertEqual(k.needleAngle, 120)
+    k.pointerDown(at: TEPoint(0, 0), button: .primary, pointerId: 1)
+    XCTAssertEqual(shownEvents(k.pointerMove(to: TEPoint(0, 26), pointerId: 1)), [.xhigh])
+    XCTAssertEqual(k.needleAngle, 60)
+    let back = k.pointerMove(to: TEPoint(0, 0), pointerId: 1)
+    XCTAssertEqual(shownEvents(back), [extra])
+    XCTAssertEqual(TEKnobInputs.events(for: back, cause: .drag(pointerGen: 1, mode: .capCentre)),
+                   [.knobDrag(.init(partId: "knob", pointerGen: 1, mode: .capCentre, phase: .changed,
+                                    ladderIndex: 4, tier: .unmarked))])
+    k.pointerUp(pointerId: 1)
+    XCTAssertEqual(k.shown, extra)
+    XCTAssertEqual(k.needleAngle, 120)
+  }
+
+  func testUnmarkedStepBeyondMaxKeepsTheNeedleAtTheStop() {
+    let extra = TEEffortLevel.unmarked(index: 5, label: "EXTR", angle: 180)
+    let k = knob()
+    k.resetSubject(real: extra, enabled: true, offered: TEEffortLevel.allCases + [extra])
+    k.pointerDown(at: .zero, button: .primary, pointerId: 1)
+    XCTAssertEqual(shownEvents(k.pointerMove(to: TEPoint(0, 26), pointerId: 1)), [.max])
+    XCTAssertEqual(k.needleAngle, 120)
+    XCTAssertEqual(shownEvents(k.pointerMove(to: .zero, pointerId: 1)), [extra])
+    XCTAssertEqual(k.needleAngle, 120)
+  }
 
   func testRimDragFollowsThePointerAngleFromAnyGrip() {
     let k = knob()
