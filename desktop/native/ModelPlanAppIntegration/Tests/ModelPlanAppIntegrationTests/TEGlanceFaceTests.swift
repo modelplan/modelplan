@@ -211,10 +211,12 @@ import XCTest
     }
 
     /// The Design-captures scenario `3313-te-cause-words`: a refused saved key beside a kept reading and without one.
-    static func drawSavedKeyScenes(into folder: URL, dark: Bool, chinese: Bool) throws {
+    static func drawSavedKeyScenes(into folder: URL, dark: Bool, locale: String) throws {
         let now = try fixture().now
         for (name, scene) in [("kept", "saved_key_kept"), ("no-reading", "saved_key_lost")] {
-            _ = try picture(glance(scene).0, now: now, chinese: chinese, dark: dark, file: "glance-cause-saved-key-\(name)", into: folder)
+            let drawn = try picture(glance(scene).0, now: now, chinese: locale == "zh-CN", dark: dark, file: scene)
+            let file = "glance-cause-saved-key-\(name)-\(dark ? "black" : "silver")-\(locale).png"
+            try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         }
     }
 

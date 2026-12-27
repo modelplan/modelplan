@@ -91,7 +91,11 @@ test("the 2404 scenarios run both opt-in captures from a trusted harness and req
   }
   const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
-  assert.deepEqual(pages.outputs, ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)));
+  // #3313, #3496: what a press of Retry, Read again or Refresh that started no read shows, in both languages.
+  const answers = ["card-retry", "status-menu-retry", "status-menu-retry-problem", "status-menu-retry-problem-several",
+    "status-menu-retry-general", "status-menu-retry-general-te", "subscriptions-retry", "subscriptions-manager-retry"];
+  assert.deepEqual(pages.outputs, [...["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`)),
+    ...["silver", "black"].flatMap((finish) => ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)))]);
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
     .map((name) => `${name}.png`));
 });
@@ -462,7 +466,7 @@ test("the Settings window scenario runs the pull request's capture from a truste
   // The scenes arrive with #3151; this scenario is registered on main before them.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-causes", "models", "privacy", "diag", "about",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
@@ -491,7 +495,8 @@ test("the review scenarios require every finish, language and widget size (#3660
       "single-1000", "single-percentage", "single-window-kept"].map((state) => "deck-mcp-" + state),
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
-      "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
+      "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network",
+      "card-permission-system", "card-failed-signed-out", "glance-cause-saved-key-kept", "glance-cause-saved-key-no-reading"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
     "te-widget-held-preview": ["before", "refreshed", "dropped", "dropped-display"].map((state) => "widget-held-preview-" + state),

@@ -1678,7 +1678,8 @@
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
-        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceFaceTests.swift"
       ],
       "swiftFlags": [
         "-DMODELPLAN_TEST_ONLY_SPI",
@@ -1733,21 +1734,21 @@
         "deck-unread-network-black-en-US.png",
         "deck-unread-network-black-zh-CN.png",
         "card-permission-system-silver-en-US.png",
-        "card-failed-signed-out-silver-en-US.png",
-        "glance-cause-saved-key-kept-silver-en.png",
-        "glance-cause-saved-key-no-reading-silver-en.png",
         "card-permission-system-silver-zh-CN.png",
-        "card-failed-signed-out-silver-zh-CN.png",
-        "glance-cause-saved-key-kept-silver-zh.png",
-        "glance-cause-saved-key-no-reading-silver-zh.png",
         "card-permission-system-black-en-US.png",
-        "card-failed-signed-out-black-en-US.png",
-        "glance-cause-saved-key-kept-black-en.png",
-        "glance-cause-saved-key-no-reading-black-en.png",
         "card-permission-system-black-zh-CN.png",
+        "card-failed-signed-out-silver-en-US.png",
+        "card-failed-signed-out-silver-zh-CN.png",
+        "card-failed-signed-out-black-en-US.png",
         "card-failed-signed-out-black-zh-CN.png",
-        "glance-cause-saved-key-kept-black-zh.png",
-        "glance-cause-saved-key-no-reading-black-zh.png"
+        "glance-cause-saved-key-kept-silver-en-US.png",
+        "glance-cause-saved-key-kept-silver-zh-CN.png",
+        "glance-cause-saved-key-kept-black-en-US.png",
+        "glance-cause-saved-key-kept-black-zh-CN.png",
+        "glance-cause-saved-key-no-reading-silver-en-US.png",
+        "glance-cause-saved-key-no-reading-silver-zh-CN.png",
+        "glance-cause-saved-key-no-reading-black-en-US.png",
+        "glance-cause-saved-key-no-reading-black-zh-CN.png"
       ],
       "verifier": null
     },

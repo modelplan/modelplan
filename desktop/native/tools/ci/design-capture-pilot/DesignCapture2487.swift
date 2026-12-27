@@ -125,7 +125,7 @@ extension G1SettingsJourneys {
                     try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
                     #endif
                     #if MODELPLAN_CAUSE_GLANCE
-                    try TEGlanceFaceTests.drawSavedKeyScenes(into: capture.output, dark: dark, chinese: locale == "zh-CN")
+                    try TEGlanceFaceTests.drawSavedKeyScenes(into: capture.output, dark: dark, locale: locale)
                     #endif
                     for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
