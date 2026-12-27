@@ -184,6 +184,23 @@ test("verified native stack passes per-head admission and joint queue landing wi
   assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"], "GitHub enforces the predecessor separately");
 });
 
+test("#3949 the queue judges all eleven members and rejects a chain beyond the walk limit", async (t) => {
+  const f = await fixture(t, 25);
+  const eleven = await f.evaluate("--group", f.chain[10]);
+  assert.deepEqual(states(eleven), ["success"], eleven[0].description);
+  assert.match(eleven[0].description, /group of 11: gates pass/);
+  f.parent.body = "Process change: yes";
+  f.state.files.set(f.parent.head.sha, [{ filename: "AGENTS.md", status: "modified", patch: "+instruction" }]);
+  const blocked = await f.evaluate("--group", f.chain[10]);
+  assert.deepEqual(states(blocked), ["failure"]);
+  assert.match(blocked[0].description, /#10:.*independent review/);
+  f.parent.body = "";
+  f.state.files.clear();
+  const tooLong = await f.evaluate("--group", f.chain[24]);
+  assert.deepEqual(states(tooLong), ["failure"]);
+  assert.equal(tooLong[0].description, "group does not start on main within 24 PRs");
+});
+
 test("#3949 a red head or missing independent review stops its queue layer and the suffix", async (t) => {
   const f = await fixture(t, 3);
   const target = f.stacks[1];

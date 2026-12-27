@@ -8,6 +8,7 @@ import * as G from "./git.mjs";
 const SHA = /^[0-9a-f]{40}$/;
 const OPEN_PULLS = "/pulls?state=open";
 export const MAIN_REF = "refs/remotes/origin/main";
+export const EVALUATION_BUDGET = 20;
 
 // pending: the reads failed, are incomplete or contradict each other, so they establish nothing. failure: consistent reads
 // establish a policy violation. The lander lets only a failure release lower priorities (async.mjs collectStack).

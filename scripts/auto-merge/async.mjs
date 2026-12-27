@@ -7,7 +7,7 @@ import { admission, admittedMirrorHead, GATE_CREATOR, queueEvidence } from "./ad
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
 import { lastRelease, releaseUrl } from "../merge-gates/release.mjs";
-import { openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
+import { EVALUATION_BUDGET, openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
   outcomes: timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
@@ -161,7 +161,7 @@ function asyncDecision(pr, ctx) {
 // with every five-minute reconciliation, so a candidate in a tier of n waits at most n sweeps. A PR that an earlier sweep
 // found not ready, with an unchanged readiness mark (evidence.mjs), gives way to PRs without such evidence, so n
 // persistent higher-priority PRs give way as their evidence accumulates.
-export const EVALUATION_BUDGET = 20;
+export { EVALUATION_BUDGET };
 // Higher priorities that changed since they were evaluated are evaluated again right before a submission. That has its
 // own bound per run, so a sweep that spent its evaluation budget can still confirm a submission.
 export const REFRESH_BUDGET = 10;
