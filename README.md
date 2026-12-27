@@ -57,6 +57,8 @@ The recommended effort balances ability, cost and time. Turn the knob to compare
 
 When a vendor announces an early reset for your plan, the time tape marks it with the time and "unconfirmed". If it covers your account, you can use what's left today.
 
+<sub>The post in the picture is Tibo's [public announcement](https://x.com/thsottiaux/status/2134162240869916889) on X. The quota is demo data.</sub>
+
 </td>
 <td width="50%" valign="top">
 
