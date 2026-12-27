@@ -74,7 +74,7 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   assert.equal(plan("", registry).npm, false);
 });
 
-test("the 2404 scenarios run both opt-in captures from a trusted harness and require their pictures", () => {
+test("the 2404 scenarios run both opt-in captures from the head's harness and require their pictures", () => {
   const p = plan("Design-captures: 2404-te-settings-pages, 2404-te-window-frames", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
@@ -139,10 +139,10 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   const places = [...harness.matchAll(/\("(deck-light-[\w-]+)", /g)].map((m) => m[1]);
   assert.deepEqual(places, ["deck-light-far-left", "deck-light-far-right", "deck-light-low"]);
   assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
-  // The stored key is a plain text in the harness, which has to build without the app's constant.
   const app = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift", import.meta.url), "utf8");
-  const key = app.match(/deckLightFollowsKey = "(\w+)"/)[1];
-  assert.ok(harness.includes(`set(true, forKey: "${key}")`));
+  assert.match(app, /deckLightFollowsKey = "experimentalDeckLightFollows"/);
+  assert.ok(harness.includes("set(true, forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
+  assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
 });
 
 test("the Where notices wait accepts the account line a full list states below the projects", () => {
@@ -157,7 +157,7 @@ test("the fallback plate scenario takes its sample points from the app's key fra
   assert.match(harness, /for key in keys \{\s*let x = Int\(key\.midX\), y = Int\(key\.maxY\)/);
 });
 
-test("the widget scenarios name tests of their trusted harness, and every picture those tests write", () => {
+test("the widget scenarios name tests of their harness, and every picture those tests write", () => {
   const p = plan("Design-captures: 2592-te-widget-timeout, 2776-te-widget-lamp, 2794-te-widget-float", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
@@ -178,7 +178,7 @@ test("the widget scenarios name tests of their trusted harness, and every pictur
   assert.deepEqual([timeout, lamp, float].map((s) => s.swiftFlags), [[], ["-DMODELPLAN_WIDGET_UNREAD"], []]);
 });
 
-test("the strip and face scenarios name tests of their trusted harness, and every picture those tests write", () => {
+test("the strip and face scenarios name tests of their harness, and every picture those tests write", () => {
   const p = plan("Design-captures: 2848-te-widget-strip, 2088-te-widget-face", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
@@ -186,7 +186,6 @@ test("the strip and face scenarios name tests of their trusted harness, and ever
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   for (const s of p.scenarios) {
     assert.deepEqual(s.harnessFiles, [file]);
-    // Neither captured pull request needs a call main lacks.
     assert.deepEqual(s.swiftFlags, []);
     const [type, method] = s.filter.split("/");
     assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
@@ -220,7 +219,7 @@ test("the widget tile scenario pictures the engine's own scenes at three sizes, 
   assert.ok(harness.includes("drawKeptBalance(into: out)"));
 });
 
-test("the widget state scenario names a test of its trusted harness, and every picture that test writes", () => {
+test("the widget state scenario names a test of its harness, and every picture that test writes", () => {
   const p = plan("Design-captures: 3051-te-widget-states", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
@@ -237,7 +236,7 @@ test("the widget state scenario names a test of its trusted harness, and every p
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 21, 6]);
+  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 22, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
@@ -247,7 +246,7 @@ test("the widget state scenario names a test of its trusted harness, and every p
   ].sort());
 });
 
-test("the Glance fallback plate scenario names a test of its trusted harness, and every picture that test writes", () => {
+test("the Glance fallback plate scenario names a test of its harness, and every picture that test writes", () => {
   const p = plan("Design-captures: 2365-te-glance-fallback-plate", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
@@ -264,7 +263,7 @@ test("the Glance fallback plate scenario names a test of its trusted harness, an
 });
 
 // Runs the Mac job's capture step with stubbed tools for a non-2417 PR that lists both scenarios. The step runs in the
-// pull request's checkout; main's scripts and harness are in $TRUSTED.
+// pull request's checkout. The scripts are in $TRUSTED and the head's archive is in $SCENES.
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -273,7 +272,8 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
-const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "trusted"), GITHUB_ENV: path.join(dir, "env"), HEADLESS_SCRATCH: path.join(dir, "headless") });
+const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
+  HEADLESS_SCRATCH: path.join(dir, "headless"), STARTED: String(Math.floor(Date.now() / 1000)) });
 
 function stagedRun(t) {
     const step = jobSteps().find((item) => item.name === "Capture the declared scenarios");
@@ -286,9 +286,10 @@ function stagedRun(t) {
       fs.mkdirSync(path.join(root, tests), { recursive: true });
       for (const name of ["HostedDesignCapture.swift", "G1SettingsJourneys.swift"]) fs.writeFileSync(path.join(root, tests, name), tag);
       fs.writeFileSync(path.join(root, tests, "PRTest.swift"), tag);
-      if (repo === "trusted") {
+      if (repo === "capture-subject") {
         fs.mkdirSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot"), { recursive: true });
-        for (const name of ["DesignCapture2417.swift", "DesignCapture2487.swift"]) fs.writeFileSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot", name), "trusted");
+        for (const name of ["DesignCapture2417.swift", "DesignCapture2487.swift"]) fs.writeFileSync(path.join(root, "desktop/native/tools/ci/design-capture-pilot", name), tag);
+        fs.cpSync(path.join(root, "desktop"), path.join(stepEnv(dir).SCENES, "desktop"), { recursive: true });
       }
       git(root, "init", "-q");
       git(root, "add", "-A");
@@ -325,11 +326,12 @@ for (const order of [["2417-settings-alerts", "settings-general"], ["settings-ge
       const alerts = id === "2417-settings-alerts";
       assert.equal(run.includes("DesignCapture2417.swift"), alerts, run);
       assert.equal(run.includes("-DMODELPLAN_TEST_ONLY_SPI"), alerts, run);
-      assert.ok(run.includes("HostedDesignCapture.swift=trusted") && run.includes("G1SettingsJourneys.swift=trusted"), run);
+      assert.ok(run.includes("HostedDesignCapture.swift=pr") && run.includes("G1SettingsJourneys.swift=pr"), run);
+      if (alerts) assert.ok(run.includes("DesignCapture2417.swift=pr"), run);
       assert.ok(run.includes("PRTest.swift=pr"), run);
       assert.equal(run.includes("VERIFY"), alerts);
     });
-    assert.match(fs.readFileSync(log, "utf8"), /VERIFY \S*\/trusted\/desktop\/native\/tools\/ci\/design-capture-pilot\/verify\.py PR=4242/);
+    assert.match(fs.readFileSync(log, "utf8"), /VERIFY \S*\/own-scenes\/desktop\/native\/tools\/ci\/design-capture-pilot\/verify\.py PR=4242/);
   });
 }
 
@@ -394,6 +396,13 @@ test("a registry entry cannot name another scenario's id", () => {
   assert.equal(plan("", own).scenarios[0].id, own.default);
 });
 
+test("the capture step refuses to start after the 90-minute deadline", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { step } = stagedRun(t);
+  const r = spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { STARTED: String(Math.floor(Date.now() / 1000) - 5460) } });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^::error::no time left for captures/m);
+});
+
 test("the job's declaration step fails before any capture on a missing declaration", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const step = jobSteps().find((item) => item.id === "captures");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-plan-"));
@@ -402,53 +411,89 @@ test("the job's declaration step fails before any capture on a missing declarati
     fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
   }
   const output = path.join(dir, "output");
-  // The head check step of the job records when it started.
-  const now = Math.floor(Date.now() / 1000);
-  for (const [body, status, started = now] of [["Visual-change: deck", 1], ["Visual-change: none", 0], ["Design-captures: 2487-te-settings", 0],
-    ["Design-captures: 2487-te-settings", 1, now - 5460]]) {
+  fs.cpSync(path.join(dir, "trusted", "desktop"), path.join(dir, "desktop"), { recursive: true });
+  const fixture = registry.scenarios[registry.default].harnessFiles[0];
+  fs.cpSync(new URL(`../../${fixture}`, import.meta.url), path.join(dir, fixture));
+  for (const args of [["init", "-q"], ["add", "desktop"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "head"]]) {
+    assert.equal(spawnSync("git", args, { cwd: dir }).status, 0);
+  }
+  for (const [body, status] of [["Visual-change: deck", 1], ["Visual-change: none", 0], ["Design-captures: 2487-te-settings", 0]]) {
     fs.writeFileSync(output, "");
     fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${SETTINGS};; *) echo '${body}';; esac\n`, { mode: 0o755 });
     const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: dir, encoding: "utf8",
-      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", STARTED: String(started), ...stepEnv(dir) } });
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", ...stepEnv(dir) } });
     assert.equal(r.status, status, body + r.stdout + r.stderr);
     assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), body === "Visual-change: deck", r.stdout);
-    assert.equal(/^::error::no time left for captures/m.test(r.stdout), started !== now, r.stdout);
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
   }
 });
 
-test("a pull request that changes scenes is captured with its own registry and harness, any other with main's", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+test("the declaration step refuses a scene added on main after the head, before the build", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const steps = jobSteps();
+  const step = steps.find((s) => s.id === "captures");
+  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "build"));
+  const { dir, bin, stub } = stagedRun(t);
+  const file = "desktop/native/tools/ci/design-capture-registry.json";
+  const subject = path.join(dir, "capture-subject");
+  const older = structuredClone(registry);
+  delete older.scenarios["2417-settings-alerts"];
+  older.surfaces = [];
+  fs.writeFileSync(path.join(subject, file), JSON.stringify(older));
+  for (const args of [["add", file], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "older"]]) {
+    assert.equal(spawnSync("git", args, { cwd: subject }).status, 0);
+  }
+  for (const source of ["scripts/design-captures-plan.mjs", file]) {
+    fs.cpSync(new URL(`../../${source}`, import.meta.url), path.join(dir, "trusted", source));
+  }
+  stub("gh", `case "$*" in *"/files"*) echo ${SETTINGS};; *) echo 'Design-captures: settings-general, 2417-settings-alerts';; esac`);
+  const output = path.join(dir, "output");
+  const r = spawnSync("bash", ["-e", "-o", "pipefail", "-c", step.run], { cwd: subject, encoding: "utf8",
+    env: { ...stepEnv(dir), PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, PR: "7" } });
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stdout.trim(), "::error::merge main: scene 2417-settings-alerts came after this branch");
+  assert.ok(!fs.existsSync(output));
+});
+
+test("the declaration step takes the head's registry and harness even for a product-only change", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const step = jobSteps().find((item) => item.id === "captures");
   const registryFile = "desktop/native/tools/ci/design-capture-registry.json", pilot = "desktop/native/tools/ci/design-capture-pilot/DesignCapture9999.swift";
   const tests = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
-  for (const [changed, own] of [[registryFile, true], [`${tests}HostedDesignCapture.swift`, true], [`${tests}G1SettingsJourneys.swift`, true],
-    ["desktop/native/tools/ci/design-capture-pilot/verify2487.py", true], [`${tests}OtherTests.swift`, false], [SETTINGS, false]]) {
+  for (const changed of [registryFile, `${tests}HostedDesignCapture.swift`, `${tests}G1SettingsJourneys.swift`,
+    "desktop/native/tools/ci/design-capture-pilot/verify2487.py", `${tests}OtherTests.swift`, SETTINGS]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-own-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const head = path.join(dir, "head");
     for (const file of ["scripts/design-captures-plan.mjs", registryFile]) fs.cpSync(new URL(`../../${file}`, import.meta.url), path.join(dir, "trusted", file));
     fs.mkdirSync(path.join(head, path.dirname(pilot)), { recursive: true });
+    fs.mkdirSync(path.join(dir, "trusted", path.dirname(pilot)), { recursive: true });
+    fs.writeFileSync(path.join(dir, "trusted", pilot), "newer main");
     fs.mkdirSync(path.join(head, "desktop/native/ModelPlanAppIntegration/Tests"), { recursive: true });
     fs.writeFileSync(path.join(head, "desktop/native/ModelPlanAppIntegration/Tests/a.swift"), "head");
     fs.writeFileSync(path.join(head, pilot), "head");
     const scenes = { ...registry, scenarios: { ...registry.scenarios, "9999-own": { ...registry.scenarios[registry.default], harnessFiles: [pilot] } } };
     fs.writeFileSync(path.join(head, registryFile), JSON.stringify(scenes));
+    if (changed !== registryFile) {
+      const newer = structuredClone(scenes);
+      newer.scenarios["9999-own"].filter = "Newer/testNewer";
+      fs.writeFileSync(path.join(dir, "trusted", registryFile), JSON.stringify(newer));
+    }
     const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: head, encoding: "utf8" });
     for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]]) assert.equal(git(...args).status, 0);
     fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${changed};; *) echo 'Design-captures: 9999-own';; esac\n`, { mode: 0o755 });
     const env = stepEnv(dir);
     const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: head, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`,
       RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, "output"), GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "head-sha", STARTED: String(Math.floor(Date.now() / 1000)), ...env } });
-    assert.equal(r.status, own ? 0 : 1, r.stdout + r.stderr);
-    const from = path.join(dir, own ? "own-scenes" : "trusted");
-    assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), new RegExp(`^SCENES=${from}$`, "m"));
-    assert.equal(/^MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=head-sha$/m.test(fs.readFileSync(env.GITHUB_ENV, "utf8")), own);
-    if (own) assert.equal(fs.readFileSync(path.join(from, pilot), "utf8"), "head");
-    else assert.match(r.stdout, /Unknown design-capture scenario "9999-own"/);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const output = fs.readFileSync(path.join(dir, "output"), "utf8");
+    assert.equal(JSON.parse(output.split("\n")[0].slice("plan=".length)).scenarios[0].filter, scenes.scenarios["9999-own"].filter);
+    const from = path.join(dir, "own-scenes");
+    assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), new RegExp(`^SCENES=${from}$`, "m"), changed);
+    assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), /^MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=head-sha$/m);
+    assert.equal(fs.readFileSync(path.join(from, pilot), "utf8"), "head");
   }
 });
 
-test("the Settings window scenario runs the pull request's capture from a trusted harness and requires every picture", () => {
+test("the Settings window scenario runs the pull request's capture from its harness and requires every picture", () => {
   const p = plan("Design-captures: 3151-te-settings-window", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
@@ -461,7 +506,7 @@ test("the Settings window scenario runs the pull request's capture from a truste
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
   const notices = ["allowed_on", "allowed_off", "not_asked_on", "not_asked_off", "denied_on", "denied_off"];
-  // The scenes arrive with #3151; this scenario is registered on main before them.
+  // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
   const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "about",
@@ -471,7 +516,7 @@ test("the Settings window scenario runs the pull request's capture from a truste
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
 
-test("the first-run scenario runs the pull request's capture from a trusted harness and requires every picture (#2976)", () => {
+test("the first-run scenario runs the pull request's capture from its harness and requires every picture (#2976)", () => {
   const p = plan("Design-captures: 2976-te-first-run", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, true, "the page is the official build");
