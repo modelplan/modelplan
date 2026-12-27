@@ -4,7 +4,7 @@ import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredRows, expiredStatus, expiryLead, isTapeEstimate, tapeEventMark } from '../quota-events.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -25,6 +25,24 @@ import { countedDay, sameLocalDay } from '../usage.js';
 function labelReset(c: TE, label: string, time: string, reset: string, depleted: boolean) {
   const full = label + ' · ' + teResetText(c.appearance.locale, reset, depleted);
   return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
+}
+
+/** ZCode's MCP calls left (#3028), only while the reading beside them is the observed one: after the reset, or in a preview
+ *  that projects another allowance, the row keeps its plain name. */
+function callsLeft(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string | undefined {
+  const { limitKey, mcpRemaining } = window.wire;
+  if (limitKey !== 'mcp' || mcpRemaining == null || window.remaining === null) return undefined;
+  const at = now + readingOffset(c, now);
+  if (window.reset <= at || projectedRemaining(window, row.stale || window.stale ? now : at, now) !== window.remaining) return undefined;
+  return teMCPRemaining(c.appearance.locale, mcpRemaining);
+}
+
+/** A window row's name as HTML, on one subscription's page. Only there does the MCP count stand: a labelled value cell keeps
+ *  the plain name, and the Glance shows no count. The count is a number of the reading, so an old or kept one is greyed. */
+function rowName(c: TE, window: QuotaWindow, row: QuotaRow, now: number): string {
+  const count = callsLeft(c, window, row, now);
+  const name = html(count ?? c.local(window.wire.label));
+  return count && (row.stale || window.stale) ? `<span class="te-muted">${name}</span>` : name;
 }
 
 export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now: number, showLabel: boolean | string, emphasized: boolean, compactWindow = '', narrow = false): string {
@@ -72,7 +90,10 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     const date = new Date(at);
     return teGlanceWords[c.appearance.locale].read(dayOffset(now, at) === 0 ? c.shortTime(at) : (date.getMonth() + 1) + '/' + date.getDate());
   };
-  const keptLine = !keptWindow ? '' : narrow ? joined(label, readWords()) : joined(label, words.noNewReading);
+  // #3028: a kept MCP count is an old figure in its row's name, so that row's line also says when it was read.
+  const keptCount = showLabel === false && !narrow && keptWindow && !!callsLeft(c, window, row, now);
+  const keptLine = !keptWindow ? '' : narrow ? joined(label, readWords()) :
+    joined(label, words.noNewReading, keptCount ? readWords() : '');
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
   const gap = !c.tapeOffset && gapStart(window, row, now) !== null;
@@ -125,7 +146,7 @@ export function windowRow(c: TE, window: QuotaWindow, row: QuotaRow, now: number
   const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
   const pace = windowNote(c, window, row, now);
   return `<div class="te-window-row" role="row"><span class="te-window-label" role="rowheader">
-      <b>${html(c.local(window.wire.label))}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
+      <b>${rowName(c, window, row, now)}</b>${period ? `<small>${html(period)}</small>` : ''}</span>
       <span role="cell">${value(c, window, row, now, false, true)}</span>
       <span class="te-muted" role="cell">${html(pace)}</span></div>`;
 }
@@ -353,11 +374,10 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
     planWide(window) && window.wire.role === 'weekly' ? 1 : 2;
   const rows = [...row.windows].sort((a, b) => rank(a) - rank(b)).map(window => {
     const period = teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, c.local(window.wire.label));
-    const label = c.local(window.wire.label);
     // A run-out is a fact on the first line; what it assumes stands under it.
     const [note, basis = ''] = windowNote(c, window, row, now).split(/ ?[（(]/);
     return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
-      <b class="te-home-line-one">${html(label)}</b><small class="te-home-line-two" title="${html(period)}">${html(period)}</small>
+      <b class="te-home-line-one">${rowName(c, window, row, now)}</b><small class="te-home-line-two" title="${html(period)}">${html(period)}</small>
       </span><span role="cell">${value(c, window, row, now, false, window === tightest)}</span>
       <span class="te-home-window-note" role="cell"><small class="te-home-line-one${basis ? ' te-home-fact' : ''}">${html(note)}</small>${
         basis ? ` <small class="te-home-line-two">${html(basis.replace(/[）)]$/, ''))}</small>` : ''}</span></div>`;

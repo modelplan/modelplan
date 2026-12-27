@@ -2141,6 +2141,51 @@ test("owner builds and walkthroughs verify the engine built from the selected co
   assert.ok(steps.findIndex(s => s.uses === pin) < steps.indexOf(pack));
 });
 
+product.test("CLI release records the upgrade check before building", { skip: !HAVE_YAML && "PyYAML unavailable" }, (t) => {
+  const root = new URL("../../", import.meta.url);
+  const text = fs.readFileSync(new URL(".github/workflows/release.yml", root), "utf8");
+  const steps = parseWorkflowYaml(text).doc.jobs.build.steps;
+  const checkout = steps.findIndex(s => s.run === 'git checkout -q --detach "$SHA"');
+  const upgrade = steps.findIndex(s => s.name === "Record CLI upgrade check");
+  const suite = steps.findIndex(s => s.run === "go test ./...");
+  const build = steps.findIndex(s => s.name === "Build");
+  assert.ok(checkout >= 0 && checkout < upgrade && upgrade < suite && suite < build);
+  const step = steps[upgrade];
+  assert.equal(step["working-directory"], "cli");
+  assert.equal(step.shell, "bash");
+  assert.equal(step.if, undefined);
+  assert.equal(step["continue-on-error"], undefined);
+  const sha = "a".repeat(40);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "cli-upgrade-"));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const version = JSON.parse(fs.readFileSync(new URL("claude-code/cli-pin.json", root))).version;
+  const cases = [
+    "TestUpgradeFixtureMatchesPinnedRelease",
+    "TestUpgradeReadsStateOfTheLastRelease",
+    "TestUpgradeKeepsStateOfTheLastReleaseWhenWriting",
+  ];
+  const run = (status, results) => {
+    const stub = `go() {
+      test "$*" = 'test -count=1 -v -run ^(${cases.join("|")})$ ./cmd/modelplan' || return 2
+      echo '    Upgrade fixture v${version}'
+      printf '%s\n' ${results.map(name => `'--- PASS: ${name} (0.00s)'`).join(" ")}
+      return ${status}
+    }`;
+    return spawnSync("bash", ["-e", "-o", "pipefail", "-c", stub + "\n" + step.run], {
+      encoding: "utf8", env: { ...process.env, SHA: sha, RUNNER_TEMP: temp },
+    });
+  };
+  const result = run(0, cases);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(sha));
+  assert.ok(result.stdout.includes(`Upgrade fixture v${version}`));
+  for (const name of cases) {
+    assert.ok(result.stdout.includes(`--- PASS: ${name}`));
+    assert.notEqual(run(0, cases.filter(c => c !== name)).status, 0);
+  }
+  assert.notEqual(run(1, cases).status, 0);
+});
+
 // #3541: the release workflow comes from main and its tools from the accepted commit, which may be older. Run the
 // workflow's own scripts in both kinds of checkout; the stand-in python3 refuses a script or flag the checkout lacks.
 test("macos-release packages a commit from before the source CLI build and one with it (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
