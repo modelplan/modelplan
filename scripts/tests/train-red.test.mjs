@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DEPENDENCY_INSTALL_STEPS, publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
+import { judgeIssues } from "../approved-target.mjs";
 import { milestoneProblems } from "../train/candidate-routes.mjs";
 import { runTrainRequeue } from "../train/requeue.mjs";
 import { sharedMacMembers } from "../train/shared-mac.mjs";
@@ -459,6 +460,62 @@ async function withIncident(x) {
 }
 const write = (x, plan) => openRevert({ gh: x.w.gh, reader: x.w.gh, plan, repo: "modelplan/modelplan", cwd: x.f.dir, pushUrl: x.remote, readRange: x.range });
 
+test("#3953: the revert gets an approval check after recording even if the opening check ran first", async (t) => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
+  const events = workflow.match(/\n  pull_request:\n(?:    #.*\n)*    types: \[([^\]]+)\]/)[1].split(", ");
+  for (const early of [true, false]) {
+    const x = writerFixture();
+    t.after(x.done);
+    const plan = await withIncident(x);
+    const incident = x.w.issues[plan.incident];
+    incident.html_url = "https://github.com/modelplan/modelplan/issues/" + plan.incident;
+    const checks = [];
+    let pr, merge;
+    const check = async (action) => {
+      if (!events.includes(action)) return;
+      const repository = {
+        ["p" + pr.number]: pr,
+        ["i" + plan.incident]: { ...incident, state: "OPEN", author: { __typename: "Bot", login: "github-actions" },
+          milestone: null, issueDependenciesSummary: { blockedBy: 0 }, blockedBy: { nodes: [] } },
+      };
+      globalThis.fetch = async () => Response.json({ data: { repository } });
+      const cwd = process.cwd();
+      try {
+        process.chdir(x.f.dir);
+        const verdicts = await judgeIssues([{ number: pr.number, head: merge, named: [] }], { env: { GITHUB_TOKEN: "test" } });
+        checks.push(verdicts.get(pr.number));
+      } finally { process.chdir(cwd); }
+    };
+    const { post, patch } = x.w.gh;
+    x.w.gh.post = async (path, body) => {
+      if (path.endsWith("/labels")) throw new Error("labels unavailable");
+      const result = await post(path, body);
+      if (path === "/pulls") {
+        const head = x.f.run("rev-parse", "HEAD");
+        merge = x.f.run("commit-tree", head + "^{tree}", "-p", plan.red, "-p", head, "-m", "PR merge");
+        pr = { ...body, number: result.number, state: "OPEN", headRefName: body.head, headRefOid: head,
+          isCrossRepository: false, author: { __typename: "User", login: "author" } };
+        if (early) await check("opened");
+      }
+      return result;
+    };
+    x.w.gh.patch = async (path, body) => {
+      const result = await patch(path, body);
+      if (path === "/pulls/" + pr.number) {
+        assert.notEqual(body.title, pr.title, "GitHub needs a real title change");
+        Object.assign(pr, body);
+        await check("edited");
+      }
+      return result;
+    };
+    await write(x, plan);
+    if (early) assert.match(checks[0].problems[0], /names no issue/);
+    else await check("opened");
+    assert.equal(checks.length, 2);
+    assert.equal(checks.at(-1).exempt, true, "the last check sees the recorded revert");
+  }
+});
+
 test("canary: one reviewed revert PR; repeated completions find and record it, never a second", async () => {
   const x = writerFixture();
   try {
@@ -469,12 +526,16 @@ test("canary: one reviewed revert PR; repeated completions find and record it, n
     assert.match(x.w.prs[0].body, /^Reverts #12 /);
     const st = parseState(x.w.issues[plan.incident].body);
     assert.equal(st.revertPr, x.w.prs[0].number);
+    const head = spawnSync("git", ["rev-parse", REVERT_BRANCH(12, x.plan.sha)], { cwd: x.remote, encoding: "utf8" }).stdout.trim();
+    assert.match(head, /^[0-9a-f]{40}$/);
+    assert.equal(st.revertHead, head);
     // A duplicate completion: the incident records the PR, so the reducer plans nothing and the writer would skip.
     assert.equal(await withIncident(x).catch(() => null), null);
     assert.deepEqual(await write(x, plan), { skipped: "incident" });
     // Lost record (the incident patch failed): the writer finds the PR by its branch and records it.
     x.w.issues[plan.incident].body = renderIncident({ ...st, revertPr: null }, "modelplan/modelplan");
     assert.deepEqual(await write(x, plan), { recorded: x.w.prs[0].number });
+    assert.equal(parseState(x.w.issues[plan.incident].body).revertHead, null, "a pre-existing branch is not proof of authorship");
     assert.equal(x.w.prs.length, 1);
     assert.equal(posts(x.w, /^\/pulls$/).length, 1);
   } finally { x.done(); }
