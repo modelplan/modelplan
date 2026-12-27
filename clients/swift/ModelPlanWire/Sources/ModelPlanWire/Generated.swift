@@ -863,6 +863,122 @@ public enum RowsDisplayEnd: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct RowsDisplayEventCandidate: Codable, Sendable {
+    public let `kind`: RowsDisplayEventKind
+    public let `status`: RowsDisplayEventStatus
+    public let `priority`: Int
+    public let `at`: WireTimestamp
+    public let `expiresAt`: WireTimestamp
+    public let `windowId`: String?
+    public let `dateOnly`: Bool?
+    private enum CodingKeys: String, CodingKey {
+        case `kind`
+        case `status`
+        case `priority`
+        case `at`
+        case `expiresAt`
+        case `windowId`
+        case `dateOnly`
+    }
+    public init(`kind`: RowsDisplayEventKind, `status`: RowsDisplayEventStatus, `priority`: Int, `at`: WireTimestamp, `expiresAt`: WireTimestamp, `windowId`: String? = nil, `dateOnly`: Bool? = nil) throws {
+        self.`kind` = `kind`
+        self.`status` = `status`
+        self.`priority` = `priority`
+        self.`at` = `at`
+        self.`expiresAt` = `expiresAt`
+        self.`windowId` = `windowId`
+        self.`dateOnly` = `dateOnly`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`kind` = try c.decode(RowsDisplayEventKind.self, forKey: .`kind`)
+        self.`status` = try c.decode(RowsDisplayEventStatus.self, forKey: .`status`)
+        self.`priority` = try c.decode(Int.self, forKey: .`priority`)
+        self.`at` = try c.decode(WireTimestamp.self, forKey: .`at`)
+        self.`expiresAt` = try c.decode(WireTimestamp.self, forKey: .`expiresAt`)
+        if c.contains(.`windowId`), try c.decodeNil(forKey: .`windowId`) { throw WireDecodeError.invalidIdentity }
+        self.`windowId` = try? c.decodeIfPresent(String.self, forKey: .`windowId`)
+        if c.contains(.`dateOnly`), try c.decodeNil(forKey: .`dateOnly`) { throw WireDecodeError.invalidIdentity }
+        self.`dateOnly` = try? c.decodeIfPresent(Bool.self, forKey: .`dateOnly`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`kind`, forKey: .`kind`)
+        try c.encode(`status`, forKey: .`status`)
+        try c.encode(`priority`, forKey: .`priority`)
+        try c.encode(`at`, forKey: .`at`)
+        try c.encode(`expiresAt`, forKey: .`expiresAt`)
+        try c.encodeIfPresent(`windowId`, forKey: .`windowId`)
+        try c.encodeIfPresent(`dateOnly`, forKey: .`dateOnly`)
+    }
+    private func validate() throws {
+        guard `priority` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `priority` <= 2 else { throw WireDecodeError.invalidBound }
+    }
+}
+
+public enum RowsDisplayEventKind: Codable, Sendable, Equatable {
+    case `reset`
+    case `restore`
+    case `overage`
+    case `forecast`
+    case `announced`
+    case `confirmed`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "reset": self = .`reset`
+        case "restore": self = .`restore`
+        case "overage": self = .`overage`
+        case "forecast": self = .`forecast`
+        case "announced": self = .`announced`
+        case "confirmed": self = .`confirmed`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`reset`: return "reset"
+        case .`restore`: return "restore"
+        case .`overage`: return "overage"
+        case .`forecast`: return "forecast"
+        case .`announced`: return "announced"
+        case .`confirmed`: return "confirmed"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+public enum RowsDisplayEventStatus: Codable, Sendable, Equatable {
+    case `confirmed`
+    case `estimated`
+    case `announced`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "confirmed": self = .`confirmed`
+        case "estimated": self = .`estimated`
+        case "announced": self = .`announced`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`confirmed`: return "confirmed"
+        case .`estimated`: return "estimated"
+        case .`announced`: return "announced"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public struct RowsExpiryState: Codable, Sendable {
     public let `state`: RowsState
     public let `reason`: RowsReason
@@ -1233,6 +1349,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
     public let `availabilityNotice`: RowsQuotaAvailabilityNotice?
     public let `headline`: RowsQuotaHeadline?
     public let `balance`: RowsQuotaBalance?
+    public let `events`: [RowsDisplayEventCandidate]?
     private enum CodingKeys: String, CodingKey {
         case `from`
         case `state`
@@ -1247,8 +1364,9 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         case `availabilityNotice`
         case `headline`
         case `balance`
+        case `events`
     }
-    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay], `availabilityNotice`: RowsQuotaAvailabilityNotice? = nil, `headline`: RowsQuotaHeadline? = nil, `balance`: RowsQuotaBalance? = nil) throws {
+    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay], `availabilityNotice`: RowsQuotaAvailabilityNotice? = nil, `headline`: RowsQuotaHeadline? = nil, `balance`: RowsQuotaBalance? = nil, `events`: [RowsDisplayEventCandidate]? = nil) throws {
         self.`from` = `from`
         self.`state` = `state`
         self.`available` = `available`
@@ -1262,6 +1380,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`availabilityNotice` = `availabilityNotice`
         self.`headline` = `headline`
         self.`balance` = `balance`
+        self.`events` = `events`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -1285,6 +1404,8 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`headline` = try? c.decodeIfPresent(RowsQuotaHeadline.self, forKey: .`headline`)
         if c.contains(.`balance`), try c.decodeNil(forKey: .`balance`) { throw WireDecodeError.invalidIdentity }
         self.`balance` = try? c.decodeIfPresent(RowsQuotaBalance.self, forKey: .`balance`)
+        if c.contains(.`events`), try c.decodeNil(forKey: .`events`) { throw WireDecodeError.invalidIdentity }
+        self.`events` = try? c.decodeIfPresent([RowsDisplayEventCandidate].self, forKey: .`events`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -1303,6 +1424,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         try c.encodeIfPresent(`availabilityNotice`, forKey: .`availabilityNotice`)
         try c.encodeIfPresent(`headline`, forKey: .`headline`)
         try c.encodeIfPresent(`balance`, forKey: .`balance`)
+        try c.encodeIfPresent(`events`, forKey: .`events`)
     }
     private func validate() throws {
     }

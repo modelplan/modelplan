@@ -661,6 +661,16 @@ export type WireDesktopNotice = {
   readonly "windowId"?: string;
 };
 
+export type WireDisplayEventCandidate = {
+  readonly "at": string;
+  readonly "dateOnly"?: boolean;
+  readonly "expiresAt": string;
+  readonly "kind": "reset" | "restore" | "overage" | "forecast" | "announced" | "confirmed";
+  readonly "priority": number;
+  readonly "status": "confirmed" | "estimated" | "announced";
+  readonly "windowId"?: string;
+};
+
 export type WireDisplayMessage = {
   readonly "args": WireDisplayMessageArgs;
   readonly "key": "summary.ready" | "summary.consentChanged" | "summary.readersOff" | "summary.noConsent" | "summary.noQuota" | "summary.reading" | "summary.action";
@@ -753,6 +763,7 @@ export type WireQuotaDisplay = {
   readonly "available": boolean;
   readonly "balance"?: WireQuotaBalance;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
+  readonly "events"?: ReadonlyArray<WireDisplayEventCandidate>;
   readonly "from"?: string;
   readonly "headline"?: WireQuotaHeadline;
   readonly "limitingWindowId"?: string;
@@ -4399,6 +4410,57 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "DisplayEventCandidate": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "dateOnly": {
+        "type": "boolean"
+      },
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "reset",
+          "restore",
+          "overage",
+          "forecast",
+          "announced",
+          "confirmed"
+        ],
+        "type": "string"
+      },
+      "priority": {
+        "maximum": 2,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "status": {
+        "enum": [
+          "confirmed",
+          "estimated",
+          "announced"
+        ],
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "status",
+      "priority",
+      "at",
+      "expiresAt"
+    ],
+    "type": "object"
+  },
   "DisplayMessage": {
     "additionalProperties": false,
     "properties": {
@@ -4864,6 +4926,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 2,
         "minItems": 2,
+        "type": "array"
+      },
+      "events": {
+        "items": {
+          "$ref": "#/$defs/DisplayEventCandidate"
+        },
+        "maxItems": 256,
         "type": "array"
       },
       "from": {

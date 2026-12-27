@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { WireAccount, WireCockpitData, WireQuotaDisplay, WireRow, WireWindow } from '../../generated/wire.js';
+import type { WireAccount, WireCockpitData, WireDisplayEventCandidate, WireQuotaDisplay, WireRow, WireWindow } from '../../generated/wire.js';
 import { teMonth } from '../strings/te/quota.js';
 import { cockpitMembers, isHiddenTool, memberOrder, unavailableMember } from '../members.js';
 import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../prototype-data-adapter.js';
@@ -40,6 +40,11 @@ export interface QuotaWindow {
   pace: 'tight' | 'on_track' | 'surplus' | 'exhausted' | 'full' | null;
 }
 
+type DisplayEvent = Pick<WireDisplayEventCandidate, 'kind' | 'status' | 'priority' | 'dateOnly' | 'windowId'> & {
+  readonly at: number;
+  readonly expiresAt: number;
+};
+
 export interface QuotaRow {
   id: string;
   unstable: boolean;
@@ -48,7 +53,8 @@ export interface QuotaRow {
   account?: DisplayAccount;
   readonly toolDeadlines: readonly number[];
   /** Q2: Go's verdict for this moment. The fields below only spell it out; this page decides none of them. */
-  display: WireQuotaDisplay;
+  display: Omit<WireQuotaDisplay, 'events'>;
+  readonly eventCandidates?: readonly DisplayEvent[];
   consent: boolean;
   failed: boolean;
   stale: boolean;
@@ -147,7 +153,11 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
       forecastAt: unknownReset ? forecastAt : runOut, full: !!shown && wire.full === true,
       pace: stale || kept || !shown ? null : forecastPace(data, row.id, account, wire, now) };
   });
-  const display = verdict;
+  const { events, ...withoutEvents } = verdict;
+  const display = events ? withoutEvents : verdict;
+  const eventCandidates = events?.filter(event => time(event.expiresAt) > now && time(event.at) > now)
+    .map(({ kind, status, priority, dateOnly, windowId, at, expiresAt }) =>
+      ({ kind, status, priority, dateOnly, windowId, at: time(at), expiresAt: time(expiresAt) }));
   const workingUntil = !account || consent || stale || display.state === 'none' ? null : accountWorkingUntil({
     ...account,
     activity: account.activity?.filter(activity => {
@@ -165,7 +175,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   return { id, row: tool, unstable, reserve, account: admitted && displayAccount(admitted), toolDeadlines,
     walletUntil: time(account?.credits?.displayUntil),
     workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline),
-    display, consent, failed, stale, observed, windows };
+    display, eventCandidates, consent, failed, stale, observed, windows };
 }
 
 /** When a one-time grant (Kiro bonus credits) lapses; Infinity for every other window. The engine gives a grant the role
@@ -225,6 +235,7 @@ export const readingCurrent = (row: QuotaRow): boolean =>
 export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
   const next = Math.min(...rows.flatMap(row => [row.workingUntil ?? NaN, time(row.account?.nextChangeAt), row.walletUntil,
     ...(row.account?.quotaDisplay?.map(entry => time(entry.from)) ?? row.toolDeadlines ?? []),
+    ...(row.eventCandidates ?? []).map(event => event.expiresAt),
     ...row.windows.flatMap(window => [window.reset, window.runOut ?? NaN, time(window.wire.displayUntil)])])
     .filter(value => value > now));
   return Number.isFinite(next) ? next : null;

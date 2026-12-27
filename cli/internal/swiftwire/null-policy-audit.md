@@ -186,6 +186,9 @@ containers and failure ID retain their required-key checks.
 | rows.Account.WidgetRefill | forbidden | [widget_refill.go](../appserver/widget_refill.go), `widgetRefills.apply` (P2-48): one confirmed refill of the shown window, a one-shot cue keyed by its observation time; absent without `widgetRefillV1` and whenever nothing was confirmed. Null is refused; a malformed cue is dropped and the bar is updated directly. |
 | rows.WidgetRefill.FromEmpty | forbidden | [widget_refill.go](../appserver/widget_refill.go): present only when the shown window reset and the display moved to another window. Omission means the fill starts from the bar as drawn; null is refused; a malformed value reads as absent. |
 | rows.QuotaDisplay.From | forbidden | Same projection (Q2), `quotaTimeline`: absent on the first entry, which holds at the snapshot. |
+| rows.QuotaDisplay.Events | forbidden | `WithDisplayEvents` attaches complete candidate lists only for a negotiated cockpit display. Omission uses the common timeline adapter. |
+| rows.DisplayEventCandidate.WindowID | forbidden | `displayEvents` omits the window on an account-wide restoration or published reset. |
+| rows.DisplayEventCandidate.DateOnly | forbidden | `displayEvents` sets true only for a publication with date precision. Omission means a timed event. |
 | rows.QuotaDisplay.AvailabilityNotice | forbidden | `quotaAvailabilityNotice`: absent when the account is usable or awaiting consent. |
 | rows.QuotaAvailabilityNotice.ShowWithAvailable | forbidden | `quotaAvailabilityNotice`: omission keeps the available list ahead of the notice. |
 | rows.QuotaAvailabilityNotice.Detail | forbidden | `quotaAvailabilityNotice`: present for expired readings and describes the next successful read. |

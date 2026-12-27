@@ -616,6 +616,7 @@ func (s *Server) startPolicy(r wire.Request, query, control, data, private bool,
 	base = context.WithValue(base, windowDeadlinesContextKey{}, s.clientCapabilities[CapabilityWindowDeadlinesV1])
 	base = context.WithValue(base, quotaDisplayContextKey{}, s.clientCapabilities[CapabilityQuotaDisplayV1])
 	base = context.WithValue(base, displayMessagesContextKey{}, s.clientCapabilities[CapabilityDisplayMessagesV1])
+	base = context.WithValue(base, displayEventsContextKey{}, s.clientCapabilities[CapabilityDisplayEventsV1])
 	base = context.WithValue(base, windowExpiryContextKey{}, s.clientCapabilities[CapabilityWindowExpiryV1])
 	base = context.WithValue(base, localUsageContextKey{}, s.clientCapabilities[CapabilityLocalUsageV1])
 	base = context.WithValue(base, lastCauseContextKey{}, s.clientCapabilities[CapabilityLastCauseV1])

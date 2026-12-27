@@ -29,10 +29,12 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
   return window.remaining;
 }
 
-export type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
-export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean };
+type Candidate = NonNullable<QuotaRow['eventCandidates']>[number];
+export type EventKind = Candidate['kind'];
+export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean;
+  priority?: number; status?: Candidate['status'] };
 
-const eventPriority = ({ kind }: QuotaEvent) => kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0;
+const eventPriority = ({ kind, priority }: QuotaEvent) => priority ?? (kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0);
 
 export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
   const first = ordered[0];
@@ -41,7 +43,7 @@ export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
     ordered.find(event => event.at - first.at <= HOUR / 4 && eventPriority(event) === 1) ?? first;
 }
 
-export const isTapeEstimate = (event: QuotaEvent) => eventPriority(event) !== 0;
+export const isTapeEstimate = (event: QuotaEvent) => event.status ? event.status !== 'confirmed' : eventPriority(event) !== 0;
 
 type EventSource = { readonly details?: Pick<WireCockpitDetails, 'resetEvents' | 'peaks'> | null };
 
@@ -90,6 +92,19 @@ export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: numbe
     }
     const blocked = windows.filter(window => !window.full && window.remaining === 0);
     allBlocked &&= blocked.length > 0;
+    if (row.eventCandidates) {
+      for (const candidate of row.eventCandidates) {
+        const { at, expiresAt, kind, priority, status, dateOnly, windowId } = candidate;
+        if (at <= now || expiresAt <= now) continue;
+        const window = windowId ? windows.find(item => item.wire.id === windowId) : undefined;
+        if (windowId && !window) continue;
+        const event = { row, window, at, kind, priority, status, dateOnly };
+        if (kind === 'forecast') runOuts.push(event);
+        if (at <= end) events.push(event);
+      }
+      continue;
+    }
+    // Compatibility for engines without displayEventsV1 or an omitted, over-budget entry.
     if (blocked.length && blocked.every(window => window.reset > now)) {
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');

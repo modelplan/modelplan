@@ -246,6 +246,35 @@
       ]
     },
     {
+      "file": "RowsDisplayEventCandidate.json",
+      "type": "RowsDisplayEventCandidate",
+      "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "dateOnly",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "kind",
+        "status",
+        "priority",
+        "at",
+        "expiresAt"
+      ]
+    },
+    {
       "file": "RowsExpiryState.json",
       "type": "RowsExpiryState",
       "optional": [
@@ -487,6 +516,14 @@
         },
         {
           "field": "balance",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "events",
           "omission": true,
           "null": false,
           "wrongType": true,

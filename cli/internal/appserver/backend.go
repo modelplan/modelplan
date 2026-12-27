@@ -225,6 +225,16 @@ const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 // CapabilityDisplayMessagesV1 opts in to domain messages alongside bilingual compatibility text.
 const CapabilityDisplayMessagesV1 = "displayMessagesV1"
 
+// CapabilityDisplayEventsV1 opts in to account-scoped candidates on the cockpit quota timeline.
+const CapabilityDisplayEventsV1 = "displayEventsV1"
+
+type displayEventsContextKey struct{}
+
+func DisplayEventsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(displayEventsContextKey{}).(bool)
+	return enabled && QuotaDisplayEnabled(ctx)
+}
+
 type displayMessagesContextKey struct{}
 
 func DisplayMessagesEnabled(ctx context.Context) bool {

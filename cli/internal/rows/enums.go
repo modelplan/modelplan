@@ -289,3 +289,22 @@ const (
 	QuotaStateNormal  QuotaState = "normal"
 	QuotaStateNone    QuotaState = "none"
 )
+
+type DisplayEventKind string
+
+const (
+	EventReset     DisplayEventKind = "reset"
+	EventRestore   DisplayEventKind = "restore"
+	EventOverage   DisplayEventKind = "overage"
+	EventForecast  DisplayEventKind = "forecast"
+	EventAnnounced DisplayEventKind = "announced"
+	EventConfirmed DisplayEventKind = "confirmed"
+)
+
+type DisplayEventStatus string
+
+const (
+	EventMeasured DisplayEventStatus = "confirmed"
+	EventEstimate DisplayEventStatus = "estimated"
+	EventPending  DisplayEventStatus = "announced"
+)

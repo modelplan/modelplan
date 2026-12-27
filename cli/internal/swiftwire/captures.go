@@ -22,6 +22,7 @@ type captureRoot struct {
 func captureRoots() []captureRoot {
 	roots := []reflect.Type{
 		reflect.TypeFor[wire.DisplayMessage](), reflect.TypeFor[wire.DisplayMessageArgs](),
+		reflect.TypeFor[rows.DisplayEventCandidate](),
 		reflect.TypeFor[wire.Request](), reflect.TypeFor[wire.ErrorContext](), reflect.TypeFor[wire.RPCError](), reflect.TypeFor[wire.Failure](),
 		reflect.TypeFor[wire.InitializeParams](), reflect.TypeFor[wire.SystemSignal](), reflect.TypeFor[wire.ReadExclusions](), reflect.TypeFor[wire.InitializeResult](), reflect.TypeFor[wire.Empty](), reflect.TypeFor[wire.CancelParams](),
 		reflect.TypeFor[wire.RowsSnapshot](), reflect.TypeFor[wire.ConsentScope](), reflect.TypeFor[wire.ConsentFacts](), reflect.TypeFor[wire.ReaderRouteFact](), reflect.TypeFor[wire.FirstRunUsage](), reflect.TypeFor[wire.ConsentGrantParams](), reflect.TypeFor[wire.ConsentReceipt](), reflect.TypeFor[wire.ConsentRefusal](),
@@ -51,6 +52,20 @@ func captureRoots() []captureRoot {
 }
 func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	if t == reflect.TypeFor[rows.DisplayEventCandidate]() {
+		// Same window, timeline and clock as the Q2 "runs_out over runs_out" contract.
+		at := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+		forecast, reset, stale := at.Add(time.Hour), at.Add(72*time.Hour), at.Add(9*time.Minute)
+		left := 70.0
+		account := rows.Account{ValueState: rows.ValueStateCurrent,
+			Windows: []rows.Window{{ID: "w", PoolKey: "main", RemainingPercent: &left, ResetsAt: &reset}},
+			QuotaDisplay: []rows.QuotaDisplay{
+				{State: rows.QuotaStateRunsOut, Windows: []rows.QuotaWindowDisplay{{ID: "w", State: rows.QuotaStateRunsOut, RunsOutAt: &forecast}}},
+				{From: &stale, State: rows.QuotaStateStale},
+			}}
+		projected := rows.WithDisplayEvents([]rows.Row{{Accounts: []rows.Account{account}}}, nil, at)
+		return reflect.ValueOf((*projected[0].Accounts[0].QuotaDisplay[0].Events)[0]), nil
+	}
 	if t == reflect.TypeFor[wire.DisplayMessage]() {
 		return reflect.ValueOf(wire.DisplayMessage{Key: rows.SummaryAction, Args: wire.DisplayMessageArgs{
 			Tools: &rows.Text{EN: "Tool A, Tool B", ZH: "工具 A、工具 B"}, Action: &rows.Text{EN: "Sign in", ZH: "登录"},

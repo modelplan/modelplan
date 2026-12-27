@@ -146,6 +146,13 @@ With `displayMessagesV1`, `cockpit/query` can include `summaryMessage`. Its key 
 The Go summary functions supply both the compatibility text and the generated catalog.
 Clients preserve the delivered text if the message is absent or the catalog has drifted.
 
+`displayEventsV1` together with `quotaDisplayV1` adds `events` to current account timeline
+entries on the `cockpit/query` projection. A candidate expires at the earliest of the next
+verdict, its effective time and the publication expiry. The client chooses across visible
+accounts. Within fifteen minutes a confirmed event takes priority over an estimate, then
+an announcement. An empty list is authoritative. An absent list uses the earlier timeline
+adapter, including when a complete entry would exceed 256 candidates or 1,024 in the reply.
+
 ## Generate and verify
 
 A wire change has four generators. From the repository root (Go 1.24 and Node

@@ -105,6 +105,13 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 			data.History = &history
 		}
 	}
+	if appserver.DisplayEventsEnabled(ctx) {
+		var notices []rows.ResetEvent
+		if data.Details != nil {
+			notices = data.Details.ResetEvents
+		}
+		data.Projection.Rows = rows.WithDisplayEvents(data.Projection.Rows, notices, cockpitHistoryNow().Local())
+	}
 	return data, nil
 }
 
