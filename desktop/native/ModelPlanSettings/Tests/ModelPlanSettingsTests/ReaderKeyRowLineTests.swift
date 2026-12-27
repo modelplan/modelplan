@@ -224,14 +224,21 @@ import ModelPlanWire
             let rowID = "subscriptions.row." + tool
             for _ in 0..<200 where element(view, entryID) == nil { try await Task.sleep(for: .milliseconds(10)) }
             let entry = try XCTUnwrap(element(view, entryID) as? ReaderKeyEntryView, tool)
+            // AppKit may detach the hidden result, but it must stay in the key area's arranged views.
+            let result = try XCTUnwrap(entry.arrangedSubviews.first { $0.accessibilityIdentifier() == entryID + ".result" }, tool)
             await entry.entry.remove()
             let addedRow = try XCTUnwrap(element(view, rowID), tool)
+            XCTAssertTrue(result.superview === entry, tool)
+            XCTAssertTrue(element(addedRow, entryID + ".result") === result, tool)
             XCTAssertEqual(text(addedRow, entryID + ".result"), "Key removed.", tool)
 
             view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
             let moved = try XCTUnwrap(element(view, rowID), tool)
             XCTAssertEqual(text(moved, entryID + ".result"), "Key removed.", tool)
             XCTAssertEqual(element(moved, entryID + ".field") != nil, provider.isAPIAccount, tool)
+            let movedResult = try XCTUnwrap(element(moved, entryID + ".result"), tool)
+            XCTAssertEqual(movedResult === result, provider.isAPIAccount, tool)
+            XCTAssertTrue(result.superview === entry, tool)
             try press(view, "subscriptions.notInstalled.toggle")
             XCTAssertNil(element(view, rowID), tool)
             view.apply(language: .chinese)

@@ -44,8 +44,8 @@ import AppKit
         var highlightedID: String?
         /// Rows whose reading details are open (Kiro-style: diagnosis code, Copy diagnostics, Report issue).
         var expandedDetails: Set<String> = []
-        /// The row can show the key result even when it has no field.
-        var keyEntry: (SubscriptionRow) -> (entry: NSView?, result: NSView?) = { _ in (nil, nil) }
+        /// A row without a key field can still show the removal note.
+        var keyEntry: (SubscriptionRow) -> (entry: NSView?, removalNote: NSView?) = { _ in (nil, nil) }
         /// D371: the editable alias field of a verified subscription (the host owns it, so a draft survives a redraw).
         var aliasField: (SubscriptionRow) -> NSView? = { _ in nil }
         /// The new Settings window's look (#3151). With it each row is two lines in the window's column, and the alias
@@ -220,7 +220,7 @@ import AppKit
         // the part, the state and the cause, with at most one button. No red or amber in Settings (D516): the line is plain ink.
         let capability = row.position == nil ? nil : row.capability
         let lineText: SettingsText? = capability != nil ? capability?.line : row.status
-        let (entry, result) = configuration.keyEntry(row)
+        let (entry, removalNote) = configuration.keyEntry(row)
         let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         if let lineText {
             let status = NSTextField(wrappingLabelWithString: text(lineText))
@@ -258,9 +258,9 @@ import AppKit
             below.addArrangedSubview(details); details.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
         if let entry { below.addArrangedSubview(entry) }
-        if let result {
-            below.addArrangedSubview(result)
-            result.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
+        if let removalNote {
+            below.addArrangedSubview(removalNote)
+            removalNote.widthAnchor.constraint(equalTo: below.widthAnchor).isActive = true
         }
         if let notice = configuration.notices[row.id] {
             let field = NSTextField(wrappingLabelWithString: text(notice))

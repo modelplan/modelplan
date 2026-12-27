@@ -652,7 +652,6 @@ import ModelPlanWire
                     }
                 }
                 column.addArrangedSubview(keyEntry)
-                column.addArrangedSubview(keyEntry.resultForRow())
             } else if !settings, tool.detected {
                 line(Self.firstRunKeyLine, id: prefix + "keylater." + id)
             }
@@ -1101,7 +1100,7 @@ import ModelPlanWire
     }
     /// D90 / SET-9-41 in the rows layout (macrev2-804-1): a key-only tool's row carries its key entry once
     /// "Add key" was pressed, or while a key is saved or was found in the Keychain (so its actions stay reachable). One row per provider.
-    private func rowKeyEntry(_ row: SubscriptionRow) -> (entry: NSView?, result: NSView?) {
+    private func rowKeyEntry(_ row: SubscriptionRow) -> (entry: NSView?, removalNote: NSView?) {
         guard let provider = ReaderKeyProvider(rawValue: row.tool), !mountedKeyEntries.contains(provider) else { return (nil, nil) }
         guard row.section != .notInstalled || provider.isAPIAccount else {
             return (nil, keySection?.removalNote(for: provider))
@@ -1110,7 +1109,7 @@ import ModelPlanWire
         let entry = section.inlineEntry(for: provider)
         guard keyEntryOpen.contains(row.tool) || entry.entry.status.hasKey else { return (nil, nil) }
         mountedKeyEntries.insert(provider)
-        return (entry, entry.resultForRow())
+        return (entry, nil)
     }
     /// D87 slice 6/7: build the row model from the host's context and the controller's accepted facts, and show it.
     private func renderSubscriptionRows(_ context: SubscriptionRowsContext) {

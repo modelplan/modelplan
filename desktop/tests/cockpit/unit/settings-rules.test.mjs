@@ -160,10 +160,16 @@ test('a removed key has a result on its row even when the field goes away (#3975
   const rule = found(row, /guard (row\.section != \.notInstalled \|\| provider\.isAPIAccount) else/);
   const missing = found(row, /guard row\.section != \.notInstalled[^\n]*\n\s*return (.+)/);
   const entry = settings('ReaderKeyEntryView.swift');
-  assert.match(entry, /view\.entry\.message == ReaderKeyOutcome\.removed\.message else \{ return nil \}\n\s*return view\.resultForRow\(\)/);
-  assert.match(row, /return \(entry, entry\.resultForRow\(\)\)/);
-  assert.match(settings('SubscriptionRowsView.swift'), /if let result \{\s*below\.addArrangedSubview\(result\)/);
-  assert.match(settings('SubscriptionRowsView+Hosted.swift'), /if let result \{ views\.append\(result\) \}/);
+  assert.match(entry, /addArrangedSubview\(help\)\n\s*addArrangedSubview\(result\)/);
+  assert.doesNotMatch(entry, /removeArrangedSubview\(result\)|resultForRow/);
+  assert.match(row, /return \(entry, nil\)/);
+  const note = found(entry, /(func removalNote\([\s\S]*?\n    })/);
+  assert.match(note, /inlineEntries\[provider\]\?\.entry\.message, message == ReaderKeyOutcome\.removed\.message else \{ return nil \}/);
+  assert.match(note, /let label = SettingsHostedLabel\(wrappingLabelWithString: message\.value\(language\)\)/);
+  assert.match(note, /label\.setAccessibilityIdentifier\("readerkey\." \+ provider\.rawValue \+ "\.result"\)/);
+  assert.match(note, /look\?\.dress\(label, \.note\)\n\s*return label/);
+  assert.match(settings('SubscriptionRowsView.swift'), /if let removalNote \{\s*below\.addArrangedSubview\(removalNote\)/);
+  assert.match(settings('SubscriptionRowsView+Hosted.swift'), /if let removalNote \{ views\.append\(removalNote\) \}/);
   for (const tool of ['zai', 'opencodego', 'deepseek']) {
     const provider = { isAPIAccount: tool === 'deepseek' };
     const field = run(rule.replace('!= .notInstalled', "!== 'notInstalled'"), { row: { section: 'notInstalled' }, provider });

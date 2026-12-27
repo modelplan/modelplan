@@ -62,7 +62,7 @@ extension SubscriptionRowsView {
     private func hostedBelow(_ row: SubscriptionRow, look: any SettingsHostedLook, fix: ConnectionButton?, first: NSView?) -> [NSView] {
         var views: [NSView] = first.map { [$0] } ?? []
         let capability = row.position == nil ? nil : row.capability
-        let (entry, result) = configuration.keyEntry(row)
+        let (entry, removalNote) = configuration.keyEntry(row)
         let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         if let lineText = capability != nil ? capability?.line : row.status {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
@@ -103,7 +103,7 @@ extension SubscriptionRowsView {
             views.append(detailsBlock(row, capability: capability, prefix: "subscriptions."))
         }
         if let entry { views.append(entry) }
-        if let result { views.append(result) }
+        if let removalNote { views.append(removalNote) }
         if let notice = configuration.notices[row.id] {
             let field = SettingsHostedLabel(wrappingLabelWithString: text(notice))
             look.dress(field, .note); field.textColor = UIToken.warn

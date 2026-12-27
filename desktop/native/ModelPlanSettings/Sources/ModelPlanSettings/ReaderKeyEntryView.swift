@@ -139,12 +139,6 @@ import AppKit
 
     /// Bring the field into view and put the cursor in it (the row's "Add key" fix).
     func focusField() { field.scrollToVisible(field.bounds); window?.makeFirstResponder(field) }
-    /// A subscription row mounts the live result separately so it can outlast the field.
-    func resultForRow() -> NSView {
-        if result.superview === self { removeArrangedSubview(result) }
-        result.removeFromSuperview()
-        return result
-    }
     func apply(language: SettingsLanguage) { self.language = language; field.setAccessibilityLabel(SettingsWords.text("API key", "密钥", language)); refresh() }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -242,8 +236,13 @@ import AppKit
         return view
     }
     func removalNote(for provider: ReaderKeyProvider) -> NSView? {
-        guard let view = inlineEntries[provider], view.entry.message == ReaderKeyOutcome.removed.message else { return nil }
-        return view.resultForRow()
+        guard let message = inlineEntries[provider]?.entry.message, message == ReaderKeyOutcome.removed.message else { return nil }
+        // The live result stays in the key area, even while its stack detaches hidden views.
+        let label = SettingsHostedLabel(wrappingLabelWithString: message.value(language))
+        label.setAccessibilityIdentifier("readerkey." + provider.rawValue + ".result")
+        label.font = .systemFont(ofSize: 12)
+        look?.dress(label, .note)
+        return label
     }
     /// macrev2/macrevd-795-1: after each accepted reading the inline entries ask the engine again, so the
     /// "another key" line follows a detected key that appeared, changed or went away.
