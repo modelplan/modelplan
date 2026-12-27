@@ -21,7 +21,7 @@ import ModelPlanTEShell
             case .available: return .available(version ?? "")
             case .checking: return .checking
             case .failed: return .failed
-            case .current: return automatic ? .latest : .off
+            case .current: return .latest
             // A version with no check yet is the offer kept from the last launch.
             case .notChecked: return version.map { .available($0) } ?? (automatic ? .notChecked : .off)
             case .unavailable: return .unavailable
@@ -44,32 +44,12 @@ import ModelPlanTEShell
         }
     }
 
-    private static func checkedText(_ date: Date?, language: SettingsLanguage, automatic: Bool) -> String {
-        guard let date else { return "" }
-        let calendar = Calendar.current
-        let today = calendar.isDateInToday(date)
-        let english = language == .english
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: english ? "en_US_POSIX" : "zh_CN")
-        formatter.calendar = calendar
-        if today {
-            formatter.dateFormat = "HH:mm"
-        } else {
-            let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
-            formatter.dateFormat = english ? (sameYear ? "MMM d" : "MMM d, yyyy") : (sameYear ? "M月d日" : "yyyy年M月d日")
-        }
-        let value = formatter.string(from: date)
-        if english { return today ? "Checked today at \(value)" : "Last checked \(value)" }
-        if today { return "今天 \(value) 检查过" }
-        return automatic ? "\(value) 检查过" : "上次检查 \(value)"
-    }
-
     func refresh() {
         guard let p = editor.snapshot?.preferences else { return }
         let c = editor.context
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
-        let checked = Self.checkedText(c.lastUpdateCheckDate, language: p.language, automatic: p.automaticUpdates)
+        let checked = c.updateCheckDateText(language: p.language, automatic: p.automaticUpdates)
         let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
                    c.about.buildNumber ?? "", c.about.cliExecutablePath ?? "", c.about.cliStatus.value(p.language),
                    String(c.capabilities.diagnosticsExportAvailable), String(c.licenseNotices.count),
@@ -139,7 +119,9 @@ import ModelPlanTEShell
             updateNote = update == .latest ? t("已是最新", "Up to date") : checked.isEmpty ? t("尚未检查", "Not checked") : checked
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }
-        if !checked.isEmpty && (update == .latest || update == .off) { updateNote += " · " + checked }
+        if !checked.isEmpty && (update == .latest || update == .off || (update == .failed && !p.automaticUpdates)) {
+            updateNote += " · " + checked
+        }
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
         let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
         let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
