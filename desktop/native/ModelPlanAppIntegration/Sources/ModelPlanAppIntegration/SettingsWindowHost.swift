@@ -92,6 +92,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     }
     var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
+    var onDeckLightChange: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var framePreview: SettingsFramePreview?
     /// #3274: both editions open the new window from every entry. An app that supplies its own surface keeps it. The
@@ -246,6 +247,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
                                                          consentEntry: scopeConsentEntry, cockpitPlugins: cockpitPlugins,
                                                          replacing: previousFrame)
+                framePreview?.onDeckLightChange = { [weak self] in self?.onDeckLightChange?() }
                 framePreview?.onSystemChange = { [weak self] in
                     guard let self else { return }
                     self.application.update(environment: self.environment())

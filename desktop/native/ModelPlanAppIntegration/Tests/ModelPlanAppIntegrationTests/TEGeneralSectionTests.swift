@@ -203,16 +203,47 @@ import ModelPlanWire
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         section.page.layoutSubtreeIfNeeded()
         let rockers = section.page.controls.compactMap { $0 as? NSSegmentedControl }
-        XCTAssertEqual(rockers.count, 6, "appearance, contrast, motion, run lamp, haptics, self test; no key sound (#2608)")
+        XCTAssertEqual(rockers.count, 7, "appearance, contrast, motion, Deck lighting, run lamp, haptics, self test; no key sound (#2608)")
         rockers[0].selectedSegment = 2 // Black · Night
         _ = rockers[0].sendAction(rockers[0].action, to: rockers[0].target)
         try await waitUntil { editor.snapshot?.preferences.te.appearance == .night }
         rockers[2].selectedSegment = 1 // Reduce motion: on
         _ = rockers[2].sendAction(rockers[2].action, to: rockers[2].target)
         try await waitUntil { editor.snapshot?.preferences.motion == .on }
-        rockers[3].selectedSegment = 1 // Steady
-        _ = rockers[3].sendAction(rockers[3].action, to: rockers[3].target)
+        rockers[4].selectedSegment = 1 // Steady
+        _ = rockers[4].sendAction(rockers[4].action, to: rockers[4].target)
         try await waitUntil { editor.snapshot?.preferences.te.runLamp == .steady }
+    }
+
+    func testExperimentalDeckLightingStartsOffAndSurvivesALanguageChange() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        let suite = "deck-light-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = CockpitConsoleOwner.deckLightFollowsKey
+        var changes: [Bool] = []
+        let section = TEAppearanceSection(editor: editor, finish: .silver, defaults: defaults) {
+            changes.append(defaults.bool(forKey: key))
+        }
+        let english = try XCTUnwrap(section.page.controls[3] as? NSSegmentedControl)
+        XCTAssertEqual(english.accessibilityLabel(), "Deck lighting (experimental)")
+        XCTAssertEqual(english.label(forSegment: 0), "Off")
+        XCTAssertEqual(english.label(forSegment: 1), "On")
+        XCTAssertEqual(english.selectedSegment, 0)
+        XCTAssertNil(defaults.object(forKey: key))
+        fire(english, 1)
+        XCTAssertTrue(defaults.bool(forKey: key))
+
+        try await editor.commit(SettingsB21Edit.language(.chinese))
+        let chinese = try XCTUnwrap(section.page.controls[3] as? NSSegmentedControl)
+        XCTAssertEqual(chinese.accessibilityLabel(), "完整面板光照（实验性）")
+        XCTAssertEqual(chinese.label(forSegment: 0), "关")
+        XCTAssertEqual(chinese.label(forSegment: 1), "开")
+        XCTAssertEqual(chinese.selectedSegment, 1)
+        fire(chinese, 0)
+        XCTAssertFalse(defaults.bool(forKey: key))
+        XCTAssertEqual(changes, [true, false])
     }
 
     private func rockers(_ section: TESettingsSection) -> [NSSegmentedControl] {

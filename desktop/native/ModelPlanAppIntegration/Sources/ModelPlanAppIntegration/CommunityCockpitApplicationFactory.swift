@@ -204,6 +204,10 @@ import ModelPlanTEWindowLayout
             }
         }
         if owner.usesTE && makeSettingsSurface == nil {
+            application.settingsHost.onDeckLightChange = { [weak owner] in
+                guard let owner else { return }
+                owner.coordinator?.updateAppearance(owner.appearance)
+            }
             application.settingsHost.makeTEWindow = { [weak owner] in
                 guard let owner else { return nil }
                 owner.prepare()

@@ -21,6 +21,7 @@ import ModelPlanTEWindowLayout
     /// macOS changed its appearance or accessibility display options: the host reads the environment again, so a
     /// window that follows the system changes finish while it is open.
     var onSystemChange: (() -> Void)?
+    var onDeckLightChange: (() -> Void)?
     private var appearanceObservation: NSKeyValueObservation?
     private var displayObserver: NSObjectProtocol?
     /// Kept for the window's life: the consent view's rows hold this pane's alias fields.
@@ -173,7 +174,9 @@ import ModelPlanTEWindowLayout
             page = TEGeneralSection(editor: editor, finish: frame.finish,
                                     openSystemSettings: { [weak self] pane in try? self?.editor.request(.openSystemSettings(pane)) })
         case "section-appearance":
-            page = TEAppearanceSection(editor: editor, finish: frame.finish)
+            page = TEAppearanceSection(editor: editor, finish: frame.finish) { [weak self] in
+                self?.onDeckLightChange?()
+            }
         case "section-widget":
             page = TEQuotaBarSection(editor: editor, finish: frame.finish, manageSubscriptions: { [weak self] in self?.onManageSubscriptions?(nil) })
         case "section-notify":
