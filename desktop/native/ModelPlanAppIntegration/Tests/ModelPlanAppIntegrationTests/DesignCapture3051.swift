@@ -165,6 +165,11 @@ struct WidgetTableRow: Decodable {
                 XCTAssertFalse(finished.widget.rows.isEmpty, id)
                 if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
             case .subs(let subs):
+                if scene.name == "reset-on-account" {
+                    let id = "card-reset-on-account"
+                    XCTAssertEqual(try WidgetTableRow.scene(id), scene.name)
+                    pictured.insert(id)
+                }
                 XCTAssertEqual(try snapshot(subs).projection.rows.count, subs.count, scene.name)
                 _ = try tiles(subs, peak: false)
             case .unreadRow(let consent, let code):
@@ -239,7 +244,17 @@ struct WidgetTableRow: Decodable {
                     shots.append(Shot(file: name, take: { out in
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
                             let host = app.composition.dock
-                            try presentSyntheticHostCard(host, id: scene.cardMember())
+                            let member = try scene.cardMember()
+                            if scene.name == "reset-on-account" {
+                                let card = try XCTUnwrap(host.cardContent(for: member))
+                                let row = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("reset-event:") })
+                                let state = try WidgetTableRow.row("card-reset-on-account")
+                                let english = language == .english
+                                let words = english ? state.en : state.zh
+                                let time = EngineResetEventWording(english: english).time(self.wall.addingTimeInterval(-600), now: self.wall)
+                                XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: time))
+                            }
+                            try presentSyntheticHostCard(host, id: member)
                             try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -295,6 +310,7 @@ struct WidgetTableRow: Decodable {
         /// The engine says of every window that it lasts to its reset.
         var lasting = false
         var reserve = false
+        var resetArrived = false
         /// A prepaid API account’s wallet.
         var balance: Double? = nil
         var currency = "CNY"
@@ -376,6 +392,7 @@ struct WidgetTableRow: Decodable {
             ("long-names", .table("card-long-names")),
             ("pay-as-you-go", .table("card-paid-api")),
             ("peak", .table("card-peak")),
+            ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),
         ]
         return cards.map { WidgetScene(name: $0.0, rows: $0.1) }
     }
@@ -515,10 +532,10 @@ struct WidgetTableRow: Decodable {
     }
 
     private func decoded(_ root: [String: Any], _ projection: [String: Any], rows: [[String: Any]],
-                         forecasts: [[String: Any]] = []) throws -> WireRowsSnapshot {
+                         forecasts: [[String: Any]] = [], resetEvents: [[String: Any]] = []) throws -> WireRowsSnapshot {
         var root = root, projection = projection
         projection["rows"] = rows; projection["forecasts"] = forecasts
-        projection["resetEvents"] = []; projection["unread"] = ["records": [[String: Any]]()]
+        projection["resetEvents"] = resetEvents; projection["unread"] = ["records": [[String: Any]]()]
         root["projection"] = projection
         let result = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         // The decoder puts a placeholder for a row it refuses and drops forecasts it cannot read; neither may pass.
@@ -673,7 +690,16 @@ struct WidgetTableRow: Decodable {
                 for window in sub.windows { forecast(window, runsOutAt: NSNull(), pace: "on_track", basis: "none") }
             }
         }
-        let result = try decoded(root, projection, rows: rows, forecasts: forecasts)
+        // The reset reached this account ten minutes ago, within the announced window.
+        let events: [[String: Any]] = subs.indices.filter { subs[$0].resetArrived }.map { index in
+            ["version": 1, "id": "synthetic-reset-1", "provider": "openai", "rowId": "codex", "planIds": ["pro"],
+             "status": "announced", "publishedAt": stamp(-3_600), "expiresAt": stamp(86_400),
+             "source": ["kind": "publication", "publicationId": "0123456789abcdef01234567", "url": "https://example.test/reset"],
+             "schedule": ["precision": "window", "from": stamp(-3_600), "through": stamp(3_600)],
+             "arrivals": [["subscriptionRef": Self.ref(index), "state": "arrived", "arrivedAt": stamp(-600)]]]
+        }
+        let result = try decoded(root, projection, rows: rows, forecasts: forecasts, resetEvents: events)
+        XCTAssertEqual(result.projection.resetEvents?.count, events.count, "the synthetic reset was dropped")
         // The decoder also drops a wallet or a failure it cannot read, which would picture another state.
         for (sub, row) in zip(subs, result.projection.rows) {
             let account = row.accounts.first
@@ -847,7 +873,14 @@ struct WidgetTableRow: Decodable {
     private func writeStates(to file: URL) throws {
         var result: [String: [[String: String]]] = [:]
         for scene in try widgetScenes() + cardScenes() {
-            guard case .table(let id) = scene.rows else { continue }
+            let id: String
+            if case .table(let row) = scene.rows {
+                id = row
+            } else if scene.name == "reset-on-account" {
+                id = "card-reset-on-account"
+            } else {
+                continue
+            }
             let row = try WidgetTableRow.row(id)
             let prefix = id.hasPrefix("card-") ? "card-states" : "widget-states"
             result["\(prefix)-\(scene.name)"] = [["id": row.id, "en": row.en, "zh": row.zh]]
