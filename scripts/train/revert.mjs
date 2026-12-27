@@ -98,8 +98,8 @@ export async function openRevert({ gh, reader, plan, repo, token, cwd = process.
   if (!pull?.merged || pull.merge_commit_sha !== plan.sha || pull.base?.ref !== "main") throw new Error("#" + plan.pr + " did not merge into main as " + plan.sha);
   if (git(["merge-base", "--is-ancestor", plan.sha, "HEAD"]).status !== 0) throw new Error(plan.sha + " is not on main");
 
-  const record = async (number, note) => {
-    await gh.patch("/issues/" + plan.incident, { body: renderIncident({ ...state, revertPr: number }, repo) });
+  const record = async (number, note, revertHead = null) => {
+    await gh.patch("/issues/" + plan.incident, { body: renderIncident({ ...state, revertPr: number, revertHead }, repo) });
     await gh.post("/issues/" + plan.incident + "/comments", { body: note });
   };
   const owner = repo.split("/")[0];
@@ -136,7 +136,9 @@ async function writeRevert({ gh, git, plan, pull, issue, state, branch, base, re
   const made = await gh.post("/pulls", { title: "Revert #" + plan.pr + ": main train red on " + legKeys(plan).join(", "), head: branch, base: "main",
     body: revertBody({ plan, pull, incidentUrl: issue.html_url, why: state.attribution.why, repo }) });
   try { await gh.post("/issues/" + made.number + "/labels", { labels: ["pipeline", "priority:P0"] }); } catch { /* labels are a convenience */ }
-  await record(made.number, "Opened revert #" + made.number + " of #" + plan.pr + " (unarmed; normal review and checks).");
+  // Only a PR opened here can attest to this revert. Finding a branch on retry proves no authorship.
+  const revertHead = git(["rev-parse", "HEAD"]).stdout.trim();
+  await record(made.number, "Opened revert #" + made.number + " of #" + plan.pr + " (unarmed; normal review and checks).", revertHead);
   say({ opened: made.number, branch });
   return { opened: made.number };
 }

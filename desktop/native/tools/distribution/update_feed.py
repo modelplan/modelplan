@@ -11,10 +11,8 @@ one even if it ever read the beta feed. Each feed file holds one release (CR-179
 Rules enforced here, before anything is uploaded:
 - every URL is credential-free HTTPS, the feed's own <link> is the configured feed;
 - every enclosure carries a 64-byte EdDSA signature and a positive length;
-- CFBundleVersion is a fresh, higher build: `sign` starts every feed file empty (one release per file), and
-  update_publish.py check-upload refuses a draft unless its build is higher than every build in the live feed it
-  replaces, so a rollback is always "publish the old code as a new, higher build", never a downgrade
-  (add_item still refuses a lower build when given a previous feed, as `withdraw` output);
+- CFBundleVersion is a fresh, higher build: each channel records its highest published build even after withdrawal.
+  update_publish.py checks that number for every feed the draft replaces;
 - no sparkle:releaseNotesLink (Sparkle would load a remote page in a web view); notes are
   inline <description xml:lang> text, escaped, English and Simplified Chinese;
 - a beta item is never written to the stable feed;
@@ -42,6 +40,7 @@ import xml.etree.ElementTree as ET
 NS = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 ET.register_namespace('sparkle', NS)
 XML_LANG = '{http://www.w3.org/XML/1998/namespace}lang'
+HIGHEST_BUILD = 'modelplanHighestBuild'
 CHANNELS = ('stable', 'beta')
 MAX_ITEMS = 20
 MINIMUM_SYSTEM = '15.0'
@@ -97,12 +96,13 @@ def parse_feed(data, feed):
     channel = channels[0]
     if channel.findtext('link') != feed:
         raise ValueError('Feed URL mismatch')
-    seen = set()
+    seen = {}
     for item in channel.findall('item'):
-        version = build_version(item.findtext(f'{{{NS}}}version'))
+        text = item.findtext(f'{{{NS}}}version')
+        version = build_version(text)
         if version in seen:
             raise ValueError('Duplicate build version in feed')
-        seen.add(version)
+        seen[version] = text
         tag = item.findtext(f'{{{NS}}}channel')
         if tag not in (None, 'beta'):
             raise ValueError('Unknown channel in feed')
@@ -114,6 +114,16 @@ def parse_feed(data, feed):
         https_url(enclosure.get('url'))
         if not re.fullmatch(r'[1-9][0-9]*', enclosure.get('length', '')):
             raise ValueError('Feed item archive length invalid')
+    highest = channel.findall(HIGHEST_BUILD)
+    if len(highest) > 1:
+        raise ValueError('Duplicate highest build in feed')
+    if highest:
+        recorded = build_version(highest[0].text)
+        if seen and recorded < max(seen):
+            raise ValueError('Highest build is below an offered build')
+    elif seen:
+        # Upgrade a legacy feed before withdraw can remove its newest item.
+        ET.SubElement(channel, HIGHEST_BUILD).text = seen[max(seen)]
     return rss
 
 
@@ -135,9 +145,14 @@ def add_item(previous, *, feed, version, display_version, channel, archive_url, 
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise ValueError('Release notes in English and Chinese are required (max 8000 characters each)')
     rss = parse_feed(previous, feed)
-    old = items(rss)
-    if any(build_version(item.findtext(f'{{{NS}}}version')) >= new for item in old):
+    channel_element = rss.find('channel')
+    highest = channel_element.find(HIGHEST_BUILD)
+    if highest is None:
+        highest = ET.SubElement(channel_element, HIGHEST_BUILD)
+    elif build_version(highest.text) >= new:
         raise ValueError('Build version must increase beyond every published build (any channel)')
+    highest.text = version
+    old = items(rss)
     item = ET.Element('item')
     ET.SubElement(item, 'title').text = 'ModelPlan ' + display_version
     ET.SubElement(item, 'pubDate').text = email.utils.format_datetime(published) if published else email.utils.formatdate(usegmt=True)
@@ -152,7 +167,6 @@ def add_item(previous, *, feed, version, display_version, channel, archive_url, 
         description.text = text.strip()
     ET.SubElement(item, 'enclosure', {'url': archive_url, 'length': str(length),
                                       'type': 'application/octet-stream', f'{{{NS}}}edSignature': signature})
-    channel_element = rss.find('channel')
     for each in old:
         channel_element.remove(each)
     kept = sorted(old + [item], key=lambda each: build_version(each.findtext(f'{{{NS}}}version')), reverse=True)

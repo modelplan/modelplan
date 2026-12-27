@@ -10,6 +10,7 @@ import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
 import ModelPlanSettings
+import ModelPlanTEShell
 
 @MainActor
 private final class CaptureUpdater: AppUpdateServing {
@@ -77,10 +78,14 @@ extension G1SettingsJourneys {
         return last
     }
 
-    /// The TE Settings window, as the TE build presents it (`SettingsStructure.te`).
+    /// The shared Settings window follows the saved finish in both editions.
     private func teSettings(_ app: EngineDockMenuApplication, pane: String, _ variant: CaptureVariant) async throws -> NSWindow {
-        app.settingsHost.makeTEWindow = { nil }
+        app.settingsHost.opensNewWindow = true
+        try await app.settingsHost.application.editor.commit(TESurfaceEdit.appearance(variant.dark ? .night : .day))
         let window = try await settings(app, pane: pane)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(frame.finish, variant.dark ? .black : .silver)
+        XCTAssertEqual(frame.selectedSection, pane == "about" ? "section-about" : "section-diag")
         window.appearance = NSAppearance(named: variant.appearanceName)
         window.center()
         return window
@@ -92,14 +97,14 @@ extension G1SettingsJourneys {
     }
 
     private func captureSettingsPages(_ capture: HostedDesignCapture, _ variant: CaptureVariant) async throws -> [[String: Any]] {
-        let check = variant.words("Check for updates", "检查更新")
+        let check = variant.words("Check for Updates", "检查更新")
         let about: [(id: String, state: SettingsUpdateState, automatic: Bool, subtitle: String, button: String, enabled: Bool)] = [
-            ("current", .current, true, variant.words("Up to date", "已是最新版本"), check, true),
-            ("checking", .checking, true, variant.words("Checking for updates…", "正在检查更新…"), check, false),
-            ("available", .available, true, variant.words("Available: 9.8.7", "可用版本：9.8.7"),
-             variant.words("Install update", "安装更新"), true),
-            ("automatic-off", .notChecked, false, variant.words("Automatic checks off", "自动检查已关闭"), check, true),
-            ("updater-unavailable", .unavailable, false, variant.words("Cannot check for updates", "暂时无法检查更新"), check, false)
+            ("current", .current, true, variant.words("Up to date", "已是最新"), check, true),
+            ("checking", .checking, true, variant.words("Checking…", "正在检查…"), check, false),
+            ("available", .available, true, variant.words("Version 9.8.7 is available", "新版本 9.8.7 可安装"),
+             variant.words("Install…", "安装…"), true),
+            ("automatic-off", .notChecked, false, variant.words("Automatic checks are off", "自动检查已关"), check, true),
+            ("updater-unavailable", .unavailable, false, variant.words("This build cannot update itself", "此版本不能自动更新"), check, false)
         ]
         var images: [[String: Any]] = []
         for item in about {
@@ -110,7 +115,7 @@ extension G1SettingsJourneys {
             defer { window.orderOut(nil) }
             let views = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
             let button = try XCTUnwrap(views.compactMap { $0 as? NSButton }.first {
-                $0.accessibilityIdentifier() == "settings.updateStatus"
+                $0.action == NSSelectorFromString("checkForUpdates")
             })
             XCTAssertEqual(button.title, item.button)
             XCTAssertEqual(button.isEnabled, item.enabled)
@@ -133,8 +138,9 @@ extension G1SettingsJourneys {
         let window = try await teSettings(app, pane: "diagnostics", variant)
         defer { window.orderOut(nil) }
         let labels = try visibleText(window)
-        XCTAssertTrue(labels.contains(variant.words("Recent refreshes", "最近刷新")))
-        XCTAssertTrue(labels.contains { $0.contains(variant.words("Refresh started: 1", "开始刷新 1 项")) })
+        XCTAssertTrue(labels.contains(variant.words("RECENT REFRESHES", "最近刷新")))
+        let rows = flatten(try XCTUnwrap(window.contentView)).compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(rows.contains { $0.contains(variant.words("Refresh started: 1", "开始刷新 1 项")) })
         images.append(try await captureSettled(capture, window, scenario: "diagnostics-\(variant.suffix)", locale: variant.locale))
         return images
     }
@@ -267,7 +273,7 @@ extension G1SettingsJourneys {
         }
         // The About update row is still there after the reminder was read.
         let about = try await teSettings(app, pane: "about", variant)
-        XCTAssertTrue(try visibleText(about).contains(variant.words("Available: 9.8.7", "可用版本：9.8.7")))
+        XCTAssertTrue(try visibleText(about).contains(variant.words("Version 9.8.7 is available", "新版本 9.8.7 可安装")))
         images.append(try await captureSettled(capture, about, scenario: "about-after-read-\(variant.suffix)", locale: variant.locale))
         about.orderOut(nil)
         coordinator.close()

@@ -63,6 +63,8 @@ import ModelPlanWire
     /// last previewed ones, stay until the answer for this instant is there.
     private var previewed: Date?
     private var previewedRows: Accepted?
+    /// The held instant needs a fresh answer even if another query supersedes the one started by the clock.
+    private var previewExpired = false
     private var previewTask: Task<Void, Never>?
 
     init(store: EngineStore, client: any EngineClient, seen: @escaping @MainActor () -> [String]?,
@@ -189,6 +191,7 @@ import ModelPlanWire
         let next = date.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
         guard next != previewed else { return }
         previewed = next
+        previewExpired = false
         if next == nil { previewedRows = nil }
         askPreview()
     }
@@ -318,7 +321,7 @@ import ModelPlanWire
     }
 
     /// Asks for the previewed instant. The last preview stays until the answer unless its clock deadline has passed.
-    private func askPreview(atDeadline: Bool = false) {
+    private func askPreview() {
         previewTask?.cancel()
         previewTask = nil
         guard let at = previewed, !closed, !suspended, widgetWanted, preferences != nil, liveDelivery != nil else { return }
@@ -331,13 +334,14 @@ import ModelPlanWire
                     guard !Task.isCancelled, self.previewed == at, reply.delivery == delivery, self.liveDelivery == delivery else { return }
                     self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery,
                                                   hidden: preferences.subscriptions.hiddenIDs)
+                    self.previewExpired = false
                     self.onChange?()
                     return
                 } catch EngineClientError.localBusy {
                     // The open Deck's own queries take the same few places; the strip may rest here, so ask again.
                     try? await Task.sleep(for: .milliseconds(200))
                 } catch {
-                    guard atDeadline, !Task.isCancelled, let self, self.previewed == at else { return }
+                    guard !Task.isCancelled, let self, self.previewed == at, self.previewExpired else { return }
                     self.preview(at: nil)
                     self.onPreviewFailure?(at)
                     return
@@ -382,7 +386,8 @@ import ModelPlanWire
             // The old projection has expired. Show the current rows until the held instant has a fresh answer.
             let hadPreview = self.previewedRows != nil
             self.previewedRows = nil
-            self.askPreview(atDeadline: true)
+            self.previewExpired = self.previewed != nil
+            self.askPreview()
             if hadPreview || self.appliedExpiries != before { self.onChange?() }
         }
     }
