@@ -92,6 +92,8 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     }
     var makeTEWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
+    /// The Diagnostics page came on screen.
+    var onDiagnosticsShown: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
     private var framePreview: SettingsFramePreview?
     /// #3274: both editions open the new window from every entry. An app that supplies its own surface keeps it. The
@@ -250,6 +252,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                     guard let self else { return }
                     self.application.update(environment: self.environment())
                 }
+                framePreview?.onDiagnosticsShown = { [weak self] in self?.onDiagnosticsShown?() }
                 framePreview?.onManageSubscriptions = { [weak self] focus in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }
