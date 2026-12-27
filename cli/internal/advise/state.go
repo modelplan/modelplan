@@ -269,16 +269,20 @@ func (s *State) prune(now time.Time) {
 // within half an hour at the recent rate). Everything else (exhausted, switch back, peak hours,
 // cards, public resets) is about the account or the world and is said once.
 func ConfigKey(e Event) string {
+	key := e.Key
+	if e.AnnouncedAt != nil && e.Public != nil && e.Type != AnnouncedSurplus {
+		key += "|" + e.Public.ID + "|" + string(e.Outlook)
+	}
 	switch e.Type {
 	case WindowTight, ResetSoonSurplus, AnnouncedSurplus:
 	default:
-		return e.Key
+		return key
 	}
 	risk := ""
 	if e.Type == WindowTight && (e.RemainingPercent != nil && *e.RemainingPercent <= 10 || e.RunsOutInMinutes != nil && *e.RunsOutInMinutes <= 30) {
 		risk = "critical"
 	}
-	return strings.Join([]string{e.Key, e.Model, e.Effort, risk}, "|")
+	return strings.Join([]string{key, e.Model, e.Effort, risk}, "|")
 }
 
 // Task-start briefs a thread can be due.
