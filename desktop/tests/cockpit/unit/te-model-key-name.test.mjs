@@ -34,7 +34,7 @@ test('#2490 model keys measure once more with the loaded font after multiple pai
   t.mock.method(document, 'createElement', () => ({ getContext: () => ({
     measureText() {
       measures++;
-      return { width: fonts.status === 'loading' ? 60 : 45 };
+      return { width: measures <= 2 ? 60 : 45 };
     },
   }) }));
   const originalStyle = globalThis.getComputedStyle;
@@ -48,8 +48,9 @@ test('#2490 model keys measure once more with the loaded font after multiple pai
   paint();
   assert.match(prints()[0], /<span>DeepSeek<\/span>/);
   assert.match(prints()[0], /<span>V4 Pro<\/span>/);
-  fonts.status = 'loaded';
+  // WebKit can still report loading when the ready callback runs.
   await fonts.ready;
+  await Promise.resolve();
   assert.equal(measures, 3);
   assert.match(prints()[0], /<span>DeepSeek V4 Pro<\/span>/);
 });

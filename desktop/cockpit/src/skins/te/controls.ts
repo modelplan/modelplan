@@ -221,6 +221,14 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     button.setAttribute('aria-pressed', String(index === c.screenPage));
   });
   paintModelKeys(c);
+  // A font load can span several screen paints. Measure the latest keys once when it finishes.
+  if (document.fonts?.status === 'loading' && !waitingForFonts.has(c)) {
+    waitingForFonts.add(c);
+    void document.fonts.ready.then(() => {
+      waitingForFonts.delete(c);
+      paintModelKeys(c);
+    });
+  }
 }
 
 const waitingForFonts = new WeakSet<TE>();
@@ -282,14 +290,6 @@ function paintModelKeys(c: TE) {
       button.title = index === 3 ? c.text('moreModels') : entry?.model.name ?? '';
     }
   });
-  // The first canvas measurement can use a fallback font. Coalesce paints during the same load.
-  if (document.fonts?.status === 'loading' && !waitingForFonts.has(c)) {
-    waitingForFonts.add(c);
-    void document.fonts.ready.then(() => {
-      waitingForFonts.delete(c);
-      paintModelKeys(c);
-    });
-  }
 }
 
 export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: string | null) {
