@@ -364,7 +364,6 @@
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
 - 出处：design v5
 - 引擎场景：one
-- 代码与设计不同处：main labels windows "5时 / 周" and "5h / Wk". [differs: native]
 
 ## 31. card-reserve
 

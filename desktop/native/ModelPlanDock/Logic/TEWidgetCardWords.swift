@@ -18,7 +18,9 @@ public enum TEWidgetCardWords {
         switch period {
         case .week: name = chinese ? "周额度" : "Week"
         case .fiveHour: name = chinese ? "5时额" : "5h"
-        case .month: name = chinese ? "月额度" : "Monthly"
+        case .month:
+            if !chinese { return "Monthly: \(quota)% left, \(time)% time left" }
+            name = "月额度"
         case .day: name = chinese ? "日额度" : "Day"
         case .other: name = label
         }

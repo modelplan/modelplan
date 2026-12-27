@@ -97,8 +97,8 @@ private actor V05SyntheticClient: EngineClient {
         XCTAssertEqual(dock.card.bounds.width, 240, accuracy: 0.5)
         func textFields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(textFields) }
         let cases: [(SettingsLanguage, String, String, [String])] = [
-            (.english, "5h", "Reserve", ["unit not reported", "reading available", "check read access in settings"]),
-            (.chinese, "5时", "储备", ["未报告单位", "已读到用量", "在设置检查读取权限"]),
+            (.english, "5-hour", "Reserve", ["unit not reported", "reading available", "check read access in settings"]),
+            (.chinese, "5时额", "储备", ["未报告单位", "已读到用量", "在设置检查读取权限"]),
         ]
         for (language, quotaLabel, reserveLabel, forbidden) in cases {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))

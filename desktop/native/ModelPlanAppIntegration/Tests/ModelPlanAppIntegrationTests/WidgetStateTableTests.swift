@@ -215,6 +215,17 @@ import ModelPlanWire
             // Every window has its name, not just one of the three.
             let fields = text(severalCard).components(separatedBy: "\n").map { plain($0) }
             let names = try parts("card-all-windows", language)[0]
+            try presentSyntheticHostCard(several.app.composition.dock, id: ref(0))
+            let view = several.app.composition.dock.card
+            let labels = view.subviews.flatMap(\.subviews).compactMap { $0 as? NSTextField }
+                .filter { $0.accessibilityIdentifier()?.hasPrefix("dock.card.text.row.quota:") == true
+                    && $0.accessibilityIdentifier()?.hasSuffix(".label") == true }
+            XCTAssertEqual(labels.map(\.stringValue).sorted(), names.sorted())
+            for label in labels {
+                XCTAssertEqual(label.font?.pointSize, 10)
+                XCTAssertEqual(label.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(label.frame.width, label.intrinsicContentSize.width, label.stringValue)
+            }
             let rest = try contains(text(severalCard), "card-all-windows", language)
             check("card-all-windows", language,
                   names.allSatisfy { fields.contains(plain($0)) } && rest)
@@ -233,15 +244,58 @@ import ModelPlanWire
             check("card-run-out", language,
                   try contains(text(try card(early, 0)), "card-run-out", language))
 
-            let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)])],
+            let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)], lasting: true)],
                                            language: language)
             let monthlyCard = try card(monthly, 0)
             let quota = try XCTUnwrap(monthlyCard.rows.first { $0.id == "quota:" + windowID(.month) })
             XCTAssertEqual(quota.label, language == .english ? "Monthly" : "月额")
-            XCTAssertTrue(quota.detail.hasPrefix(language == .english ? "resets in 12d · " : "12天后恢复 · "))
+            XCTAssertEqual(quota.detail, "")
+            let reset = try XCTUnwrap(monthlyCard.rows.first { $0.id == "te.monthlyReset" })
+            XCTAssertTrue(reset.value.hasPrefix(language == .english ? "resets in 12d · " : "12天后恢复 · "))
+            XCTAssertEqual(monthlyCard.rows.first?.value, language == .english ? "Monthly lasts to its reset" : "月额度够用到下次重置")
             XCTAssertEqual(monthlyCard.rows.filter { $0.id.hasPrefix("quota:") }.count, 1)
             check("card-monthly-only", language,
                   try contains(text(monthlyCard), "card-monthly-only", language))
+        }
+    }
+
+    func testMonthlyResetOccupiesOneFullLineBetweenHeadlineAndBasis() async throws {
+        for language in languages {
+            for hours in [288, 407] {
+                let window = Window(.month, left: 60, resetIn: TimeInterval(hours * 3600))
+                let scene = try await launch([Sub(name: "Codex", windows: [window], lasting: true)], language: language)
+                let host = scene.app.composition.dock
+                try presentSyntheticHostCard(host, id: ref(0))
+                let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+                func line(_ id: String) throws -> NSTextField {
+                    try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id })
+                }
+                let headline = try line("te.conclusion"), reset = try line("te.monthlyReset"), basis = try line("te.basis")
+                XCTAssertEqual(reset.frame.width, 188)
+                XCTAssertEqual(reset.maximumNumberOfLines, 1)
+                XCTAssertGreaterThanOrEqual(reset.frame.width, reset.intrinsicContentSize.width)
+                XCTAssertGreaterThanOrEqual(reset.frame.minY, headline.frame.maxY)
+                XCTAssertLessThanOrEqual(reset.frame.maxY, basis.frame.minY)
+                let duration = language == .english ? (hours == 288 ? "12d" : "16d 23h") : (hours == 288 ? "12天" : "16天23时")
+                XCTAssertTrue(reset.stringValue.contains(duration))
+                XCTAssertEqual(fields.filter { $0.stringValue == reset.stringValue }.count, 1)
+                XCTAssertEqual(dockCardText("row.quota:" + windowID(.month) + ".detail", in: host.card), "")
+            }
+        }
+    }
+
+    func testMonthlyRunOutBasisFitsOnOneLine() async throws {
+        for language in languages {
+            let window = Window(.month, left: 60, resetIn: 288 * 3600)
+            let scene = try await launch([Sub(name: "Codex", windows: [window], runOutIn: 240 * 3600)], language: language)
+            XCTAssertNotNil(try reading(scene, 0).widgetRunOutAt)
+            let host = scene.app.composition.dock
+            try presentSyntheticHostCard(host, id: ref(0))
+            let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+            let basis = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.te.basis" })
+            XCTAssertEqual(basis.stringValue, language == .english ? "Monthly: 60% left, 40% time left" : "月额度剩 60%，本周期时间还剩 40%")
+            XCTAssertEqual(basis.maximumNumberOfLines, 1)
+            XCTAssertGreaterThanOrEqual(basis.frame.width, basis.intrinsicContentSize.width)
         }
     }
 
@@ -493,6 +547,7 @@ import ModelPlanWire
         var consent = "allowed"
         /// The estimate for the first window.
         var runOutIn: TimeInterval? = nil
+        var lasting = false
         var running = 0
         var reserveIn: TimeInterval? = nil
         /// A prepaid API account's wallet, in yuan.
@@ -627,6 +682,10 @@ import ModelPlanWire
                 forecasts.append(["source": rowID, "subscriptionRef": ref(index), "windowId": windowID(first.period),
                                   "runsOutAt": stamp(runOutIn), "pace": "tight", "basis": "recent-rate",
                                   "observedAt": stamp(observed)])
+            }
+            if sub.lasting, let first = sub.windows.first {
+                forecasts.append(["source": rowID, "subscriptionRef": ref(index), "windowId": windowID(first.period),
+                                  "runsOutAt": NSNull(), "pace": "on_track", "basis": "none", "observedAt": stamp(observed)])
             }
         }
         if unread > 0, let row = rows.first, let first = subs.first?.windows.first {

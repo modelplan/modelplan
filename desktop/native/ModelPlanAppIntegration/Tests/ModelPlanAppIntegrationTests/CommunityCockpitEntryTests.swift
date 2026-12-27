@@ -455,7 +455,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 return try XCTUnwrap(dock.detachedCardForChecks)
             }
             let openedCard = try hoveredCard()
-            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Week" && $0.value == "20%" })
+            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Weekly" && $0.value == "20%" })
             XCTAssertEqual(dockCardText("row." + weekly.id + ".value", in: openedCard), "20%")
             // WP-15 (DOCK-3.8-50, DOCK-3.2-50): the header says the age, no stale badge, and the kept weekly reading
             // stays (dim after an hour) until its window resets.

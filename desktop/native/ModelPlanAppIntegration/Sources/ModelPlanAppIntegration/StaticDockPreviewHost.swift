@@ -3058,8 +3058,8 @@ struct DockHelpInteraction: Equatable {
         var shown = tape.map { TEWidgetTimeline.preview(input, now: now, at: $0) } ?? input
         for index in shown.windows.indices where shown.windows[index].isGeneral {
             switch shown.windows[index].period {
-            case .fiveHour: shown.windows[index].label = english ? "5h" : "5时"
-            case .week: shown.windows[index].label = english ? "Week" : "周"
+            case .fiveHour: shown.windows[index].label = english ? "5-hour" : "5时额"
+            case .week: shown.windows[index].label = english ? "Weekly" : "周额"
             case .month: shown.windows[index].label = english ? "Monthly" : "月额"
             case .day: shown.windows[index].label = english ? "Day" : "日"
             default: break
@@ -3206,6 +3206,7 @@ struct DockHelpInteraction: Equatable {
             reason = row.reason
         }
         var details = [String: String]()
+        var monthlyReset: String?
         if !loading {
             for window in shown.windows {
                 // The reported reset is a separate fact from the quota value. In the tape preview
@@ -3214,7 +3215,7 @@ struct DockHelpInteraction: Equatable {
                 if let expiry = row.expiryTimes[window.id] {
                     details[window.id] = TEWidgetTime.expires(until: expiry, now: at, chinese: !english)
                 } else if shown.windows.count == 1, window.isGeneral, window.period == .month, let deadline {
-                    details[window.id] = TEWidgetCardWords.monthlyReset(deadline, now: at, chinese: !english)
+                    monthlyReset = TEWidgetCardWords.monthlyReset(deadline, now: at, chinese: !english)
                 } else {
                     details[window.id] = TEWidgetTime.after(until: deadline, now: at, chinese: !english)
                 }
@@ -3237,9 +3238,15 @@ struct DockHelpInteraction: Equatable {
         }
         let readAgain = WidgetCardText.readAgain.value(preferences.language)
         let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel
-        let leading = [
+        var leading = [
             DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
-        ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
+        ]
+        if let monthlyReset {
+            leading.append(.init(id: "te.monthlyReset", kind: .footnote, label: "", value: monthlyReset))
+        }
+        if !reason.isEmpty {
+            leading.append(.init(id: "te.basis", kind: .footnote, label: "", value: reason))
+        }
         // An old reading says its age once, beside the plan name in the header.
         let observed = row.cardObservedAt(selectedWindowID: spokenWindowID)
         let headerAge = stale && !failed && !loading && !awaitingConsent

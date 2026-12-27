@@ -645,6 +645,7 @@ import CryptoKit
         var y: CGFloat = 55
         let basis = value.rows.first { $0.id == "te.basis" }?.value
         for (id, size, weight, colour) in [("te.conclusion", CGFloat(14), NSFont.Weight.bold, style.ink),
+                                           ("te.monthlyReset", CGFloat(10), NSFont.Weight.medium, style.muted),
                                            ("te.basis", CGFloat(10), NSFont.Weight.medium, style.muted)] {
             if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
                 let fieldID = text == value.sourceAndAge ? "source" : id
@@ -655,6 +656,8 @@ import CryptoKit
         }
         y += 4
         let readingRows = value.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
+        let labelWidth: CGFloat = 44, valueWidth: CGFloat = 32, barWidth: CGFloat = 40
+        let barX = labelWidth + valueWidth, resetX = barX + barWidth + 6
         for row in readingRows {
             let rowID = "row." + row.id
             let group = DockCardRowView(frame: CGRect(x: left, y: y, width: right - left, height: 16))
@@ -666,17 +669,12 @@ import CryptoKit
             let ink = row.emphasised && row.tone != .unknown ? style.ink : style.muted
             let roundedValue = row.value.hasSuffix("%") && row.value.count > 4
                 ? Double(row.value.dropLast()).map { "\(Int($0.rounded()))%" } ?? row.value : row.value
-            let name = field(rowID + ".label", row.label, x: 0, y: 0, width: 34, colour: ink, parent: group)
-            // Keep the full monthly label inside the fixed column, even with the bundled font.
-            if row.kind == .quota, name.intrinsicContentSize.width > name.frame.width {
-                let fitted = name.frame.width / name.intrinsicContentSize.width * 10
-                name.font = font(max(8, floor(fitted * 2) / 2), .medium)
-            }
-            _ = field(rowID + ".value", roundedValue, x: 34, y: 0, width: 32, colour: ink, parent: group)
+            _ = field(rowID + ".label", row.label, x: 0, y: 0, width: labelWidth, colour: ink, parent: group)
+            _ = field(rowID + ".value", roundedValue, x: labelWidth, y: 0, width: valueWidth, colour: ink, parent: group)
             let bar = DockCardBar(row: row, on: ink, track: style.track)
             bar.segments = 12
             bar.gap = 1
-            bar.frame = CGRect(x: 66, y: 6, width: 40, height: 4)
+            bar.frame = CGRect(x: barX, y: 6, width: barWidth, height: 4)
             bar.setAccessibilityElement(false)
             group.addSubview(bar)
             if let time = row.timeLeftFraction {
@@ -690,7 +688,7 @@ import CryptoKit
             // The full paid-overage line is already visible directly under the conclusion.
             let detail = basis == row.detail && row.value == "0%"
                 ? String(row.detail.components(separatedBy: " · ").last ?? row.detail) : row.detail
-            let unit = field(rowID + ".detail", detail, x: 112, y: 0, width: right - left - 112,
+            let unit = field(rowID + ".detail", detail, x: resetX, y: 0, width: right - left - resetX,
                              colour: ink, align: .right, parent: group)
             wrap(unit)
             group.frame.size.height = max(16, unit.frame.height)
