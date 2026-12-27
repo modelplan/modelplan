@@ -611,6 +611,54 @@ async function openReview(page, locale, tools) {
 const reviewTool = (id, extra = {}) => ({ id, name: id, plan: '', status: 'reading', attached: true, routes: ['local'],
   location: '', last: '', actions: [], ...extra });
 
+for (const [key, outcome] of [['Enter', 'confirm'], ['Space', 'cancel']]) {
+  test(`#3846: the fifth subscription keeps keyboard focus through ${key}, host updates and ${outcome}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    const tools = ['codex', 'claude', 'gemini', 'kimi', 'zai'].map(id => reviewTool(id, { actions: ['revoke'] }));
+    await openReview(page, 'en', tools);
+    const receive = async subscriptionPending => {
+      const state = { ...reviewState('en', tools), subscriptionPending };
+      expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state)).toBe(true);
+    };
+    const row = page.locator('[data-sub-row=zai] button[data-sub-action=expand]');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Tab');
+    await expect(row).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    await expect(row).toBeFocused();
+    await receive();
+    await expect(row).toBeFocused();
+
+    await page.keyboard.press('Tab');
+    const revoke = page.locator('button[data-sub-action=revoke]');
+    await expect(revoke).toBeFocused();
+    await receive();
+    await expect(revoke).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(revoke).toBeFocused();
+    const pending = { id: 'zai', action: 'revoke' };
+    await receive(pending);
+    await expect(row).toBeFocused();
+    await page.keyboard.press('Tab');
+    const confirm = page.locator('button[data-sub-action=confirm]');
+    await expect(confirm).toBeFocused();
+    await receive(pending);
+    await expect(confirm).toBeFocused();
+    if (outcome === 'confirm') {
+      await page.keyboard.press('Enter');
+      await expect(confirm).toBeFocused();
+      expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'confirm' });
+    }
+    // The host clears the pending action on confirmation or cancellation.
+    await receive();
+    await expect(confirm).toHaveCount(0);
+    await expect(row).toBeFocused();
+  });
+}
+
 for (const [locale, word] of [['en', 'Reading'], ['zh-CN', '读取中']]) {
   test(`the reading state claims nothing about how old the figures are (${locale})`, async ({ page }) => {
     // Fresh, stale without a cause, and permitted but never read all arrive as "reading".

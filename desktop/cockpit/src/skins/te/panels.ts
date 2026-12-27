@@ -58,7 +58,8 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       ${choices[key].map((value, index) => `<button type="button" data-setting="${key}" data-choice="${value}"
         aria-pressed="${String(state?.[key]) === value}">${labels[index]}</button>`).join('')}</div></div>`;
     const toggle = (key: Setting) => row(key, [words.off, words.on]);
-    const focused = document.activeElement instanceof HTMLButtonElement ? document.activeElement.dataset : null;
+    const held = document.activeElement instanceof HTMLButtonElement && root.contains(document.activeElement) ? document.activeElement : null;
+    const focused = held?.dataset;
     const dismissedOpen = root.querySelector<HTMLDetailsElement>('details.te-sub-disclosure')?.open ?? false;
     const scrollTop = root.querySelector<HTMLElement>('.te-sub-manage-screen')?.scrollTop ?? 0;
     document.documentElement.lang = state?.locale ?? 'en';
@@ -76,12 +77,11 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       root.dataset.chrome = 'host';
       // A host update redraws the whole page. Focus stays on the same key, or the next Enter would go to the primary key,
       // which on a consent allows the read.
-      const held = document.activeElement instanceof HTMLButtonElement && root.contains(document.activeElement) ? document.activeElement : null;
       const scrolled = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent')?.scrollTop ?? 0;
       root.innerHTML = state ? firstRun.render(state, state.locale) : '';
       const view = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent');
       if (view) view.scrollTop = scrolled;
-      const { firstAction, firstId } = held?.dataset ?? {};
+      const { firstAction, firstId } = focused ?? {};
       if (held && firstAction) {
         const same = [...root.querySelectorAll<HTMLButtonElement>('button[data-first-action]')]
           .filter(button => button.dataset.firstAction === firstAction && button.dataset.firstId === firstId);
@@ -111,6 +111,13 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     const screen = root.querySelector<HTMLElement>('.te-sub-manage-screen');
     if (screen) screen.scrollTop = scrollTop;
     if (focused?.subMove) root.querySelector<HTMLButtonElement>(`[data-sub-move="${CSS.escape(focused.subMove)}"]`)?.focus({ preventScroll: true });
+    else if (held && focused?.subAction && focused.subId) {
+      const buttons = [...root.querySelectorAll<HTMLButtonElement>('button[data-sub-action]:enabled')]
+        .filter(button => button.dataset.subId === focused.subId);
+      const same = buttons.filter(button => button.dataset.subAction === focused.subAction);
+      const summary = buttons.find(button => button.dataset.subAction === 'expand');
+      (same.find(button => button.className === held.className) ?? same[0] ?? summary)?.focus({ preventScroll: true });
+    }
     else if (focused?.setting && focused.choice) {
       root.querySelector<HTMLButtonElement>(`[data-setting="${CSS.escape(focused.setting)}"][data-choice="${CSS.escape(focused.choice)}"]`)?.focus();
     }
