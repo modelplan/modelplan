@@ -223,7 +223,6 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/alert-sentences.json",
   "desktop/tests/shared/cause-words.json",
   "desktop/tests/shared/deck-quota-figures.js",
-  "desktop/tests/shared/direct-reset-restart.json",
   "desktop/tests/shared/glance-scenes.json",
   "desktop/tests/shared/provider-surfaces.json",
   "desktop/tests/shared/reader-causes.json",

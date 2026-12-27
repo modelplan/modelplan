@@ -144,6 +144,16 @@
           "reason": "requires the output directory set by the hosted design-captures workflow",
           "ownMacSkipsToo": true
         },
+        "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCard": {
+          "leg": "gui",
+          "reason": "opt-in capture of the hover card with a reset row: runs only with TEARRIVAL_CARD_OUTPUT naming an output directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
+        },
+        "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck": {
+          "leg": "gui",
+          "reason": "opt-in capture of the hosted Deck with a reset: runs only with TEARRIVAL_DECK_OUTPUT naming an output directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
+        },
         "DesignCapture3051/testHostedDesignCapture3051WidgetStates": {
           "leg": "headless",
           "reason": "requires the output directory set by the hosted design-captures workflow"
