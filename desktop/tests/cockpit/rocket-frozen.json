@@ -1,62 +1,11 @@
 {
   "$comment": "D700/D709. Rocket-only cases are report-only. Mixed suites retain their behaviour checks. Trusted gates read this file from the base ref (main), never from the PR head: a new entry takes effect after its PR merges.",
   "browserSpecs": [
-    "b13-hull-taper.spec.mjs",
-    "b7-closed-cap-inset.spec.mjs",
-    "b7-porthole-bright.spec.mjs",
-    "b7-rack-hull-edge.spec.mjs",
-    "b7-sweep-pager.spec.mjs",
-    "b8-closed-cap-joint.spec.mjs",
-    "b8-key-underline-contrast.spec.mjs",
-    "b8-owner-39-header-seam.spec.mjs",
-    "b8-owner-43-closed-open-seam.spec.mjs",
-    "c-fader-vendor-strip.spec.mjs",
-    "c-porthole-live.spec.mjs",
-    "c-porthole-still.spec.mjs",
-    "c-status-colour-contract.spec.mjs",
-    "ckp-fad-13.spec.mjs",
-    "ckp-shell-25-transparent.spec.mjs",
-    "cockpit-zoom-baseline.spec.mjs",
-    "col-2-1-18-livery.spec.mjs",
-    "d377-plugin-nozzles.spec.mjs",
-    "d454-engine-flames.spec.mjs",
-    "d454-flame-reserve.spec.mjs",
-    "d536-short-cockpit.spec.mjs",
-    "d68-hull-plates.spec.mjs",
-    "g3-102-close-key.spec.mjs",
-    "g3-108-shutter-motion.spec.mjs",
-    "g3-118-hull-joint-seam.spec.mjs",
-    "g3-162-shutter-hull-clip.spec.mjs",
-    "g3-39-shell-geometry.spec.mjs",
-    "g3-47-bell-states-and-tabs.spec.mjs",
-    "g3-53-shutter.spec.mjs",
-    "g3-65-side-walls.spec.mjs",
-    "g3-82-canopy-taper.spec.mjs",
-    "header-glyphs.spec.mjs",
-    "help-closed-shutter.spec.mjs",
-    "hull-silhouette-no-gap.spec.mjs",
-    "visual-capture.spec.mjs",
-    "visual-fixture.spec.mjs",
-    "visual-scenes.spec.mjs"
   ],
-  "nativeGuiClasses": [
-    "app-integration:FrozenRocketCockpitTests"
-  ],
+  "nativeGuiClasses": [],
   "walkthroughSteps": [
     "air-1440x900",
-    "air-1470x956",
-    "faders",
-    "hud-select",
-    "j-compare-back",
-    "j-esc-compare",
-    "j-press-strip",
-    "porthole-enlarged",
-    "porthole-enlarged-closed",
-    "porthole-open",
-    "shutter-closed",
-    "tour-3",
-    "tour-4",
-    "widget-hover"
+    "air-1470x956"
   ],
   "gates": {
     "d489": {
@@ -76,8 +25,6 @@
       "policy": "Existing geometry check; scheduling is outside steps 1 and 2"
     }
   },
-  "nativeGuiReasons": {
-    "app-integration:FrozenRocketCockpitTests": "D709: probes the archived Rocket hull, shutter, faders, alert lamp and plugin columns through the official test bundle."
-  },
+  "nativeGuiReasons": {},
   "nativeGuiCases": {}
 }

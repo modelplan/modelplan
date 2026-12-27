@@ -64,7 +64,7 @@ export function stepSkip(c, output) {
 
 export function relatedWebkitSpecs(changed, browserSpecs) {
   const changedSet = new Set(changed);
-  const watched = changed.filter((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f));
+  const watched = changed.filter((f) => /^desktop\/cockpit\/(src|web|shared)\//.test(f));
   const mentionable = watched.map((f) => basename(f)).filter((n) => n.length >= 8 && !GENERIC_NAMES.has(n));
   const out = [];
   for (const [spec, text] of Object.entries(browserSpecs)) {
@@ -165,7 +165,7 @@ export function checksCovered(workflow, changed) {
 
 // Pure selection. input: changed (repo-relative paths), cockpitTests [unit test paths],
 // scriptTests {path: file text}, goAvailable. Returns [{name, kind: "run"|"note", cmd?, args?, cwd?, note?}].
-export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, rocketSpecs = [], webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, bodyFile = null, repoChecks = "" }) {
+export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goAvailable = false, pythonAvailable = true, yamlAvailable = true, cockpitDepsInstalled = true, goExistingDirs = null, goImporters = {}, browserSpecs = {}, webkitAvailable = true, allWebkit = false, teProtoDiff = false, teProtoDiffOut = null, base = null, bodyFile = null, repoChecks = "" }) {
   const checks = [
     { name: "source policy", kind: "run", cmd: "node", args: ["scripts/check-source-policy.mjs"] },
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
@@ -187,7 +187,7 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
     nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort());
   }
-  if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/study/rocket-r1/strings/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
+  if (changed.some((f) => f.startsWith("desktop/native/") || f.startsWith("desktop/cockpit/shared/runtime/strings/") || f.startsWith("scripts/check-i18n-pairs") || f === "scripts/i18n-pairs-allow.json")) {
     checks.push({ name: "i18n pairs", kind: "run", cmd: "node", args: ["scripts/check-i18n-pairs.mjs"] });
   }
   if (changed.some((f) => NOTICE_INPUTS.test(f))) {
@@ -239,11 +239,10 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     else skip(name, "workflow policy tests need PyYAML (python3 -m pip install pyyaml==6.0.2), which is not installed; CI runs them");
   }
   if (touches(LABEL_INPUTS) || picked(LABEL_TEST)) checks.push({ name: "label rules", kind: "run", cmd: "node", args: ["--test", LABEL_TEST] });
-  if (allWebkit || changed.some((f) => /^desktop\/cockpit\/(src|web|study|shared)\//.test(f) || f.startsWith(BROWSER))) {
-    const related = relatedWebkitSpecs(changed, browserSpecs)
-      .filter(({ spec }) => !rocketSpecs.includes(basename(spec)));
-    // --all-webkit: every spec CI runs (minus the frozen rocket ones), not only the related ones.
-    const run = allWebkit ? Object.keys(browserSpecs).filter((s) => !rocketSpecs.includes(basename(s))).sort() : related.filter(({ score }) => score >= 2).slice(0, WEBKIT_CAP).map((r) => r.spec);
+  if (allWebkit || changed.some((f) => /^desktop\/cockpit\/(src|web|shared)\//.test(f) || f.startsWith(BROWSER))) {
+    const related = relatedWebkitSpecs(changed, browserSpecs);
+    // --all-webkit: every spec CI runs, not only the related ones.
+    const run = allWebkit ? Object.keys(browserSpecs).sort() : related.filter(({ score }) => score >= 2).slice(0, WEBKIT_CAP).map((r) => r.spec);
     const rest = allWebkit ? [] : related.slice(run.length).map((r) => basename(r.spec));
     if (!related.length && !allWebkit) checks.push({ name: "webkit", kind: "note", note: "no WebKit spec relates to the changed cockpit files (CI runs the full WebKit suite)" });
     if (run.length && !webkitAvailable) checks.push({ name: "webkit", kind: "note", skipped: true, note: `Playwright WebKit is not installed; CI will run ${run.length} selected spec(s): ${run.map((spec) => basename(spec)).join(", ")}. Install with: npx playwright install webkit (in desktop/cockpit)` });
@@ -367,8 +366,8 @@ export function prFormatReport(body, paths) {
     if (portTouch(paths)) needs.push("Ported from: (one '- <app>@<sha> <their path>:<fn> -> <our path>:<fn>' line per behaviour) and Deviations: none, or one line per deviation with its reason");
   }
   if (visualPathsChanged(paths)) {
-    needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
-    if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
+    needs.push("Visual-change: <what changed>, or Visual-change: none");
+    if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <what changed>' or 'Visual-change: none'.");
   }
   const captures = JSON.parse(readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
@@ -487,13 +486,11 @@ async function main() {
     const browserSpecs = Object.fromEntries(
       list(BROWSER, (f) => f.endsWith(".spec.mjs")).map((t) => [t, readFileSync(resolve(snap, t), "utf8")]),
     );
-    const frozen = resolve(snap, "desktop/tests/cockpit/rocket-frozen.json");
-    const rocketSpecs = existsSync(frozen) ? JSON.parse(readFileSync(frozen, "utf8")).browserSpecs : [];
     const cockpitDepsInstalled = existsSync(resolve(snapModules, "typescript"));
     const workflow = resolve(snap, ".github/workflows/repo-checks.yml");
     const repoChecks = existsSync(workflow) ? readFileSync(workflow, "utf8") : "";
     const { goExistingDirs, goImporters } = goInfo(snap);
-    const checks = selectChecks({ changed, base, bodyFile, repoChecks, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, yamlAvailable: spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, rocketSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
+    const checks = selectChecks({ changed, base, bodyFile, repoChecks, cockpitTests, scriptTests, goAvailable, pythonAvailable: spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0, yamlAvailable: spawnSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }).status === 0, cockpitDepsInstalled, goExistingDirs, goImporters, browserSpecs, webkitAvailable: webkitInstalled(), allWebkit: process.argv.includes("--all-webkit"), teProtoDiff, teProtoDiffOut: teProtoDiff ? resolve(common, "preflight", "te-proto-diff") : null });
     console.log(`preflight: ${changed.length} changed file(s) vs ${base.slice(0, 9)} (merge-base with origin/main), HEAD ${head.slice(0, 9)}, checked in a detached snapshot of that commit`);
     for (const c of checks) {
       if (c.kind === "note") {
@@ -503,10 +500,10 @@ async function main() {
       }
       if (c.clean) rmSync(resolve(snap, c.clean), { recursive: true, force: true });
       if (c.name === "cockpit compile") {
-        // Compiled modules also import the checked-in study and shared JavaScript, which tsc does not emit.
+        // Compiled modules also import the checked-in shared JavaScript, which tsc does not emit.
         const compiled = resolve(snap, c.clean);
         mkdirSync(compiled, { recursive: true });
-        for (const dir of ["study", "shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
+        for (const dir of ["shared"]) symlinkSync(resolve(snap, c.cwd, dir), resolve(compiled, dir), "dir");
       }
       const label = `${c.name}: ${[c.cmd, ...c.args].join(" ")}`;
       const args = c.args[0] === "--test" ? ["--test", "--test-concurrency=1", ...c.args.slice(1)] : c.args; // never parallel
