@@ -36,7 +36,7 @@ func TestAntigravityBlockedFiveHourShowsExhausted(t *testing.T) {
 	note := `,"description":"` + antigravityWeeklyBlockNote + `"`
 	reset := `,"resetTime":"2030-06-03T01:00:00Z"`
 	cases := []struct{ name, summary, want string }{
-		{"weekly exhausted, blocked note", antigravityBlockSummary("0", note), "five_hour 100 -,weekly 100 reset"},
+		{"weekly exhausted, blocked note", antigravityBlockSummary("0", note), "five_hour 100 reset,weekly 100 reset"},
 		// Was "five_hour ? reset": the service sends a reset time on a blocked bucket too, and Token Monitor@55ea864e
 		// no longer asks for its absence (#2861).
 		{"five-hour has its own reset", antigravityBlockSummary("0", note+reset), "five_hour 100 reset,weekly 100 reset"},
@@ -63,6 +63,25 @@ func TestAntigravityBlockedFiveHourShowsExhausted(t *testing.T) {
 				t.Fatalf("%s: limit %q", c.name, w.Limit)
 			}
 		}
+	}
+}
+
+func TestAntigravityWeeklyBlockEndsAtReset(t *testing.T) {
+	note := `,"description":"` + antigravityWeeklyBlockNote + `"`
+	e := parseAntigravitySummary([]byte(antigravityBlockSummary("0", note)), now)
+	if e.Status != "ok" || len(e.Windows) != 2 {
+		t.Fatal(e)
+	}
+	session, week := e.Windows[0], e.Windows[1]
+	reset := *week.ResetsAt
+	evalWindow(&session, reset.Add(-time.Nanosecond))
+	if session.RemainingPercent == nil || *session.RemainingPercent != 0 {
+		t.Fatalf("before reset: %+v", session)
+	}
+	evalWindow(&week, reset)
+	evalWindow(&session, reset)
+	if week.RemainingPercent != nil || session.RemainingPercent != nil || session.UsedPercent != nil {
+		t.Fatalf("at reset: week=%v, five-hour=%+v", week.RemainingPercent, session)
 	}
 }
 
