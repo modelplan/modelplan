@@ -19,6 +19,15 @@ import XCTest
     }
     func testSET_9_18QuotaResetOnDeliversOncePerEpisode() async throws { try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:true) }
     func testSET_9_18QuotaResetOffDeliversNothing() async throws { try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:false) }
+    func testNewSignInStartsItsOwnQuotaCycle() async throws {
+        try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:true,switchAccount:true)
+    }
+    func testConnectionLossAcrossQuotaResetDeliversOnceForSameAccount() async throws {
+        try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:true,disconnect:true)
+    }
+    func testFailedReadingAcrossQuotaResetDeliversOnceForSameAccount() async throws {
+        try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:true,failedReading:true)
+    }
     func testSET_9_18OfficialResetOnDeliversOnce() async throws { try await S4QuotaJourney.officialResetDelivery(kindOn:true) }
     func testSET_9_18OfficialResetOffDeliversNothing() async throws { try await S4QuotaJourney.officialResetDelivery(kindOn:false) }
     func testSET_9_18DeniedAuthorizationShowsSystemSettingsHint() async throws { try await S4QuotaJourney.deniedAuthorizationHint() }

@@ -1328,7 +1328,7 @@ func agReadRows(ctx context.Context, tx *sql.Tx, query string) ([]agRow, error) 
 }
 
 // agReadDatabase returns the usage events of one conversation database. Errors are fixed
-// reason codes; dropped counts usage records that had no timestamp at all.
+// reason codes; dropped counts usage without a usable time or a provably distinct call.
 func agReadDatabase(ctx context.Context, path string, labels map[string]string) (events []agEvent, dropped int, err error) {
 	if err = safePath(path, false); err != nil {
 		return nil, 0, errors.New("file_unreadable")
@@ -1484,9 +1484,22 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			seed(s.ts, []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}, allUsages(s.usage, s.retries))
 		}
 	}
+	allResponsesKnown := true
+	hasUsage := false
 	for i, g := range gens {
+		ids := agGenerationIdentities(session, genRows[i].idx, g.stepIdx)
+		usages := allUsages(g.usage, g.retries)
 		if g.ts > 0 {
-			seed(g.ts, agGenerationIdentities(session, genRows[i].idx, g.stepIdx), allUsages(g.usage, g.retries))
+			seed(g.ts, ids, usages)
+		}
+		for _, u := range usages {
+			if !u.tokenBearing() {
+				continue
+			}
+			hasUsage = true
+			if u.responseID == "" {
+				allResponsesKnown = false
+			}
 		}
 	}
 	// Reserve shared IDs before matching by counters, even when the keyed
@@ -1511,27 +1524,48 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			c.compactionModels = compactionModels
 		} else {
 			c.model = agRowModel(s.model, s.modelID, labels)
-			if c.model == "" && (!typed || len(gens) == 0) {
+			if c.model == "" && (!typed || len(gens) == 0 || s.ts == 0) {
 				c.model = generationModel
 			}
 		}
 		if s.ts > 0 {
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
-		if s.usage != nil && !copied {
-			c.fallback = []string{"step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)}
-			if agAppend(&events, idTS, *s.usage, c) {
+		unlinked := len(gens) > 0 && len(links[stepRows[i].idx]) == 0 && !stepRows[i].compaction
+		appendStep := func(u agUsage, fallback []string) {
+			// An ambiguous primary leaves each retry to its own match above.
+			if unlinked && u.tokenBearing() && (!hasUsage || (s.ts == 0 && !copied)) {
+				// Legacy mirrors must reach agDedupe to merge counter maxima
+				// and aliases. Typed databases leave mirrors to the generation.
+				mirror := u.responseID != "" && named["response:"+u.responseID] != nil
+				if typed && mirror {
+					return
+				}
+				if !mirror {
+					// Only a distinct response proves another call.
+					shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool {
+						return named[id] != nil
+					})
+					if !allResponsesKnown || u.responseID == "" || shared {
+						dropped++
+						return
+					}
+				}
+			}
+			c.fallback = fallback
+			if agAppend(&events, idTS, u, c) {
 				dropped++
 			}
+		}
+		if s.usage != nil && !copied {
+			stepID := "step:" + session + ":" + strconv.FormatInt(stepRows[i].idx, 10)
+			appendStep(*s.usage, []string{stepID})
 		}
 		for n, r := range s.retries {
 			if copies[n] {
 				continue
 			}
-			c.fallback = agRetryIdentity("step", session, stepRows[i].idx, n)
-			if agAppend(&events, idTS, r, c) {
-				dropped++
-			}
+			appendStep(r, agRetryIdentity("step", session, stepRows[i].idx, n))
 		}
 	}
 	var current string
