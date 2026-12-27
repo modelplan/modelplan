@@ -225,6 +225,50 @@ for (const [locale, hidden, connected, action, today, empty, unassigned] of [
     });
   }
 
+  test(`#3635 Alerts keep the retained Usage date visible (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('local-counts-unsubscribed', '2026-11-01T12:00:00Z'), locale, true, '7d');
+    await page.keyboard.press('Meta+2');
+    await expect(page.locator('.te-usage-row [data-role=reading-number]')).toHaveText('1.7M');
+    const date = locale === 'en' ? 'As of Nov 1' : '截至 11月1日';
+    await expect(page.getByText(date, { exact: true })).toBeVisible();
+    await page.keyboard.press('l');
+    await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+    await expect(page.locator('.te-top').getByText(date, { exact: true })).toBeVisible();
+  });
+
+  test(`#3635 empty Usage messages start as far below the rule as Where (${locale})`, async ({ page }) => {
+    const receive = await openDeck(page, teEdgeFixture('unsubscribed-nothing-today'), locale, true, 'today');
+    const top = page.locator('.te-top');
+    const gap = async text => {
+      const line = top.getByText(text, { exact: true });
+      await expect(line).toBeVisible();
+      const rule = await top.locator('.te-screen-title').boundingBox();
+      return (await line.boundingBox()).y - rule.y - rule.height;
+    };
+    await page.keyboard.press('Meta+3');
+    const where = await gap(today);
+    await page.keyboard.press('Meta+2');
+    expect(await gap(today)).toBeCloseTo(where, 0);
+    expect(await receive('display', { data: teEdgeFixture('unsubscribed-unattributed-only') })).toBe(true);
+    expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
+    expect(await gap(empty)).toBeCloseTo(where, 0);
+  });
+
+  test(`#3635 unassigned sessions add up to the named tool's Usage total (${locale})`, async ({ page }) => {
+    await openDeck(page, teEdgeFixture('unsubscribed-unassigned'), locale, true, '7d');
+    await page.keyboard.press('Meta+2');
+    const row = page.locator('.te-usage-row');
+    await expect(row.locator('[data-role=reading-number]')).toHaveText('12K');
+    await expect(page.locator('.te-usage-chart h2')).toContainText('12K');
+    await expect(page.locator('[data-role=te-usage-unbound]')).toBeVisible();
+    await expect(row.locator('.te-usage-name')).toHaveText('Qwen');
+    await page.keyboard.press('Meta+3');
+    await expect(page.locator('.te-where-session [data-role=reading-number]')).toHaveText(['8K', '4K']);
+    await expect(page.locator('.te-where-tool')).toHaveText(['Qwen', 'Qwen']);
+    await expect(page.locator('.te-where-sessions')).toContainText(locale === 'en' ? '2 sessions without an account' : '没对上账号 · 2 个会话');
+    await expect(page.locator('.te-where-projects strong')).toHaveText('12K');
+  });
+
   test(`#3635 earlier counts give both pages a Today message (${locale})`, async ({ page }) => {
     const data = teEdgeFixture('unsubscribed-nothing-today');
     const receive = await openDeck(page, data, locale, true, 'today');

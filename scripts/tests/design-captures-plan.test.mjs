@@ -116,7 +116,7 @@ test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both 
   });
 });
 
-test("the unsubscribed counts scenario captures exactly the twelve Deck states at 2x", () => {
+test("the unsubscribed counts scenario captures exactly the fourteen Deck states at 2x", () => {
   const id = "3635-te-unsubscribed-counts";
   const p = plan("Design-captures: " + id, registry);
   assert.equal(p.error, undefined);
@@ -131,9 +131,11 @@ test("the unsubscribed counts scenario captures exactly the twelve Deck states a
     "deck-readers-off-counts-usage", "deck-readers-off-counts-where",
     "deck-unsubscribed-nothing-today-usage", "deck-unsubscribed-nothing-today-where",
     "deck-unsubscribed-unattributed-only-usage", "deck-unsubscribed-counts-only-where",
+    "deck-unsubscribed-unassigned-usage-7d", "deck-unsubscribed-unassigned-where-7d",
   ];
   assert.deepEqual([...body.matchAll(/image\("([\w-]+)"\)/g)].map(m => m[1]), names);
-  assert.match(harness, /let scale: CGFloat = [^\n]*area == "unsubscribed-counts" \? 2 : 1\n[^\n]*scale: scale\)/);
+  assert.match(harness, /let captureScale: CGFloat = [^\n]*area == "unsubscribed-counts" \? 2 : scale\n[^\n]*\n[^\n]*scale: captureScale\)/);
+  assert.match(body, /edgeData\("unsubscribed-unassigned", clock: clock\)/);
   assert.deepEqual(scenario.outputs, ["manifest.json", ...names.flatMap(name => ["silver", "black"].flatMap(finish =>
     ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)))]);
   for (const surface of registry.surfaces.filter(s => s.path.includes("Shell/") || s.path.includes("CockpitWeb/"))) {

@@ -1068,7 +1068,7 @@ extension G1SettingsJourneys {
             try await waitDOM("\(count)?.textContent === '1.7M' && !!document.querySelector('[data-role=te-usage-retained]')")
             images.append(try await image("deck-unsubscribed-usage-stale-7d"))
             try await press("key-alert")
-            try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]') && \(count)?.textContent === '1.7M'")
+            try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]') && \(count)?.textContent === '1.7M' && !!document.querySelector('.te-top [data-role=te-usage-retained]')")
             images.append(try await image("deck-unsubscribed-usage-stale-7d-alerts"))
             try await press("key-alert")
             fixture = try edgeData(first, clock: clock)
@@ -1129,6 +1129,15 @@ extension G1SettingsJourneys {
             try await press("key-page-where")
             try await waitDOM("!!\(notice) && !document.querySelector('.te-where-labels')")
             images.append(try await image("deck-unsubscribed-counts-only-where"))
+
+            fixture = try edgeData("unsubscribed-unassigned", clock: clock)
+            coordinator.refresh()
+            try await press("key-page-usage")
+            try await waitDOM("\(count)?.textContent === '12K' && document.querySelector('.te-usage-name')?.textContent === 'Qwen' && document.querySelector('.te-usage-chart h2')?.textContent.includes('12K')")
+            images.append(try await image("deck-unsubscribed-unassigned-usage-7d"))
+            try await press("key-page-where")
+            try await waitDOM("document.querySelectorAll('.te-where-session [data-reading-owner=unbound]').length === 2 && document.querySelector('.te-where-tool')?.textContent === 'Qwen'")
+            images.append(try await image("deck-unsubscribed-unassigned-where-7d"))
         default:
             app.usesPackagedTEDeck = true
             app.installStatusItem()

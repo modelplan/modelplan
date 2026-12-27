@@ -8,6 +8,12 @@ import type { CockpitRange } from '../../range.js';
 import type { QuotaRow } from './quota.js';
 import { escapeHTML as html } from './label.js';
 
+export function usageSourceName(data: WireCockpitData | undefined, source: string, locale: keyof typeof teUsageWords) {
+  const tool = data?.projection?.rows.find(row => row.id === source)?.name ??
+    providerCatalogue.providers.find(provider => provider.id === source || (provider.countSources as readonly string[]).includes(source));
+  return tool ? locale === 'en' ? tool.en : tool.zh : source;
+}
+
 export function usageSourceBindings(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
   const history = data?.history?.coverage === 'local-history' ? data.history : null;
   const cost = history?.cost?.basis === 'api-list-price' && history.cost.currency === 'USD' ? history.cost : null;

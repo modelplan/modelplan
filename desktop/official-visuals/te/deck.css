@@ -306,7 +306,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
 .te-deck .te-model-window { position:relative }
 /* D26 prototype: the empty-sessions line stands at y 64, 24 below the title line (it sat right under it). */
-.te-deck .te-where-empty { margin:14px 0 0 }
+.te-deck :is(.te-where-empty,.te-usage-empty) { margin:14px 0 0 }
 .te-deck .te-ghost { position:absolute!important; z-index:-1; pointer-events:none; overflow:hidden; box-sizing:border-box }
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title)::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title) small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
@@ -1200,6 +1200,7 @@ button.te-first-open { cursor:pointer }
 .te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels) {
   position:absolute; left:30px; top:.5px; width:412px; height:40px; display:grid; grid-template-columns:var(--te-columns); gap:0; align-items:center; pointer-events:none }
 .te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) .te-usage-date { text-align:right; pointer-events:auto }
 .te-deck .te-last-column { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:10px; height:1.2em; overflow:hidden }
 .te-deck .te-last-column .te-column-plan { max-width:none }
 /* Keep the token heading on the grid. A wider Where plan wraps into the space below it in the 40 px header. */

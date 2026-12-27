@@ -10,10 +10,9 @@ import { teHomeQuotaWords } from '../../strings/te/quota.js';
 import { teWhereWords, unconfirmedReason } from '../../strings/te/where.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { effortMark } from './dot.js';
-import { providerCatalogue } from '../../../generated/providers.js';
 import { PAGE_SIZE, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
 import { escapeHTML as html } from './tape.js';
-import { historyNotCounted, historyUnread, historySettingsOffer, historyWaiting, localCountUnit, localCountWindows, missingUsageWords, noUsageSource, providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings } from './usage-data.js';
+import { historyNotCounted, historyUnread, historySettingsOffer, historyWaiting, localCountUnit, localCountWindows, missingUsageWords, noUsageSource, providerHistoryNotice, quotaUsageView, type QuotaUsage, subscriptionUsageModelRows, usageNumber, usageSourceBindings, usageSourceName } from './usage-data.js';
 
 type Locale = keyof typeof teUsageWords;
 type UsageCount = { tokens: number; priced: number; usd: number };
@@ -208,7 +207,7 @@ const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.u
 
 export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], visible: QuotaRow[], selected: QuotaRow | undefined, keys: ModelKey[], instant: number,
   deliveredAt: number, range: CockpitRange, locale: Locale, brand: (row: QuotaRow) => string, observe: (row: QuotaRow) => string,
-  shareBar: (value: number) => string, detected: Parameters<typeof historyWaiting>[3] = []) {
+  shareBar: (value: number) => string, detected: Parameters<typeof historyWaiting>[3] = [], lowerCovered = false) {
   const words = teUsageWords[locale], now = new Date(instant), delivery = new Date(deliveredAt);
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
@@ -392,9 +391,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     }
     // A count without a subscription is one row of its tool, holding the window's total.
     for (const { source, window } of localEntries.filter(entry => !entry.source.subscriptionRef)) {
-      const tool = data?.projection?.rows.find(row => row.id === source.source)?.name ??
-        providerCatalogue.providers.find(provider => provider.id === source.source || (provider.countSources as readonly string[]).includes(source.source));
-      entries.push(localRow(source.source, nameHTML(tool ? locale === 'en' ? tool.en : tool.zh : source.source, 'b'),
+      entries.push(localRow(source.source, nameHTML(usageSourceName(data, source.source, locale), 'b'),
         window, source.availability === 'partial', window.tokens ?? 0));
     }
   }
@@ -405,9 +402,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   // #2991: records that the total leaves out are named under it, and without a total they are no "No recorded usage".
   const uncounted = historyNotCounted(selected ? undefined : data, rows.filter(row => !totals.has(row.id)), locale);
   // A history binding can explain attribution without supplying a figure for this page.
-  if (!rows.length && !entries.length) {
+  if (!rows.length && !entries.length && !unboundBySource.size) {
     const message = range === 'today' ? words.noToday : words.noFigures;
-    return { scopeLabel, labels: '', top: `<p class="te-muted">${waiting.markup || html(message)}</p>`, lower: '' };
+    return { scopeLabel, labels: '', top: `<p class="te-muted te-usage-empty">${waiting.markup || html(message)}</p>`, lower: '' };
   }
   // The record's start qualifies the ledger's totals only: a local count has its own reach, which may be longer.
   const start = hasTotals ? shortRecordStart(bindings.history, range, rangeDay) : null;
@@ -470,7 +467,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const heading = selected ? `<b${greyBars ? ' class="te-usage-grey-key"' : ''}>${copy.unboundHistory} · ${amount(unbound)} ${greyUnit}</b><br>${html(reason)}` : html(notice);
     entries.push(`<p class="te-muted" data-role="te-usage-unbound">${heading}</p>`);
     if (!selected) for (const [source, value] of unboundBySource) {
-      entries.push(`<div role="row" class="te-usage-row"><div class="te-usage-name" role="rowheader">${nameHTML(source, 'b')}</div><div></div>
+      const name = rows.length ? source : usageSourceName(data, source, locale);
+      entries.push(`<div role="row" class="te-usage-row"><div class="te-usage-name" role="rowheader">${nameHTML(name, 'b')}</div><div></div>
         <div role="cell"><span class="te-value" data-reading="usage:${range}:unbound:${html(source)}"
           ${retained ? '' : `data-reading-value="${value.tokens}" data-reading-unit="${usageUnit}"`}>
           <span class="te-reading-clip"><b><span data-role="reading-number">${usageNumber(value.tokens)[0]}<sup>${usageNumber(value.tokens)[1]}</sup></span></b></span>
@@ -536,13 +534,17 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const asOf = (options: Intl.DateTimeFormatOptions) => html(words.asOf.replace('{date}', delivery.toLocaleDateString(locale, options)));
   const retainedLabel = retained && (totals.size || hasTotals || split || single.length || localEntries.length) ? `<span data-role="te-usage-retained" title="${
     asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${asOf({ month: 'short', day: 'numeric' })}</span>` : '';
-  const qualifiers = [retainedLabel, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
+  // Keep the date with the figures when the lower heading can disappear. A local-only
+  // reading has no subscription or estimate to label in the last column.
+  const dateAbove = retainedLabel && (!rows.length || lowerCovered);
+  const qualifiers = [dateAbove ? '' : retainedLabel, notesBelow ? '' : uncountedLocal, uncountedLocal ? '' : allTotal,
     estimate, notesBelow ? '' : staleLabel, peakBelow ? '' : peakLabel];
   const notice = providerHistoryNotice(data, selected, locale);
   return {
     scopeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${range === 'today' ? words.hourly : words.daily}</small>
-      <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small>${lastColumnHTML(cost ? words.estimateLabel : '', selected, locale)}</div>`,
+      <small>${hasTotals && !(bindingRows && selected) ? unit : words.tokens}</small>${dateAbove ?
+        `<small class="te-usage-date">${retainedLabel}</small>` : lastColumnHTML(cost && (rows.length || price) ? words.estimateLabel : '', selected, locale)}</div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (totals.size && selected ? `<p>${words.noModels}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${foot ? footLines.length > 1 ? ' data-foot="2"' : ' data-foot' : ''}>

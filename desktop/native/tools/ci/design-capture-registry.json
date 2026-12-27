@@ -2152,7 +2152,15 @@
         "deck-unsubscribed-counts-only-where-silver-en-US.png",
         "deck-unsubscribed-counts-only-where-silver-zh-CN.png",
         "deck-unsubscribed-counts-only-where-black-en-US.png",
-        "deck-unsubscribed-counts-only-where-black-zh-CN.png"
+        "deck-unsubscribed-counts-only-where-black-zh-CN.png",
+        "deck-unsubscribed-unassigned-usage-7d-silver-en-US.png",
+        "deck-unsubscribed-unassigned-usage-7d-silver-zh-CN.png",
+        "deck-unsubscribed-unassigned-usage-7d-black-en-US.png",
+        "deck-unsubscribed-unassigned-usage-7d-black-zh-CN.png",
+        "deck-unsubscribed-unassigned-where-7d-silver-en-US.png",
+        "deck-unsubscribed-unassigned-where-7d-silver-zh-CN.png",
+        "deck-unsubscribed-unassigned-where-7d-black-en-US.png",
+        "deck-unsubscribed-unassigned-where-7d-black-zh-CN.png"
       ],
       "verifier": null
     },
