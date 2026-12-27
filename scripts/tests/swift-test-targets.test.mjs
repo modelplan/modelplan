@@ -62,7 +62,7 @@ const MANIFEST = "desktop/native/A/Package.swift";
 const SOURCE = "desktop/native/A/Tests/ATests/ATests.swift";
 const fixture = (...workflows) => new Map([
   [MANIFEST, '.testTarget(name: "ATests")'],
-  [SOURCE, "final class ATests: XCTestCase {}\n"],
+  [SOURCE, "final class ATests: XCTestCase { func testOne() {} }\n"],
   ...workflows.map(([name, on, run]) => [`.github/workflows/${name}.yml`, `on:\n${on}jobs:\n  a:\n    steps:\n      - run: ${run}\n`]),
 ]);
 const RUN = "swift test --package-path desktop/native/A";
@@ -108,10 +108,25 @@ test("each frozen target without its entry is red", () => {
 });
 
 test("a target whose only class --skip takes out is red", () => {
-  const files = fixture(["ci", "  push:\n", `${RUN} --skip OnlyTests`]).set(SOURCE, "final class OnlyTests: XCTestCase {}\n");
+  const files = fixture(["ci", "  push:\n", `${RUN} --skip OnlyTests`]).set(SOURCE, "final class OnlyTests: XCTestCase { func testOne() {} }\n");
   assert.match(check(files).problems[0], /no workflow runs it/);
-  const two = new Map(files).set(SOURCE, "final class OnlyTests: XCTestCase {}\nfinal class OtherTests: XCTestCase {}\n");
+  const two = new Map(files).set(SOURCE, files.get(SOURCE) + "final class OtherTests: XCTestCase { func testTwo() {} }\n");
   assert.deepEqual(check(two).problems, []);
+});
+
+test("#3957: helpers cannot cover a skipped XCTest method", () => {
+  const files = fixture(["ci", "  push:\n", `${RUN} --skip ATests/testOnly`]);
+  files.set(SOURCE, `final class ATests: XCTestCase {
+    func testOnly() async throws {}
+    private func testFixture() -> Int { 1 }
+    func testValue() -> Int { 2 }
+    static func testStatic() {}
+  }`);
+  assert.match(check(files).problems[0], /no workflow runs it/);
+  files.set(SOURCE, files.get(SOURCE).replace("testOnly", "testOther"));
+  assert.deepEqual(check(files).problems, []);
+  files.set(SOURCE, files.get(SOURCE).replace("func testOther() async throws {}", "private func testHidden() {}"));
+  assert.match(check(files).problems[0], /no workflow runs it/);
 });
 
 test("#3646: method skips must leave at least one test in the target", () => {
@@ -129,7 +144,7 @@ test("#3646: method skips must leave at least one test in the target", () => {
 test("a target whose only class preexistingSkip takes out is red", () => {
   const partition = JSON.stringify({ packages: { a: { packagePath: "desktop/native/A", preexistingSkip: ["OnlyTests"] } } });
   const files = (run) => fixture(["ci", "  push:\n", run])
-    .set(SOURCE, "final class OnlyTests: XCTestCase {}\n")
+    .set(SOURCE, "final class OnlyTests: XCTestCase { func testOne() {} }\n")
     .set("desktop/native/tools/ci/native-test-partition.json", partition);
   assert.match(check(files(`${RUN} --skip-build "\${selection[@]}"`)).problems[0], /no workflow runs it/);
   assert.deepEqual(check(files(RUN)).problems, [], "a plain run of the package does not read the partition");

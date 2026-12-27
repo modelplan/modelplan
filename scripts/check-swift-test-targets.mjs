@@ -147,12 +147,17 @@ function testMethods(sources) {
   for (const [, source] of sources) {
     const code = source.replace(SWIFT_COMMENTS, " ");
     const scopes = [];
-    const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\s*\{|\bfunc\s+(test\w*)\s*\(\s*\)|[{}]/g;
-    for (const [token, owner, method] of code.matchAll(tokens)) {
+    const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\s*\{|((?:\b(?:private|fileprivate|static|class|final|override|nonisolated|public|internal|open)\s+)*)\bfunc\s+(test\w*)\s*\(\s*\)|[{}]/g;
+    const signature = /\s*(?:async\s*)?(?:throws\s*)?(?:->\s*(?:Void|\(\s*\))\s*)?\{/y;
+    for (const match of code.matchAll(tokens)) {
+      const [token, owner, modifiers, method] = match;
       if (token === "}") scopes.pop();
       else if (method) {
         const name = scopes.at(-1);
         if (!name) continue;
+        if (/\b(?:private|fileprivate|static|class)\b/.test(modifiers)) continue;
+        signature.lastIndex = match.index + token.length;
+        if (!signature.test(code)) continue;
         if (!methods.has(name)) methods.set(name, []);
         methods.get(name).push(method);
       } else scopes.push(owner);
@@ -191,11 +196,7 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
         if (target.dir !== run.dir) continue;
         const included = target.classes.some((c) => {
           const prefix = `${target.name}.${c}/`;
-          const methods = target.methods.get(c);
-          if (!methods) {
-            // A class without discovered methods cannot prove coverage under a method filter.
-            return !skips.some((skip) => skip.source.includes("/") || skip.test(prefix));
-          }
+          const methods = target.methods.get(c) ?? [];
           return methods.some((method) => !skips.some((skip) => skip.test(prefix + method)));
         });
         if (!included) continue;

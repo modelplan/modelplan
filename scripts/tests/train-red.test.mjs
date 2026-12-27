@@ -903,10 +903,37 @@ test("#3765: both hosted failures name the same test without authorizing a rever
   assert.doesNotMatch(unclear, /runner|failed the same way twice/);
 });
 
-for (const fixture of ["51804167431", "synthetic-names"]) {
-  test("#3330: shared Mac incident " + fixture, async () => {
+test("#3957: different Go subtests do not prove repetition", async (t) => {
+  const { w, range } = seeded();
+  const logs = new Map();
+  for (const jobs of Object.values(w.jobs)) {
+    const job = jobs.find((j) => j.conclusion === "failure");
+    const step = job.steps.find((s) => s.conclusion === "failure");
+    step.started_at = "2026-12-27T01:00:00Z";
+    step.completed_at = "2026-12-27T01:01:00Z";
+    const subtest = job.run_attempt === 1 ? "hit" : "miss";
+    logs.set(job.id, [
+      "2026-12-27T01:00:30Z --- FAIL: TestPolicy (0.2s)",
+      "2026-12-27T01:00:30Z     --- FAIL: TestPolicy/" + subtest + " (0.1s)",
+    ].join("\n"));
+  }
+  t.mock.method(globalThis, "fetch", async (url) => new Response(logs.get(Number(url.split("/").at(-2)))));
+  const replay = async () => {
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), readRange: () => range });
+    return Object.values(w.issues)[0].body;
+  };
+  const report = await replay();
+  assert.match(report, /test failure: TestPolicy/);
+  assert.doesNotMatch(report, /failed the same way twice|TestPolicy\/(?:hit|miss)/);
+  for (const [id, log] of logs) logs.set(id, log.replace("/hit", "/miss"));
+  assert.match(await replay(), /TestPolicy \(failed the same way twice\)/);
+});
+
+for (const fixture of ["51804167431", "synthetic-names", "HTTP 503", "incomplete"]) {
+  test((fixture === "HTTP 503" || fixture === "incomplete" ? "#3957" : "#3330") + ": shared Mac incident " + fixture, async () => {
+    const unreadable = fixture === "HTTP 503" || fixture === "incomplete";
     const { run, job, annotations, synthetic } = JSON.parse(fs.readFileSync(
-      new URL("./fixtures/train-red-" + fixture + ".json", import.meta.url)));
+      new URL("./fixtures/train-red-" + (unreadable ? "synthetic-names" : fixture) + ".json", import.meta.url)));
     const sha = run.head_sha;
     const w = world({ runs: [{ ...trainRun(run.id, sha, run.run_attempt), ...run }] });
     // Supply the passing checks and an identical first failure to give attribution
@@ -931,8 +958,15 @@ for (const fixture of ["51804167431", "synthetic-names"]) {
     w.jobs[run.id + "#2"] = [failed(2)];
     w.commitPulls[sha] = [merged(12, sha, "seed-gui-regression")];
     const pages = w.gh.pages;
-    w.gh.pages = async (path) => path === "/check-runs/" + job.id + "/annotations"
-      ? { items: annotations, complete: true } : pages(path);
+    const firstJob = w.jobs[run.id + "#1"].find((j) => j.name === job.name);
+    w.gh.pages = async (path) => {
+      if (path === "/check-runs/" + job.id + "/annotations") return { items: annotations, complete: true };
+      if (unreadable && path === "/check-runs/" + firstJob.id + "/annotations") {
+        if (fixture === "HTTP 503") throw new Error("HTTP 503");
+        return { items: annotations, complete: false };
+      }
+      return pages(path);
+    };
     const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([sha, G]),
       readRange: () => [{ sha, files: culpritPr.files }] });
     assert.equal(plan, null);
@@ -952,6 +986,10 @@ for (const fixture of ["51804167431", "synthetic-names"]) {
     assert.doesNotMatch(report, /runner, admission or setup problem|no product failure|Cannot open/);
     if (synthetic) {
       assert.match(report, /cockpit-spi-tests \| test failure: ExampleTests\.test_load, ExampleTests\.test_mount/);
+      if (unreadable) {
+        assert.match(report, /repetition unknown/);
+        assert.doesNotMatch(report, /failed the same way twice/);
+      }
     } else {
       assert.equal(annotations.length, 30);
       assert.equal(annotations.filter((a) => a.annotation_level === "failure" &&

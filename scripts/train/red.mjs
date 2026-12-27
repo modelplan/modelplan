@@ -150,6 +150,7 @@ export function publicLeg(f) {
     step: safeStep(f?.step),
   };
   const tests = f?.tests?.filter((id) => /^[A-Za-z_][A-Za-z0-9_./:-]{0,199}$/.test(id));
+  if (f?.repetitionUnknown === true) leg.repetitionUnknown = true;
   if (tests?.length) return { ...leg, outcome: "test failure", tests };
   if (f?.shared || f?.outcome === SHARED_CAUSE) return { ...leg, outcome: SHARED_CAUSE };
   if (["not acquired", "cancelled", "setup step failed", "admission refused"].includes(f?.outcome)) leg.outcome = f.outcome;
@@ -178,9 +179,10 @@ export function renderIncident(input, repo) {
   const legs = s.failed.map((f) => {
     const previous = s.previous?.find((p) => p.key === f.key && p.step === f.step);
     const repeated = s.attempt >= 2 && f.tests?.length && previous?.tests?.join(",") === f.tests.join(",");
+    const comparison = f.repetitionUnknown ? " (repetition unknown)" : repeated ? " (failed the same way twice)" : "";
     const detail = f.tests?.length ? f.outcome + ": " + f.tests.join(", ") : f.outcome ?? CLASSES[f.cls];
     const kind = f.tests?.length ? "test" : f.outcome === SHARED_CAUSE ? "shared job" : f.cls === "product" ? f.cls : "unconfirmed";
-    return "| " + f.key + " | " + kind + " | " + cell(f.step) + " | " + cell(detail) + (repeated ? " (failed the same way twice)" : "") + " |";
+    return "| " + f.key + " | " + kind + " | " + cell(f.step) + " | " + cell(detail) + comparison + " |";
   });
   const a = s.attribution;
   const inconclusive = s.failed.some((f) => f.outcome === SHARED_CAUSE || f.tests?.length && f.cls !== "product");
@@ -303,7 +305,7 @@ async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
 }
 // Standalone jobs do not all emit the shared Mac annotations. Only the
 // bounded identifiers from the test reader may leave the job log.
-async function jobTests(job, step, repo) {
+async function jobTests(job, step, repo, subtests) {
   const token = process.env.GITHUB_TOKEN;
   const headers = { "user-agent": "modelplan-train-red" };
   if (token) headers.authorization = "Bearer " + token;
@@ -323,13 +325,13 @@ async function jobTests(job, step, repo) {
       if (!Number.isFinite(time) || time < start || time >= end + 1000) return "";
       return line.slice(stamp[0].length);
     });
-    return failedTestIds(lines.join("\n"), { structuredOnly: true }).sort();
+    return failedTestIds(lines.join("\n"), { structuredOnly: true, subtests }).sort();
   } catch {
     return [];
   }
 }
 
-async function describeFailures(gh, repo, attempt, failures, annotations) {
+async function describeFailures(gh, repo, attempt, failures, annotations, subtests, earlier = false) {
   for (const f of failures) {
     const row = attempt.verdict.legs.find((l) => l.key === f.key);
     const job = attempt.jobs.find((j) => j.run_attempt === attempt.verdict.attempt && (row ? j.id === row.id : j.name === f.key));
@@ -347,12 +349,17 @@ async function describeFailures(gh, repo, attempt, failures, annotations) {
       } catch (error) {
         // A composite job needs stage-specific annotations. A standalone
         // job can still supply evidence from its own failed step.
-        if (f.shared) throw error;
-        annotations.set(job.id, []);
+        if (f.shared && !earlier) throw error;
+        annotations.set(job.id, null);
       }
     }
     f.tests = testIds(annotations.get(job.id), f.step);
-    if (!f.shared && !f.tests.length) f.tests = await jobTests(job, f.step, repo);
+    if (!f.shared && !f.tests.length) {
+      const paths = new Set();
+      f.tests = await jobTests(job, f.step, repo, paths);
+      subtests.set(f, paths);
+    }
+    if (earlier && !f.tests.length && annotations.get(job.id) === null) f.repetitionUnknown = true;
   }
 }
 
@@ -372,10 +379,21 @@ export async function assess({ gh, green, red, run, readRange = rangeOf, recordT
   const attribution = attribute({ failed, previous: separateExecutions ? previous : null, attempt: n, range });
   if (recordTests) {
     const annotations = new Map();
-    await describeFailures(gh, repo, cur, failed, annotations);
+    const subtests = new Map();
+    await describeFailures(gh, repo, cur, failed, annotations, subtests);
     if (before) {
       const comparable = previous.filter((p) => failed.some((f) => f.key === p.key && f.tests?.length));
-      await describeFailures(gh, repo, before, comparable, annotations);
+      await describeFailures(gh, repo, before, comparable, annotations, subtests, true);
+      for (const f of failed) {
+        const prior = comparable.find((p) => p.key === f.key && p.step === f.step);
+        if (!prior) continue;
+        const currentPaths = subtests.get(f) ?? new Set();
+        const earlierPaths = subtests.get(prior) ?? new Set();
+        if (prior.repetitionUnknown || currentPaths.size !== earlierPaths.size ||
+            [...currentPaths].some((path) => !earlierPaths.has(path))) {
+          f.repetitionUnknown = true;
+        }
+      }
     }
   }
   return { run: run.id, attempt: n, failed, previous, range, attribution };
