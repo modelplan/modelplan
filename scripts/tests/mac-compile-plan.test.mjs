@@ -86,6 +86,38 @@ function planSingleChange(name) {
   return [rows[0], forHosted(rows)[0]];
 }
 
+test("#3970: the three files changed by #3911 at 06de7c6b only build tests", () => {
+  // The details file extends a class, the diagnostics class needs a build flag,
+  // and all three runtime cases need the real CLI. Use the actual Swift sources.
+  const changed = [
+    "CommunityCockpitDetailsRealServerTests",
+    "DockCodexRuntimeRealServerTests",
+    "DockRealDiagnosticsMenuTests",
+  ].map((name) => `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`);
+  const files = [`${AI}/Package.swift`, ...changed];
+  const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const app = buildPlan({ changed, files, read }).split("\n").map((row) => row.split("\t"))
+    .find(([dir]) => dir === AI);
+  assert.deepEqual(app.slice(2, 4), ["build-tests", "-"]);
+
+  const extension = `${AI}/Tests/More.swift`;
+  const [mixed] = plan(changed, [...files, extension], (file) => file === extension
+    ? "extension DockCodexRuntimeRealServerTests { func testOrdinary() {} }"
+    : read(file));
+  assert.deepEqual([mixed.mode, mixed.filter], ["filter", "DockCodexRuntimeRealServerTests"]);
+});
+
+test("#3970: a build flag only removes a file when it guards every declaration", () => {
+  const file = `${AI}/Tests/Journey.swift`;
+  const guarded = "#if OPTIONAL\nfinal class Journey: XCTestCase {}\n#endif";
+  const ordinary = "final class Ordinary: XCTestCase { func testOrdinary() {} }";
+  for (const source of [ordinary + "\n" + guarded, guarded + "\n" + ordinary, guarded.replace("#endif", "#else\n" + ordinary + "\n#endif")]) {
+    const [row] = plan([file], [...Object.keys(aiFiles), file], () => source, {}, undefined, { buildFlags: { OPTIONAL: "manual" } });
+    assert.equal(row.mode, "filter");
+    assert.ok(row.filter.split("|").includes("Ordinary"));
+  }
+});
+
 test("#3386: changing only SettingsWindowCaptureTests builds tests in both pools", () => {
   for (const row of planSingleChange("SettingsWindowCaptureTests")) {
     assert.deepEqual([row.mode, row.filter], ["build-tests", ""]);
@@ -105,7 +137,7 @@ test("#3386: ambiguous ownership keeps the class in the filter", () => {
     [file]: "final class Capture: XCTestCase { func testListed() {} }",
     [`${AI}/Tests/More.swift`]: "extension Capture where Self: Protocol { func testOrdinary() {} }",
   };
-  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { "Capture/testListed": "opt-in" });
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { skips: { "Capture/testListed": "opt-in" } });
   assert.deepEqual([row.mode, row.filter], ["filter", "Capture"]);
 });
 
@@ -121,7 +153,7 @@ test("#3386: only classes with at least one case and no ordinary cases leave the
     [`${AI}/Tests/More.swift`]: "extension Mixed { func testOrdinary() {} }",
   };
   const skips = { "Capture/testOne": "opt-in", "Capture/testTwo": "opt-in", "Mixed/testOne": "opt-in", "Empty/testOld": "opt-in" };
-  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, skips);
+  const [row] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, { skips });
   assert.deepEqual([row.mode, row.filter], ["filter", "Empty|Mixed"]);
   const [ordinary] = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, {});
   assert.equal(ordinary.filter, "Capture|Empty|Mixed");
@@ -270,12 +302,14 @@ const planScript = resolve(dirname(fileURLToPath(import.meta.url)), "../mac-comp
 const frozenPath = "desktop/tests/cockpit/rocket-frozen.json";
 const TRUSTED_AI = "desktop/native/ModelPlanAppIntegration";
 
-function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips) {
+function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips, partitionSkips) {
   const leftOut = "desktop/native/tools/ci/gui-left-out.json";
+  const partition = "desktop/native/tools/ci/native-test-partition.json";
   const dir = mkdtempSync(join(tmpdir(), "plan-trusted-"));
   try {
     const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
     const put = (f, text) => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); };
+    const putPartition = (allowedSkips) => put(partition, JSON.stringify({ packages: { "app-integration": { allowedSkips } } }));
     git("init", "-q", "-b", "main");
     put("desktop/native/Package.swift", "");
     put(`${TRUSTED_AI}/Package.swift`, "");
@@ -283,6 +317,7 @@ function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips) 
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase {}");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase {}`);
     if (baseSkips) put(leftOut, JSON.stringify({ skips: baseSkips }));
+    if (partitionSkips) putPartition(partitionSkips.base);
     put(frozenPath, JSON.stringify(baseFrozen));
     git("add", "-A"); git("commit", "-qm", "base");
     const base = git("rev-parse", "HEAD").trim();
@@ -290,6 +325,7 @@ function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips) 
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase { func testY() {} }");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase { func testZ() {} }`);
     if (headSkips) put(leftOut, JSON.stringify({ skips: headSkips }));
+    if (partitionSkips) putPartition(partitionSkips.head);
     put(frozenPath, JSON.stringify(headFrozen));
     git("add", "-A"); git("commit", "-qm", "head");
     const out = execFileSync("node", [planScript, base, git("rev-parse", "HEAD").trim()], { cwd: dir, encoding: "utf8" });
@@ -299,6 +335,15 @@ function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips) 
 
 test("#3386: the CLI takes opt-in cases from the base even when the head changes the list", () => {
   const row = planFromRepo({}, {}, undefined, { "RocketOnlyTests/testY": "opt-in" }, { "SkinNeutralTests/testX": "opt-in" });
+  assert.deepEqual(row.slice(2, 4), ["filter", "SkinNeutralTests"]);
+});
+
+test("#3970: only base partition skips can remove a class from the CLI filter", () => {
+  const rule = { leg: "headless", reason: "requires the real CLI" };
+  const row = planFromRepo({}, {}, undefined, undefined, undefined, {
+    base: { "RocketOnlyTests/testY": rule },
+    head: { "SkinNeutralTests/testX": rule },
+  });
   assert.deepEqual(row.slice(2, 4), ["filter", "SkinNeutralTests"]);
 });
 

@@ -34,6 +34,7 @@ export const NEVER_RUN = Object.freeze(["DockBehaviourTests", "DockClickFocusTes
 // hosted pull request job (mac-compile-pr.yml, D486) never runs these classes; the owner pool and the GUI legs still do.
 export const HOSTED_NEVER_RUN = Object.freeze(["SettingsB5GridTests"]);
 const LEFT_OUT = "desktop/native/tools/ci/gui-left-out.json";
+const PARTITION = "desktop/native/tools/ci/native-test-partition.json";
 const MODULE = "ModelPlanAppIntegrationTests"; // swift test ids read <module>.<class>/<test>
 export const FILTER_MAX = 700;
 export const LIMITED_PACKAGE = "ModelPlanAppIntegration";
@@ -60,8 +61,8 @@ export function testClasses(source) {
 function testCases(source) {
   // Ignore braces in comments and strings. Leave unsupported syntax in the filter
   // when it could change which declarations the scanner sees.
-  if (source.includes('"""') || source.includes('#"')) return null;
-  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"/g, (text) => {
+  if (source.includes('#"')) return null;
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"""[ \t]*\n[\s\S]*?\n[ \t]*"""|"(?:\\.|[^"\\\n])*"/g, (text) => {
     if (text.startsWith("/*") && text.includes("/*", 2)) return text;
     return " ";
   });
@@ -106,10 +107,24 @@ function optInClasses(classes, sources, skips) {
   return [...candidates].filter((c) => seen.has(c));
 }
 
+function testPolicy(read) {
+  const { skips, buildFlags } = read(LEFT_OUT);
+  const allowed = read(PARTITION).packages?.["app-integration"]?.allowedSkips;
+  return { skips, buildFlags, allowed };
+}
+
+// A file wholly behind an opt-in build flag contributes no class to the plain build.
+// Keep conditional declarations with other branches in the filter.
+function flaggedFile(source, buildFlags) {
+  const guard = source.trim().match(/^(?:[ \t]*(?:\/\/[^\n]*)?\n)*[ \t]*#if[ \t]+(\w+)[ \t]*\n([\s\S]*)\n[ \t]*#endif$/);
+  return guard && Object.hasOwn(buildFlags, guard[1]) && !/^\s*#(?:if|else|elseif|endif)\b/m.test(guard[2]);
+}
+
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
 export function plan(changed, files, read, rocket = {}, affected = isInput,
   // The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
-  skips = JSON.parse(readFileSync(new URL(`../../${LEFT_OUT}`, import.meta.url), "utf8")).skips) {
+  { skips = {}, buildFlags = {}, allowed = {} } = testPolicy((file) =>
+    JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")))) {
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
   const touched = new Set();
   const touchedFiles = new Map();
@@ -137,6 +152,7 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
     for (const f of selected) {
       sources.set(f, read(f));
+      if (limited && flaggedFile(sources.get(f), buildFlags)) continue;
       for (const c of testClasses(sources.get(f))) {
         if (!NEVER_RUN.includes(c) && !(limited && frozenClasses.includes(c))) classes.add(c);
       }
@@ -144,7 +160,7 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     function* packageSources() {
       for (const f of swift) yield sources.get(f) ?? read(f);
     }
-    const excluded = optInClasses(classes, packageSources(), skips);
+    const excluded = optInClasses(classes, packageSources(), limited ? { ...skips, ...allowed } : skips);
     for (const c of excluded) classes.delete(c);
     const filter = [...classes].sort().join("|");
     let mode = "filter";
@@ -292,9 +308,9 @@ function main(argv) {
   const rocketPath = "desktop/tests/cockpit/rocket-frozen.json";
   const rocket = list("ls-tree", "-z", "--name-only", base, "--", rocketPath).includes(rocketPath)
     ? JSON.parse(git("show", `${base}:${rocketPath}`)) : {};
-  const skips = list("ls-tree", "-z", "--name-only", base, "--", LEFT_OUT).includes(LEFT_OUT)
-    ? JSON.parse(git("show", `${base}:${LEFT_OUT}`)).skips : {};
-  const owner = withTestTargets(plan(changed, files, read, rocket, isInput, skips), files, changed, read);
+  const policy = testPolicy((file) => list("ls-tree", "-z", "--name-only", base, "--", file).includes(file)
+    ? JSON.parse(git("show", `${base}:${file}`)) : {});
+  const owner = withTestTargets(plan(changed, files, read, rocket, isInput, policy), files, changed, read);
   const rows = hosted ? forHosted(owner) : owner;
   process.stdout.write(rows.length ? toTsv(rows) + "\n" : "");
 }
