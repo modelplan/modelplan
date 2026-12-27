@@ -153,16 +153,16 @@ test('macrevb-1290-7 a direct reset retires on the engine answer for the account
 });
 
 for(const finish of ['silver','black'])for(const locale of ['en','zh-CN'])
- for(const state of ['not-arrived','cannot-tell','arrived','two-accounts'])
+ for(const state of ['not-arrived','cannot-tell','arrived','two-accounts','two-accounts-same-plan'])
  test(`#3956 ${state}, ${finish}, ${locale}`,async({page})=>{
-  const two=state==='two-accounts',arrived=state==='arrived';
+  const samePlan=state==='two-accounts-same-plan',two=state==='two-accounts'||samePlan,arrived=state==='arrived';
   const {data,account}=fixture(two?2:1);
   const row=data.projection.rows[0],first=account(0);
   row.name={en:'Codex',zh:'Codex'};
   if(two){
    const peer=account(1);
-   first.plan.name={en:'Alpha',zh:'甲'};
-   peer.plan.name={en:'Beta',zh:'乙'};
+   first.plan.name=samePlan?{en:'Pro 200',zh:'Pro 200'}:{en:'Alpha',zh:'甲'};
+   peer.plan.name=samePlan?first.plan.name:{en:'Beta',zh:'乙'};
    row.accounts.push(peer);
    data.projection.rows.pop();
   }
@@ -177,7 +177,7 @@ for(const finish of ['silver','black'])for(const locale of ['en','zh-CN'])
   const dots=page.locator('.eng-keys .ek-news'),alerts=page.locator('.pg-overview .mfd-alerts li.al-blue');
   await expect(dots).toHaveCount(arrived?0:1);
   await expect(alerts).toHaveCount(arrived?0:1);
-  if(two)await expect(alerts).toContainText(locale==='en'?'Beta':'乙');
+  if(two)await expect(alerts).toContainText(samePlan?'Pro 200 2':locale==='en'?'Beta':'乙');
   const directory=process.env.MODELPLAN_ROCKET_RESET_CAPTURE_OUT;
   const suffix=finish+'-'+(locale==='en'?'en-US':locale)+'.png';
   if(directory&&(state==='not-arrived'||arrived))await page.screenshot({path:join(directory,'3956-rocket-reset-news','band-'+state+'-'+suffix)});
@@ -188,6 +188,23 @@ for(const finish of ['silver','black'])for(const locale of ['en','zh-CN'])
   await expect(chips).toHaveCount(two?2:1);
   await expect(news).toHaveCount(arrived?0:1);
   if(arrived||two)await expect(chips.filter({hasText:locale==='en'?'Reset':'已重置'})).toHaveClass(/past/);
+  if(samePlan){
+   await expect(chips.filter({hasText:'Pro 200 1'})).toHaveClass(/past/);
+   await expect(chips.filter({hasText:'Pro 200 2'})).toHaveClass(/news/);
+   await expect(news).toContainText('Pro 200 2');
+   const dot=await news.locator('.al-dot').boundingBox();
+   const sentence=await news.locator('span').boundingBox();
+   expect(dot.x+dot.width).toBeLessThanOrEqual(sentence.x);
+   expect(dot.width).toBeGreaterThanOrEqual(8);
+   // Match the hosted calendar capture, including the all-day lane and its two complete chips.
+   const sizes=await calendar.locator('.cal-news, .ag-ad, .ag-chip.official').evaluateAll(elements=>elements.map(e=>({
+    element:e.className,width:e.clientWidth,scrollWidth:e.scrollWidth,height:e.clientHeight,scrollHeight:e.scrollHeight,
+   })));
+   for(const size of sizes){
+    expect(size.scrollWidth,JSON.stringify(size)).toBeLessThanOrEqual(size.width);
+    expect(size.scrollHeight,JSON.stringify(size)).toBeLessThanOrEqual(size.height);
+   }
+  }
   if(!arrived){
    await expect(news).toContainText(locale==='en'?(state==='cannot-tell'?'Reset status unknown':'Reset not seen yet'):(state==='cannot-tell'?'本账号重置情况未知':'本账号尚未见重置'));
    const fit=await news.locator('span').evaluate(e=>{

@@ -698,6 +698,9 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .cal-range{flex:none;font:700 10.5px/15px var(--f-lcd);color:var(--lcd-ink);white-space:nowrap}
 .cal-page .cal-news{display:flex;align-items:center;gap:4px;margin:0;color:var(--trial);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cal-page .cal-news .al-dot{position:relative;display:inline-block;width:10px;height:10px}
+/* Keep the dot separate from the account name by using the screen's side gutters. */
+.cal-page:has(.ag-ad .official ~ .official) .cal-news{margin-inline:-6px}
+.cal-page:has(.ag-ad .official ~ .official) .cal-news .al-dot{flex:none}
 .cal-page .cal-legend{display:flex;flex-wrap:wrap;gap:0 8px;flex:1 0 100%;min-width:0;margin:0;color:var(--lcd-muted);font:10px/12px var(--f-lcd)}
 .cal-page .cal-legend .lg{display:inline-flex;align-items:center;gap:1px}.cal-page .cal-legend em{font-style:normal}.cal-page .cal-legend i{display:inline-block;flex:none}
 .cal-page .lg-pk{width:8px;height:8px;box-sizing:border-box;border-left:2px solid #8f7cf0;border-radius:2px;background:#8f7cf038}
@@ -714,6 +717,10 @@ html[data-reduce-motion="true"] [data-wait-shown="true"] .ck-eng .ec-empty{anima
 .cal-page .cal-ag{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 40%;gap:0 8px}
 .cal-page .ag-day{display:flex;flex-direction:column;min-width:0;min-height:0;border-top:1px solid var(--lcd-rule)}
 .cal-page .ag-ad{position:relative;flex:none;display:flex;align-items:center;gap:3px;min-height:15px;padding:1px 0 1px 26px;border-bottom:1px solid var(--lcd-rule)}
+/* Two account labels can need the full day column. Give the heading its own line. */
+.cal-page .ag-ad:has(.official ~ .official){flex-wrap:wrap;padding-left:0}
+.cal-page .ag-ad:has(.official ~ .official) .ag-adl{position:static;flex-basis:100%}
+.cal-page .ag-ad:has(.official ~ .official) .ag-chip{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
 .cal-page .ag-adl{position:absolute;left:0;top:2px;font:10px/11px var(--f-lcd);color:var(--lcd-muted);white-space:nowrap}
 .cal-page .ag-body{position:relative;flex:1 1 0;min-height:0;overflow-y:auto;scrollbar-width:none}
 .cal-page .ag-in{position:relative}
