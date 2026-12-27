@@ -151,7 +151,7 @@ import ModelPlanWire
         }
     }
 
-    func testD678CaptureRocketAndTESizesAt1x() throws {
+    func testD678CaptureTESizesAt1x() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let ids = ["codex", "claude", "zai", "kimi", "gemini"]
         let readings = try ids.enumerated().map { index, id in
@@ -165,13 +165,7 @@ import ModelPlanWire
         defer { view.dispose() }
         view.presentationBackingScale = 1
         view.appearanceDisplaySize = CGSize(width: 1440, height: 1000)
-        let face = T2ProductionAppearance()
-        for (size, side) in [(SettingsSize.small, 48), (.medium, 56), (.large, 64)] {
-            var prefs = SettingsPreferences()
-            prefs.dockEdge = .right
-            prefs.size = size
-            _ = try face.apply(view, readings, prefs)
-            try write(try XCTUnwrap(view.presentedImageForChecks), "te-widget-before-rocket-\(side)-1x.png")
+        for side in [48, 56, 64] {
             for dark in [false, true] {
                 let layout = TEWidgetLayout(side: CGFloat(side), count: readings.count)
                 try view.applyTEReadings(readings, layout: layout, dark: dark, topMark: CockpitEntryGlyph.image, now: now, deckOpen: true)
@@ -584,63 +578,6 @@ import ModelPlanWire
         XCTAssertEqual(card.rows.map(\.value), ["No subscriptions yet"])
         XCTAssertFalse(card.rows.contains { $0.value.contains("?") })
         try write(widgetImage(view), "after-widget-empty-M.png")
-        // Hover (the view's own mouseMoved/mouseExited path): the pointer on the empty ring shows the reason card; leaving hides it.
-        let rect = try XCTUnwrap(view.emptyStationRectForChecks)
-        XCTAssertFalse(host.emptyCardShownForChecks)
-        view.hoverEmptyStationForChecks(atLocal: CGPoint(x: rect.midX, y: rect.midY))
-        XCTAssertTrue(host.emptyCardShownForChecks, "hovering the empty widget explains why there is no data")
-        let shown = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
-        XCTAssertTrue(shown.contains("No subscriptions yet"), "the hovered card shows the cause line: \(shown)")
-        XCTAssertFalse(shown.contains { $0.contains("?") })
-        try write(card: host.card, "after-card-empty-en.png")
-        view.hoverEmptyStationForChecks(atLocal: nil)
-        XCTAssertFalse(host.emptyCardShownForChecks, "leaving the empty widget hides the reason card")
-        // Click: the real pointer dispatcher shows the same reason card while Settings opens.
-        var opened = 0; host.showSettings = { opened += 1 }
-        try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: rect.midX, y: rect.midY)))
-        XCTAssertEqual(opened, 1)
-        XCTAssertTrue(host.emptyCardShownForChecks, "clicking the empty widget also explains why there is no data")
-    }
-    /// G3-136 (owner 11-18): with nothing to read the widget stays on screen as an empty ring on the regular nozzle
-    /// backdrop with the menu-bar rocket in its centre; no "?" anywhere; the reason is one line.
-    func testEmptyWidgetIsAnEmptyRingWithTheRocketMarkAndNoQuestionMark() async throws {
-        let (app, view) = try await launch([], language: .english)
-        let host = app.composition.dock
-        var skin: DockInstrumentSkin?
-        for _ in 0..<500 {
-            skin = view.presentedSkinForChecks
-            if skin?.stations.contains(where: { $0.emptyRing == true }) == true, view.presentedImageForChecks != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let painted = try XCTUnwrap(skin)
-        let empty = try XCTUnwrap(painted.stations.first { $0.emptyRing == true }, "the widget is never hidden for this")
-        XCTAssertFalse(painted.stations.contains { $0.placeholderLabel == "?" }, "no question mark")
-        XCTAssertFalse(empty.layers.isEmpty, "the regular nozzle backdrop")
-        XCTAssertNotNil(view.emptyStationRectForChecks)
-        XCTAssertNotNil(T2ProductionAppearance.emptyMark, "the status item's rocket template is the mark")
-        let image = try XCTUnwrap(view.presentedImageForChecks)
-        // The rocket is painted in the glyph box: some pixels there are the light mark ink, unlike a bare face.
-        let pixels = CGFloat(image.width) / painted.bounds.width
-        let c = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-        c.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let bytes = try XCTUnwrap(c.data).assumingMemoryBound(to: UInt8.self)
-        var light = 0
-        let box = empty.glyphRect
-        for dy in stride(from: box.minY, to: box.maxY, by: 0.5) {
-            for dx in stride(from: box.minX, to: box.maxX, by: 0.5) {
-                let x = Int(((dx - painted.bounds.minX) * pixels).rounded(.down)), y = Int(((dy - painted.bounds.minY) * pixels).rounded(.down))
-                guard x >= 0, y >= 0, x < image.width, y < image.height else { continue }
-                let i = (y * image.width + x) * 4
-                if Int(bytes[i]) > 110 && Int(bytes[i + 1]) > 110 && Int(bytes[i + 2]) > 110 { light += 1 }
-            }
-        }
-        XCTAssertGreaterThan(light, 4, "the rocket mark is painted in the centre")
-        let card = try XCTUnwrap(host.emptyCardContent())
-        XCTAssertEqual(card.rows.map(\.value), ["No subscriptions yet"])
-        XCTAssertFalse(card.rows.contains { $0.value.contains("?") })
-        try write(image, "after-widget-empty-M.png")
         // Hover (the view's own mouseMoved/mouseExited path): the pointer on the empty ring shows the reason card; leaving hides it.
         let rect = try XCTUnwrap(view.emptyStationRectForChecks)
         XCTAssertFalse(host.emptyCardShownForChecks)

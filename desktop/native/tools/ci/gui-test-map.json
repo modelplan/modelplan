@@ -129,7 +129,6 @@
           "DockWidgetStripJourneyTests",
           "EngineLifecycleNormalEntryTests",
           "G1CardThemeAndGlowTests",
-          "G3161ResourceRingRefreshTests",
           "HostCardPlacementTests",
           "HostDeadlineDriverTests",
           "P1ExactPlacementTests",
@@ -148,7 +147,7 @@
     {
       "area": "widget-window",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{QuotaWidgetSpotlight,ShowQuotaWidgetRequest,HostVerifiedWindowAdapter,HostPairedProjection,HostHeldContent,ProductionDockFactory,T2ProductionAppearance,WidgetEmptyReason}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{QuotaWidgetSpotlight,ShowQuotaWidgetRequest,HostVerifiedWindowAdapter,HostPairedProjection,HostHeldContent,ProductionDockFactory,WidgetEmptyReason}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -218,7 +217,6 @@
           "FirstRunLaunchJourneyTests",
           "G1CardThemeAndGlowTests",
           "G1SettingsJourneys",
-          "G3161ResourceRingRefreshTests",
           "G345FirstRunChooserJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
           "G3FirstRunSubscriptionsLayoutTests",
@@ -301,7 +299,6 @@
           "FirstRunLaunchJourneyTests",
           "G1CardThemeAndGlowTests",
           "G1SettingsJourneys",
-          "G3161ResourceRingRefreshTests",
           "G345FirstRunChooserJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
           "G3FirstRunSubscriptionsLayoutTests",

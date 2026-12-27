@@ -42,10 +42,8 @@ import ModelPlanResources
         let advance: @MainActor (TimeInterval) -> Void
     }
     private struct StaticWork: Equatable {
-        let geometry: Int, material: Int, fullPasses: Int
+        let fullPasses: Int
         @MainActor init(_ dock: StaticDockPreviewHost) {
-            geometry = T2ProductionAppearance.preparationsTotalForChecks
-            material = T2ProductionAppearance.materialRendersTotalForChecks
             fullPasses = dock.fullRebuildPassesForChecks
         }
     }
@@ -132,8 +130,7 @@ import ModelPlanResources
             if step.isMultiple(of: 3) { try await deliver(app, sequence: sequence); sequence += 1 }
         }
         XCTAssertGreaterThanOrEqual(entry.deadline.fired - fired, 3, "the presentation deadlines ran")
-        XCTAssertEqual(T2ProductionAppearance.preparationsTotalForChecks, settled.geometry, "no geometry across deadlines")
-        XCTAssertEqual(T2ProductionAppearance.materialRendersTotalForChecks, settled.material, "no material across deadlines")
+        XCTAssertEqual(StaticWork(dock), settled, "no rebuild across deadlines")
 
         // Resources on, sampling identical values every 10 s, interleaved with identical deliveries and deadlines.
         let resources = try await installResources(app, reader: Reader())
@@ -142,19 +139,17 @@ import ModelPlanResources
             entry.advance(10); resources.run(Double(tick) * 10)
             if tick.isMultiple(of: 3) { try await deliver(app, sequence: sequence); sequence += 1 }
         }
-        XCTAssertEqual(T2ProductionAppearance.preparationsTotalForChecks, withResources.geometry, "Resources on: no geometry")
-        XCTAssertEqual(T2ProductionAppearance.materialRendersTotalForChecks, withResources.material, "Resources on: no material")
+        XCTAssertEqual(StaticWork(dock), withResources, "Resources on: no rebuild")
         XCTAssertEqual(dock.ringOnlyRefreshesForChecks, repaints, "identical samples do not run a ring refresh")
 
         // Control: a changed quota still reaches the face, over the same layout and material.
         let shown = dock.dockView.presentedReadingsForChecks
-        let before = StaticWork(dock)
+        let anchors = shown.keys.map { dock.dockView.interactionAnchor($0) }
         paints = dock.officialFacePaintsForChecks
         try await deliver(app, weekly: 40, sequence: sequence)
         XCTAssertNotEqual(dock.dockView.presentedReadingsForChecks, shown, "the changed reading is presented")
         XCTAssertGreaterThan(dock.officialFacePaintsForChecks, paints, "and painted")
-        XCTAssertEqual(T2ProductionAppearance.preparationsTotalForChecks, before.geometry, "with the same geometry")
-        XCTAssertEqual(T2ProductionAppearance.materialRendersTotalForChecks, before.material, "and the same material")
+        XCTAssertEqual(shown.keys.map { dock.dockView.interactionAnchor($0) }, anchors, "with the same tile positions")
     }
 
     func testResourceOnlyDeltasUpdateTheCardWithoutRepaintingTheTiles() async throws {

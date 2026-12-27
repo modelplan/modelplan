@@ -3,7 +3,6 @@ import AppKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanPrimitives
-import ModelPlanOfficialDock
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
@@ -11,6 +10,14 @@ import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 /// #2392: the widget's usage bar fills cell by cell, once, when the engine confirms that the shown window reset.
+@MainActor final class WorkingFixtureFrames: EffectFrameProvider {
+    let identifier = "org.modelplan.synthetic-working-test", revision = "1"
+    func draw(pose: Int, request: EffectFrameRequest, in context: CGContext) throws {
+        context.setFillColor(CGColor(gray: CGFloat(pose + 1) / 10, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+    }
+}
+
 @MainActor final class TEWidgetRefillTests: XCTestCase {
     private let base = Date(timeIntervalSince1970: 1_800_000_000)
     private var clock: TimeInterval = 100
@@ -269,7 +276,7 @@ import ModelPlanWire
         addTeardownBlock { @MainActor in await app.composition.stop() }
         await app.composition.start()
         let dock = app.composition.dock, view = dock.dockView
-        dock.installWorkingEffectsForChecks(pool: EffectResourcePool(), provider: try T2FlameFrameProvider.bundled(),
+        dock.installWorkingEffectsForChecks(pool: EffectResourcePool(), provider: WorkingFixtureFrames(),
                                             systemReduceMotion: { false })
         view.teRefillClockForChecks = { [weak self] in self?.clock ?? 0 }
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)

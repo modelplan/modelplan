@@ -2,7 +2,6 @@
   ".github/workflows/desktop.yml::perf::Measure the cockpit (cold start, attached and detached open/close, idle CPU)": "e463b96695608571",
   ".github/workflows/dock-host-port.yml::contracts::Host port lifecycle, identity and factory regressions (no GUI)": "63515920f8842b8b",
   ".github/workflows/official-dock.yml::geometry::Original vendor marks and native fonts (no GUI)": "67a0c3e90bca6dea",
-  ".github/workflows/official-dock.yml::geometry::Synthetic T2 geometry tests": "cd6ba0005d7d502f",
   ".github/workflows/runner-smoke.yml::smoke::App integration tests, headless leg (classes in native-test-partition.json; no window server)": "015d4967c35e958d",
   ".github/workflows/trusted-mac.yml::native-headless::App integration tests, headless leg (classes in native-test-partition.json; no window server)": "09a56cf47f2658e3",
   ".github/workflows/trusted-mac.yml::native::Native lane XCTest suites (selection, instruments, cockpit shell and field)": "dc91f0070ce97d1b",

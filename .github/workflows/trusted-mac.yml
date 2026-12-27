@@ -1063,27 +1063,14 @@ jobs:
       run: swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/dock-host-port --filter '(DockInteractionHostPortTests|ProductionDockFactoryTests)' --jobs 2
       timeout-minutes: 20
     # official-dock.yml / geometry
-    - name: Synthetic T2 geometry tests
+    - name: TE Dock resource tests
       if: ${{ inputs.fallback_leg == 'geometry' }}
       run: swift test --package-path desktop/official-visuals/dock --scratch-path .tmp/official-dock-tests --jobs 2
       timeout-minutes: 20
-    - name: Generic material seam (no GUI)
+    - name: Dock integration tests (no GUI)
       if: ${{ inputs.fallback_leg == 'geometry' }}
       timeout-minutes: 15
-      run: swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/official-dock-seam --filter '(T2MaterialSeamTests|OfficialDockEntryJourneyTests|S1GalleryTests|ZaiMarkSwitchTests|DockWorkingHostInjectionTests|DockContentProviderTests)' --skip DockWorkingHostInjectionTests --skip ZaiMarkSwitchTests/testNoticePulseIsFirstAppearanceOnlyAndHonoursReduceMotion --jobs 2
-    - name: Owner-accepted native Dock regression (no GUI)
-      if: ${{ inputs.fallback_leg == 'geometry' }}
-      env:
-        MODELPLAN_S1_REGRESSION_BASELINES: ${{ github.workspace }}/desktop/official-visuals/dock/RegressionBaselines
-        MODELPLAN_S1_REGRESSION_ACTUALS_DIR: ${{ runner.temp }}/s1-actuals
-      run: swift run --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/official-dock-seam --jobs 2 S1Gallery
-    - uses: actions/upload-artifact@v4
-      if: ${{ always() && steps.isolate.outcome == 'success' && inputs.fallback_leg == 'geometry' }}
-      with:
-        name: s1-regression-actuals
-        path: ${{ runner.temp }}/s1-actuals/
-        if-no-files-found: warn
-        retention-days: 7
+      run: swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path .tmp/official-dock-seam --filter '(OfficialDockEntryJourneyTests|ZaiMarkSwitchTests|DockContentProviderTests)' --jobs 2
     - name: Original vendor marks and native fonts (no GUI)
       if: ${{ inputs.fallback_leg == 'geometry' }}
       run: swift test --package-path desktop/third-party/dock-resources --scratch-path .tmp/official-dock-seam --jobs 2

@@ -98,7 +98,6 @@
         "NormalEntrySettingsJourneyTests",
         "ObservedPlacementAdapterTests",
         "OfficialDockEntryJourneyTests",
-        "OfficialMaterialPerformanceTests",
         "PluginInstallFlowTests",
         "ProductionConsentIdentityTests",
         "ProductionSettingsFactoryTests",
@@ -108,7 +107,6 @@
         "ReserveTruthNoWindowTests",
         "Respin5FreshnessPreferenceTests",
         "Review1124LaunchGateTests",
-        "S1GalleryTests",
         "S4QuotaJourneyTests",
         "SET918NotificationDeliveryJourneyTests",
         "SettingsApplicationTests",
@@ -116,7 +114,6 @@
         "SettingsWindowHostTests",
         "StaticDockPresentationTests",
         "SubscriptionCatalogueOwnershipTests",
-        "T2MaterialSeamTests",
         "TEDetentGateTests",
         "TEEngineSurfacesTests",
         "TEEntryRouterTests",
@@ -344,10 +341,6 @@
           "leg": "gui",
           "reason": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies",
           "ownMacSkipsToo": true
-        },
-        "S1GalleryTests/testProduceOffscreenGallery": {
-          "leg": "headless",
-          "reason": "gallery producer runs only with MODELPLAN_S1_GOLDEN_DIR and MODELPLAN_S1_GALLERY_DIR"
         },
         "D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute": {
           "leg": "headless",

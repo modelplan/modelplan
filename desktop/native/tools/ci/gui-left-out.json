@@ -23,7 +23,6 @@
     "NativeDeckDefaultTests/testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings": "requires a Metal device to mount the native Deck; skips only on runners without one",
     "NativeDeckDefaultTests/testNativeDeckUsesTheCustomShadowForBothFinishes": "requires a Metal device to mount the native Deck in both finishes; skips only on runners without one",
     "NativeDeckMountTests/testMountedOfficialPage": "opt-in native window proof: runs only with TE_DECK_PROOF naming a proof directory, which no CI leg supplies",
-    "S1GalleryTests/testProduceOffscreenGallery": "gallery producer runs only with MODELPLAN_S1_GOLDEN_DIR and MODELPLAN_S1_GALLERY_DIR",
     "SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested": "opt-in capture of the Settings window: runs only with TESETTINGS_WINDOW_OUTPUT naming an output directory, which no CI leg supplies",
     "TEApprovedBehaviourTests/testWidgetDrawnOffScreenAtTwoTimesTakesTheTwoTimesPlate": "requires a Metal device to draw the widget plate at 2x; skips only when no device is available",
     "TEGeneralSectionTests/testCaptureGeneralWhenRequested": "opt-in capture of the TE Settings pages: runs only with TEGENERAL_OUTPUT naming an output directory, which no CI leg supplies",

@@ -337,7 +337,7 @@ test("#2540: the four added checks keep their environment and files to themselve
     for (const s of pinned) assert.equal(s.env?.DEVELOPER_DIR, "${{ steps.xcode.outputs.DEVELOPER_DIR }}", s.name);
   }
   const attempt = "${{ github.run_attempt != 1 && format('-attempt-{0}', github.run_attempt) || '' }}";
-  assert.deepEqual(uploads.map((w) => [w.name, w.overwrite]), [["s1-regression-actuals" + attempt, undefined],
+  assert.deepEqual(uploads.map((w) => [w.name, w.overwrite]), [
     ["native-app-unverified-${{ github.sha }}", true], ["packaged-app-smoke-report" + attempt, undefined], ["modelplan-macos-neutral-unsigned", true]]);
 });
 
