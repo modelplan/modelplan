@@ -76,10 +76,38 @@ private actor RetryPictureEngine: EngineClient {
         }
     }
 
+    /// The scene's rows and permissions without a window: each state the pane is given draws Codex once.
+    func testTheScenesRowsAndPermissionsListCodexOnce() async throws {
+        let rows = try pictureRows(), facts = try pictureFacts()
+        let store = EngineStore(), provider = EngineDockContentProvider(source: EngineDockMenuProvider(store: store))
+        let delivery = EngineDeliveryContext(sessionID: "retry-picture-model",
+                                             floor: .init(storeEpoch: "retry-picture-model", generation: 1), revision: 1)
+        await store.consume(.connection(.ready(delivery))); await store.consume(.context(delivery))
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: delivery.sessionID,
+            storeEpoch: delivery.floor.storeEpoch, consentGeneration: 1, data: rows), delivery: delivery), invalidRowCount: 0))
+        let listed = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date())).snapshot.subscriptions
+        XCTAssertEqual(listed.map(\.id), ["codex"], "the app lists the tool that has no account")
+        XCTAssertEqual(listed.map(\.tool), ["codex"], "under the tool its permissions name")
+        let controller = ScopeConsentController(commands: EngineClientScopeConsentCommands(
+            client: RetryPictureEngine(store: store, rows: rows, facts: facts, checksAtOnce: true), ready: { true }))
+        controller.receiveAcceptedRows(rows)
+        func drawn(_ subscriptions: [SettingsSubscription]) -> [String] {
+            SubscriptionRowModel.build(subscriptions: subscriptions, orderedIDs: subscriptions.map(\.id), hiddenIDs: [],
+                tools: controller.settingsTools, facts: controller.toolRowFacts,
+                isReading: { controller.isToolReading($0) }, capabilityFacts: controller.capabilityFacts,
+                unchecked: controller.uncheckedFailedTools, name: { SettingsScopeConsentView.toolName($0) }).all.map(\.id)
+        }
+        // Never ready, the app publishes no line of its own: the failed row alone brings Codex.
+        XCTAssertEqual(drawn([]), ["codex"], "permissions not checked")
+        controller.receiveAcceptedFacts(facts)
+        XCTAssertEqual(drawn([]), ["codex"], "permissions accepted, no line of the app")
+        XCTAssertEqual(drawn(listed), ["codex"], "ready: the app's line, and no second one from the permissions")
+    }
+
     /// The permissions are not checked yet: the failed row with its cause and "Retry", then the press held on it.
     private func pictureUnchecked(_ finish: TEWindowFrame.Finish, _ language: SettingsLanguage, _ suffix: String, _ out: URL) async throws {
         let (app, _) = try await pictureLaunch(finish, language, checksAtOnce: false)
-        try await pictureWait("the permissions are being checked") { app.lifecycleState?.reason == .awaitingConsent }
+        try await pictureWait(app, "the permissions are being checked") { app.lifecycleState?.reason == .awaitingConsent }
         try await pictureShow(app)
         try await pictureWindow(app, note: nil, file: "settings-retry-unchecked-before-\(suffix).png", to: out)
         try picturePress(app)
@@ -90,17 +118,17 @@ private actor RetryPictureEngine: EngineClient {
     /// "Retry" with the reader down: the row stays with its note through the restart, before and after the permissions.
     private func pictureRestarted(_ finish: TEWindowFrame.Finish, _ language: SettingsLanguage, _ suffix: String, _ out: URL) async throws {
         let (app, engine) = try await pictureLaunch(finish, language, checksAtOnce: true)
-        try await pictureWait("the app is ready") { app.lifecycleState?.reason == .ready }
+        try await pictureWait(app, "the app is ready") { app.lifecycleState?.reason == .ready }
         try await pictureShow(app)
         await app.composition.store.consume(.connection(.stopped(.crashLimit)))
         try picturePress(app)
-        try await pictureWait("the press restarted the reader") {
+        try await pictureWait(app, "the press restarted the reader") {
             app.lifecycleState?.delivery?.sessionID == "retry-picture-2" && app.lifecycleState?.reason == .awaitingRows
         }
         let note = RetryNotice.waiting(.readings).text.value(language)
         try await pictureWindow(app, note: note, file: "settings-retry-restart-before-permissions-\(suffix).png", to: out)
         try await engine.checkPermissions()
-        try await pictureWait("the permissions arrive") {
+        try await pictureWait(app, "the permissions arrive") {
             if case .accepted? = app.lifecycleState?.consentReadiness { return true }
             return false
         }
@@ -141,12 +169,15 @@ private actor RetryPictureEngine: EngineClient {
         return (app, try XCTUnwrap(client))
     }
 
-    /// Codex with no account, its reads failed, and reading it allowed.
+    /// Codex with no account, its reads failed, and reading it allowed, as the engine sends it
+    /// (cli/internal/rows/build.go). Its vendor key is how the app's own line for it is the Codex of the permissions.
     private func pictureRows() throws -> WireRowsSnapshot {
         var root = try pictureSource("WireRowsSnapshot.json")
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
-        row["surfaces"] = ["menu", "settings", "dock"]
+        row["name"] = ["en": "Codex", "zh": "Codex"]
+        row["vendorKey"] = "openai"
+        row["surfaces"] = ["menu", "settings"]
         row["state"] = "failed"
         row["consent"] = "allowed"
         row["reason"] = ["code": "rpc_error", "text": ["en": "rpc_error", "zh": "rpc_error"]]
@@ -175,7 +206,7 @@ private actor RetryPictureEngine: EngineClient {
 
     private func pictureShow(_ app: EngineDockMenuApplication) async throws {
         await app.settingsHost.present(paneID: "subscriptions", origin: .userInitiated, teSubscriptionsAllowed: false)
-        try await pictureWait("the row is drawn") { self.pictureNodes(app, "subscriptions.row.codex").count == 1 }
+        try await pictureWait(app, "the row is drawn") { self.pictureNodes(app, "subscriptions.row.codex").count == 1 }
     }
 
     private func picturePress(_ app: EngineDockMenuApplication) throws {
@@ -188,16 +219,23 @@ private actor RetryPictureEngine: EngineClient {
         return all(app.scopeConsentEntry.view).filter { $0.accessibilityIdentifier() == id }
     }
 
-    private func pictureWait(_ what: String, _ condition: () -> Bool) async throws {
+    /// The rows the pane holds now, so that a failed wait says whether a row is missing or drawn twice.
+    private func pictureSeen(_ app: EngineDockMenuApplication) -> String {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let ids = all(app.scopeConsentEntry.view).map { $0.accessibilityIdentifier() }.filter { $0.hasPrefix("subscriptions.row.") }
+        return "\(ids.count) rows drawn: " + ids.joined(separator: ", ")
+    }
+
+    private func pictureWait(_ app: EngineDockMenuApplication, _ what: String, _ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(10))
         while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertTrue(condition(), what)
+        XCTAssertTrue(condition(), "\(what); \(pictureSeen(app))")
     }
 
     /// The whole window at 2x, after checking that the tool has one row and that its words show whole.
     private func pictureWindow(_ app: EngineDockMenuApplication, note: String?, file: String, to out: URL) async throws {
-        try await pictureWait("\(file): the note") {
+        try await pictureWait(app, "\(file): the note") {
             (self.pictureNodes(app, "subscriptions.notice.codex").first as? NSTextField)?.stringValue == note
         }
         let window = try XCTUnwrap(app.settingsHost.window, file)
