@@ -62,6 +62,28 @@ import ModelPlanWire
         return event
     }
 
+    func testSyntheticResetArrivalsByAccount() async throws {
+        let scene = D3494Scene(now: Date(timeIntervalSince1970: 0))
+        let first = ["subscriptionRef": Self.a, "state": "arrived", "arrivedAt": scene.iso(-600)]
+        let waiting = ["subscriptionRef": Self.b, "state": "not_arrived"]
+        let second = ["subscriptionRef": Self.b, "state": "arrived", "arrivedAt": scene.iso(-600)]
+
+        let card = Self.announced(scene)
+        XCTAssertEqual(card["status"] as? String, "announced")
+        XCTAssertEqual(card["arrivals"] as? [[String: String]], [first, waiting])
+
+        XCTAssertEqual(Self.deckStates.map { $0.name }, ["one-arrived", "all-arrived"])
+        for state in Self.deckStates {
+            let event = Self.ahead(scene, arrived: state.arrived)
+            XCTAssertEqual(event["status"] as? String, "announced", state.name)
+            XCTAssertEqual(event["arrivals"] as? [[String: String]],
+                           [first, state.name == "one-arrived" ? waiting : second], state.name)
+            let schedule = try XCTUnwrap(event["schedule"] as? [String: String])
+            XCTAssertEqual(schedule["from"], scene.iso(3 * 3_600), state.name)
+            XCTAssertEqual(schedule["through"], schedule["from"], state.name)
+        }
+    }
+
     func testCaptureTheResetArrivalCard() async throws {
         let out = try output("TEARRIVAL_CARD_OUTPUT")
         // Noon today: a time ten minutes earlier is named by its clock alone, the day before with its date.
