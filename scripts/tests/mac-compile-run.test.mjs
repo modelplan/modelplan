@@ -47,9 +47,11 @@ fi`);
 });
 
 // Model the trusted runner checkout and the separate PR working directory.
-function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite" } = {}) {
+function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false } = {}) {
   const pkg = "desktop/native/ModelPlanAppIntegration";
+  const partition = "desktop/native/tools/ci/native-test-partition.json";
   const d = setupTests(mode, `if [ "$1" = test ]; then
+  ${replacePartition ? `cp "${partition}" "trusted/${partition}" || exit 2` : ""}
   cat <<'RESULTS'
 ${log}
 RESULTS
@@ -61,7 +63,6 @@ fi`);
   for (const name of ["run.sh", "seedlib.sh"]) {
     fs.copyFileSync(path.join(path.dirname(runSh), name), path.join(scripts, name));
   }
-  const partition = "desktop/native/tools/ci/native-test-partition.json";
   for (const [root, ids] of [[trusted, allowed], [d, ["Suite/testUnlisted"]]]) {
     const file = path.join(root, partition);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -90,6 +91,13 @@ test("#3970: only a filter with exclusively trusted skipped IDs can pass without
   for (const options of [{ mode: "skip" }, { exit: 1 }]) {
     assert.notEqual(runWithSkips(skippedCase, allowed, options).status, 0);
   }
+});
+
+test("#3970: a test replacing the trusted partition cannot authorize its own skip", () => {
+  const log = skippedCase.replace("testListed", "testUnlisted");
+  const result = runWithSkips(log, ["Suite/testListed"], { replacePartition: true });
+  assert.notEqual(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /no tests ran/);
 });
 
 test("#3970: one pass plus a skip still passes", () => {

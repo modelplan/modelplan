@@ -22,19 +22,24 @@ case $PHASE in all|build|test) ;; *) echo "::error::unknown PHASE '$PHASE'"; exi
 
 SEED_ROOT=${SEED_ROOT:-}; SEED_WRITE=${SEED_WRITE:-0}
 script_dir=$(dirname "${BASH_SOURCE[0]}")
+# The hosted job takes one snapshot before its separate build and test steps.
+# Standalone runs read the trusted file before invoking any PR code. Seed
+# jobs only build tests and their sparse checkout contains no partition.
+if [ "$SEED_WRITE" = 0 ] && [ -z "${MAC_COMPILE_PARTITION+x}" ]; then
+  MAC_COMPILE_PARTITION=$(<"$script_dir/../../desktop/native/tools/ci/native-test-partition.json") || exit 1
+fi
+readonly MAC_COMPILE_PARTITION
 . "$script_dir/seedlib.sh"
 wipe "$LOGS"; mkdir -p "$LOGS" || exit 1
 shared=$(cut -f2 "$PLAN" | sort | uniq -d)
 seed_lock || exit 1
 
-# Both pools put main's partition beside the trusted scripts. The PR checkout
-# is the working directory and may contain a different list.
 allowed_skips() {
-  python3 -I - "$script_dir/../../desktop/native/tools/ci/native-test-partition.json" "$dir" "$tlog" <<'PY'
+  python3 -I - "$dir" "$tlog" 3<<<"$MAC_COMPILE_PARTITION" <<'PY'
 import json, re, sys
 
-partition, package, log = sys.argv[1:]
-with open(partition) as f:
+package, log = sys.argv[1:]
+with open(3) as f:
     app = json.load(f)["packages"]["app-integration"]
 if package != app["packagePath"]:
     sys.exit(1)

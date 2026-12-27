@@ -173,6 +173,13 @@ test("#3970: a build flag only removes a file when it guards every declaration",
   }
 });
 
+test("#3970: the debug build runs a file guarded by #if DEBUG", () => {
+  const source = "// Header\n\n#if DEBUG\nfinal class DebugTests: XCTestCase { func testDebug() {} }\n#endif";
+  for (const row of planSingleChange("DebugTests", source, {})) {
+    assert.deepEqual([row.mode, row.filter], ["filter", "DebugTests"]);
+  }
+});
+
 test("#3970: the same guard boundaries apply to a standalone package", () => {
   const file = "desktop/native/Sub/Tests/Guarded.swift";
   const inputs = { "desktop/native/Sub/Package.swift": "", [file]: "#if MANUAL\nclass Journey: XCTestCase {}\n#endif" };
