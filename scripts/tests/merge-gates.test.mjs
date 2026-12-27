@@ -1580,6 +1580,10 @@ test("#2296 the trusted evaluator reads one shared scope and reusable job record
     });
     jobs.push({ name: SHARED_SCOPE_JOB, status: "completed", conclusion: "success", labels: ["ubuntu-latest"], runner_group_name: "GitHub Actions",
       head_sha: group, run_id: ci.id, run_attempt: 1, steps });
+    // ci.yml publishes the result jobs alongside the reusable calls, without family prefixes.
+    for (const name of Object.values(resultNames)) {
+      jobs.push({ name, status: "completed", conclusion: "success" });
+    }
     jobs.forEach((j, i) => Object.assign(j, { id: 1000 + i, run_id: ci.id, head_sha: group, run_attempt: 1 }));
     const endpoint = `/actions/runs/${ci.id}/attempts/1/jobs`;
     intercept((path, query) => {
@@ -8206,7 +8210,8 @@ test("#2652: a scheduled sweep evaluates every group once, the head group first"
 
 // #2425: the end of one workflow starts no evaluation while another required workflow of the same commit still runs.
 const { groupRuns, headRuns, unfinishedRequired } = await import("../merge-gates/unfinished.mjs");
-const resultWorkflows = Object.keys(JSON.parse(readFileSync(join(root, "scripts/ci-ok/results.json"), "utf8")));
+const resultNames = JSON.parse(readFileSync(join(root, "scripts/ci-ok/results.json"), "utf8"));
+const resultWorkflows = Object.keys(resultNames);
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 test("#2425: only a commit whose required workflows are all well, and not all finished, waits for the next completion", () => {
