@@ -327,6 +327,37 @@ import XCTest
 
     private func texts(_ picture: Picture) -> [String] { picture.lines.map(\.text) }
 
+    /// A single window's pace can wrap in the last column. Check the two lines in their own row
+    /// before treating them as one field for the comparison with the engine's words.
+    private func sceneTexts(_ picture: Picture, surface: WireSurface, chinese: Bool, place: String) -> [String] {
+        var result = texts(picture)
+        guard let single = surface.single else { return result }
+        let ink = TEQuotaInk()
+        // Work upwards so a replacement cannot move the indices of a row still to be checked.
+        for (index, window) in single.windows.enumerated().reversed() {
+            let pace = chinese ? window.pace.zh : window.pace.en
+            let expected = TEGlanceFace.split(pace) { ink.width($0, size: 11) <= 338 - 246 }
+            guard expected.count == 2 else { continue }
+            let top = CGFloat(40 + index * 48)
+            let indices = picture.lines.indices.filter {
+                let frame = picture.lines[$0].frame
+                return frame.minX == 246 && frame.midY > top && frame.midY < top + 48
+            }
+            let lines = indices.map { picture.lines[$0] }
+            XCTAssertEqual(lines.map(\.text), expected, place)
+            guard let first = indices.first, indices == [first, first + 1] else {
+                XCTFail("\(place): expected two consecutive pace lines for \(pace)")
+                continue
+            }
+            XCTAssertLessThan(lines[0].frame.minY, lines[1].frame.minY, place)
+            XCTAssertFalse(lines.contains(where: \.cut), place)
+            if lines.map(\.text) == expected {
+                result.replaceSubrange(first...first + 1, with: [pace])
+            }
+        }
+        return result
+    }
+
     /// The stored sRGB bytes of the pixel at a point of the approved screen. Not `colorAt`: it names another
     /// colour space for them, and converting that back to sRGB makes a dark grey lighter than it was drawn.
     private func channels(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> [Int] {
@@ -360,7 +391,8 @@ import XCTest
                     let drawn = try Self.picture(surface, now: all.now, chinese: chinese, dark: dark, file: scene.name)
                     let place = "\(scene.name), \(chinese ? "zh" : "en")"
                     let own: Set<String> = ["ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese), "!", "?"]
-                    XCTAssertEqual(Set(texts(drawn)).subtracting(words(surface, chinese: chinese)).subtracting(own), [], place)
+                    let actual = sceneTexts(drawn, surface: surface, chinese: chinese, place: place)
+                    XCTAssertEqual(Set(actual).subtracting(words(surface, chinese: chinese)).subtracting(own), [], place)
                     // The two keys and the product name stand on the hull; the rest is in the points of the screen.
                     let header = drawn.lines.prefix(3), body = Array(drawn.lines.dropFirst(3))
                     XCTAssertEqual(header.map(\.text), ["ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese)], place)
