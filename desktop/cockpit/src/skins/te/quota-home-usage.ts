@@ -55,7 +55,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       if (usd != null) {
         const money = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd);
         return '<b class="te-home-line-one">$' + html(money) + ' <sup>' + (single ? range : c.text('today')) +
-          '</sup></b><small class="te-home-line-two" title="' + html(c.text('payAsYouGo') + ' · ' + c.text('noReset')) + '">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
+          '</sup></b><small class="te-home-line-two te-home-spend-note" title="' + html(c.text('payAsYouGo') + ' · ' + c.text('noReset')) + '">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
       }
     }
     // #2991: midnight changes nothing for a tool that the totals do not count, so its state comes first.

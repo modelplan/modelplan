@@ -639,6 +639,24 @@ const STATES = {
       await d.open(opened(sub('gemini', wallet), { history: true }));
       expect(await d.glass()).not.toMatch(/\$\d/);
     }, both(CHANGE)),
+    check('both spend notes fit beside their Usage links', async d => {
+      await d.page.setViewportSize({ width: 580, height: 528 });
+      await d.open(opened(sub('gemini', wallet), { history: true }));
+      const rows = '[data-role=quota-home-single-usage]';
+      await d.count(rows, 2);
+      for (const row of await d.page.locator(rows).all()) {
+        const note = row.locator('.te-home-usage-value small');
+        await expect(note).toHaveText(words('prepaid-balance', d.locale).slice(1).join(' · '));
+        const link = row.locator('button[data-act=page1]');
+        await expect(link).toBeVisible();
+        const bounds = await note.evaluate(node => ({
+          fits: node.scrollWidth <= node.clientWidth,
+          right: node.getBoundingClientRect().right,
+        }));
+        expect(bounds.fits).toBe(true);
+        expect(bounds.right).toBeLessThan((await link.boundingBox()).x);
+      }
+    }),
   ],
   'monthly-only': [
     check('the month column alone, over 30 days', async d => {
