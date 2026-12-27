@@ -221,6 +221,40 @@ func TestHistoryScopeCleanupErasesItsImportedCoverage(t *testing.T) {
 	}
 }
 
+func TestHistoryClearZCodeCoverage(t *testing.T) {
+	cache, home := t.TempDir(), t.TempDir()
+	now := time.Now().UTC()
+	seedPerfLedger(t, cache, now.Add(-time.Hour))
+	path := filepath.Join(home, "usage.db")
+	zcodeBatchDB(t, path, "old", 1, now.Add(-48*time.Hour))
+	sessions := filepath.Join(home, "sessions")
+	if err := os.MkdirAll(sessions, 0700); err != nil {
+		t.Fatal(err)
+	}
+	appendFile(t, filepath.Join(sessions, "rollout-synthetic.jsonl"), codexLines(t, now.Add(-48*time.Hour), 100))
+	state := consent.Empty()
+	state.StoreEpoch = "0123456789abcdef0123456789abcdef"
+	for _, scope := range []string{consent.ScopeZaiLocalHistory, consent.ScopeCodexLocalHistory} {
+		state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+	}
+	adm := consent.NewAdmission(state, consent.Automatic)
+	_, err := speed.Import(t.Context(), cache, speed.ImportOptions{Days: 30, Now: now, Admission: &adm,
+		Codex: &speed.ImportRoot{Dir: home}, ZCode: &speed.ImportRoot{Dir: path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := speed.ImportStatus(cache); st.Rows != 2 || len(st.Coverage) != 2 {
+		t.Fatalf("import status before Forget: %+v", st)
+	}
+	if err := EraseScope(Paths{Cache: cache}, "zai.local_history", true); err != nil {
+		t.Fatal(err)
+	}
+	st := speed.ImportStatus(cache)
+	if st.Rows != 1 || len(st.Coverage) != 1 || st.Coverage[0].Source != "codex" {
+		t.Fatalf("import status after Forget: %+v", st)
+	}
+}
+
 func TestHistoryClearRemovesRequestHashesAndCumulativeTotals(t *testing.T) {
 	for _, tool := range []string{"codex", "claude"} {
 		t.Run(tool, func(t *testing.T) {
