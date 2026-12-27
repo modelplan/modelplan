@@ -6,15 +6,41 @@ import { renderQuota, renderMeasured } from '../render.mjs';
 
 const expected = JSON.parse(await readFile(new URL('../../cli/internal/quota/testdata/expected.json', import.meta.url), 'utf8'));
 
-test('prefers the CLI, falls back to the Skill reader, and keeps only the Codex account', async () => {
+for (const currency of ['USD', 'CNY']) {
+  test(`the engine balance retains its unit and ${currency} currency`, () => {
+    const account = { route: 'api', valueState: 'current', windows: [],
+      credits: { unit: 'money', currency, balance: 12.345 } };
+    const summary = { status: 'ok', rows: [{ id: 'wallet', state: 'fresh', accounts: [account] }] };
+    const text = renderQuota({ summary }, 'en');
+    assert.match(text, new RegExp(`money ${currency} 12\\.345`));
+    assert.doesNotMatch(text, /credits 12/);
+  });
+}
+
+test('a fresh account shows the engine verdict for each window by ID', () => {
+  const account = { route: 'local', valueState: 'current', windows: [
+    { id: 'short', role: 'session', remainingPercent: 28, current: true },
+    { id: 'long', role: 'weekly', remainingPercent: 12, current: true },
+  ], quotaDisplay: [{ state: 'normal', windows: [
+    { id: 'long', state: 'stale' }, { id: 'short', state: 'normal' },
+  ] }] };
+  const summary = { status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [account] }] };
+  const text = renderQuota({ summary }, 'en');
+  assert.match(text, /session 28% remaining · normal/);
+  assert.match(text, /weekly 12% remaining · stale/);
+});
+
+test('uses the engine summary with no local re-reading', async () => {
   const calls = [];
-  const q = await readQuota({ cli: 'modelplan', exec: async (cmd, args) => { calls.push(cmd); if (cmd === 'modelplan') throw Object.assign(Error('ENOENT'), { code: 'ENOENT' }); return JSON.stringify(expected); } });
-  assert.deepEqual(calls, ['modelplan', 'python3']);
+  const report = { schemaVersion: 1, status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [] }] };
+  const q = await readQuota({ cli: 'modelplan', exec: async (cmd, args) => { calls.push([cmd, ...args]); return JSON.stringify(report); } });
+  assert.deepEqual(calls, [['modelplan', 'agent-quota', '--json']]);
   assert.equal(q.status, 'ok');
-  assert.equal(q.reader, 'python');
-  assert.equal(q.account.source, 'codex');
-  // The week is on pace, so the tight five-hour window is a short wait, not conserve.
-  assert.equal(q.account.headroom, 'normal');
+  assert.equal(q.reader, 'cli');
+  assert.deepEqual(q.summary, report);
+  const missing = await readQuota({ cli: 'modelplan', exec: async () => { throw Object.assign(Error('ENOENT'), { code: 'ENOENT' }); } });
+  assert.equal(missing.status, 'unavailable');
+  assert.deepEqual(missing.summary.rows, []);
 });
 
 // PRIV-04: an installed CLI is the consent authority; when it fails, times out or answers badly the
@@ -27,13 +53,15 @@ test('a failing CLI never falls back to the Python reader', async () => {
     assert.equal(q.status, 'unavailable');
     assert.equal(q.reader, null);
     assert.equal(q.account, null);
+    assert.deepEqual(q.summary.rows, []);
   }
 });
 
 test('no reader means unavailable, never an invented quota', async () => {
   const q = await readQuota({ cli: null, exec: async () => { throw Object.assign(Error('ENOENT'), { code: 'ENOENT' }); } });
   assert.equal(q.status, 'unavailable');
-  assert.match(q.reason, /modelplan missing, python3 missing, python missing/);
+  assert.equal(q.reason, 'engine_unavailable');
+  assert.deepEqual(q.summary.rows, []);
   assert.equal(q.account, null);
   assert.equal(pickCodex({ schemaVersion: 1, accounts: [], sources: [{ source: 'codex', status: 'empty', reason: 'api key' }] }).status, 'empty');
 });

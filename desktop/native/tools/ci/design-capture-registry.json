@@ -25,6 +25,7 @@
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
         "3515-te-reset-arrival-deck",
+        "3515-te-reset-arrival-card-states",
         "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
       ]
@@ -593,7 +594,15 @@
         "subscriptions-manager-reading-en-silver.png",
         "subscriptions-manager-reading-zh-silver.png",
         "subscriptions-manager-reading-en-black.png",
-        "subscriptions-manager-reading-zh-black.png"
+        "subscriptions-manager-reading-zh-black.png",
+        "subscriptions-retry-silver-en.png",
+        "subscriptions-retry-silver-zh.png",
+        "subscriptions-retry-black-en.png",
+        "subscriptions-retry-black-zh.png",
+        "subscriptions-manager-retry-silver-en.png",
+        "subscriptions-manager-retry-silver-zh.png",
+        "subscriptions-manager-retry-black-en.png",
+        "subscriptions-manager-retry-black-zh.png"
       ],
       "verifier": null
     },
@@ -1668,7 +1677,42 @@
         "settings-subs-reading-off-silver-en-US.png",
         "settings-subs-reading-off-silver-zh-CN.png",
         "settings-subs-reading-off-black-en-US.png",
-        "settings-subs-reading-off-black-zh-CN.png"
+        "settings-subs-reading-off-black-zh-CN.png",
+        "settings-subs-nine-silver-en-US.png",
+        "settings-subs-deepseek-key-silver-en-US.png",
+        "settings-subs-deepseek-key-silver-zh-CN.png",
+        "settings-subs-deepseek-key-black-en-US.png",
+        "settings-subs-deepseek-key-black-zh-CN.png",
+        "settings-subs-deepseek-paths-silver-en-US.png",
+        "settings-subs-deepseek-paths-silver-zh-CN.png",
+        "settings-subs-deepseek-paths-black-en-US.png",
+        "settings-subs-deepseek-paths-black-zh-CN.png",
+        "settings-subs-deepseek-removed-silver-en-US.png",
+        "settings-subs-deepseek-removed-silver-zh-CN.png",
+        "settings-subs-deepseek-removed-black-en-US.png",
+        "settings-subs-deepseek-removed-black-zh-CN.png",
+        "settings-subs-zai-removed-silver-en-US.png",
+        "settings-subs-zai-removed-silver-zh-CN.png",
+        "settings-subs-zai-removed-black-en-US.png",
+        "settings-subs-zai-removed-black-zh-CN.png",
+        "system-general-silver-en-US.png",
+        "system-appearance-silver-en-US.png",
+        "system-widget-silver-en-US.png",
+        "system-subs-silver-en-US.png",
+        "system-models-silver-en-US.png",
+        "system-privacy-silver-en-US.png",
+        "system-diag-silver-en-US.png",
+        "system-about-silver-en-US.png",
+        "system-notify-silver-en-US.png",
+        "system-general-black-en-US.png",
+        "system-appearance-black-en-US.png",
+        "system-widget-black-en-US.png",
+        "system-subs-black-en-US.png",
+        "system-models-black-en-US.png",
+        "system-privacy-black-en-US.png",
+        "system-diag-black-en-US.png",
+        "system-about-black-en-US.png",
+        "system-notify-black-en-US.png"
       ],
       "verifier": null
     },
@@ -2007,6 +2051,23 @@
       "verifier": null
     },
     "3515-te-reset-arrival-card": {
+      "filter": "DesignCapture3515/testHostedDesignCapture3515ConfirmedNotSeen",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift"
+      ],
+      "swiftFlags": ["-DCAPTURE_CONFIRMED_NOT_SEEN"],
+      "npmBuild": true,
+      "outputs": [
+        "card-confirmed-not-seen-silver-en-US.png",
+        "card-confirmed-not-seen-silver-zh-CN.png",
+        "card-confirmed-not-seen-black-en-US.png",
+        "card-confirmed-not-seen-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3515-te-reset-arrival-card-states": {
       "filter": "DesignCapture3515/testHostedDesignCapture3515ResetArrivalCard",
       "harnessFiles": [
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"

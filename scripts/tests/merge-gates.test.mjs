@@ -8841,6 +8841,11 @@ test("#3594: a process change that reaches a gate path lands only on a merge of 
   const unreviewed = gate([]);
   assert.equal(unreviewed.state, R.PENDING);
   assert.match(unreviewed.why, asks);
+  const fenced = comment(`Independent review of ${H}\n\n> - ~~~text\n> - ~~~\n\nVERDICT: merge`);
+  assert.match(gate([fenced]).why, /review contains a code block; post it again without one/);
+  assert.doesNotMatch(unreviewed.why, /code block/);
+  assert.equal(gate([own("merge"), fenced]).state, R.SUCCESS);
+  assert.equal(gate([fenced, own("merge")]).state, R.SUCCESS);
   assert.equal(R.evaluateGroup({ steps: [{ pr: 7, prResult: unreviewed, mergeProof: { ok: true } }], queueRuns: greenQueue }).state, R.FAILURE);
   for (const comments of [[own("block")], [own("block"), own("merge")], [own("merge"), own("block")]]) assert.equal(gate(comments).state, R.FAILURE, gate(comments).why);
   // A push after the merge verdict.
@@ -8887,19 +8892,21 @@ test("#3594: an independent block holds its head whatever the label or the descr
     }
 });
 
-test("#3594: only the last line outside a code fence of a review of this full head is its verdict", () => {
+test("#3594 and #3973: any block holds the head and only a final bare merge can approve", () => {
   const said = (...bodies) => R.independentVerdict(R.feed(bodies.map((b) => comment(b)), []), H);
   const of = (...rest) => [`Independent review of ${H}`, "", ...rest].join("\n");
   const merge = "VERDICT: merge", block = `VERDICT: block at ${H}`;
   for (const [body, want] of [
     [of(merge), "merge"], [of(`${merge}  `, "", ""), "merge"], [of(merge).replaceAll("\n", "\r\n"), "merge"], [of(`${merge} at ${H}`), "merge"],
     [of(block), "block"], [of("VERDICT: block"), "block"],
-    // An example in the middle proves nothing, in either direction.
-    [of(merge, "Review incomplete."), null], [of("VERDICT: block", "is how a block looks.", merge), "merge"], [of(merge, block), "block"],
-    // Fenced examples, a longer or other fence around one, and a fence that never closes.
-    [of("```", block, "```", merge), "merge"], [of("```", merge, "```", block), "block"], [of("```", merge, "```"), null], [of("```", block, "```"), null],
-    [of("````", "```", block, "```", "````", merge), "merge"], [of("~~~", "```", merge, "~~~", "Review incomplete."), null],
-    [of("````", "```", merge), null], [of("```", "``` text", merge), null], [of("```inline``` code", merge), "merge"],
+    // Blocks anywhere win. Only the last non-empty line can approve.
+    [of(merge, "Review incomplete."), null], [of("VERDICT: block", "is how a block looks.", merge), "block"], [of(merge, block), "block"],
+    // Any fence line prevents approval, even when the example is closed.
+    [of("```", block, "```", merge), "block"], [of("```", merge, "```", block), "block"], [of("```", merge, "```"), null], [of("```", block, "```"), "block"],
+    [of("````", "```", block, "```", "````", merge), "block"], [of("~~~", "```", merge, "~~~", "Review incomplete."), null],
+    [of("````", "```", merge), null], [of("```", "``` text", merge), null], [of("```inline``` code", merge), null],
+    [of("```", merge, "```", "Review incomplete."), null], [of("```", merge, "```", merge), null],
+    [of("```", `VERDICT: block at ${OLD}`, "```", merge), null], [of(merge, "```", "example", "```"), null],
     [of(`> ${merge}`), null], [of(`    ${merge}`), null], [of(`${merge} once the finding is repaired`), null],
     // The reviewed head: whole, the only one in the first line, and the one in the verdict.
     [`Independent review of ${H.slice(0, 12)}\n\n${merge}`, null], [`Independent review of ${H}0\n\n${merge}`, null],
@@ -8907,15 +8914,76 @@ test("#3594: only the last line outside a code fence of a review of this full he
     [`Independent review of ${OLD.slice(0, 9)}, not ${H}\n\n${merge}`, null], [`Independent review of ${H} is still open\n\n${merge}`, null],
     [of(`VERDICT: block at ${OLD}`), null], [of(`VERDICT: merge at ${H.slice(0, 12)}`), null],
   ]) assert.equal(said(body), want, body);
-  // A genuine block wins over a merge in either order; an example of a block does not.
+  // A block wins over a merge in either order, including in an example.
   assert.equal(said(of(merge), of(block)), "block");
   assert.equal(said(of(block), of(merge)), "block");
-  assert.equal(said(of("```", block, "```", "Review incomplete."), of(merge)), "merge");
-  // The two replayed outcomes, through both gates.
-  const gate = (body) => {
-    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), comment(body)] });
+  assert.equal(said(of("```", block, "```", "Review incomplete."), of(merge)), "block");
+  // Replay the outcomes through both gates.
+  const gate = (...bodies) => {
+    const prResult = evalPr({ p: pr({ labels: [{ name: "process" }] }), files: [file("scripts/merge-gates/rules.mjs")], comments: [comment(v("merge", H, "macrev2")), ...bodies.map((body) => comment(body))] });
     return [prResult.state, R.evaluateGroup({ steps: [{ pr: 7, prResult, mergeProof: { ok: true } }], queueRuns: greenQueue }).state];
   };
   assert.deepEqual(gate(of(merge, "Review incomplete.")), [R.PENDING, R.FAILURE]);
-  assert.deepEqual(gate(of("```", block, "```", merge)), [R.SUCCESS, R.SUCCESS]);
+  const intro = "Review incomplete. Expected comment source:";
+  const unfinished = [intro, "````markdown", "```text", merge];
+  for (const body of [of(...unfinished), of(...unfinished, "```", "````", merge)]) {
+    assert.equal(said(body), null);
+    assert.deepEqual(gate(body), [R.PENDING, R.FAILURE]);
+  }
+  assert.deepEqual(gate(of(intro, merge)), [R.SUCCESS, R.SUCCESS]);
+  for (const suffix of ["  ", "\t"]) {
+    const refusal = `Independent review of ${H}${suffix}\n\n${block}`;
+    assert.deepEqual(gate(of(merge), refusal), [R.FAILURE, R.FAILURE], JSON.stringify(suffix));
+  }
+  assert.deepEqual(gate(of(merge), of(`__${block}__`)), [R.FAILURE, R.FAILURE]);
+  assert.equal(said(of(`__VERDICT: block at ${OLD}__`)), null);
+  assert.deepEqual(gate(of("```", merge, "```", merge)), [R.PENDING, R.FAILURE]);
+  assert.deepEqual(gate(of("```", block, "```", merge)), [R.FAILURE, R.FAILURE]);
+  for (const review of [
+    ["- Outer", "  - Inner", "    ```text", "    pending", "    ```"],
+    ["1. Actual output:", "   - ```text", "     pending", "     ```"],
+  ]) {
+    const body = of(...review, "", "Expected output:", "```", merge, "```", "Review incomplete.");
+    assert.equal(said(body), null);
+    assert.deepEqual(gate(body), [R.PENDING, R.FAILURE]);
+    assert.deepEqual(gate(body + "\n" + merge), [R.PENDING, R.FAILURE]);
+  }
+  for (const prefix of ["> ", "- ", "* ", "+ ", "1. ", "> 2. - **", "`", "__"]) {
+    assert.equal(said(of(prefix + block, merge)), "block");
+    assert.equal(said(of(prefix + `VERDICT: block at ${OLD}`, merge)), "merge");
+    assert.equal(said(of(prefix + merge)), null);
+    assert.equal(said(of(prefix + "~~~", merge)), null);
+  }
+  assert.deepEqual(gate(of(merge), of("> " + block)), [R.FAILURE, R.FAILURE]);
+  // #3973: the second fence starts on a continuation of the numbered item.
+  for (const indent of ["    ", "   "]) {
+    const review = [
+      "1. ```text", "   input", "   ```",
+      "2. Actual output:", indent + "```text", "    pending", "   ```",
+      "", "Expected output:", "```", merge, "```", "", "Review incomplete.",
+    ];
+    assert.equal(said(of(...review)), null, JSON.stringify(indent));
+    assert.deepEqual(gate(of(...review)), [R.PENDING, R.FAILURE]);
+    assert.equal(said(of(...review, "", merge)), null);
+    assert.deepEqual(gate(of(...review, "", merge)), [R.PENDING, R.FAILURE]);
+    assert.equal(said(of(...review, "", block)), "block");
+    assert.deepEqual(gate(of(...review, "", block)), [R.FAILURE, R.FAILURE]);
+  }
+  // #3973: the second review blocks the same head after a fenced list item.
+  const example = ["- ```text", "  example", "  ```"];
+  assert.deepEqual(gate(of(merge), of(...example, "", block)), [R.FAILURE, R.FAILURE]);
+  for (const [open, close] of [
+    ["- ```text", "  ```"], ["10. ~~~", "    ~~~"], ["> ```", "> ```"], ["> - ~~~", ">   ~~~"],
+  ]) {
+    assert.equal(said(of(open, close.slice(0, -3) + block, close)), "block");
+    assert.equal(said(of(open, close.slice(0, -3) + merge, close, block)), "block");
+    assert.equal(said(of(merge), of(open, block, "more text")), "block");
+  }
+  assert.equal(said(of("```", block, "more text")), "block");
+  assert.equal(said(of("- ```", block, "  ```", merge)), "block");
+  assert.equal(said(of("> ```", block, "> ```", merge)), "block");
+  assert.equal(said(of("- ```", "  example", "```", block, "```", merge)), "block");
+  assert.equal(said(of("```", block, "> ```", merge)), "block");
+  assert.equal(said(of("- ```", block, "```", merge)), "block");
+  assert.equal(said(of("```", `VERDICT: block at ${OLD}`)), null);
 });

@@ -117,8 +117,9 @@ export function isExempt({ ref, own, bot }) {
 
 // The train opens its revert with an author token. Its incident, created by the workflow bot,
 // records the PR number and the head the writer pushed. A branch or a copied body alone proves neither.
+const revertBranch = /^train-revert\/pr-\d+-[0-9a-f]{12}$/;
 function revertIncident(pull, repo) {
-  if (pull.isCrossRepository !== false || !pull.author?.login || !/^train-revert\/pr-\d+-[0-9a-f]{12}$/.test(pull.headRefName)) return null;
+  if (pull.isCrossRepository !== false || !pull.author?.login || !revertBranch.test(pull.headRefName)) return null;
   const prefix = `NEW-PR-REASON: train revert (D587 WP3, incident https://github.com/${repo}/issues/`;
   const line = pull.body.split("\n").find((line) => line.startsWith(prefix));
   const number = line?.slice(prefix.length).match(/^(\d+)\)$/)?.[1];
@@ -268,7 +269,12 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
     issues: new Map(issues.map((n) => {
       if (failed.has(n)) return [n, failed.get(n)];
       if (read[`i${n}`] === null && missing.has(n)) return [n, null];
-      return complete(n, read[`i${n}`], (node) => node.milestone !== undefined && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy));
+      try {
+        return complete(n, read[`i${n}`], (node) => node.milestone !== undefined && Array.isArray(node.blockedBy?.nodes) && Number.isInteger(node.issueDependenciesSummary?.blockedBy));
+      } catch (error) {
+        if (!(error instanceof ReadError)) throw error;
+        return [n, error];
+      }
     })),
   };
 }
@@ -277,15 +283,15 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
 // with the current bodies. Only bodies that name an issue which none of them gave cost a second one.
 // Returns Map number -> {problems, error} (of every issue the body names; error: one could not be read) or {skip} (nothing
 // to ask), with {pull}, the node read.
-export async function judgeIssues(members, { env, group }) {
+export async function judgeIssues(members, { env, group, off = false }) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan", budget = newBudget();
   const pulls = members.map(({ number }) => number);
   const readable = (n) => n > 0 && n < 2 ** 31; // GraphQL takes no other number
-  const named = [...new Set(members.flatMap((member) => member.named))].filter((n) => readable(n) && !pulls.includes(n)).slice(0, CANDIDATES);
+  const named = off ? [] : [...new Set(members.flatMap((member) => member.named))].filter((n) => readable(n) && !pulls.includes(n)).slice(0, CANDIDATES);
   const read = await readBatch({ pulls, issues: named }, env, budget);
   const verdicts = new Map(), waiting = new Map();
   for (const member of members) {
-    const n = member.number, pull = read.pulls.get(n), list = ownIssues(pull.body, repo);
+    const n = member.number, pull = read.pulls.get(n), list = off ? [] : ownIssues(pull.body, repo);
     const incident = revertIncident(pull, repo);
     // A pull request that has landed was judged before it did, and its issue may be closed since. Of a closed one nothing is asked.
     if (group ? pull.state === "MERGED" : pull.state !== "OPEN") verdicts.set(n, { pull, skip: "no longer open" });
@@ -308,6 +314,7 @@ export async function judgeIssues(members, { env, group }) {
         continue;
       }
     }
+    if (off) continue;
     if (!issues.length) {
       verdicts.set(n, { pull, problems: ['The body names no issue this pull request belongs to. Write "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." when it does not. "Refs #<n>" only mentions one.'] });
       continue;
@@ -383,14 +390,17 @@ async function judgeEvent(env, repo) {
   let verdicts = new Map(), failure;
   const off = env.ISSUE_CHECK === "off";
   if (off) console.log("::notice::The repository variable ISSUE_CHECK is off: no pull request is asked about its issue.");
-  else if (group || !isExempt(members[0].pr)) {
-    try { verdicts = await judgeIssues(members, { env, group }); }
-    catch (error) { if (!(error instanceof ReadError)) throw error; failure = error; }
+  // Even with issue validation off, a candidate revert needs the train's record to skip the target check.
+  const candidates = off ? members.filter(({ pr }) => pr.own && revertBranch.test(pr.ref) && !isExempt(pr)) : members;
+  if (candidates.length && (group || !isExempt(candidates[0].pr))) {
+    try { verdicts = await judgeIssues(candidates, { env, group, off }); }
+    catch (error) { if (!(error instanceof ReadError)) throw error; if (!off) failure = error; }
   }
   for (const member of members) {
     const verdict = verdicts.get(member.number);
     judgeTarget(verdict?.pull ? { ...member, pr: headOf(verdict.pull) } : member, verdict?.exempt);
   }
+  if (off) return;
   if (failure) unreadable(failure, group);
   let red = false;
   for (const [number, { skip, error, problems = [] }] of verdicts) {
