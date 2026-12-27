@@ -723,6 +723,12 @@ export type WireQuotaAvailabilityNotice = {
   readonly "showWithAvailable"?: boolean;
 };
 
+export type WireQuotaBalance = {
+  readonly "amount": WireText;
+  readonly "label": WireText;
+  readonly "read": WireText;
+};
+
 export type WireQuotaCell = {
   readonly "scoped"?: boolean;
   readonly "windowId"?: string;
@@ -731,6 +737,7 @@ export type WireQuotaCell = {
 export type WireQuotaDisplay = {
   readonly "availabilityNotice"?: WireQuotaAvailabilityNotice;
   readonly "available": boolean;
+  readonly "balance"?: WireQuotaBalance;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
   readonly "from"?: string;
   readonly "headline"?: WireQuotaHeadline;
@@ -4707,6 +4714,26 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "QuotaBalance": {
+    "additionalProperties": false,
+    "properties": {
+      "amount": {
+        "$ref": "#/$defs/Text"
+      },
+      "label": {
+        "$ref": "#/$defs/Text"
+      },
+      "read": {
+        "$ref": "#/$defs/Text"
+      }
+    },
+    "required": [
+      "label",
+      "amount",
+      "read"
+    ],
+    "type": "object"
+  },
   "QuotaCell": {
     "additionalProperties": false,
     "properties": {
@@ -4728,6 +4755,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "available": {
         "type": "boolean"
+      },
+      "balance": {
+        "$ref": "#/$defs/QuotaBalance"
       },
       "cells": {
         "items": {

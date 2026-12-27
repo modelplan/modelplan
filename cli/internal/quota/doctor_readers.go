@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -125,7 +126,7 @@ func diagnosticConsent(s consent.State, id, class string) string {
 	return "none"
 }
 
-// scopeConsent is the recorded decision for one scope (used for Claude's rows), the one `consent --json` and the
+// scopeConsent is the recorded decision for one scope, the one `consent --json` and the
 // app-server's scope facts show. The tool record summarises every scope of the tool, so it can stand
 // for a sibling's grant; here it only keeps a refusal. A reader that is on by default (D27) has no
 // decision: admitted=yes says so, consent stays "none" (#2883).
@@ -313,12 +314,16 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		cat = detect.Fallback()
 	}
 	presence := map[string]bool{}
+	antigravityRuntime, _ := consent.Definition(consent.ScopeAntigravityRuntimeUsage)
 	env := detect.Local()
 	deepseekKey := ManualKeyPresence(p.Cache, deepseekVendor)
 	pending := !env.DeepSeekKeySet && deepseekKey == ManualKeyMigrationNeeded
 	env.DeepSeekKeySet = env.DeepSeekKeySet || deepseekKey != ""
 	for _, tool := range detect.Run(cat, env, p.CLIVersion, "").Tools {
 		presence[tool.ProviderID] = tool.Detected
+		if tool.ProviderID == antigravityRuntime.Tool {
+			presence[antigravityRuntime.ID] = tool.Detected && !slices.Contains(tool.UndetectedScopes(), antigravityRuntime.ID)
+		}
 	}
 	selected := map[string]Selection{}
 	selections, selectionErr := Selections(p)
@@ -369,6 +374,10 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		}
 		if login, _ := consent.Definition(consent.ScopeClaudeAccountUsageSavedLogin); id == login.Tool {
 			row.Consent = scopeConsent(policy, login.ID)
+		}
+		if id == antigravityRuntime.Tool {
+			row.Detected = yesNo(presence[antigravityRuntime.ID])
+			row.Consent = scopeConsent(policy, antigravityRuntime.ID)
 		}
 		switch {
 		case policyPending:

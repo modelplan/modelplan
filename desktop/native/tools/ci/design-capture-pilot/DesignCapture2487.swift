@@ -508,7 +508,8 @@ extension G1SettingsJourneys {
         return result
     }
 
-    private func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+    /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
+    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let now = Date()
         let noon = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 86400) * 86400 + 43200)
         let clock = ISO8601DateFormatter().string(from: area == "held-preview" ? noon : now)
@@ -729,6 +730,19 @@ extension G1SettingsJourneys {
             XCTAssertTrue(mount.routeKey(help), "The Deck accepted the key that opens the keyboard help")
             try await waitDOM("!!document.querySelector('dialog[open]')")
             images.append(try await image("deck-keyboard-help", hullCovered: true))
+        case "after-remove":
+            // #3621: two tools had local history and the fixture's second tool was removed. No page names it.
+            let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
+            let gone = "!document.querySelector('[data-role=te-deck]').textContent.includes('\(tools.second)')"
+            try await press("key-page-usage")
+            try await waitDOM("document.querySelectorAll('[data-role=te-usage-rows] .te-usage-row').length === 1 && \(gone)")
+            images.append(try await image("after-remove-usage"))
+            try await press("key-page-where")
+            try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1') && \(gone)")
+            images.append(try await image("after-remove-where"))
+            try await press("key-page-models")
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=te-effort-map]') && \(gone)")
+            images.append(try await image("after-remove-models"))
         case "deck-light":
             try await waitDOM("!!document.querySelector('[data-role=te-screen]')?.querySelector('[data-role=quota-value]')")
             // Taken out without a flight; then with motion, which the light needs, and a steady run lamp: only the light draws.

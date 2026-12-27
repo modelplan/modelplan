@@ -417,7 +417,7 @@ func (s *Server) dispatch(r wire.Request) {
 			s.sendError(r.ID, wire.CodeInvalidParams)
 			return
 		}
-		control := len(p.Deny) > 0 || len(p.Forget) > 0
+		control := len(p.Deny) > 0 || len(p.Forget) > 0 || len(p.StopHistory) > 0
 		s.start(r, false, control, false, func(ctx context.Context) (Reply, error) {
 			defer s.holdCredentialForGrant(p)()
 			result, err := s.backend.Grant(ctx, p)

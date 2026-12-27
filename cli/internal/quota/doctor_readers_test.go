@@ -493,6 +493,43 @@ func TestZCodeIndependentRouteDiagnostics(t *testing.T) {
 	}
 }
 
+func TestDoctorReadersAntigravityHistoryOnly(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("PATH", t.TempDir())
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdirs(t, filepath.Join(home, ".config", "orca", "agy-sessions", "p1", "conversations"))
+
+	store, err := consent.EnsureStore(consent.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := consent.Grant{
+		RequestID: "history-only", ExpectStoreEpoch: store.StoreEpoch, ExpectGeneration: store.Generation,
+		ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeAntigravityLocalHistory},
+	}
+	hooks := consent.GrantHooks{
+		HistoryOnly: func(id string) bool { return id == "antigravity" },
+		Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+			return consent.Record{}, nil
+		},
+	}
+	if _, err := consent.ApplyGrant(consent.Path(), grant, hooks); err != nil {
+		t.Fatal(err)
+	}
+	rows := ReaderDiagnostics(ProductionPaths(t.TempDir(), "1.0.0"), time.Now())
+	if row := diagnosticRow(t, rows, "antigravity:history"); row.Detected != "yes" || row.Consent != "granted" {
+		t.Fatalf("history: %+v", row)
+	}
+	if row := diagnosticRow(t, rows, "antigravity"); row.Detected != "no" || row.Consent != "denied" {
+		t.Fatalf("quota: %+v", row)
+	}
+}
+
 // #2145: a grant for local history does not grant either quota key path.
 func TestOpenCodeGoDiagnosticScopesAndNativeOff(t *testing.T) {
 	isolateHome(t)

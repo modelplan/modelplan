@@ -45,6 +45,8 @@ struct JourneyFigures {
     /// The answer has one quota per model and no plan-wide window (#3206): the Glance and the widget then paint no number
     /// for the plan, and say the model's in the sentence of the row.
     let perModel: Bool
+    /// The engine's name for that quota, which the sentence of the row says.
+    var modelName = "Other model"
 
     private static let spokenWindows = ["": "quota", "session": "5-hour quota", "daily": "daily quota",
                                         "weekly": "weekly quota", "monthly": "monthly quota"]
@@ -90,8 +92,8 @@ struct JourneyFigures {
 
     private func perModelProblem(on surface: JourneySurface, _ drawing: JourneyDrawing, _ spoken: String) -> String? {
         let figure = byRole.values.first.map(Self.text) ?? ""
-        let sentence = reading == .current ? ["Other model \(figure) left"]
-            : reading == .withheld ? ["Other model \(figure) left", "Other model was \(figure)"] : ["Other model was \(figure)"]
+        let sentence = reading == .current ? ["\(modelName) \(figure) left"]
+            : reading == .withheld ? ["\(modelName) \(figure) left", "\(modelName) was \(figure)"] : ["\(modelName) was \(figure)"]
         guard sentence.contains(where: { spoken.contains($0) }) else {
             return "says \"\(spoken)\", the provider answered \(figure) for the model"
         }

@@ -23,7 +23,7 @@ test('the shared fixture covers both refusals of a saved key', () => {
 for (const entry of cases) for (const [key, locale] of locales) {
   test(`${entry.provider.errorCode} on a saved key: quota block and list (${locale})`, () => {
     const c = { appearance: { locale, teCanUpdate: false }, text: name => name, local: text => text[key] };
-    const selected = { account: undefined, row: { reason: { code: entry.rowCode, ...causeWords('zai', entry.rowCode) } }, windows: [], observed: NaN };
+    const selected = { account: undefined, row: { reason: { code: entry.rowCode, ...causeWords('zai', entry.rowCode) } }, display: {}, windows: [], observed: NaN };
     const block = unread(c, selected, 0);
     assert.ok(block.includes(entry.settings.reason[key]), block);
     assert.match(block, /data-primary data-act="subscriptions"/);

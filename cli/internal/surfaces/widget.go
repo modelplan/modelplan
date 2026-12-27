@@ -145,7 +145,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		*row.SpokenPlain = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(plain.ZH, m.name.ZH), strings.TrimPrefix(plain.EN, m.name.EN)))
 	}
 	if m.api() && (m.balance() || failed && balance) {
-		row.Tile, row.Value = wire.SurfaceTileAmount, same(money(*m.account.Credits, true))
+		row.Tile, row.Value = wire.SurfaceTileAmount, same(rows.Money(*m.account.Credits, true))
 		if m.old() {
 			return old(wire.SurfaceTileKept)
 		}
@@ -356,7 +356,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 		}
 	}
 	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {
-		c.Balance = same(money(*m.account.Credits, false))
+		c.Balance = same(rows.Money(*m.account.Credits, false))
 	} else if m.api() && m.left == nil {
 		c.Today, c.SevenDays = b.spend(m, b.in.SpentToday), b.spend(m, b.in.SpentSevenDays)
 	}

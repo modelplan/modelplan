@@ -104,6 +104,17 @@ test('D796 native dialogs use the accepted titles and actions', () => {
   }
 });
 
+test('#3621 Remove stops reading, deletes quota records and keeps local usage history', () => {
+  const source = readFileSync(native + 'TEManagedSubscriptions.swift', 'utf8');
+  assert.ok(source.includes('controller.requestRemoval(forTool: tool)'));
+  assert.ok(source.includes('This stops all reading, deletes its quota records on this Mac and keeps its local usage history.'));
+  assert.ok(source.includes('停止所有读取，删除它在这台 Mac 上的额度记录，保留本地用量历史。'));
+  // A tool with no local usage history is told only what is deleted.
+  assert.ok(source.includes('t("This stops all reading and deletes its quota records on this Mac.", "停止所有读取，删除它在这台 Mac 上的额度记录。")'));
+  assert.ok(source.includes('let effect = hasLocalHistory'));
+  assert.ok(source.includes('hasLocalHistory: hasHistory'), 'the sheet is told whether there is history to keep');
+});
+
 test('D831 Hide Instead uses the shared subscription visibility preference', () => {
   const source = readFileSync(native + 'TEManagedSubscriptions.swift', 'utf8');
   assert.ok(/reply == \.alertSecondButtonReturn\s*\{\s*self\.setVisibility\(false, row: row, window: window\)/.test(source),
