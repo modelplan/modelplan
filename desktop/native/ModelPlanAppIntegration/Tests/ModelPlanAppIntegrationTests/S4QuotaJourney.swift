@@ -854,7 +854,7 @@ actor S4RowsClient: EngineClient {
     }
     /// A current Codex window read twice: the second reading reports the next reset instant after
     /// the first one passed. "Quota reset" on → delivered once per episode; off → not delivered.
-    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false) async throws {
+    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false,failedReading:Bool = false) async throws {
         var root=try JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as! [String:Any]
         var projection=root["projection"] as! [String:Any],row=(projection["rows"] as! [[String:Any]])[0]
         var account=(row["accounts"] as! [[String:Any]])[0],window=(account["windows"] as! [[String:Any]])[0]
@@ -912,6 +912,18 @@ actor S4RowsClient: EngineClient {
             row["state"]="fresh"
             account["accountLocator"]="fedcba9876543210"
         }
+        if failedReading {
+            // The same account with nothing still valid, for a reason other than a sign-out.
+            var failed=account
+            failed["valueState"]="none";failed["windows"]=[]
+            for key in ["observedAt","freshUntil","accountLocator"] { failed.removeValue(forKey:key) }
+            failed["lastFailure"]=["code":"timeout","at":formatter.string(from:start.addingTimeInterval(-120))]
+            row["state"]="failed";row["accounts"]=[failed];projection["rows"]=[row];root["projection"]=projection
+            try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:root)))
+            row["state"]="fresh"
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"a failed reading must not notify: \(deliveries)")
+        }
         let second=try rows(observed:start.addingTimeInterval(-60),resets:start.addingTimeInterval(4*3600),remaining:100)
         try await client.replaceRows(second)
         if switchAccount {
@@ -929,9 +941,9 @@ actor S4RowsClient: EngineClient {
         if kindOn {
             for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
             try require(deliveries.count == 1 && deliveries[0].hasPrefix("reset|quota:five-hour:"),"a read reset must deliver one Quota reset notice: \(deliveries)")
-            if disconnect {
+            if disconnect || failedReading {
                 let expired = Int(start.timeIntervalSince1970) - 3600
-                try require(deliveries == ["reset|quota:five-hour:\(expired)"],"the notice must name the pre-disconnect cycle")
+                try require(deliveries == ["reset|quota:five-hour:\(expired)"],"the notice must name the cycle read before the gap")
             }
         } else {
             try await Task.sleep(for:.milliseconds(100))

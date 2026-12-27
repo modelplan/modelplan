@@ -200,15 +200,12 @@ import ModelPlanWire
         if case .available(let decoded)=EngineRowsEventDecoder.decode(snapshot.rows) { events=decoded }
         let now=composition?.currentDate() ?? Date()
         // A tool and route can be reused by another login when there is no subscription ref.
-        // Forget only the missing or signed-out members, keeping other tools' baselines.
-        let live = Set(members.filter { $0.account.valueState != .none && $0.account.lastFailure?.code != .notSignedIn }.map(\.id))
-        readings = readings.filter { live.contains($0.key) }
-        for member in members where live.contains(member.id) {
-            if readings[member.id]?.locator != member.account.accountLocator {
-                readings[member.id] = nil
-            }
-            guard member.account.valueState == .current else { continue }
-            if readings[member.id] == nil {
+        // Forget only the missing or signed-out members. Any other failed reading keeps the baseline,
+        // and the login is compared on a current reading only (MATCH CodexBar@a26ca57b UsageStore+Refresh.swift).
+        let signedIn = Set(members.filter { $0.account.lastFailure?.code != .notSignedIn }.map(\.id))
+        readings = readings.filter { signedIn.contains($0.key) }
+        for member in members where signedIn.contains(member.id) && member.account.valueState == .current {
+            if readings[member.id] == nil || readings[member.id]?.locator != member.account.accountLocator {
                 readings[member.id] = QuotaReadings(locator: member.account.accountLocator)
             }
             guard let session = readings[member.id]?.session else { continue }
