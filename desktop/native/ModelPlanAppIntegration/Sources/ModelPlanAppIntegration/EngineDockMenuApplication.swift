@@ -2092,10 +2092,19 @@ struct StatusNoticePresentation {
                              close: (() -> Void)?, quotaBarShown: Bool, toggleQuotaBar: (() -> Void)?,
                              reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
                              help: (() -> Void)?, feedback: @escaping () -> Void,
-                             update: DockMenuPresentationItem? = nil) -> [DockMenuPresentationItem] {
+                             update: DockMenuPresentationItem? = nil, recovering: Bool = false,
+                             retry: (() -> Void)? = nil) -> [DockMenuPresentationItem] {
         func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
         var items: [DockMenuPresentationItem] = []
         if let update { items += [update, .init(title: nil)] }
+        if recovering {
+            let message = retry == nil ? EngineRowsText.paused : EngineRowsText.waitingForFresh
+            items += [
+                .init(title: message.value(language)),
+                .init(title: EngineRowsText.refresh.value(language), action: retry),
+                .init(title: nil),
+            ]
+        }
         items += [
             .init(title: label("Open Deck", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
             .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
@@ -2160,14 +2169,12 @@ struct StatusNoticePresentation {
         let menu = component.menu
         let canRetry = lifecyclePaused && dockPresentationGateOpen
         let helpError = helpMapUnavailable ? SettingsText("Help is unavailable. Try again when the Quota Bar is visible.", "帮助暂时打不开，请先显示额度条再试。").value(language) : nil
-        let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
+        let feedback = helpError ?? showFeedbackText(language)
+        let normalDetail = feedback ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
         if cleared { LivePrivateMenus.scrub(menu) }
-        let english = language == .english
-        func label(_ en: String, _ zh: String) -> String { english ? en : zh }
-        let available = !lifecyclePaused
-        let settingsTitle = label("Settings…", "设置…")
+        let settingsTitle = SettingsText("Settings…", "设置…").value(language)
         // HIG: "Quit AppName" and "About AppName" in a menu bar extra's menu.
         let quitTitle = EngineRowsText.quit.value(language)
         applicationSettingsItem.title = settingsTitle
@@ -2176,13 +2183,92 @@ struct StatusNoticePresentation {
         applicationQuitItem.title = quitTitle
         applicationCloseItem.title = EngineRowsText.closeWindow.value(language)
         applicationMinimizeItem.title = EngineRowsText.closeCockpit.value(language)
+        let menuItems = statusMenuItems(language: language, settingsTitle: settingsTitle, quitTitle: quitTitle,
+                                        feedback: feedback, canRetry: canRetry)
+        LivePrivateMenus.scrubItems(menu)
+        component.replace(with: menuItems)
+        liveStatusMenu = menu
+        if let status { component.attach(to: status) }
+        if let button = status?.button {
+            let alerts = cleared ? 0 : Self.teUnreadAlerts(composition.store.snapshot.rows?.projection.unread,
+                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
+            let unread = teUpdateReminder != nil || alerts > 0
+            composition.dock.teUnread = unread
+            composition.dock.teUnreadCount = alerts
+            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
+            button.contentTintColor = nil
+        }
+        if let status, let button = status.button {
+            applyStatusContent(to: button, item: status, detail: detail)
+            composition.traceProjectionInstalled(.menu)
+            // MENU-06: place the dot after the title is set, against the icon, not the text end.
+            if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
+            else { noticeIndicator.attach(to: button) }
+        }
+        dockHelp?.refresh()
+        #if MODELPLAN_U6_DRIVE
+        if let button = status?.button { driveGuard?.observeStatusButton(button) }
+        #endif
+    }
+
+    private func statusMenuItems(language: SettingsLanguage, settingsTitle: String, quitTitle: String,
+                                 feedback: String?, canRetry: Bool) -> [DockMenuPresentationItem] {
+        let available = !lifecyclePaused
+        let presented = composition.presentedContent
+        let admitted = presented.snapshot.presentationRows
+        unavailableMemberRefreshes.formIntersection(Set(admitted.keys))
+        statusRangeSelector = nil
+        if setupActive {
+            // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
+            return [
+                .init(title: FirstRunCopy.menuSettingUp.value(language)),
+                .init(title: FirstRunCopy.menuContinue.value(language), accessibilityID: "status.continueSetup",
+                      action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
+                .init(title: nil),
+                .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),
+                .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
+            ]
+        }
         let showAvailability = ShowQuotaWidgetRequest.availability(paused: terminating,
             loaded: settings.editor.snapshot != nil, saving: settings.editor.isSaving || showRequestInFlight)
         // Owner HIG decision (11-06): one checkable item with a constant title. The checkmark
         // shows the stored switch (the same one as Settings); choosing it toggles show/hide.
         // While Settings load or save the item stays put and is only disabled.
-        let showTitle = EngineRowsText.showQuotaWidget.value(language)
         let widgetShown = settings.editor.snapshot?.preferences.showDock ?? false
+        if usesTEMenuBar {
+            return Self.teStatusMenu(language: language,
+                deck: available && cockpitEntryEnabled ? { [weak self] in
+                    guard let self, self.teStatusInputOwner == nil else { return }
+                    self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
+                } : nil,
+                // The Deck never turns into the Glance (#2624): no Open Glance where the Deck stands.
+                glance: available && teGlance != nil && (teEntry.glanceOpen || teEntry.canHandle(.menuOpenGlance, display: teStatusDisplay)) ? { [weak self] in
+                    guard let self, self.teStatusInputOwner == nil else { return }
+                    self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
+                } : nil,
+                close: teEntry.canHandle(.menuClose) ? { [weak self] in
+                    guard let self else { return }
+                    if let owner = self.teStatusInputOwner { owner.closeThroughInputOwner(); return }
+                    self.teEntry.handle(.menuClose)
+                    self.refreshStatusTooltip()
+                } : nil,
+                quotaBarShown: widgetShown,
+                toggleQuotaBar: showAvailability == .ready ? { [weak self] in
+                    Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
+                } : nil,
+                reset: available ? { [weak self] in if self?.teStatusInputOwner == nil { self?.resetPositions(restoreDockDefaults: true) } } : nil,
+                settings: settingsAvailable ? { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } } : nil,
+                about: { [weak self] in self?.showAbout() },
+                help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
+                feedback: { [weak self] in self?.openFeedback() },
+                update: teUpdateMenuItem(language: language),
+                recovering: lifecyclePaused,
+                retry: canRetry ? { [weak self] in self?.refreshRows() } : nil)
+        }
+
+        let english = language == .english
+        func label(_ en: String, _ zh: String) -> String { english ? en : zh }
+        let showTitle = EngineRowsText.showQuotaWidget.value(language)
         var menuItems: [DockMenuPresentationItem] = []
         let content = composition.provider.dockContent
         // MENU-50 (WP-09), top to bottom: the range selector; a grey line with the range's total across every
@@ -2197,15 +2283,12 @@ struct StatusNoticePresentation {
         let total = rangeTotalLine(range, language: language)
         menuItems.append(.init(title: total ?? "", accessibilityID: "status.rangeTotal", hidden: total == nil))
         // Master spec S2 (D474, C30): the worst quota alert in the SHORT sentence form, under the total line.
-        let presented = composition.presentedContent
         if !lifecyclePaused, content.status == .ready,
            let alert = MenuAlertLine.text(presented, redBelow: Double(composition.latestSettings?.effective.redBelow ?? SettingsPreferences().redBelow),
                                       yellowBelow: Double(composition.latestSettings?.effective.yellowBelow ?? SettingsPreferences().yellowBelow),
                                           now: composition.currentDate(), language: language) {
             menuItems.append(.init(title: alert, accessibilityID: "status.alert"))
         }
-        let admitted = presented.snapshot.presentationRows
-        unavailableMemberRefreshes.formIntersection(Set(admitted.keys))
         // Some reader failures publish an admitted provider row without any
         // account. Such failures still need the same Diagnostics action.
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
@@ -2239,7 +2322,7 @@ struct StatusNoticePresentation {
         let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
         // one subscription's own line, or a count when more than one has a problem; then a newly detected tool (D238).
-        if let feedback = helpError ?? showFeedbackText(language) { menuItems.append(.init(title: feedback)) }
+        if let feedback { menuItems.append(.init(title: feedback)) }
         else if lifecyclePaused {
             menuItems.append(.init(title: (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
@@ -2283,71 +2366,7 @@ struct StatusNoticePresentation {
             .init(title: nil),
             .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
         ]
-        if setupActive {
-            // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
-            statusRangeSelector = nil
-            menuItems = [
-                .init(title: FirstRunCopy.menuSettingUp.value(language)),
-                .init(title: FirstRunCopy.menuContinue.value(language), accessibilityID: "status.continueSetup",
-                      action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
-                .init(title: nil),
-                .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),
-                .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
-            ]
-        }
-        if usesTEMenuBar && !setupActive {
-            statusRangeSelector = nil
-            menuItems = Self.teStatusMenu(language: language,
-                deck: available && cockpitEntryEnabled ? { [weak self] in
-                    guard let self, self.teStatusInputOwner == nil else { return }
-                    self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
-                } : nil,
-                // The Deck never turns into the Glance (#2624): no Open Glance where the Deck stands.
-                glance: available && teGlance != nil && (teEntry.glanceOpen || teEntry.canHandle(.menuOpenGlance, display: teStatusDisplay)) ? { [weak self] in
-                    guard let self, self.teStatusInputOwner == nil else { return }
-                    self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
-                } : nil,
-                close: teEntry.canHandle(.menuClose) ? { [weak self] in
-                    guard let self else { return }
-                    if let owner = self.teStatusInputOwner { owner.closeThroughInputOwner(); return }
-                    self.teEntry.handle(.menuClose)
-                    self.refreshStatusTooltip()
-                } : nil,
-                quotaBarShown: widgetShown,
-                toggleQuotaBar: showAvailability == .ready ? { [weak self] in
-                    Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
-                } : nil,
-                reset: available ? { [weak self] in if self?.teStatusInputOwner == nil { self?.resetPositions(restoreDockDefaults: true) } } : nil,
-                settings: settingsAvailable ? { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } } : nil,
-                about: { [weak self] in self?.showAbout() },
-                help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
-                feedback: { [weak self] in self?.openFeedback() },
-                update: teUpdateMenuItem(language: language))
-        }
-        LivePrivateMenus.scrubItems(menu)
-        component.replace(with: menuItems)
-        liveStatusMenu = menu
-        if let status { component.attach(to: status) }
-        if let button = status?.button {
-            let alerts = cleared ? 0 : Self.teUnreadAlerts(composition.store.snapshot.rows?.projection.unread,
-                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
-            let unread = teUpdateReminder != nil || alerts > 0
-            composition.dock.teUnread = unread
-            composition.dock.teUnreadCount = alerts
-            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
-            button.contentTintColor = nil
-        }
-        if let status, let button = status.button {
-            applyStatusContent(to: button, item: status, detail: detail)
-            composition.traceProjectionInstalled(.menu)
-            // MENU-06: place the dot after the title is set, against the icon, not the text end.
-            if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
-            else { noticeIndicator.attach(to: button) }
-        }
-        dockHelp?.refresh()
-        #if MODELPLAN_U6_DRIVE
-        if let button = status?.button { driveGuard?.observeStatusButton(button) }
-        #endif
+        return menuItems
     }
     /// MENU-50: "全部订阅 ≈$383 · 788M" for the range, from the last cockpit reply; nothing once a privacy clear ran.
     /// The ≈cost segment arrives with WP-06.

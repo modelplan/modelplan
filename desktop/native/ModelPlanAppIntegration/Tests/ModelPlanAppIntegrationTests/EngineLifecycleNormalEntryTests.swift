@@ -255,6 +255,39 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(startupRequests, 0, "the lifecycle never dispatches its own startup reads")
     }
 
+    func testTEStatusMenuRetriesAfterUnlockWithQuotaBarHidden() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        app.usesPackagedTEDeck = true
+        try await app.foundationStore.update { $0.showDock = false }
+        await app.settingsCoordinatorForChecks.reload()
+        let locks = NotificationCenter()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: locks,
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { false })
+        await until({ !app.lifecyclePaused }, "initial rows available")
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let ordinary = menu.items.map(\.title)
+        XCTAssertEqual(menu.item(withTitle: "Show Quota Bar")?.state, .off)
+        XCTAssertNil(menu.item(withTitle: "Refresh"))
+
+        locks.post(name: SystemEvents.screenLockedNotification, object: nil)
+        await until({ app.lifecycleState?.osGateOpen == false }, "locked")
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Refresh")).isEnabled)
+        locks.post(name: SystemEvents.screenUnlockedNotification, object: nil)
+        await until({ app.lifecycleState?.reason == .awaitingRows }, "unlocked, waiting for new rows")
+        XCTAssertNotNil(menu.item(withTitle: EngineRowsText.waitingForFresh.value(.english)))
+        let refresh = try XCTUnwrap(menu.item(withTitle: "Refresh"))
+        XCTAssertTrue(refresh.isEnabled)
+        menu.performActionForItem(at: menu.index(of: refresh))
+
+        await until({ app.lifecycleState?.delivery?.sessionID == "synthetic-3" }, "Refresh started the next attempt")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "recovered")
+        XCTAssertEqual(menu.items.map(\.title), ordinary)
+    }
+
     func testAcceptedConsentStillWaitsForRows() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
