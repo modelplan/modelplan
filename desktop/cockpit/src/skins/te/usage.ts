@@ -284,13 +284,13 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     if (entry.trend?.length === trendSize) entry.trend.forEach((tokens, index) => recordTrend(entry.model, index, tokens));
   }
   const names = publishedModelLookup(data?.details);
-  const unlisted = new Map<string, string>();
+  const unlisted = new Map<string, { name: string; effort?: string | null }>();
   if (selected && usage?.bindings) for (const entry of usage.subscriptionProjects?.find(scope => scope.subscriptionRef === selected.id)?.models ?? []) {
     // A readable unpublished name keeps its own row. It has no list price or cost trend.
     const observed = names.has(entry.model) ? undefined : observedModelName(null, entry.modelDisplay);
     if (observed?.kind === 'unlisted') {
       const id = 'unlisted:' + observed.name;
-      unlisted.set(id, observed.name);
+      unlisted.set(id, { name: observed.name, effort: entry.effort ?? unlisted.get(id)?.effort });
       models.set(id, { ...zero(), tokens: entry.tokens + (models.get(id)?.tokens ?? 0) });
       continue;
     }
@@ -337,7 +337,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const marker = modelID && unlisted.has(modelID) ? teWhereWords[locale].unlistedModel : '';
     const title = marker ? unlistedNameHTML(name, marker, 'b') :
       modelID && names.has(modelID) ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
-    const detail = marker ? unlistedHTML(marker, effort && effort.current ? effortMark(effort.current) : '') : selected ? effort && effort.current ?
+    const observedEffort = modelID && unlisted.get(modelID)?.effort;
+    const detail = marker ? unlistedHTML(marker, observedEffort ? effortMark(observedEffort) : '') : selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${html(effortMark(effort.current))}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
     return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
@@ -369,7 +370,7 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const entries: string[] = [];
   if (selected) {
     for (const [id, value] of single)
-      entries.push(line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value,
+      entries.push(line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id)?.name ?? id, selected, value,
         !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id));
     for (const { source, window } of localEntries) {
       // Unreadable names have no row (#2113); without a readable one the tool's own row keeps the count.

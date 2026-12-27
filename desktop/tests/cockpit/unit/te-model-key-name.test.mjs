@@ -28,6 +28,32 @@ function deck(locale, models) {
   return { paint, names: () => modelButtons.map(entry => entry.getAttribute('aria-label')), prints: () => modelButtons.map(entry => entry.innerHTML) };
 }
 
+test('#2490 model keys measure once more with the loaded font after multiple paints', async t => {
+  const fonts = { status: 'loading', ready: Promise.resolve() };
+  let measures = 0;
+  t.mock.method(document, 'createElement', () => ({ getContext: () => ({
+    measureText() {
+      measures++;
+      return { width: fonts.status === 'loading' ? 60 : 45 };
+    },
+  }) }));
+  const originalStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => 'sans-serif' });
+  document.fonts = fonts;
+  t.after(() => {
+    delete document.fonts;
+    globalThis.getComputedStyle = originalStyle;
+  });
+  const { paint, prints } = deck('en', [key('DeepSeek V4 Pro', 'high')]);
+  paint();
+  assert.match(prints()[0], /<span>DeepSeek<\/span>/);
+  assert.match(prints()[0], /<span>V4 Pro<\/span>/);
+  fonts.status = 'loaded';
+  await fonts.ready;
+  assert.equal(measures, 3);
+  assert.match(prints()[0], /<span>DeepSeek V4 Pro<\/span>/);
+});
+
 const words = {
   en: { tiers: ['Low', 'Medium', 'High', 'XHigh', 'Max'], star: 'Recommended', unlisted: ' · Unlisted' },
   'zh-CN': { tiers: ['低', '中', '高', '超高', '最高'], star: '推荐档', unlisted: ' · 未收录' },

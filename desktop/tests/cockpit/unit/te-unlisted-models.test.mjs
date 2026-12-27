@@ -24,5 +24,10 @@ test('#2118 Usage names readable unpublished models and keeps their tokens', () 
     // Unreadable names get no row (#2113), and the raw id never shows.
     assert.equal((top.match(/class="te-usage-row[ "]/g) ?? []).length, 1);
     assert.doesNotMatch(top, />unpublished-id<|>unknown</);
+    const models = data.history.usage.today.subscriptionProjects[0].models;
+    models[0].effort = 'high';
+    const known = usageHTML(data, [row], [row], row, [], now, now, 'today', locale, blank, blank, blank);
+    assert.ok(known.top.includes(`<small class="te-unlisted">H ${label.slice('Aurora '.length)}</small>`));
+    models[0].effort = null;
   }
 });
