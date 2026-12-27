@@ -2,8 +2,8 @@
 import AppKit
 
 /// #3151: a subscription in the new window's column. First line: the maker's mark, the name or alias (pressed to edit),
-/// the plan, then the switch, the grip and the two arrows. Second line: each part's state in words. A problem keeps its
-/// line with the fix. The actions, identifiers and saved edits are those of the grid rows.
+/// the plan, then the switch, the grip and the two arrows. A reading switch has its caption under it, before the states.
+/// A problem keeps its line with the fix. The actions, identifiers and saved edits are those of the grid rows.
 extension SubscriptionRowsView {
     static let hostedMark: CGFloat = 20
     private static let hostedGap: CGFloat = 8
@@ -115,7 +115,7 @@ extension SubscriptionRowsView {
     }
 
     private func hostedShell(_ row: SubscriptionRow, look: any SettingsHostedLook, name: NSView, controls: [NSView],
-                             below: [NSView], readingSwitch: Bool = false) -> SubscriptionDropRow {
+                             below: [NSView]) -> SubscriptionDropRow {
         let mark = SettingsGrid.cell(configuration.mark(row.tool), width: Self.hostedMark)
         var titles: [NSView] = [name]
         if !row.plan.isEmpty {
@@ -127,18 +127,7 @@ extension SubscriptionRowsView {
             titles.append(plan)
         }
         let title = NSStackView(views: titles)
-        if readingSwitch {
-            // The caption takes width from the title. Give the name and plan the full remaining width each.
-            title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
-            for case let field as NSTextField in titles {
-                field.lineBreakMode = .byWordWrapping
-                field.maximumNumberOfLines = 0
-                field.widthAnchor.constraint(equalTo: title.widthAnchor).isActive = true
-                wrappingLabels.append(field)
-            }
-        } else {
-            title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 6
-        }
+        title.orientation = .horizontal; title.alignment = .firstBaseline; title.spacing = 6
         title.setContentHuggingPriority(.init(1), for: .horizontal)
         title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         let flexible = NSView(); flexible.translatesAutoresizingMaskIntoConstraints = false
@@ -242,9 +231,21 @@ extension SubscriptionRowsView {
         handle.setAccessibilityLabel(language == .english ? "Drag to reorder \(row.name.english)" : "拖动以调整 \(row.name.chinese) 的顺序")
         if !editable { handle.alphaValue = 0.35 }
         let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."), first: stateLine(row, look: look))
-        var controls: [NSView] = [visibility, handle, up, down]
-        if readingSwitch { controls.insert(readingLabel(for: row, reads: reads), at: 0) }
-        let line = hostedShell(row, look: look, name: name, controls: controls, below: below, readingSwitch: readingSwitch)
+        let line = hostedShell(row, look: look, name: name, controls: [visibility, handle, up, down], below: below)
+        if readingSwitch {
+            // Keep the first line's full title width. The switch's trailing edge follows the window's control sizes.
+            let caption = NSView()
+            let label = readingLabel(for: row, reads: reads)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            caption.addSubview(label)
+            line.insertArrangedSubview(caption, at: 1)
+            NSLayoutConstraint.activate([
+                caption.widthAnchor.constraint(equalTo: line.widthAnchor),
+                label.topAnchor.constraint(equalTo: caption.topAnchor),
+                label.bottomAnchor.constraint(equalTo: caption.bottomAnchor),
+                label.trailingAnchor.constraint(equalTo: visibility.trailingAnchor),
+            ])
+        }
         guard editable else { return }
         let move = configuration.handlers.move
         line.onDrop = { source, target in

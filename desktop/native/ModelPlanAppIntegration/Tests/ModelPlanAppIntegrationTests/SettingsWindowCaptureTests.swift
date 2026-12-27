@@ -339,7 +339,11 @@ private actor SettingsSceneEngine: EngineClient {
             XCTAssertEqual(toggle.state, reads ? .on : .off)
             XCTAssertEqual(toggle.convert(toggle.bounds, to: rows).minX, verified.convert(verified.bounds, to: rows).minX, accuracy: 1)
             XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1)
-            XCTAssertEqual(label.convert(label.bounds, to: rows).midY, toggle.convert(toggle.bounds, to: rows).midY, accuracy: 1)
+            let caption = rows.convert(label.alignmentRect(forFrame: label.frame), from: label.superview)
+            let switchRect = rows.convert(toggle.alignmentRect(forFrame: toggle.frame), from: toggle.superview)
+            XCTAssertEqual(caption.maxX, switchRect.maxX, accuracy: 1)
+            XCTAssertTrue(rows.isFlipped ? caption.minY >= switchRect.maxY : caption.maxY <= switchRect.minY,
+                          "the caption sits below its switch")
         }
         for id in ["subscriptions.alias.locked.claude", "subscriptions.plan.claude"] {
             let field = try XCTUnwrap(control(id, in: rows) as? NSTextField)

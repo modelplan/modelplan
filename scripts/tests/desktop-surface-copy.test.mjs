@@ -105,7 +105,10 @@ test('#3714 only pending and unverified subscriptions label the reading switch i
   }
   assert.match(grid, /if readingSwitch \{\s*(?:\/\/[^\n]*\s*)?let label = readingLabel\(for: row, reads: reads\)/);
   assert.match(grid, /let pair = NSStackView\(views: \[label, visibility\]\)/);
-  assert.match(settings('SubscriptionRowsView+Hosted'), /if readingSwitch \{ controls\.insert\(readingLabel\(for: row, reads: reads\), at: 0\) \}/);
+  const hosted = settings('SubscriptionRowsView+Hosted');
+  assert.match(hosted, /if readingSwitch \{\s*(?:\/\/[^\n]*\s*)?let caption = NSView\(\)\s*let label = readingLabel\(for: row, reads: reads\)/);
+  assert.match(hosted, /caption\.addSubview\(label\)\s*line\.insertArrangedSubview\(caption, at: 1\)/);
+  assert.match(hosted, /label\.trailingAnchor\.constraint\(equalTo: visibility\.trailingAnchor\)/);
 });
 
 test('D796 native dialogs use the accepted titles and actions', () => {

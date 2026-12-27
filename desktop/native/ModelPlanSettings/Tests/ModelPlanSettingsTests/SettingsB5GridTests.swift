@@ -143,8 +143,16 @@ import ModelPlanWire
                 let box = rect(label, in: view)
                 XCTAssertTrue(view.bounds.contains(box))
                 XCTAssertTrue(rect(row, in: view).contains(box))
-                XCTAssertEqual(aligned(toggle, in: view).minX - aligned(label, in: view).maxX, SettingsGrid.gap, accuracy: 1)
-                XCTAssertEqual(aligned(toggle, in: view).midY, aligned(label, in: view).midY, accuracy: 1)
+                if hosted {
+                    let stack = try XCTUnwrap(row as? NSStackView)
+                    XCTAssertTrue(stack.arrangedSubviews.first === toggle.superview)
+                    XCTAssertTrue(stack.arrangedSubviews.dropFirst().first === label.superview)
+                    XCTAssertEqual(aligned(label, in: view).maxX, aligned(toggle, in: view).maxX, accuracy: 1)
+                    XCTAssertFalse(box.intersects(rect(toggle, in: view)))
+                } else {
+                    XCTAssertEqual(aligned(toggle, in: view).minX - aligned(label, in: view).maxX, SettingsGrid.gap, accuracy: 1)
+                    XCTAssertEqual(aligned(toggle, in: view).midY, aligned(label, in: view).midY, accuracy: 1)
+                }
                 XCTAssertEqual(aligned(toggle, in: view).minX, aligned(show, in: view).minX, accuracy: 1)
             }
         }
