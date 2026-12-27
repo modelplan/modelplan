@@ -27,6 +27,11 @@ test('automatic hints persist off/on and off prevents a fetch', async () => {
   try {
     assert.equal(setting('status'), 'automatic-hints: on\n');
     setting('off');
+    const missing = run(h, 'setup-status.sh', [], { MODELPLAN_PLUGIN_CLI: 'on' });
+    assert.match(missing, /cli: .*not fetched yet.*nothing downloads it while hints are off/i);
+    assert.match(missing, /turn hints on and send a message, or install modelplan yourself/i);
+    assert.match(missing, /hints: off by choice/);
+    assert.doesNotMatch(missing, /in the background after a message/);
     assert.equal(hook(h, { MODELPLAN_PLUGIN_CLI: 'on' }), '', 'off is silent even before the CLI is available');
     await assert.rejects(stat(join(h, '.cache/modelplan-cli')));
     await assert.rejects(stat(join(h, '.cache/modelplan-codex')), 'disabled hook writes nothing');
@@ -113,6 +118,9 @@ test('quiet until the CLI is there, a failed fetch told at most weekly', async (
   await writeFile(join(h, '.cache/modelplan-cli/fetch-result'), `${pin.version} failed: download failed (curl: (6) Could not resolve host; network, proxy or GitHub unreachable)\n`);
   const n = JSON.parse(hook(h, { MODELPLAN_PLUGIN_CLI: 'on' }));
   assert.match(n.systemMessage, /没能下载插件配套的 modelplan CLI[\s\S]*download failed[\s\S]*check ModelPlan setup/);
+  const [zh, en] = n.systemMessage.split('\n');
+  assert.match(zh, /对 Codex 说「检查 ModelPlan 设置」重试。$/);
+  assert.match(en, /Ask Codex to check ModelPlan setup to retry\.$/);
   assert.equal(n.hookSpecificOutput, undefined, 'shown to the user only; the model never hears of setup');
   assert.equal(hook(h, { MODELPLAN_PLUGIN_CLI: 'on' }), '', 'not again within a week');
   await assert.rejects(stat(join(h, '.cache/modelplan-cli', pin.version)), 'the hook fetched nothing');
@@ -137,7 +145,10 @@ test('the pinned copy, once there, is announced once with the hints', async () =
 test('setup status: the plugin\'s CLI and the hook, each on its own', async () => {
   const h = await home();
   assert.match(status(h), /cli: missing; fetching is off/);
-  assert.match(run(h, 'setup-status.sh', [], { MODELPLAN_PLUGIN_CLI: 'on' }), /not fetched yet/);
+  const missing = run(h, 'setup-status.sh', [], { MODELPLAN_PLUGIN_CLI: 'on' });
+  assert.match(missing, /cli: .*not fetched yet.*allow the hook in Codex and send a message/i);
+  assert.match(missing, /hints: allow the hook in Codex/);
+  assert.doesNotMatch(missing, /in the background after a message/);
   await put(join(h, '.local/bin'), script('0.5.5'));
   assert.match(status(h), /older than the plugin/);
   await put(pinnedDir(h), script(pin.version));

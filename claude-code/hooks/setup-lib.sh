@@ -9,11 +9,13 @@ if [ -f "$here/../.codex-plugin/plugin.json" ]; then
   manifest=.codex-plugin
   plugin=modelplan-codex
   setup_command="Ask Codex to check ModelPlan setup"
+  setup_command_zh="对 Codex 说「检查 ModelPlan 设置」重试。"
 else
   host=claude-code
   manifest=.claude-plugin
   plugin=modelplan
   setup_command="Run /modelplan:setup"
+  setup_command_zh="运行 /modelplan:setup 重试。"
 fi
 state="$HOME/.cache/modelplan-$host"
 # The plugin's CLI: the release pinned in ../cli-pin.json, fetched by fetch-cli.sh.
@@ -48,7 +50,7 @@ notice() {
   case $kind in
     fetch)
       recent "notice-$kind" 7 && return 1
-      msg="ModelPlan：没能下载插件配套的 modelplan CLI $min_cli（$detail），额度提醒和任务开始简报暂不可用。请检查 ModelPlan 设置。
+      msg="ModelPlan：没能下载插件配套的 modelplan CLI $min_cli（$detail），额度提醒和任务开始简报暂不可用。$setup_command_zh
 ModelPlan: could not fetch the plugin's modelplan CLI $min_cli ($detail), so quota hints and the task-start brief are off. $setup_command to retry." ;;
   esac
   : > "$state/notice-$kind" 2>/dev/null
