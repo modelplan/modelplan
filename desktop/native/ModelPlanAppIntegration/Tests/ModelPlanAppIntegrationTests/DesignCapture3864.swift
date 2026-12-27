@@ -17,9 +17,11 @@ enum FirstStartFiles {
     }
 
     private static func settings(edge: String, theme: String, language: String) throws -> Data {
-        let onboarding = try JSONSerialization.jsonObject(with: JSONEncoder().encode(OnboardingState.finished()))
+        var onboarding = OnboardingState()
+        onboarding.next()
+        let progress = try JSONSerialization.jsonObject(with: JSONEncoder().encode(onboarding))
         let preferences: [String: Any] = [
-            "dockEdge": edge, "theme": theme, "language": language, "onboarding": onboarding,
+            "dockEdge": edge, "theme": theme, "language": language, "onboarding": progress,
             "showDock": true, "autoHide": false, "motion": "off", "openAtLogin": false
         ]
         return try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "preferences": preferences])
