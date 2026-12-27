@@ -559,6 +559,40 @@ private actor FeedTimer {
         XCTAssertEqual(repeated?.at?.rawValue, "2026-12-24T13:00:00Z")
     }
 
+    func testNewRowsDuringTheDeadlineQueryStillDropTheFailedPreview() async throws {
+        let f = try await heldPreview()
+        let instant = Self.clock.addingTimeInterval(3600)
+        var returned: [Date] = []
+        f.feed.onPreviewFailure = { returned.append($0) }
+        await f.engine.hold(true)
+        await f.timer.fire()
+        try await until("both deadline queries are running") {
+            guard await f.engine.isHeld(3) else { return false }
+            return await f.engine.isHeld(4)
+        }
+        let deadline = await f.engine.queries
+        XCTAssertEqual(deadline.compactMap { $0.at?.rawValue }, ["2026-12-24T13:00:00Z", "2026-12-24T13:00:00Z"])
+        await f.engine.hold(false)
+        await f.engine.failPreview(.unsupportedCapability)
+        try await rows(f, delivery(1), sequence: 1)
+        try await until("the replacement failed and the new current rows arrived") {
+            let finished = await f.engine.isFinished(6)
+            return finished && f.title != "page 1"
+        }
+        let queries = await f.engine.queries
+        XCTAssertEqual(queries.compactMap { $0.at?.rawValue }, Array(repeating: "2026-12-24T13:00:00Z", count: 3))
+        try await until("the strip returns to now") { returned == [instant] }
+        await f.engine.release(3)
+        await f.engine.release(4)
+        try await until("the superseded answers arrived") {
+            guard await f.engine.isFinished(3) else { return false }
+            return await f.engine.isFinished(4)
+        }
+        try await settle()
+        XCTAssertEqual(returned, [instant])
+        XCTAssertEqual(f.feed.widget.title.en, f.title)
+    }
+
     func testNextChangeAtAsksAgain() async throws {
         let f = Fixture(), first = delivery(1)
         await f.engine.change(at: "2026-12-24T12:01:30Z")
