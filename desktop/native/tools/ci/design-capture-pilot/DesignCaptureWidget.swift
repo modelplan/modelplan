@@ -389,6 +389,16 @@ import ModelPlanWire
     }
 
     /// One subscription on the right edge, through the app's normal entry.
+    /// The same native widget as the lamp and float scenes, with its real ignition button.
+    func withPlaceWidget(_ body: @MainActor (StaticDockPreviewHost, NSButton) async throws -> Void) async throws {
+        try await withWidget(.day) { app, _ in
+            let dock = app.composition.dock
+            let container = try XCTUnwrap(dock.dockView.superview)
+            let button = try XCTUnwrap(container.subviews.compactMap { $0 as? NSButton }.first)
+            try await body(dock, button)
+        }
+    }
+
     private func withWidget(_ appearance: SettingsTheme,
                             _ body: @MainActor (EngineDockMenuApplication, Desk) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
@@ -630,7 +640,7 @@ import ModelPlanWire
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
-    private func draw(_ view: NSView, scale: CGFloat) throws -> CGImage {
+    func draw(_ view: NSView, scale: CGFloat) throws -> CGImage {
         let context = try bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)
