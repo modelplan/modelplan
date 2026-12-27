@@ -205,6 +205,27 @@
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
+    "3846-te-subscriptions-focus": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3846Subscriptions",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3846.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "subscriptions-focus-open-silver-en-US.png",
+        "subscriptions-focus-revoke-silver-en-US.png",
+        "subscriptions-focus-hidden-silver-en-US.png",
+        "subscriptions-focus-open-black-en-US.png",
+        "subscriptions-focus-revoke-black-en-US.png",
+        "subscriptions-focus-hidden-black-en-US.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
     "3664-te-alerts-keychain-busy": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture3664Alerts",
       "harnessFiles": [
