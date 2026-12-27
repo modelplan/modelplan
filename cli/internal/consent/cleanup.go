@@ -7,6 +7,23 @@ import (
 	"strings"
 )
 
+// QuotaOnlySuffix distinguishes a removal's quota cleanup from an explicit
+// history erase in durable receipts, including when both need a retry.
+const QuotaOnlySuffix = ".quota_only"
+
+// A pending quota erase covers every reading path of the tool.
+func quotaCleanupID(scope string) string {
+	return scopeTool(scope) + ".local_history" + QuotaOnlySuffix
+}
+
+func pendingScopes(ids []string) []string {
+	scopes := slices.Clone(ids)
+	for i, id := range scopes {
+		scopes[i] = strings.TrimSuffix(id, QuotaOnlySuffix)
+	}
+	return scopes
+}
+
 // EraseGuard fences one erasure at the point of deletion (macrevb-1218-5). An eraser calls it
 // after it has taken the reader lock, which every private capture holds while it commits, and
 // erases nothing unless it returns nil. While the eraser keeps the reader lock no capture can
@@ -35,10 +52,13 @@ func (s State) disconnectCleanupPending(tool string) bool {
 }
 
 func (s State) scopeCleanupPending(scope string) bool {
-	if s.cleanupPending[scope] {
+	if s.cleanupPending[scope] || s.cleanupPending[quotaCleanupID(scope)] {
 		return true
 	}
 	owed, _ := owes(s, scope)
+	if !owed {
+		owed, _ = owes(s, quotaCleanupID(scope))
+	}
 	return owed
 }
 
