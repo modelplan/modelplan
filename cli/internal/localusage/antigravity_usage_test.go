@@ -598,6 +598,58 @@ func TestAntigravityCounterMatchKeepsLegacyStepModel(t *testing.T) {
 	}
 }
 
+// A typed database merges an undated response mirror too: one call, both counter maxima.
+func TestAntigravityUndatedResponseMirrorKeepsTheLargerCounters(t *testing.T) {
+	a := agAccess(t)
+	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "larger.db")
+	agWriteDB(t, path, agDB{
+		gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, nil)},
+		steps: map[int64][]byte{7: agStepBlob("", &agFix{input: 150, cacheRead: 50, response: "a"}, 0)},
+	})
+	for _, typed := range []bool{false, true} {
+		if typed {
+			agTypeSteps(t, path)
+		}
+		r := agRead(t, a, path)
+		if row := agFindRow(r, "gemini-2.5-pro"); r.Availability != "ok" || len(r.Rows) != 1 || row == nil || n64(row.Input) != 150 || n64(row.CacheRead) != 50 {
+			t.Errorf("typed %t, want one call with 150 input and 50 cache read, got %s %+v", typed, r.Availability, r.Rows)
+		}
+	}
+}
+
+// The linked two-model conversation with an undated, nameless mirror of the first answer: a
+// typed step borrows no later model, so each generation keeps its own total.
+func TestAntigravityUndatedMirrorKeepsItsGenerationsModel(t *testing.T) {
+	a := agAccess(t)
+	for _, tc := range []struct {
+		name, response string
+		step           int64
+	}{
+		{"unlisted response", "pro", 9},
+		{"listed response", "pro", 7},
+		{"listed without ID", "", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			pro := agFix{input: 100, response: tc.response}
+			flash := agFix{input: 200, response: "flash"}
+			agWriteDB(t, path, agDB{
+				gens: map[int64][]byte{
+					1: agGenBlob("Gemini 2.5 Pro", &pro, agBase(), nil, []uint64{7}),
+					2: agGenBlob("Gemini 2.5 Flash", &flash, agBase()+1, nil, []uint64{8}),
+				},
+				steps: map[int64][]byte{tc.step: agStepBlob("", &pro, 0)},
+			})
+			agTypeSteps(t, path)
+			r := agRead(t, a, path)
+			first, second := agFindRow(r, "gemini-2.5-pro"), agFindRow(r, "gemini-2.5-flash")
+			if r.Availability != "ok" || len(r.Rows) != 2 || first == nil || second == nil || n64(first.Input) != 100 || n64(second.Input) != 200 {
+				t.Fatalf("want 100 Pro and 200 Flash input, got %s %+v", r.Availability, r.Rows)
+			}
+		})
+	}
+}
+
 func TestAntigravityUnlinkedMirrorWithoutTimestampIsPartial(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "undated.db")

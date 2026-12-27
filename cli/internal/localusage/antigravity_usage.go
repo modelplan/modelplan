@@ -1524,7 +1524,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			c.compactionModels = compactionModels
 		} else {
 			c.model = agRowModel(s.model, s.modelID, labels)
-			if c.model == "" && (!typed || len(gens) == 0 || s.ts == 0) {
+			if c.model == "" && (!typed || len(gens) == 0) {
 				c.model = generationModel
 			}
 		}
@@ -1532,28 +1532,27 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			c.ts, c.hasTS = agStamp{s.ts, 3}, true
 		}
 		unlinked := len(gens) > 0 && len(links[stepRows[i].idx]) == 0 && !stepRows[i].compaction
+		// An undated call of its own takes the last generation's name. A listed step or a mirror
+		// merges with its generation, where that name would win over the generation's own.
+		borrows := s.ts == 0 && len(links[stepRows[i].idx]) == 0 && !stepRows[i].compaction
 		appendStep := func(u agUsage, fallback []string) {
+			shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
 			// An ambiguous primary leaves each retry to its own match above.
 			if unlinked && u.tokenBearing() && (!hasUsage || (s.ts == 0 && !copied)) {
-				// Legacy mirrors must reach agDedupe to merge counter maxima
-				// and aliases. Typed databases leave mirrors to the generation.
+				// A response mirror must reach agDedupe to merge counter maxima and
+				// aliases. Otherwise only a distinct response proves another call.
 				mirror := u.responseID != "" && named["response:"+u.responseID] != nil
-				if typed && mirror {
+				if !mirror && (!allResponsesKnown || u.responseID == "" || shared) {
+					dropped++
 					return
 				}
-				if !mirror {
-					// Only a distinct response proves another call.
-					shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool {
-						return named[id] != nil
-					})
-					if !allResponsesKnown || u.responseID == "" || shared {
-						dropped++
-						return
-					}
-				}
 			}
-			c.fallback = fallback
-			if agAppend(&events, idTS, u, c) {
+			event := c
+			event.fallback = fallback
+			if event.model == "" && borrows && !shared {
+				event.model = generationModel
+			}
+			if agAppend(&events, idTS, u, event) {
 				dropped++
 			}
 		}
