@@ -39,7 +39,8 @@ type ledgerFile struct {
 
 type storedCycle struct {
 	Cycle
-	SubscriptionRef string `json:"subscriptionRef,omitempty"`
+	SubscriptionRef string    `json:"subscriptionRef,omitempty"`
+	LastObservedAt  time.Time `json:"lastObservedAt,omitzero"`
 }
 
 // Cycle is one window from one reset to the next, as observed here.
@@ -66,6 +67,7 @@ type Cycle struct {
 	Feeds []string `json:"feeds,omitempty"`
 
 	subscriptionRef string
+	lastObservedAt  time.Time
 }
 
 // Share is the points one configuration spent in a cycle.
@@ -78,6 +80,15 @@ type Share struct {
 
 // Done: the cycle's reset has passed, so LastUsed is its final use.
 func (c Cycle) Done(now time.Time) bool { return !c.ResetsAt.After(now) }
+
+// ObservedAt includes a switch back to an unchanged meter. Older files only
+// record the last reading that moved it.
+func (c Cycle) ObservedAt() time.Time {
+	if c.lastObservedAt.IsZero() {
+		return c.LastAt
+	}
+	return c.lastObservedAt
+}
 
 const (
 	keepFiveHour = 28 * 24 * time.Hour
@@ -140,6 +151,7 @@ func load(cache string) (Ledger, error) {
 	}
 	for _, row := range on.Cycles {
 		row.Cycle.subscriptionRef = row.SubscriptionRef
+		row.Cycle.lastObservedAt = row.LastObservedAt
 		l.Cycles = append(l.Cycles, row.Cycle)
 	}
 	return l, nil
@@ -194,7 +206,7 @@ func observe(cache string, r quota.Report, now time.Time) error {
 	on := ledgerFile{SchemaVersion: l.SchemaVersion}
 	var feeds []quota.LedgerFeed
 	for _, c := range l.Cycles {
-		on.Cycles = append(on.Cycles, storedCycle{Cycle: c, SubscriptionRef: c.subscriptionRef})
+		on.Cycles = append(on.Cycles, storedCycle{Cycle: c, SubscriptionRef: c.subscriptionRef, LastObservedAt: c.lastObservedAt})
 		feeds = appendFeed(feeds, c.feedKey(), c.Feeds)
 	}
 	b, _ := json.MarshalIndent(on, "", " ")
@@ -275,21 +287,41 @@ func (l *Ledger) add(a *quota.Account, w quota.Window) bool {
 		return false
 	}
 	used := *w.UsedPercent
+	at := w.ObservedAt.UTC().Truncate(time.Second)
+	// Keep extra precision only where two accounts can compete for the running line.
+	var observed time.Time
+	if w.Kind == "five_hour" && !w.ObservedAt.Equal(at) {
+		observed = w.ObservedAt.UTC()
+	}
 	ref := verifiedSubscriptionRef(a)
 	c := l.find(a, w, ref)
 	if c == nil {
-		l.Cycles = append(l.Cycles, Cycle{subscriptionRef: ref, Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt.UTC(),
-			FirstAt: w.ObservedAt.UTC().Truncate(time.Second), FirstUsed: used, LastAt: w.ObservedAt.UTC().Truncate(time.Second), LastUsed: used, HitLimit: used >= 100,
+		l.Cycles = append(l.Cycles, Cycle{subscriptionRef: ref, lastObservedAt: observed, Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes, ResetsAt: w.ResetsAt.UTC(),
+			FirstAt: at, FirstUsed: used, LastAt: at, LastUsed: used, HitLimit: used >= 100,
 			Feeds: []string{w.Provenance()}})
 		return true
 	}
-	// An older reading (another thread's) or a meter that did not move adds nothing.
-	if !w.ObservedAt.After(c.LastAt) || used <= c.LastUsed {
+	if !w.ObservedAt.After(c.ObservedAt()) || used < c.LastUsed {
+		return false
+	}
+	if used == c.LastUsed {
+		// Only a switch needs a write. Preserve the spending baseline and its provenance.
+		if c.Kind != "five_hour" {
+			return false
+		}
+		for i := range l.Cycles {
+			other := &l.Cycles[i]
+			if other != c && other.Source == c.Source && other.Kind == c.Kind && !other.ObservedAt().Before(c.ObservedAt()) {
+				c.lastObservedAt = w.ObservedAt.UTC()
+				return true
+			}
+		}
 		return false
 	}
 	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	c.spend(config(a), used-c.LastUsed)
-	c.LastAt, c.LastUsed = w.ObservedAt.UTC().Truncate(time.Second), used
+	c.lastObservedAt = observed
+	c.LastAt, c.LastUsed = at, used
 	c.HitLimit = c.HitLimit || used >= 100
 	return true
 }

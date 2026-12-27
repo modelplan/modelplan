@@ -8,7 +8,64 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/history"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 )
+
+func TestHistoryShowsLatestFiveHourAccount(t *testing.T) {
+	t.Setenv("MODELPLAN_HISTORY", "")
+	cache := t.TempDir()
+	start := time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
+	reset := start.Add(4 * time.Hour)
+	observe := func(ref string, used float64, at, end time.Time) {
+		t.Helper()
+		account := quota.Account{Source: "codex", Plan: "pro", Windows: []quota.Window{{
+			Kind: "five_hour", WindowMinutes: 300, UsedPercent: &used, ObservedAt: at, ResetsAt: &end,
+		}}}
+		if ref != "" {
+			account.Subscription = &quota.Binding{Ref: ref, Status: "verified"}
+		}
+		if err := history.Observe(cache, quota.Report{Accounts: []quota.Account{account}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(at time.Time, want string) {
+		t.Helper()
+		var b bytes.Buffer
+		Style{T: EN}.History(&b, history.Load(cache), nil, history.Path(cache), at)
+		got := b.String()
+		if strings.Count(got, "running,") != 1 || !strings.Contains(got, want) {
+			t.Fatalf("want one running cycle with %q, got:\n%s", want, got)
+		}
+	}
+	observe("", 5, start, reset)
+	observe("account-a", 10, start.Add(time.Minute), reset)
+	observe("account-a", 15, start.Add(2*time.Minute), reset)
+	check(start.Add(2*time.Minute), "used 15%")
+
+	earlier := reset.Add(-time.Hour)
+	switched := start.Add(2*time.Minute + time.Millisecond)
+	observe("account-b", 30, switched, earlier)
+	check(switched, "used 30%")
+	var b bytes.Buffer
+	Style{T: EN}.History(&b, history.Load(cache), nil, history.Path(cache), earlier)
+	if strings.Contains(b.String(), "running,") || !strings.Contains(b.String(), "used 30% on average") {
+		t.Fatalf("expired account brought back a stale cycle or lost the summary:\n%s", b.String())
+	}
+
+	// Switching back without spending still makes A the latest account.
+	observe("account-a", 15, start.Add(4*time.Minute), reset)
+	check(start.Add(4*time.Minute), "used 15%")
+
+	// A simultaneous reading cannot establish which account is current.
+	observe("account-b", 35, start.Add(4*time.Minute), earlier)
+	b.Reset()
+	Style{T: EN}.History(&b, history.Load(cache), nil, history.Path(cache), start.Add(4*time.Minute))
+	if strings.Contains(b.String(), "running,") {
+		t.Fatalf("ambiguous current account:\n%s", b.String())
+	}
+	observe("account-b", 35, start.Add(5*time.Minute), earlier)
+	check(start.Add(5*time.Minute), "used 35%")
+}
 
 func TestHistoryListsWeeksAndSummarisesFiveHourCycles(t *testing.T) {
 	now := time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
