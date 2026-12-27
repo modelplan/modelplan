@@ -3310,6 +3310,30 @@ test.describe('#2087 Deck page details', () => {
 });
 
 // #2145: a readable quota does not admit independently scoped Antigravity history.
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 history permission is reachable from the Deck keyboard in ${locale}`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+    expect(await receive('display', { data: fixtures['antigravity-quota-only'].display })).toBe(true);
+    expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
+    const requests = () => page.evaluate(() => window.sent.filter(m => m.action === 'historyConsent').map(m => m.key));
+    const offer = page.locator('[data-act=history-consent]');
+    await page.keyboard.press('1');
+    for (const [index, key] of ['Meta+2', 'Meta+3', 'Meta+4'].entries()) {
+      await page.keyboard.press(key);
+      await expect(offer).toBeVisible();
+      await expect(page.locator('.te-screen [tabindex="0"]')).toHaveCount(0);
+      expect(await requests()).toHaveLength(index);
+      await page.keyboard.press('Enter');
+      expect(await requests()).toEqual(Array(index + 1).fill('antigravity'));
+    }
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(await requests()).toHaveLength(4);
+  });
+}
+
 test('Antigravity unset history offers confirmation on Usage and Models', async ({ page }) => {
   const { receive } = await open(page);
   const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));

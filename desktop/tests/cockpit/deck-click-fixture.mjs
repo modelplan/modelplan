@@ -13,7 +13,7 @@ const waiting = [
 
 /** What the host sends for one state: `data` in the display message, `detected` in the detected message. */
 export function deckClickFixture(state, clock = edgeClock) {
-  if (state === 'empty') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };
+  if (state === 'empty' || state === 'update') return { data: teEdgeFixture('deck-waiting', clock), detected: [] };
   if (state === 'waiting') return { data: teEdgeFixture('deck-waiting', clock), detected: waiting };
   if (!['ready', 'stale', 'failed', 'format'].includes(state)) throw new Error('Unknown Deck click state: ' + state);
   const now = Date.parse(clock);
