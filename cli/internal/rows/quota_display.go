@@ -203,7 +203,7 @@ func limits(a, b judged) bool {
 
 // PlanWide: the window limits the whole plan, not one model or pool.
 func PlanWide(w Window) bool {
-	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
+	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main" && !separatePool(w)
 }
 
 func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
@@ -405,7 +405,8 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			if w.planWide && (primary == nil || compare(*w, *primary) < 0) {
 				primary = w
 			}
-			if !w.planWide && !w.OneTime && w.usable() && *w.RemainingPercent > 0 && (scoped == nil || compare(*w, *scoped) < 0) {
+			if !w.planWide && !separatePool(w.Window) && !w.OneTime && w.usable() && *w.RemainingPercent > 0 &&
+				(scoped == nil || compare(*w, *scoped) < 0) {
 				scoped = w
 			}
 		}
