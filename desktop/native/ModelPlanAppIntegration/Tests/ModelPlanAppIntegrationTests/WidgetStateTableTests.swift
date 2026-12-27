@@ -215,6 +215,7 @@ import ModelPlanWire
 
             let early = try await launch("card-run-out", language: language)
             let warning = try WidgetTableRow.cardRow(early.id, in: early.surface)
+            XCTAssertNotNil(early.view.presentedReadingsForChecks[warning.memberId]?.widgetRunOutAt)
             XCTAssertTrue(warning.card?.windows.contains { $0.mark == .warning && !$0.pace.en.isEmpty } == true)
             XCTAssertEqual(early.view.teStripMarks().filter { $0.kind == .runsOut }.map(\.subscriptionID), [warning.memberId])
             check("card-run-out", language,

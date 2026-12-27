@@ -106,8 +106,11 @@ struct WidgetTableRow: Decodable {
         var snapshot = try object("schema/app-cli/captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(scene["projection"] as? [String: Any])
         projection["resetEvents"] = scene["resetEvents"] ?? [Any]()
+        projection["forecasts"] = scene["forecasts"] ?? [Any]()
         snapshot["projection"] = projection
-        return (try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot)),
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        XCTAssertEqual(rows.projection.forecasts?.count, (projection["forecasts"] as? [Any])?.count, name)
+        return (rows,
                 try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(scene["surfaces"]))))
     }
 }
