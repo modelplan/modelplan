@@ -509,7 +509,8 @@
     "2776-te-widget-lamp": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2776WidgetLamp",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [
         "-DMODELPLAN_WIDGET_UNREAD"
@@ -534,7 +535,8 @@
     "2794-te-widget-float": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2794WidgetFloat",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,
@@ -587,6 +589,22 @@
         "focus-rocker-black.png",
         "focus-key-black.png",
         "disabled-black.png",
+        "subscriptions-stopped-en-silver.png",
+        "subscriptions-stopped-en-black.png",
+        "subscriptions-stopped-zh-silver.png",
+        "subscriptions-stopped-zh-black.png",
+        "subscriptions-allow-failed-en-silver.png",
+        "subscriptions-allow-failed-en-black.png",
+        "subscriptions-allow-failed-zh-silver.png",
+        "subscriptions-allow-failed-zh-black.png",
+        "subscriptions-allow-unknown-en-silver.png",
+        "subscriptions-allow-unknown-en-black.png",
+        "subscriptions-allow-unknown-zh-silver.png",
+        "subscriptions-allow-unknown-zh-black.png",
+        "subscriptions-removed-en-silver.png",
+        "subscriptions-removed-en-black.png",
+        "subscriptions-removed-zh-silver.png",
+        "subscriptions-removed-zh-black.png",
         "subscriptions-retry-silver-en.png",
         "subscriptions-retry-silver-zh.png",
         "subscriptions-retry-black-en.png",
@@ -642,7 +660,8 @@
     "2848-te-widget-strip": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2848WidgetStrip",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,
@@ -669,7 +688,8 @@
     "2088-te-widget-face": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2088WidgetFace",
       "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift"
+        "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,
@@ -841,10 +861,10 @@
         "glance-face-four-silver-zh.png",
         "glance-face-four-black-en.png",
         "glance-face-four-black-zh.png",
-        "glance-face-five-silver-en.png",
-        "glance-face-five-silver-zh.png",
-        "glance-face-five-black-en.png",
-        "glance-face-five-black-zh.png",
+        "glance-face-six-silver-en.png",
+        "glance-face-six-silver-zh.png",
+        "glance-face-six-black-en.png",
+        "glance-face-six-black-zh.png",
         "glance-face-eight-silver-en.png",
         "glance-face-eight-silver-zh.png",
         "glance-face-eight-black-en.png",
@@ -1480,10 +1500,6 @@
         "card-states-consent-silver-zh-CN.png",
         "card-states-consent-black-en-US.png",
         "card-states-consent-black-zh-CN.png",
-        "card-states-pay-as-you-go-silver-en-US.png",
-        "card-states-pay-as-you-go-silver-zh-CN.png",
-        "card-states-pay-as-you-go-black-en-US.png",
-        "card-states-pay-as-you-go-black-zh-CN.png",
         "card-states-peak-silver-en-US.png",
         "card-states-peak-silver-zh-CN.png",
         "card-states-peak-black-en-US.png",
@@ -1592,7 +1608,8 @@
       "filter": "DesignCapture3151/testHostedDesignCapture3151SettingsWindow",
       "harnessFiles": [
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture3151.swift",
-        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
       ],
       "swiftFlags": [],
       "npmBuild": false,

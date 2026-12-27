@@ -14,10 +14,19 @@ actor SettingsJourneyClient: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore
     let rows: WireRowsSnapshot
-    private(set) var grantCalls = 0
-    func grantCount() -> Int { grantCalls }
+    private(set) var grantRequests: [WireConsentGrantParams] = []
+    func grantCount() -> Int { grantRequests.count }
     let context = EngineDeliveryContext(sessionID: "synthetic-entry", floor: .init(storeEpoch: "synthetic-entry", generation: 1), revision: 1)
-    init(store: EngineStore, rows: WireRowsSnapshot) { self.store = store; self.rows = rows }
+    private let grantError: EngineClientError?
+    private let checkError: EngineClientError?
+    private let inspection = AsyncStream<Void>.makeStream()
+    nonisolated func finishInspection() { inspection.continuation.finish() }
+    private(set) var checks = 0
+    init(store: EngineStore, rows: WireRowsSnapshot, grantError: EngineClientError? = nil,
+         checkError: EngineClientError? = .unsupportedCapability) {
+        self.store = store; self.rows = rows; self.grantError = grantError
+        self.checkError = checkError
+    }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context)))
         await store.consume(.context(context))
@@ -27,8 +36,18 @@ actor SettingsJourneyClient: EngineClient {
     func stop() async {}
     func retry() async throws -> EngineDeliveryContext { try await start() }
     func subscribeRows(timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("synthetic-rows")) }
-    func consent(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { grantCalls += 1; return .init(requestID: .string(request.requestId)) }
+    func consent(timeout: Duration?) async throws -> EngineRequestCompletion {
+        checks += 1
+        if let checkError { throw checkError }
+        // Hold the read open until the test supplies its accepted facts.
+        for await _ in inspection.stream {}
+        return .init(requestID: .string("synthetic-check"))
+    }
+    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
+        grantRequests.append(request)
+        if let grantError { throw grantError }
+        return .init(requestID: .string(request.requestId))
+    }
     func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { .init(requestID: .string("synthetic-refresh")) }
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }

@@ -388,7 +388,7 @@
 - 不能出现："够用到恢复"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
-- 引擎场景：normal
+- 引擎场景：card_run_out
 - 代码与设计不同处：#3779 (#3816): The early run-out headline and legend lack the approved return and time wording. [differs: native]
 
 ## 33. card-used-up
@@ -413,7 +413,7 @@
 - 不能出现：Countdown, tick
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
-- 引擎场景：used_up_unknown
+- 引擎场景：all_used_up_unknown
 
 ## 35. card-old
 

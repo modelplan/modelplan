@@ -9,6 +9,15 @@ import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLa
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
+test('the replacement handshake preserves located reset readings only at the disconnected floor (#3950)', () => {
+  const notifier = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineResetNotifier.swift');
+  const clear = notifier.slice(notifier.indexOf('func clearPrivateViews'), notifier.indexOf('func apply('));
+  assert.match(clear, /invalidation.reason == .connectionLost/);
+  assert.match(clear, /disconnectedFloor = invalidation.previous\?\.floor/);
+  assert.match(clear, /invalidation.reason == \.generationAdvanced, let disconnectedFloor,\s*invalidation.nextFloor == disconnectedFloor/);
+  assert.match(clear, /readings = readings.filter \{ \$0.value.locator != nil \}/);
+});
+
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
   const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
   assert.equal(/edgePageLamps = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgePageLamps);
@@ -24,6 +33,14 @@ test('the copied short answers to Retry match the Swift source (#3344)', () => {
   const answers = [...swift.matchAll(/short: \.init\("([^"]+)", "([^"]+)"\)/g)].map(match => match.slice(1).map(text => text.replace('\\(at)', '{at}')));
   assert.equal(answers.length, swift.match(/short: \.init\(/g).length, 'every short answer is two plain strings');
   assert.deepEqual(answers, retryAnswers, 'copy the words to native-values.mjs, so that te-subscriptions.spec.mjs measures them');
+});
+
+test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift');
+  const cases = JSON.parse(readFileSync(new URL('../subscription-permission-cases.json', import.meta.url), 'utf8'));
+  for (const row of cases.filter(row => !['removed', 'stopped'].includes(row.id))) {
+    assert.ok(swift.includes(`.init("${row.en}", "${row.zh}")`), row.id);
+  }
 });
 
 test('a changed Deck click fixture reaches the browser spec through its hash', () => {
