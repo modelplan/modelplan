@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT
-# Issue #2459 pin placeholder: replace every trusted-mac SHA below after the new callee lands and is approved.
 # D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
 # commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
 # scripts/workflow-policy.mjs) to the owner Macs. Native-headless restores the mac-compile seed there when the non-GUI

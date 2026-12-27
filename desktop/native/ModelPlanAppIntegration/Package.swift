@@ -18,6 +18,7 @@ let package = Package(
     products: [
         .library(name: "ModelPlanAppIntegration", targets: ["ModelPlanAppIntegration"]),
         .executable(name: "ModelPlanCommunityApp", targets: ["ModelPlanCommunityApp"]),
+        .executable(name: "S1Gallery", targets: ["S1Gallery"]),
     ],
     dependencies: [
         .package(name: "ModelPlanNative", path: ".."),
@@ -70,6 +71,13 @@ let package = Package(
             .product(name: "ModelPlanShell", package: "ModelPlanNative"),
             .product(name: "ModelPlanSettings", package: "ModelPlanSettings"),
         ]),
+        .target(name: "S1GalleryCore", dependencies: ["ModelPlanAppIntegration",
+            .product(name: "ModelPlanDock", package: "ModelPlanNative"),
+            .product(name: "ModelPlanPrimitives", package: "ModelPlanNative"),
+            .product(name: "ModelPlanOfficialDock", package: "dock"),
+            .product(name: "ModelPlanSettings", package: "ModelPlanSettings"),
+            .product(name: "ModelPlanDockResources", package: "dock-resources")]),
+        .executableTarget(name: "S1Gallery", dependencies: ["S1GalleryCore"]),
         .testTarget(name: "ModelPlanAppCLIConsentContractTests", dependencies: [
             "ModelPlanAppIntegration",
             .product(name: "ModelPlanWire", package: "ModelPlanWire"),

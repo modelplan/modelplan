@@ -324,8 +324,8 @@ test("native-owner-gui has work only when the selection includes an ownerGui cla
   const manifest = { packages: { a: { ownerGui: ["D41KeychainJourneyTests", "DockAccessibilityFrameTests"] }, b: {} } };
   assert.equal(ownerGuiNeeded("full", manifest), true, "merge queue, nightly, main: the whole share");
   assert.equal(ownerGuiNeeded("none", manifest), false);
-  assert.equal(ownerGuiNeeded("SettingsWindowHostTests,TEWidgetTileFaceTests", manifest), false);
-  assert.equal(ownerGuiNeeded("TEWidgetTileFaceTests,DockAccessibilityFrameTests", manifest), true);
+  assert.equal(ownerGuiNeeded("SettingsWindowHostTests,S1GalleryTests", manifest), false);
+  assert.equal(ownerGuiNeeded("S1GalleryTests,DockAccessibilityFrameTests", manifest), true);
   assert.equal(ownerGuiNeeded("full", null), true, "unreadable manifest: needed");
   assert.equal(ownerGuiNeeded("not a selection", manifest), true, "malformed selection: needed");
 });
@@ -770,7 +770,7 @@ test("a targeted partition migration requires the whole owner leg", async (t) =>
 });
 
 test("hosted GUI leg disabled in an older manifest: every non-empty selection needs the owner leg, so no GUI class is left unrun (macrevb-1485-6)", () => {
-  const off = { hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["DockAccessibilityFrameTests"] } } };
+  const off = { hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["S1GalleryTests"] } } };
   assert.equal(hostedGuiDisabled(off), true);
   assert.equal(hostedGuiDisabled({ packages: {} }), false);
   assert.equal(ownerGuiNeeded("SettingsWindowHostTests", off), true, "a hosted-share class now runs on the owner leg");
@@ -787,7 +787,7 @@ test("hosted GUI leg disabled in an older manifest: the owner leg is never defer
   const output = path.join(dir, "output");
   const env = { LABEL: L, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", FORCE: "hosted", OWN_RUN_ID: "99", EVENT_NAME: "merge_group", GUI_CLASSES: "full", GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_TOKEN: "synthetic-token" };
   env.PARTITION_MANIFEST = path.join(dir, "older-manifest.json");
-  fs.writeFileSync(env.PARTITION_MANIFEST, JSON.stringify({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["DockAccessibilityFrameTests"] } } }));
+  fs.writeFileSync(env.PARTITION_MANIFEST, JSON.stringify({ hostedGuiLeg: "disabled", packages: { a: { ownerGui: ["S1GalleryTests"] } } }));
   const timestamp = Date.now();
   let jobsRead = false;
   t.mock.method(globalThis, "fetch", async (url) => {

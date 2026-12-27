@@ -29,6 +29,17 @@ public enum ProductionEdition: String, Sendable {
             prepareDetachedAlternateAppearances: true, sliverParameters: .widgetStrip, nativeEnvironment: nativeEnvironment,
             elapsedClock: elapsedClock, edgeScheduling: edgeScheduling, purpose: .production, usesTEWidget: true)
     }
+    /// The pinned Mac gallery compares these offscreen fixtures with its original baselines.
+    @_spi(DockResourceChecks) public static func rocketReference(createsNativePanels: Bool = false,
+                                       nativeEnvironment: (@MainActor () -> DockEdgeEnvironment)? = nil,
+                                       currentDate: @escaping @MainActor () -> Date = { Date() }) -> StaticDockPreviewHost {
+        let host = StaticDockPreviewHost(appearance: T2ProductionAppearance().apply, currentDate: currentDate,
+            createsNativePanels: createsNativePanels, prepareDetachedAlternateAppearances: true,
+            nativeEnvironment: nativeEnvironment, purpose: .selfTest)
+        do { host.installWorkingEffects(pool: EffectResourcePool(), provider: try T2FlameFrameProvider.bundled()) }
+        catch { host.recordWorkingEffectFailure(error) }
+        return host
+    }
     public static func official(appearance: StaticDockPreviewHost.Appearance?) throws -> StaticDockPreviewHost {
         guard let appearance else { throw WiringError.missingAppearance }
         return StaticDockPreviewHost(purpose: .production, appearance: appearance)

@@ -20,6 +20,8 @@
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift": 24,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/U6DriveGuard.swift": 2,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanCommunityApp/E2EJourney.swift": 6,
+ "desktop/native/ModelPlanAppIntegration/Sources/S1GalleryCore/S1Gallery.swift": 46,
+ "desktop/native/ModelPlanAppIntegration/Sources/S1GalleryCore/S1NativeRegression.swift": 13,
  "desktop/native/ModelPlanCredentialAgent/Sources/ModelPlanCredentialAgent/NativeCredentialAgent.swift": 2,
  "desktop/native/ModelPlanDock/LogicChecks/main.swift": 3,
  "desktop/native/ModelPlanInstruments/Sources/ModelPlanInstruments/Records.swift": 4,
