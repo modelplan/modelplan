@@ -363,8 +363,8 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				used = fmt.Sprintf("%.0f%%", *x.UsedPercent)
 				frac = *x.UsedPercent / 100
 			}
-			if x.RemainingPercent != nil {
-				left = fmt.Sprintf("%s %.0f%%", q.Remaining, *x.RemainingPercent)
+			if remaining := x.RemainingForDisplay(); remaining != nil {
+				left = fmt.Sprintf("%s %.0f%%", q.Remaining, *remaining)
 			}
 			if x.ResetsInMinutes != nil {
 				reset = fmt.Sprintf("↻ %s", q.Dur(*x.ResetsInMinutes))
@@ -526,8 +526,8 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 			continue
 		}
 		left := math.Max(0, 100-*x.UsedPercent)
-		if x.RemainingPercent != nil {
-			left = *x.RemainingPercent
+		if remaining := x.RemainingForDisplay(); remaining != nil {
+			left = *remaining
 		}
 		fresh := !a.Stale && !x.Stale
 		forecast := x.RunOutForecast()
