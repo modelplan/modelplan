@@ -1,0 +1,1 @@
+When a quota window restarts, the Deck lights each newly filled cell in sequence. At 100% the dot display shows the subscription name and 100 FULL for one second before returning to the current effort.

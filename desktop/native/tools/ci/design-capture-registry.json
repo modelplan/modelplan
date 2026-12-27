@@ -27,7 +27,8 @@
         "3582-te-quota-rows",
         "3515-te-reset-arrival-card",
         "3515-te-reset-arrival-deck",
-        "3691-te-no-usage-source"
+        "3691-te-no-usage-source",
+        "3798-te-refill"
       ]
     },
     {
@@ -41,7 +42,8 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-deck",
-        "3691-te-no-usage-source"
+        "3691-te-no-usage-source",
+        "3798-te-refill"
       ]
     },
     {
@@ -59,7 +61,8 @@
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "3515-te-reset-arrival-deck",
-        "3691-te-no-usage-source"
+        "3691-te-no-usage-source",
+        "3798-te-refill"
       ]
     }
   ],
@@ -2022,6 +2025,24 @@
         "deck-no-usage-source-quota-single-reported-black-zh-CN.png",
         "deck-no-usage-source-quota-single-fallback-black-zh-CN.png",
         "deck-no-usage-source-usage-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3798-te-refill": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3798",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-refill-silver-en-US.png",
+        "deck-refill-black-en-US.png"
       ],
       "verifier": null
     },

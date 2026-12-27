@@ -682,6 +682,23 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
 
+test("the refill scene restarts the same window from 7% and captures both Deck finishes (#3798)", async () => {
+  const result = plan("Design-captures: 3798-te-refill", registry);
+  assert.equal(result.error, undefined);
+  const [scenario] = result.scenarios;
+  assert.deepEqual(scenario.outputs, ["manifest.json", "deck-refill-silver-en-US.png", "deck-refill-black-en-US.png"]);
+  const harness = fs.readFileSync(new URL("../../" + scenario.harnessFiles.at(-1), import.meta.url), "utf8");
+  assert.ok(harness.includes('func testHostedDesignCapture3798() async throws { try await edgeCaptures("refill") }'));
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + "\nreturn reviewScene")();
+  const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
+  const reading = name => reviewScene(teEdgeFixture, name, "2026-12-24T12:00:00Z").projection.rows[0].accounts[0].windows[0];
+  const before = reading("refill"), after = reading("refilled");
+  assert.equal(before.id, after.id);
+  assert.deepEqual([before.remainingPercent, after.remainingPercent], [7, 100]);
+  assert.ok(Date.parse(after.resetsAt) > Date.parse(before.resetsAt));
+});
+
 test("the missing usage captions have both Quota views and Usage in Chinese on both finishes (#3691)", async () => {
   const id = "3691-te-no-usage-source";
   const result = plan("Design-captures: " + id, registry);
