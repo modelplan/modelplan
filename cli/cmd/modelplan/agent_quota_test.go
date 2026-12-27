@@ -2,8 +2,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -14,6 +16,78 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
+
+type stalledQuotaOutput struct {
+	bytes.Buffer
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (w *stalledQuotaOutput) Write(p []byte) (int, error) {
+	if w.Len() == 0 {
+		close(w.started)
+		<-w.resume
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestAgentQuotaBlockedOutputAllowsWithdrawal(t *testing.T) {
+	const helper = "MODELPLAN_TEST_AGENT_QUOTA_WITHDRAW"
+	if os.Getenv(helper) == "1" {
+		s, err := consent.Load(consent.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !s.AllowsScope(consent.ScopeCodexLocalHistory, consent.Passive) {
+			t.Fatal("expected an active permission before withdrawal")
+		}
+		_, err = consent.ApplyGrant(consent.Path(), consent.Grant{
+			RequestID: "withdraw", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation,
+			ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexLocalHistory},
+		}, consent.GrantHooks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	isolateHome(t)
+	if _, err := consent.EnsureStore(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		return consent.Set(s, "codex", true, "", "", time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := &stalledQuotaOutput{started: make(chan struct{}), resume: make(chan struct{})}
+	done := make(chan int, 1)
+	go func() { done <- agentQuotaCmd(out) }()
+	select {
+	case <-out.started:
+	case <-time.After(10 * time.Second):
+		close(out.resume)
+		t.Fatal("agent-quota never started writing")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAgentQuotaBlockedOutputAllowsWithdrawal$")
+	cmd.Env = append(os.Environ(), helper+"=1")
+	log, err := cmd.CombinedOutput()
+	close(out.resume)
+	code := <-done
+	if err != nil {
+		t.Fatalf("withdrawal while output blocked: %v: %s", err, log)
+	}
+	s, err := consent.Load(consent.Path())
+	if err != nil || !s.ScopeDenied(consent.ScopeCodexLocalHistory) {
+		t.Fatalf("withdrawal not stored: %v", err)
+	}
+	if !json.Valid(out.Bytes()) {
+		t.Fatal("expected the stalled JSON body to finish")
+	}
+	if code == 0 || bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+		t.Fatal("agent-quota completed the old response after withdrawal")
+	}
+}
 
 func TestAgentQuotaPreservesEngineFacts(t *testing.T) {
 	now := time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
