@@ -13,6 +13,11 @@ import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules
 import { decide } from "../mac-compile/pr.mjs";
 import { summary } from "../data-sync.mjs";
 import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
+import { render as ownerReport, tellReports } from "../train/owner-evidence.mjs";
+import { renderBody as hostedReport } from "../merge-gates/post-merge.mjs";
+import { hostedIssue } from "../rerun-once.mjs";
+import { alertIssue, alertText } from "../ci-pool/deferrals.mjs";
+import { followupIssue } from "../pr-review/codex-loop.mjs";
 import { revertBody } from "../train/revert.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -574,6 +579,43 @@ test("#3052: ISSUE_CHECK=off also covers a rule that does not load", (t) => {
 // The bodies as their generators write them.
 const PIN = /gh pr create --head "\$b" .* --body "([^"]+)"/.exec(read(".github/workflows/codexbar-pin.yml"))?.[1].replaceAll("$V", "0.40.0");
 const SHA = "a".repeat(40);
+
+test("#3981: every automated issue passes the PR gate's Done when check", async (t) => {
+  const run = { id: 1, path: ".github/workflows/train.yml", head_sha: SHA, head_branch: "main", event: "push", status: "completed" };
+  const latest = { sha: SHA, run: 1, keys: ["gui"] };
+  const deferred = [{ pr: 2, sha: SHA, run: 1 }];
+  const bodies = {
+    "red main": renderIncident({ green: SHA, red: SHA, latest: SHA, run: 1, attempt: 1, failed: [{ key: "gui", cls: "product" }] }, REPO),
+    "owner evidence": ownerReport({ latest, since: 0, candidates: [] }, REPO),
+    "hosted legs": hostedReport([{ sha: SHA, workflow: "ci", job: "mac", conclusion: "failure", run_id: 1 }], REPO),
+    "hosted retry": hostedIssue({ ...run, run_attempt: 2 }, "retry limit").body,
+    "nightly GUI": alertIssue(deferred, alertText(deferred), 1).body,
+    "review follow-up": followupIssue(REPO, 2, { claim: "Missing check", path: "file.js", commentId: 3, sev: "P2" }).body,
+  };
+  const gh = {
+    all: async () => [],
+    post: async (path, issue) => { if (path === "/issues") bodies.performance = issue.body; },
+  };
+  const judge = async () => ({ train: { reports: [{ key: "perf", conclusion: "failure", runner: "mac", attempt: 1 }] } });
+  await tellReports({ gh, order: [SHA], trains: [run], judge, repo: REPO });
+  assert.ok(bodies.performance);
+
+  const { doc, error } = parseWorkflowYaml(read(".github/workflows/route-selectors-weekly.yml"));
+  assert.ok(doc, error);
+  const step = doc.jobs.compare.steps.find((s) => s.run?.includes("gh issue create"));
+  const dir = mkdtempSync(join(tmpdir(), "weekly-issue-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "report.txt"), "Selector changed");
+  const mock = 'gh() { if [[ "$2" == create ]]; then cat "$RUNNER_TEMP/body.md"; fi; }';
+  bodies.weekly = execFileSync("bash", ["-c", mock + "\n" + step.run], {
+    env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CODE: "10", RUN_URL: "https://example.org/run" }, encoding: "utf8",
+  });
+
+  const rejected = Object.keys(bodies).filter((name) => !hasDoneWhen(bodies[name]));
+  assert.deepEqual(rejected, []);
+  assert.match(bodies["red main"], /## Done when\n+The repair is on main and the next train is green in the failed leg\./);
+});
+
 const GENERATED = [
   { ref: "data/sync-0.27.24-51789194923", bot: true, body: summary({ version: "0.27.24", previous: "0.27.10", changes: [{ name: "a.json", what: "2 values changed" }] }) },
   { ref: "deps/codexbar-v0.40.0", bot: true, body: PIN },
