@@ -487,23 +487,24 @@ export function needsIndependentReview(pr, files, complete = true) {
   if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
   return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
 }
-// #3973: a block anywhere holds the head, even in an example. Only a final bare merge
-// with an even number of fence lines can approve.
-export function independentVerdict(items, head) {
+// #3973: a block anywhere holds the head, even in an example. A merge needs a
+// final bare verdict and no fence lines. The gate can ask why a merge was skipped.
+export function independentVerdict(items, head, fencedMerge = null) {
   let said = null;
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
     const review = lines(x.body);
     if (review[0] !== `Independent review of ${head}`) continue;
-    let fences = 0, last = "";
+    let hasFence = false, last = "";
     for (const line of review) {
       if (line.trim()) last = line.trimEnd();
       const plain = line.replace(/^(?:[\s>*_+-]|\d+\.|`(?!``))+/, "");
-      if (/^(?:`{3,}|~{3,})/.test(plain)) fences++;
-      const block = /^VERDICT: block\b(?: at\b\W*(\w*))?/i.exec(plain);
+      if (/^(?:`{3,}|~{3,})/.test(plain)) hasFence = true;
+      const block = /^VERDICT: block\b(?: at\b\W*([0-9a-f]*))?/i.exec(plain);
       if (block && (block[1] === undefined || block[1] === head)) return "block";
     }
-    if (fences % 2 === 0 && (last === "VERDICT: merge" || last === `VERDICT: merge at ${head}`)) said = "merge";
+    if (last === "VERDICT: merge" || last === `VERDICT: merge at ${head}`)
+      said = hasFence ? said ?? fencedMerge : "merge";
   }
   return said;
 }
@@ -1559,7 +1560,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   }
   // #3594: read before the fallback filters below drop older items. The process mark decides only whether a merge is required:
   // label and description can change at the same head, so a block never depends on them.
-  const reviewed = independentVerdict(items, head);
+  const reviewed = independentVerdict(items, head, "fenced");
   const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
   const designDecision = design.touching ? designVerdict(items, head) : "not-required";
@@ -1664,6 +1665,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
   if (independent === "missing") missing.push("an independent review merge at the exact head");
+  if (independent === "fenced") missing.push("an independent review merge (the review contains a code block; post it again without one)");
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
