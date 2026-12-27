@@ -115,7 +115,16 @@ func (l *claudeOAuthLogin) expired(now time.Time) bool {
 }
 
 func claudeFailure(state, notice string, codes ...string) readerOutcome {
-	return readerOutcome{Entry: readerEntry{Status: state, Notice: notice, ErrorCode: failureCode(state, codes)}}
+	out := readerOutcome{Entry: readerEntry{Status: state, Notice: notice, ErrorCode: failureCode(state, codes)}}
+	// A profile answer can precede a usage timeout in the same attempt.
+	if out.Entry.ErrorCode == "network" || out.Entry.ErrorCode == "timeout" {
+		out.FailedAt = claudeClock()
+	}
+	return out
+}
+
+func (m readerMetadata) sameClaudeSubscription(previous readerMetadata) bool {
+	return m.AccountKey != "" && m.AccountKey == previous.AccountKey && m.OrganizationKey == previous.OrganizationKey
 }
 
 // Refuse API keys, alternate hosts, cloud logins and auth helpers locally. The
@@ -268,13 +277,12 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		}
 		cold = cold || binding == nil || binding.Ref == ""
 	}
+	var profile claudeOAuthProfile
 	if cold {
-		var profile claudeOAuthProfile
 		state, retry, code := claudeGet(ctx, c, "/api/oauth/profile", oauth.AccessToken, usable, &profile, r.Now)
 		if state != "" {
-			out := claudeFailure(state, claudeNextStep(state))
+			out := claudeFailure(state, claudeNextStep(state), code)
 			out.Invalidate = changed
-			out.Entry.ErrorCode = code
 			out.RetryAfter = retry
 			return out
 		}
@@ -286,20 +294,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		}
 		before := meta
 		meta = readerMetadata{CredentialKey: credentialKey, AccountKey: readerHash(r.Paths.Cache, "claude:account", account), OrganizationKey: readerHash(r.Paths.Cache, "claude:organization", org), VerifiedAt: r.Now.UTC(), Plan: claudePlan(oauth.SubscriptionType)}
-		proven = changed && meta.AccountKey != "" && meta.AccountKey == before.AccountKey &&
-			meta.OrganizationKey != "" && meta.OrganizationKey == before.OrganizationKey
-		if !IdentityOff() {
-			ref := r.Grant.publishSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
-			if ref == "" {
-				out := claudeFailure("unavailable", "Account reference unavailable")
-				out.Invalidate = true
-				return out
-			}
-			binding = &Binding{Ref: ref, Status: "verified", Basis: "claude-oauth", ObservedAt: r.Now.UTC()}
-		}
-	}
-	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified(toolid.Claude) {
-		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
+		proven = changed && meta.OrganizationKey != "" && meta.sameClaudeSubscription(before)
 	}
 	meta.FromKeychain = !fromFile
 	// The requests take time: a reading is only good while the login they were made with is still the
@@ -325,6 +320,23 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		out.Invalidate = true
 		return out, true
 	}
+	if cold && !IdentityOff() {
+		account, org := profile.ids()
+		ref := r.Grant.publishSubscription(r.Paths.Cache, "claude-oauth", account+"\x00"+org, r.Now)
+		if ref == "" {
+			if out, gone := discarded(); gone {
+				return out
+			}
+			out := claudeFailure("unavailable", "Account reference unavailable")
+			previous := r.Previous.Metadata
+			out.Invalidate = meta.CredentialKey != previous.CredentialKey || !meta.sameClaudeSubscription(previous)
+			return out
+		}
+		binding = &Binding{Ref: ref, Status: "verified", Basis: "claude-oauth", ObservedAt: r.Now.UTC()}
+	}
+	if binding != nil && HiddenAccount(ctx, binding.Ref) || binding == nil && hiddenAccountsOf(ctx).unverified(toolid.Claude) {
+		return hiddenOutcome(r, toolid.ClaudeCodeSource, binding, meta)
+	}
 	// #3220: the profile has just proven that the changed token belongs to the last reading's account
 	// and organization, so a failed usage read keeps that reading, bound to the proven login.
 	usageFailed := func(out readerOutcome) readerOutcome {
@@ -339,8 +351,7 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	var usage json.RawMessage
 	state, retry, code := claudeGet(ctx, c, "/api/oauth/usage", oauth.AccessToken, usable, &usage, r.Now)
 	if state != "" {
-		out := claudeFailure(state, claudeNextStep(state))
-		out.Entry.ErrorCode = code
+		out := claudeFailure(state, claudeNextStep(state), code)
 		out.RetryAfter = retry
 		return usageFailed(out)
 	}
