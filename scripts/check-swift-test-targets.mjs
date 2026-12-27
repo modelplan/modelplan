@@ -112,7 +112,13 @@ export function swiftTestRuns(text) {
       const named = values("--package-path")[0]?.replace(/^\$\{?(\w+)\}?$/, (all, variable) => variables[variable] ?? all);
       if (!named) continue;
       const array = words.some((w) => /^\$\{\w+\[@\]\}$/.test(w));
-      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip"), array });
+      const swiftFlags = values("-Xswiftc");
+      const defines = swiftFlags.flatMap((flag, i) => {
+        if (flag === "-D") return [swiftFlags[i + 1]];
+        return flag.startsWith("-D") ? [flag.slice(2)] : [];
+      });
+      if ((values("--configuration")[0] ?? values("-c")[0] ?? "debug") === "debug") defines.push("DEBUG");
+      runs.push({ dir: posix.normalize(named).replace(/\/$/, ""), filtered: values("--filter").length > 0, skip: values("--skip"), array, defines });
     }
   }
   return runs;
@@ -141,11 +147,36 @@ export function automaticFiles(files) {
   return reached;
 }
 
+// Only branches known to be active on the Mac for this run can prove coverage.
+function activeSwift(source, defines) {
+  const code = source.replace(SWIFT_COMMENTS, " ");
+  const branches = [];
+  let active = true;
+  return code.split("\n").filter((line) => {
+    const directive = /^\s*#(if|elseif|else|endif)\b(.*)/.exec(line);
+    if (!directive) return active;
+    const [, kind, condition] = directive;
+    if (kind === "if") branches.push({ parent: active, taken: false });
+    const branch = branches.at(-1);
+    if (kind === "endif") {
+      active = branches.pop().parent;
+    } else {
+      const terms = condition.trim().split(/\s*&&\s*/);
+      const known = kind === "else" || terms.every((term) => /^(?:!?\w+|os\(macOS\)|canImport\((?:AppKit|Darwin)\))$/.test(term));
+      const matches = kind === "else" || terms.every((term) =>
+        term.startsWith("!") ? !defines.has(term.slice(1)) : defines.has(term));
+      active = branch.parent && !branch.taken && known && matches;
+      // An unsupported expression leaves the remaining alternatives uncertain too.
+      branch.taken ||= matches || !known;
+    }
+    return false;
+  }).join("\n");
+}
+
 // Collect direct members of each class and its extensions, including extensions in other files.
 function testMethods(sources) {
   const methods = new Map();
-  for (const [, source] of sources) {
-    const code = source.replace(SWIFT_COMMENTS, " ");
+  for (const code of sources) {
     const scopes = [];
     const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\s*\{|((?:\b(?:private|fileprivate|static|class|final|override|nonisolated|public|internal|open)\s+)*)\bfunc\s+(test\w*)\s*\(\s*\)|[{}]/g;
     const signature = /\s*(?:async\s*)?(?:throws\s*)?(?:->\s*(?:Void|\(\s*\))\s*)?\{/y;
@@ -179,8 +210,8 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
   }
   for (const target of targets) {
     const inside = [...files].filter(([file]) => file.startsWith(`${target.sources}/`) && file.endsWith(".swift"));
-    target.classes = inside.flatMap(([, text]) => testClasses(text));
-    target.methods = testMethods(inside);
+    target.inside = inside.map(([, text]) => text);
+    target.classes = target.inside.flatMap(testClasses);
   }
   const partition = files.has(PARTITION) ? JSON.parse(files.get(PARTITION)).packages : {};
   const preexisting = new Map(Object.values(partition).map((p) => [p.packagePath, p.preexistingSkip ?? []]));
@@ -192,12 +223,14 @@ export function checkSwiftTestTargets(files, optIn = OPT_IN, frozen = FROZEN) {
       if (run.filtered) continue;
       // Both lists are regular expressions that swift test matches against <module>.<class>/<test>.
       const skips = [...run.skip, ...(run.array ? preexisting.get(run.dir) ?? [] : [])].map((pattern) => new RegExp(pattern));
+      const defines = new Set([...run.defines, "os(macOS)", "canImport(AppKit)", "canImport(Darwin)", "true"]);
       for (const target of targets) {
         if (target.dir !== run.dir) continue;
-        const included = target.classes.some((c) => {
+        const sources = target.inside.map((source) => activeSwift(source, defines));
+        const methods = testMethods(sources);
+        const included = sources.flatMap(testClasses).some((c) => {
           const prefix = `${target.name}.${c}/`;
-          const methods = target.methods.get(c) ?? [];
-          return methods.some((method) => !skips.some((skip) => skip.test(prefix + method)));
+          return methods.get(c)?.some((method) => !skips.some((skip) => skip.test(prefix + method)));
         });
         if (!included) continue;
         if (!runners.has(target.sources)) runners.set(target.sources, new Set());

@@ -17,6 +17,22 @@ test("every Swift test target below desktop/native is run", () => {
   assert.deepEqual(checkSwiftTestTargets(repository()).problems, []);
 });
 
+test("#3957: inactive AssemblyTests methods cannot prove coverage", () => {
+  const path = "desktop/native/AssemblyTests/SelectionAssemblyTests.swift";
+  const files = repository();
+  const source = files.get(path);
+  assert.equal(source.match(/\bfunc test\w+\(/g).length, 20);
+  const guarded = edit(files, path, /    func testAllUsesPublicDefaults[\s\S]*?(?=^\})/m,
+    "#if MODELPLAN_E2E_JOURNEY\n$&#endif\n");
+  const result = checkSwiftTestTargets(guarded);
+  assert.equal(result.problems.length, 1);
+  assert.match(result.problems[0], /#ModelPlanAssemblyTests .*no workflow runs it/);
+
+  const restored = edit(files, path, /    func testAllUsesPublicDefaults[\s\S]*?(?=    @MainActor func testRuntimeUsesPublicStore)/,
+    "#if MODELPLAN_E2E_JOURNEY\n$&#endif\n");
+  assert.deepEqual(checkSwiftTestTargets(restored).problems, []);
+});
+
 test("removing the native job's entry from the workflow makes the comparison red", () => {
   const without = edit(repository(), NATIVE_JOB, /^.*swift test --package-path desktop\/native --jobs 2 --skip GeneratedDecoderTests\n/m, "");
   const red = checkSwiftTestTargets(without).problems.join("\n");
@@ -53,9 +69,9 @@ test("lists, builds, comments, echoes and filtered runs are not runs of a whole 
   ]) assert.deepEqual(step(run), [], run);
   assert.equal(step("swift test --package-path a --jobs 2 --filter X")[0].filtered, true);
   assert.equal(step("swift test --package-path a --jobs 2 \\\n        --filter 'A|B' 2>&1 | tee log")[0].filtered, true);
-  assert.deepEqual(step('swift test --package-path a --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee log'), [{ dir: "a", filtered: false, skip: [], array: true }]);
+  assert.deepEqual(step('swift test --package-path a --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee log'), [{ dir: "a", filtered: false, skip: [], array: true, defines: ["DEBUG"] }]);
   const variable = swiftTestRuns('    - run: |\n        pkg=desktop/native/A\n        guarded "test run" "$RUNNER_TEMP/l" swift test --package-path "$pkg" --skip B\n');
-  assert.deepEqual(variable, [{ dir: "desktop/native/A", filtered: false, skip: ["B"], array: false }]);
+  assert.deepEqual(variable, [{ dir: "desktop/native/A", filtered: false, skip: ["B"], array: false, defines: ["DEBUG"] }]);
 });
 
 const MANIFEST = "desktop/native/A/Package.swift";
@@ -68,6 +84,25 @@ const fixture = (...workflows) => new Map([
 const RUN = "swift test --package-path desktop/native/A";
 // The repository's own frozen list names targets that no fixture has.
 const check = (files, optIn = {}, frozen = {}) => checkSwiftTestTargets(files, optIn, frozen);
+
+test("#3957: nested branches use the flags of the run that skips the tests", () => {
+  const source = `final class ATests: XCTestCase {
+    #if MODELPLAN_E2E_JOURNEY
+      #if DEBUG
+        func testJourney() {}
+      #endif
+    #elseif MODELPLAN_TEST_ONLY_SPI
+      func testSPI() {}
+    #else
+      func testDefault() {}
+    #endif
+  }`;
+  const run = (args) => check(fixture(["ci", "  push:\n", RUN + args]).set(SOURCE, source));
+  assert.deepEqual(run("").problems, []);
+  assert.match(run(" --skip ATests/testDefault").problems[0], /no workflow runs it/);
+  assert.deepEqual(run(" -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --skip ATests/testDefault").problems, []);
+  assert.match(run(" -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --skip ATests/testSPI").problems[0], /no workflow runs it/);
+});
 
 test("a skipped target is not run", () => {
   assert.match(check(fixture(["ci", "  push:\n", `${RUN} --skip ATests`])).problems[0], /no workflow runs it/);
