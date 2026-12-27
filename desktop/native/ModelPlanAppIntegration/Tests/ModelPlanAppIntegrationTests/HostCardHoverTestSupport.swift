@@ -24,7 +24,7 @@ import ModelPlanDock
 
 /// Feed a synthetic hover into the real controller and host presentation callback.
 /// These card-content checks do not claim real pointer/window acceptance.
-@MainActor func presentSyntheticHostCard(_ host: StaticDockPreviewHost, id: String,
+@MainActor func presentSyntheticHostCard(_ host: StaticDockPreviewHost, id: String, expectedVisible: Bool = true,
                                          file: StaticString = #filePath, line: UInt = #line) throws {
     let content = try XCTUnwrap(host.cardContent(for: id), file: file, line: line)
     var clock: TimeInterval = 0
@@ -36,5 +36,5 @@ import ModelPlanDock
     controller.start()
     clock = 0.01
     controller.refresh()
-    XCTAssertFalse(host.card.isHidden, "The host must present the hovered card", file: file, line: line)
+    XCTAssertEqual(!host.card.isHidden, expectedVisible, "Visibility of the hovered card", file: file, line: line)
 }

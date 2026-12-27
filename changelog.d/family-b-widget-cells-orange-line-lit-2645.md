@@ -1,0 +1,1 @@
+The widget card names monthly quotas in English and Chinese and shows the local reset date for a monthly-only plan. The card checks whether the Deck already shows the subscription each time it appears.

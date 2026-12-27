@@ -666,7 +666,12 @@ import CryptoKit
             let ink = row.emphasised && row.tone != .unknown ? style.ink : style.muted
             let roundedValue = row.value.hasSuffix("%") && row.value.count > 4
                 ? Double(row.value.dropLast()).map { "\(Int($0.rounded()))%" } ?? row.value : row.value
-            _ = field(rowID + ".label", row.label, x: 0, y: 0, width: 34, colour: ink, parent: group)
+            let name = field(rowID + ".label", row.label, x: 0, y: 0, width: 34, colour: ink, parent: group)
+            // Keep the full monthly label inside the fixed column, even with the bundled font.
+            if row.kind == .quota, name.intrinsicContentSize.width > name.frame.width {
+                let fitted = name.frame.width / name.intrinsicContentSize.width * 10
+                name.font = font(max(8, floor(fitted * 2) / 2), .medium)
+            }
             _ = field(rowID + ".value", roundedValue, x: 34, y: 0, width: 32, colour: ink, parent: group)
             let bar = DockCardBar(row: row, on: ink, track: style.track)
             bar.segments = 12

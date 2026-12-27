@@ -1042,6 +1042,46 @@ actor WP15Engine: EngineClient {
         }
     }
 
+    /// #2645: the widget key asks for all subscriptions and closes the Deck at its current selection.
+    func testWidgetMarkAndCardEligibilityInBothLanguages() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let console = IgnitionConsole()
+            let (app, _) = try await launch([.tight, .keptRecent], language: language, console: console)
+            let host = app.composition.dock
+            let first = WP15Rows.Member.tight.ref, second = WP15Rows.Member.keptRecent.ref
+            var scope = TEDeckScope.subscription(second)
+            app.selectTEDeckScope = { scope = $0 }
+            app.teDeckScope = { scope }
+            let allowed = try XCTUnwrap(host.teCardAllowed)
+            let press = try XCTUnwrap(host.teWidgetEntryRequested)
+            XCTAssertTrue(allowed(first))
+            XCTAssertTrue(press(nil, .zero))
+            XCTAssertTrue(console.isShowing)
+            XCTAssertEqual(scope, .all)
+            XCTAssertTrue(allowed(first))
+            XCTAssertTrue(allowed(second))
+            XCTAssertTrue(press(first, .zero))
+            XCTAssertEqual(scope, .subscription(first))
+            app.refreshTEDeckMarks()
+            XCTAssertFalse(allowed(first))
+            XCTAssertTrue(allowed(second))
+            try presentSyntheticHostCard(host, id: first, expectedVisible: false)
+            try presentSyntheticHostCard(host, id: second)
+            console.behindOtherWindows = true
+            XCTAssertTrue(allowed(first))
+            XCTAssertTrue(allowed(second))
+            try presentSyntheticHostCard(host, id: first)
+            console.behindOtherWindows = false
+            XCTAssertFalse(allowed(first))
+            app.refreshTEDeckMarks()
+            XCTAssertTrue(host.card.isHidden)
+            XCTAssertTrue(press(nil, .zero))
+            XCTAssertFalse(console.isShowing)
+            XCTAssertEqual(scope, .subscription(first))
+            XCTAssertTrue(allowed(first))
+        }
+    }
+
     func testOpenDeckMarksOnlyItsSubscriptionAsTheScopeChanges() async throws {
         let console = IgnitionConsole()
         let (app, _) = try await launch([.tight, .keptRecent], console: console)

@@ -3060,7 +3060,7 @@ struct DockHelpInteraction: Equatable {
             switch shown.windows[index].period {
             case .fiveHour: shown.windows[index].label = english ? "5h" : "5时"
             case .week: shown.windows[index].label = english ? "Week" : "周"
-            case .month: shown.windows[index].label = english ? "Month" : "月"
+            case .month: shown.windows[index].label = english ? "Monthly" : "月额"
             case .day: shown.windows[index].label = english ? "Day" : "日"
             default: break
             }
@@ -3211,8 +3211,13 @@ struct DockHelpInteraction: Equatable {
                 // The reported reset is a separate fact from the quota value. In the tape preview
                 // use the simulated cycle, including the deliberate absence of a proven next reset.
                 let deadline = tape == nil ? (row.resetTimes[window.id] ?? window.resetsAt) : window.resetsAt
-                details[window.id] = row.expiryTimes[window.id].map { TEWidgetTime.expires(until: $0, now: at, chinese: !english) }
-                    ?? TEWidgetTime.after(until: deadline, now: at, chinese: !english)
+                if let expiry = row.expiryTimes[window.id] {
+                    details[window.id] = TEWidgetTime.expires(until: expiry, now: at, chinese: !english)
+                } else if shown.windows.count == 1, window.isGeneral, window.period == .month, let deadline {
+                    details[window.id] = TEWidgetCardWords.monthlyReset(deadline, now: at, chinese: !english)
+                } else {
+                    details[window.id] = TEWidgetTime.after(until: deadline, now: at, chinese: !english)
+                }
             }
         }
         var footer = row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
@@ -3446,7 +3451,7 @@ struct DockHelpInteraction: Equatable {
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
               content.revision == (application?.snapshot.revision ?? 0) else { dismissCard(); return }
-        if usesTEWidget, cardID != id, teCardAllowed?(id) == false { dismissCard(); return }
+        if usesTEWidget, teCardAllowed?(id) == false { dismissCard(); return }
         // #3048: only a card that was not open opens. An open one stays and moves to the new cell.
         let opens = cardID == nil || cardID == Self.emptyCardID || cardPanel?.isVisible != true || cardDrawerClose != nil
         let opensDrawer = usesTEWidget && opens, changesCell = usesTEWidget && !opens && cardID != id

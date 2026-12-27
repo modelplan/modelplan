@@ -18,11 +18,22 @@ public enum TEWidgetCardWords {
         switch period {
         case .week: name = chinese ? "周额度" : "Week"
         case .fiveHour: name = chinese ? "5时额" : "5h"
-        case .month: name = chinese ? "月额度" : "Month"
+        case .month: name = chinese ? "月额度" : "Monthly"
         case .day: name = chinese ? "日额度" : "Day"
         case .other: name = label
         }
         return chinese ? "\(name)剩 \(quota)%，本周期时间还剩 \(time)%" : "\(name): \(quota)% left, \(time)% of the time left"
+    }
+
+    /// The monthly-only card gives the time to reset and the local date of that reset.
+    public static func monthlyReset(_ reset: Date, now: Date, chinese: Bool, timeZone: TimeZone = .current) -> String? {
+        guard let duration = TEWidgetTime.duration(until: reset, now: now, chinese: chinese) else { return nil }
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.timeZone = timeZone
+        clock.dateFormat = chinese ? "M/dd HH:mm" : "MMM d HH:mm"
+        let until = chinese ? "\(duration)后恢复" : "resets in \(duration)"
+        return "\(until) · \(clock.string(from: reset))"
     }
 
     /// The large bar's two figures on a card whose headline already names the window:

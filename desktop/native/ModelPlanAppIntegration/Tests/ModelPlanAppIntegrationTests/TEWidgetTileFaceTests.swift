@@ -139,6 +139,38 @@ import XCTest
         }
     }
 
+    /// The two plans share a mark, and the other provider has its own at the same optical size.
+    func testTheProviderMarksAndPlanNamesDistinguishSubscriptions() throws {
+        let (twins, _) = try Self.widget("twins")
+        let surface = try editedTEWidget(twins) { rows in
+            rows[1]["plan"] = ["en": "Work", "zh": "工作"]
+            rows[2]["plan"] = ["en": "Pro", "zh": "Pro"]
+        }
+        for chinese in [false, true] {
+            let face = face(surface, chinese: chinese)
+            for (side, mark) in [(48, 15), (56, 18), (64, 21)] as [(CGFloat, CGFloat)] {
+                let pictures = try surface.rows.map { try picture(face, $0, side: side) }
+                for picture in pictures {
+                    let box = inked(picture, side: side)
+                    XCTAssertEqual(max(box.width, box.height), mark, accuracy: 1)
+                }
+                XCTAssertTrue(pictures[1].texts.contains(chinese ? "工作" : "Work"))
+                XCTAssertTrue(pictures[2].texts.contains("Pro"))
+                XCTAssertFalse(pictures[0].texts.contains(chinese ? "工作" : "Work"))
+                let centre = TEWidgetTileLayout.of(side: side).markCenter
+                let samples = pictures.map { picture in
+                    stride(from: CGFloat(-6.75), through: 6.75, by: 0.5).flatMap { x in
+                        stride(from: CGFloat(-6.75), through: 6.75, by: 0.5).map { y in
+                            picture.red(centre.x + x, centre.y + y)
+                        }
+                    }
+                }
+                XCTAssertEqual(samples[1], samples[2])
+                XCTAssertNotEqual(samples[0], samples[1])
+            }
+        }
+    }
+
     /// `tile-used-up`: the mark is not dimmed.
     func testAUsedUpTileKeepsItsMarkWhite() throws {
         let (surface, _) = try Self.widget("used_up"), face = face(surface)

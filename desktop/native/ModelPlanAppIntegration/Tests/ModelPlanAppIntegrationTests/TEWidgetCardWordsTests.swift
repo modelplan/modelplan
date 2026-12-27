@@ -40,6 +40,12 @@ import ModelPlanSettings
         XCTAssertEqual(TEWidgetLayout.markedSubscriptionID(deckShowing: true, deckSubscriptionID: "a", cardID: "b"), "a")
         XCTAssertNil(TEWidgetLayout.markedSubscriptionID(deckShowing: true, deckSubscriptionID: nil, cardID: "b"))
         XCTAssertEqual(TEWidgetLayout.markedSubscriptionID(deckShowing: false, deckSubscriptionID: "a", cardID: "b"), "b")
+        for locale in ["en", "zh-Hans"] {
+            try checkCellLightsAndLine(locale: locale)
+        }
+    }
+
+    private func checkCellLightsAndLine(locale: String) throws {
         let view = DockInstrumentView(frame: .zero)
         defer { view.dispose() }
         let tiles = TEWidgetLayout(side: 56, count: 2).tiles
@@ -50,7 +56,8 @@ import ModelPlanSettings
                 return ink.redComponent > 0.6 && ink.greenComponent < 0.55
             }
         }
-        try view.applyTEReadings([reading("a"), reading("b")], layout: TEWidgetLayout(side: 56, count: 2), dark: true, now: now, hoveredID: "b")
+        try view.applyTEReadings([reading("a"), reading("b")], layout: TEWidgetLayout(side: 56, count: 2), dark: true,
+                                 locale: locale, now: now, hoveredID: "b")
         XCTAssertEqual(try orange(), [false, true], "with the Deck closed: the cell whose card is open")
         view.setTEWidgetDeck(showing: true, subscriptionID: "a")
         XCTAssertEqual(try orange(), [true, false], "with the Deck showing one subscription: that one only")
@@ -64,6 +71,27 @@ import ModelPlanSettings
         let after = try pixels(view)
         XCTAssertGreaterThan(try colour(after, edge).redComponent, try colour(before, edge).redComponent + 0.04)
         XCTAssertEqual(try colour(after, other).redComponent, try colour(before, other).redComponent, accuracy: 1.0 / 255)
+        view.setTEWidgetDeck(showing: true, subscriptionID: "a")
+        XCTAssertEqual(try orange(), [true, false])
+        view.setTEWidgetPointed(nil)
+        XCTAssertEqual(try colour(pixels(view), edge).redComponent, try colour(before, edge).redComponent, accuracy: 1.0 / 255)
+        view.setTEWidgetDeck(showing: false, subscriptionID: nil)
+        XCTAssertEqual(try orange(), [false, true])
+        view.setHotNozzle(nil)
+        XCTAssertEqual(try orange(), [false, false])
+    }
+
+    func testMonthlyCardWordsUseTheLocalResetDate() throws {
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        let reset = try XCTUnwrap(calendar.date(from: DateComponents(year: 2037, month: 12, day: 28, hour: 10)))
+        let start = reset.addingTimeInterval(-12 * 86_400)
+        XCTAssertEqual(TEWidgetCardWords.monthlyReset(reset, now: start, chinese: false, timeZone: utc),
+                       "resets in 12d · Dec 28 10:00")
+        XCTAssertEqual(TEWidgetCardWords.monthlyReset(reset, now: start, chinese: true, timeZone: utc),
+                       "12天后恢复 · 12/28 10:00")
+        XCTAssertNil(TEWidgetCardWords.monthlyReset(reset, now: reset, chinese: false, timeZone: utc))
     }
 
     /// The card's lines that are built from readings.

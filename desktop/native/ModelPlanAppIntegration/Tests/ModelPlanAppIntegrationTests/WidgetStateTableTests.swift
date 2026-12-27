@@ -209,6 +209,8 @@ import ModelPlanWire
             ])], language: language)
             let severalCard = try card(several, 0)
             XCTAssertEqual(severalCard.rows.filter { $0.id.hasPrefix("quota:") }.count, 3)
+            let month = try XCTUnwrap(severalCard.rows.first { $0.id == "quota:" + windowID(.month) })
+            XCTAssertEqual(month.label, language == .english ? "Monthly" : "月额")
             // Every window has its name, not just one of the three.
             let fields = text(severalCard).components(separatedBy: "\n").map { plain($0) }
             let names = try parts("card-all-windows", language)[0]
@@ -232,8 +234,13 @@ import ModelPlanWire
 
             let monthly = try await launch([Sub(name: "Codex", windows: [.init(.month, left: 60, resetIn: 1_036_800)])],
                                            language: language)
+            let monthlyCard = try card(monthly, 0)
+            let quota = try XCTUnwrap(monthlyCard.rows.first { $0.id == "quota:" + windowID(.month) })
+            XCTAssertEqual(quota.label, language == .english ? "Monthly" : "月额")
+            XCTAssertTrue(quota.detail.hasPrefix(language == .english ? "resets in 12d · " : "12天后恢复 · "))
+            XCTAssertEqual(monthlyCard.rows.filter { $0.id.hasPrefix("quota:") }.count, 1)
             check("card-monthly-only", language,
-                  try contains(text(try card(monthly, 0)), "card-monthly-only", language))
+                  try contains(text(monthlyCard), "card-monthly-only", language))
         }
     }
 
