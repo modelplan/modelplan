@@ -401,6 +401,20 @@ import AppKit
         return field
     }
 
+    func readingLabel(for row: SubscriptionRow) -> NSTextField {
+        let words = text(SubscriptionCapabilities.allowReading)
+        let label: NSTextField
+        if let look = configuration.look {
+            label = SettingsHostedLabel(labelWithString: words)
+            look.dress(label, .note)
+        } else {
+            label = SettingsGrid.headerLabel(words, width: nil, alignment: .right)
+        }
+        label.setAccessibilityIdentifier("subscriptions.allowReading." + row.id)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return label
+    }
+
     private func addedRow(_ row: SubscriptionRow) {
         if let look = configuration.look { return hostedAddedRow(row, look: look) }
         // Reading by default, no engine row yet (Cursor, Grok Build): the same columns, because there is no subscription to
@@ -408,10 +422,16 @@ import AppKit
         let pending = row.isPending
         let locked = configuration.lockedReason(row.id)
         let editable = !pending && configuration.canSave && locked == nil
-        let alias = aliasCell(row, locked: pending || locked != nil)
         // #3001: with no verified account there is nothing to show or hide, so the switch is the tool's reading: on while it
         // may be read, and off refuses its reading permissions (after the same confirmation as anywhere else).
         let readingSwitch = pending || locked != nil
+        var alias = aliasCell(row, locked: readingSwitch)
+        if readingSwitch {
+            // Keep the disabled alias and the caption in the same column so the switches stay aligned.
+            let column = NSStackView(views: [alias, readingLabel(for: row)])
+            column.orientation = .vertical; column.alignment = .trailing; column.spacing = 2
+            alias = column
+        }
         let reads = readingSwitch && configuration.mayRead(row.tool)
         let visibility = ConnectionSwitchButton(title: "", identifier: "subscriptions.visible." + row.id) { [handlers = configuration.handlers] in
             if readingSwitch { handlers.stopReading(row.tool) } else { handlers.setVisible(row.id, !row.visible) }

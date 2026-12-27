@@ -78,6 +78,44 @@ import ModelPlanWire
         XCTAssertEqual(down.maxX, view.bounds.maxX, accuracy: 2, "the last column ends on the page's right edge")
     }
 
+    func testOnlyReadingSwitchesHaveACompleteCaptionAt592Points() throws {
+        let pending = SubscriptionRow(id: "cursor", tool: "cursor", name: .init("Cursor", "Cursor"), plan: "", section: .added,
+                                      consent: nil, state: nil, causeCode: nil, visible: true, position: nil, addedCount: 0,
+                                      status: .init("Reading…", "正在读取…"), needsAttention: false, fix: nil, canAdd: false)
+        let model = SubscriptionRowModel.build(subscriptions: subs(), orderedIDs: ["a", "u", "b"], hiddenIDs: ["b"],
+                                               tools: [], facts: [:], isReading: { _ in true }, name: { .init($0, $0) })
+        let rows = SubscriptionRowModel(added: model.added + [pending], detected: [], notInstalled: [])
+        for (language, words) in [(SettingsLanguage.english, "Allow reading"), (.chinese, "允许读取")] {
+            for hosted in [false, true] {
+                let view = SubscriptionRowsView(.init(model: rows, language: language, mark: { _ in NSView() },
+                    toolName: { .init($0, $0) }, lockedReason: { $0 == "u" ? .init("Unverified", "未验证") : nil },
+                    canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
+                    notInstalledExpanded: false, notices: [:], handlers: .init(), highlightedID: nil,
+                    look: hosted ? PlainHostedLook() : nil, mayRead: { _ in true }))
+                view.frame = NSRect(x: 0, y: 0, width: 592, height: 1000)
+                view.layoutSubtreeIfNeeded()
+                view.layoutSubtreeIfNeeded()
+                for id in ["a", "b"] {
+                    let row = try XCTUnwrap(find(view, "subscriptions.row." + id, NSView.self))
+                    XCTAssertFalse(texts(row).contains(words))
+                }
+                for id in ["cursor", "u"] {
+                    let row = try XCTUnwrap(find(view, "subscriptions.row." + id, NSView.self))
+                    let label = try XCTUnwrap(find(row, "subscriptions.allowReading." + id, NSTextField.self))
+                    let toggle = try XCTUnwrap(find(row, "subscriptions.visible." + id, NSButton.self))
+                    XCTAssertEqual(label.stringValue, words)
+                    XCTAssertFalse(label.isHiddenOrHasHiddenAncestor)
+                    XCTAssertGreaterThanOrEqual(label.bounds.width, label.intrinsicContentSize.width - 0.5)
+                    XCTAssertGreaterThanOrEqual(label.bounds.height, label.intrinsicContentSize.height - 0.5)
+                    let box = rect(label, in: view)
+                    XCTAssertTrue(view.bounds.contains(box))
+                    XCTAssertTrue(rect(row, in: view).contains(box))
+                    XCTAssertEqual(aligned(toggle, in: view).minX - box.maxX, SettingsGrid.gap, accuracy: 1)
+                }
+            }
+        }
+    }
+
     /// Point 3: Cursor and Grok Build (reading by default, no account yet) get the same controls, switched off.
     func testAPendingRowHasTheSameControlsDisabled() throws {
         let pending = SubscriptionRow(id: "cursor", tool: "cursor", name: .init("Cursor", "Cursor"), plan: "", section: .added, consent: nil, state: nil,

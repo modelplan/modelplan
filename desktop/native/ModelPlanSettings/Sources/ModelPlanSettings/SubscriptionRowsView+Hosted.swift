@@ -234,7 +234,9 @@ extension SubscriptionRowsView {
         handle.setAccessibilityLabel(language == .english ? "Drag to reorder \(row.name.english)" : "拖动以调整 \(row.name.chinese) 的顺序")
         if !editable { handle.alphaValue = 0.35 }
         let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."), first: stateLine(row, look: look))
-        let line = hostedShell(row, look: look, name: name, controls: [visibility, handle, up, down], below: below)
+        var controls: [NSView] = [visibility, handle, up, down]
+        if readingSwitch { controls.insert(readingLabel(for: row), at: 0) }
+        let line = hostedShell(row, look: look, name: name, controls: controls, below: below)
         guard editable else { return }
         let move = configuration.handlers.move
         line.onDrop = { source, target in
