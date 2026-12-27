@@ -854,12 +854,14 @@ actor S4RowsClient: EngineClient {
     }
     /// A current Codex window read twice: the second reading reports the next reset instant after
     /// the first one passed. "Quota reset" on → delivered once per episode; off → not delivered.
-    static func quotaResetDelivery(capture:URL,kindOn:Bool) async throws {
+    static func quotaResetDelivery(capture:URL,kindOn:Bool,switchAccount:Bool = false,disconnect:Bool = false,failedReading:Bool = false) async throws {
         var root=try JSONSerialization.jsonObject(with:Data(contentsOf:capture)) as! [String:Any]
         var projection=root["projection"] as! [String:Any],row=(projection["rows"] as! [[String:Any]])[0]
         var account=(row["accounts"] as! [[String:Any]])[0],window=(account["windows"] as! [[String:Any]])[0]
         row["state"]="fresh";row["consent"]="allowed";row["surfaces"]=["dock","menu"];row["expiresAt"]="2099-01-01T00:00:00Z"
         account["subscriptionRef"]="0123456789abcdef";account["valueState"]="current";account["freshUntil"]="2099-01-01T00:00:00Z"
+        // Without a verified subscription the member key is the tool and route.
+        if switchAccount { account.removeValue(forKey:"subscriptionRef") }
         window["id"]="five-hour";window["role"]="session";window["limitKey"]="five_hour";window["poolKey"]="main"
         window["current"]=true;window["remainingPercent"]=10;window["validUntil"]="2099-01-01T00:00:00Z"
         window.removeValue(forKey:"modelScope");projection.removeValue(forKey:"resetEvents")
@@ -876,7 +878,8 @@ actor S4RowsClient: EngineClient {
         try await store.update { $0.language = .english; $0.notifications.optedIn = true; if !kindOn { $0.notifications.kinds.remove(.reset) } }
         let first=try rows(observed:start.addingTimeInterval(-7200),resets:start.addingTimeInterval(-3600),remaining:10)
         let entry=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/never-launched"),applicationVersion:"s4",allowedEnvironment:[:],offline:true,readOnly:true),settingsStore:store,createsNativePanels:false,makeClient:{_,engine in S4RowsClient(store:engine,rows:first)},activateSettings:{})
-        entry.composition.currentDate = { start }
+        var now = disconnect ? start.addingTimeInterval(-5400) : start
+        entry.composition.currentDate = { now }
         var deliveries:[String]=[]
         entry.composition.setNotificationDelivery { kind,episode in deliveries.append(kind.rawValue+"|"+episode) }
         await entry.prepare();await entry.composition.start()
@@ -889,11 +892,59 @@ actor S4RowsClient: EngineClient {
         }
         try await Task.sleep(for:.milliseconds(50))
         try require(deliveries.isEmpty,"the first reading of a window must not notify")
+        if disconnect {
+            let engine = entry.composition.store
+            let before = try XCTUnwrapOrThrow(engine.snapshot.delivery)
+            try require(engine.snapshot.rows?.projection.rows.first?.accounts.first?.accountLocator != nil,
+                        "the reconnect fixture needs an account locator")
+            await engine.consume(.clearPrivateViews(.init(revision:before.revision + 1,reason:.connectionLost,
+                                                         previous:before,nextFloor:nil)))
+            try require(engine.snapshot.rows == nil,"connection loss must clear the rows")
+            now = start
+        }
+        if switchAccount {
+            var signedOut=account
+            signedOut["valueState"]="none";signedOut["windows"]=[]
+            signedOut.removeValue(forKey:"observedAt");signedOut.removeValue(forKey:"freshUntil")
+            signedOut["lastFailure"]=["code":"not_signed_in","at":formatter.string(from:start.addingTimeInterval(-120))]
+            row["state"]="failed";row["accounts"]=[signedOut];projection["rows"]=[row];root["projection"]=projection
+            try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:root)))
+            row["state"]="fresh"
+            account["accountLocator"]="fedcba9876543210"
+        }
+        if failedReading {
+            // The same account with nothing still valid, for a reason other than a sign-out.
+            var failed=account
+            failed["valueState"]="none";failed["windows"]=[]
+            for key in ["observedAt","freshUntil","accountLocator"] { failed.removeValue(forKey:key) }
+            failed["lastFailure"]=["code":"timeout","at":formatter.string(from:start.addingTimeInterval(-120))]
+            row["state"]="failed";row["accounts"]=[failed];projection["rows"]=[row];root["projection"]=projection
+            try await client.replaceRows(WireDecoder.decode(WireRowsSnapshot.self,from:JSONSerialization.data(withJSONObject:root)))
+            row["state"]="fresh"
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"a failed reading must not notify: \(deliveries)")
+        }
         let second=try rows(observed:start.addingTimeInterval(-60),resets:start.addingTimeInterval(4*3600),remaining:100)
         try await client.replaceRows(second)
+        if switchAccount {
+            try await Task.sleep(for:.milliseconds(100))
+            try require(deliveries.isEmpty,"the new account's first reading must not announce the previous account's reset: \(deliveries)")
+            now=start.addingTimeInterval(5*3600)
+            let next=try rows(observed:now.addingTimeInterval(-60),resets:now.addingTimeInterval(4*3600),remaining:100)
+            try await client.replaceRows(next)
+            for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
+            try require(deliveries == ["reset|quota:five-hour:"+String(Int(start.timeIntervalSince1970)+4*3600)],
+                        "the new account's own reset must deliver once: \(deliveries)")
+            await entry.composition.stop()
+            return
+        }
         if kindOn {
             for _ in 0..<100 where deliveries.isEmpty { try await Task.sleep(for:.milliseconds(10)) }
             try require(deliveries.count == 1 && deliveries[0].hasPrefix("reset|quota:five-hour:"),"a read reset must deliver one Quota reset notice: \(deliveries)")
+            if disconnect || failedReading {
+                let expired = Int(start.timeIntervalSince1970) - 3600
+                try require(deliveries == ["reset|quota:five-hour:\(expired)"],"the notice must name the cycle read before the gap")
+            }
         } else {
             try await Task.sleep(for:.milliseconds(100))
             try require(deliveries.isEmpty,"Quota reset off must not deliver: \(deliveries)")
