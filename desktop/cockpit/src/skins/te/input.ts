@@ -592,11 +592,13 @@ export function wireInput(c: TE) {
   }, { signal });
   c.top.addEventListener('keydown', event => {
     const point = chartPoint(event.target);
-    if (!point) return;
     if (event.key === 'Enter' || event.key === ' ') {
+      const level = event.target instanceof Element ? event.target.closest<SVGElement>('[data-level][data-act]') : null;
+      const action = (point ?? level)?.dataset.act;
+      if (!action) return;
       event.preventDefault();
-      c.act(point.dataset.act!);
-    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      c.act(action);
+    } else if (point && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       c.root.dataset.kbdNav = '';
       const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')]
@@ -968,7 +970,7 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
   const place = (heading: HTMLElement) => {
     // Keep right-aligned totals and notes in place, even if the hint must truncate.
     if (hint.parentElement !== heading) heading.append(hint);
-    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([data-role=pace-lead])');
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([hidden], [data-role=pace-lead])');
     hint.style.right = right ? (heading.offsetWidth - (right as HTMLElement).offsetLeft + 5) + 'px' : '0';
     hint.style.top = (7 - heading.offsetTop) + 'px';
   };

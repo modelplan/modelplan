@@ -3214,6 +3214,42 @@ async function press(page, level, part = 'circle') {
 }
 const endPreview = async page => { await page.locator('[data-role=te-dial]').press('Enter'); };
 
+test('#3217: Tab reaches the chart levels and Enter and Space preview them like the detents', async ({ page }) => {
+  await openLevels(page);
+  const levels = page.locator('svg.te-effort-map [data-level][role=button]');
+  await expect(levels.first()).toBeVisible();
+  await levels.first().focus();
+  await page.keyboard.press('Tab');
+  await expect(levels.nth(1)).toBeFocused();
+  for (const [level, key] of [['low', 'Enter'], ['high', 'Space']]) {
+    await detentKey(page, level).click();
+    const expected = await levelState(page);
+    await endPreview(page);
+    const target = chartLevel(page, level);
+    await target.focus();
+    await expect(target).toBeFocused();
+    await page.keyboard.press(key);
+    expect(await levelState(page)).toEqual(expected);
+    await endPreview(page);
+  }
+  for (const level of await levels.all()) {
+    await expect(level).toHaveAttribute('tabindex', '0');
+  }
+});
+
+test('#3217: a keyboard press on an unfolded level changes the preview', async ({ page }) => {
+  await openEntry(page, entryNamed('all-subscriptions'));
+  await detentKey(page, 'high').click();
+  const expected = await levelState(page);
+  await detentKey(page, 'low').click();
+  expect(await levelState(page)).not.toEqual(expected);
+  const high = chartLevel(page, 'high');
+  await high.focus();
+  await expect(high).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await levelState(page)).toEqual(expected);
+});
+
 for (const view of ['one model\'s levels', 'the unfolded model']) {
   test(`#2887: a press on a level of ${view}, on its point or its text, previews it as the knob does`, async ({ page }) => {
     if (view === 'the unfolded model') {
@@ -4104,6 +4140,20 @@ test('#2855 third review R1: the lit model\'s name is 14 px bold, also with the 
   }
 });
 
+test('#3217: pressing Models again with quota only keeps the comparison and verdict', async ({ page }) => {
+  await openEntry(page, entryNamed('quota-only'));
+  const chart = page.locator('svg.te-effort-map');
+  const verdict = page.locator('[data-role=te-verdict]');
+  await expect(chart).toBeVisible();
+  await expect(verdict).toBeVisible();
+  const answer = await verdict.innerText();
+  await page.locator('[data-act=page3]').press('Enter');
+  await still(page);
+  await expect(chart).toBeVisible();
+  await expect(verdict).toHaveText(answer);
+  await expect(verdict).toBeVisible();
+});
+
 test('#2855 third review R2: the hint offers 3D if and only if a press on Models gives it', async ({ page }) => {
   test.setTimeout(120000);
   const chart = page.locator('[data-role=te-effort-map]');
@@ -4211,6 +4261,23 @@ const longNames = data => {
   data.details.publishedModels[3].name = 'DeepSeek Frontier Preview V4.1 Flash';
   return data;
 };
+
+test('#3217: the knob hint uses the heading when the long name hides the entry hint', async ({ page }) => {
+  const entry = entryNamed('subscription-two');
+  await openEntry(page, entry, 'en', longNames(entry.data()));
+  const heading = page.locator('.te-lower .te-compare-head');
+  await expect(heading.locator('[data-role=te-entry-hint]')).toHaveAttribute('hidden', '');
+  await page.locator('[data-role=te-dial]').hover();
+  const hint = heading.locator('[data-role=te-knob-hint]');
+  await expect(hint).toContainText('Turn the edge');
+  const box = await hint.boundingBox();
+  const head = await heading.boundingBox();
+  const glass = await page.locator('.te-lower').boundingBox();
+  expect(box.x).toBeCloseTo(head.x);
+  expect(box.width).toBeCloseTo(head.width);
+  expect(box.y).toBeGreaterThanOrEqual(glass.y);
+  expect(box.y + box.height).toBeLessThanOrEqual(glass.y + glass.height);
+});
 
 // #2855, the coordinator ruling on the design check at 2213b9b3: its four required changes.
 // Nothing of the head leaves the glass, is cut, or reaches the column titles under it.

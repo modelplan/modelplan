@@ -107,13 +107,17 @@ function ladderPlan(models: ModelKey[], chosen: ModelKey | undefined, wantWirefr
   return { ladders, available, focused, wireframe };
 }
 
+// A point the chart only marks is not a lit key and cannot bring its unused model into 3D.
+export function canShowWireframe(models: ModelKey[], chosen: ModelKey | undefined) {
+  return ladderPlan(models, chosen, true).wireframe;
+}
+
 export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts) {
   const words = teModelWords[locale];
   const peerNames = models.map(key => key.model.name);
   const { ladders, available, focused, wireframe } = ladderPlan(models, chosen, wantWireframe);
   // Whether a press on Models would now give a 3D view.
-  // The press lights no key, so a point the chart only marks is not there to keep.
-  const threeD = !wantWireframe && !emptyNotice && ladderPlan(models, facts?.chartOnly ? undefined : chosen, true).wireframe;
+  const threeD = !wantWireframe && !emptyNotice && canShowWireframe(models, facts?.chartOnly ? undefined : chosen);
   const view = wireframe ? 'wireframe' : 'ladder';
   const metadata = {
     wireframe,
@@ -423,7 +427,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   placeTiers(orderedTiers.filter(point => point.effort !== chosen?.current && point.effort !== chosen?.model.recommended));
   // #2887: a level the knob can choose is a button of the same action.
   const levelPress = (effort: string, detail: string) => !wireframe && facts?.pressable?.includes(effort) ?
-    `data-level="${effort}" data-act="effort:${effort}" role="button" aria-label="${html(detail)}"` : '';
+    `data-level="${effort}" data-act="effort:${effort}" tabindex="0" role="button" aria-label="${html(detail)}"` : '';
   const leaderHTML = (layout: Annotation) => layout.leader ? path(layout.leader, 'class="te-label-leader" aria-hidden="true"') : '';
   const anchorHTML = ({ anchor }: Annotation) => 'text-anchor="' + anchor + '"';
   const series = seriesData.map(({ key, shown, tip }) => {
@@ -546,7 +550,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       'class="model-name" aria-label="' + html(full) + '" ' + (named.layout.forced ? 'data-forced="true" ' : '') + anchorHTML(named.layout)) : '';
     const detail = (level ? key.model.name + ' · ' + tierCaption(marker) : full) +
       (used ? ' · ' + words.used : facts?.read === false || key.useUnknown ? '' : ' · ' + words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
-    // Only another model's point can be chosen; the lit one and the levels of one model are read, not pressed.
+    // A level of the lit model is pressable only where the knob can choose it.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
     const press = level ? levelPress(point.effort, detail) : '';
     const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :

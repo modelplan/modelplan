@@ -447,7 +447,7 @@ const mixed = () => {
     account: { subscriptionRef: ref, plan: { id: 'plus' } } }));
   return { data, rows };
 };
-const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false } = {}) => {
+const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false, reselect = false } = {}) => {
   // Names are measured on a canvas; without one the chart estimates their width.
   globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
   const { data, rows } = from;
@@ -455,10 +455,28 @@ const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = fal
   const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: showAll,
     detected: [], modelComparison: comparing, chartModels, models: chartModels.filter(entry => !entry.unused),
     appearance: { locale }, text: id => id };
-  const page = createModelsPage().render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
-    modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
+  const models = createModelsPage();
+  const view = { model: { data }, rows, selected: undefined, models: c.models, chartModels,
+    modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' };
+  if (reselect) {
+    models.render(c, view);
+    models.onReselect();
+  }
+  const page = models.render(c, view);
   return { ...page, header: page.header('') };
 };
+
+test('#3217: reselecting Models with quota only keeps the flat chart and its verdict', () => {
+  const from = mixed();
+  delete from.data.history;
+  delete from.data.details.recentSessions;
+  const first = rendered('', { from });
+  assert.match(first.top, /<svg.*data-view="ladder"/);
+  assert.match(first.lower, /data-role="te-verdict"/);
+  const second = rendered('', { from, reselect: true });
+  assert.equal(second.top, first.top);
+  assert.equal(second.lower, first.lower);
+});
 
 test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
   assert.doesNotMatch(rendered('').header, /not used/);
