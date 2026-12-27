@@ -154,6 +154,7 @@
         "app-integration": [
           "CommunityCockpitEntryTests",
           "DockWidgetStripJourneyTests",
+          "EngineRowsEntryTests",
           "FindQuotaWidgetWindowTests",
           "HostVerifiedWindowAdapterTests",
           "ProductionApplicationFactoryTests",
