@@ -625,7 +625,8 @@ import CryptoKit
         var titleX = left
         if let brandImage {
             let mark = NSImageView(image: brandImage)
-            mark.frame = CGRect(x: left, y: 25, width: 12, height: 12)
+            let size = brandImage.size
+            mark.frame = CGRect(x: left + 6 - size.width / 2, y: 31 - size.height / 2, width: size.width, height: size.height)
             mark.imageScaling = .scaleProportionallyDown
             mark.setAccessibilityElement(false)
             brandView = mark

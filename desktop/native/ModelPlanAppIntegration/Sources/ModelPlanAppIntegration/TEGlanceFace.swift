@@ -333,7 +333,7 @@ import ModelPlanWire
             TEQuotaInk.light.setFill()
             NSBezierPath(ovalIn: CGRect(x: 3, y: base - 6, width: 3, height: 3)).fill()
         }
-        ink.vendor(row, name: local(row.name), zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: 15, y: base - 5))
+        ink.vendor(row, name: local(row.name), zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: 15, y: base - 5), side: 13)
     }
 
     private func draw(_ row: WireSurfaceRow, _ index: Int, at y: CGFloat, _ ink: TEQuotaInk) {

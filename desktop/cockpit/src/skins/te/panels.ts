@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { fitBrands } from './brand.js';
 import { firstRunPanel } from './first-run.js';
 import { escapeHTML as html } from './tape.js';
 import { subscriptionPanel, validSubscriptions, type TESubscriptionSnapshot } from './subscriptions.js';
@@ -79,6 +80,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       const held = document.activeElement instanceof HTMLButtonElement && root.contains(document.activeElement) ? document.activeElement : null;
       const scrolled = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent')?.scrollTop ?? 0;
       root.innerHTML = state ? firstRun.render(state, state.locale) : '';
+      fitBrands(root);
       const view = root.querySelector<HTMLElement>('.te-first-list, .te-first-consent');
       if (view) view.scrollTop = scrolled;
       const { firstAction, firstId } = held?.dataset ?? {};
@@ -106,6 +108,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
           <strong>ModelPlan</strong><p>${html(version)}</p><p>${words.info}</p>
           <nav>${links.map(key => `<div><button type="button" class="te-key" data-link="${key}"
             aria-describedby="te-about-${key}">${words[key]}</button><span id="te-about-${key}">${destinations[key]}</span></div>`).join('')}</nav></div>`);
+    fitBrands(root);
     const dismissed = root.querySelector<HTMLDetailsElement>('details.te-sub-disclosure');
     if (dismissed) dismissed.open = dismissedOpen;
     const screen = root.querySelector<HTMLElement>('.te-sub-manage-screen');

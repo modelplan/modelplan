@@ -1233,8 +1233,10 @@ struct DockHelpInteraction: Equatable {
         if isPluginCard(id) { return Self.pluginCardMark }
         let view = interactionView
         guard let reading = view.presentedReadingsForChecks[id] else { return nil }
-        if usesTEWidget, let key = reading.vendorResourceKey,
-           let mark = Self.teVendorMark(key, zaiMarkEnabled: view.zaiMarkEnabled) { return mark }
+        if usesTEWidget {
+            return reading.vendorResourceKey.flatMap { Self.teVendorMark($0, zaiMarkEnabled: view.zaiMarkEnabled) }
+                ?? TEProviderMark.monogram(reading.name)
+        }
         // macrev2-1348-2 (b8-owner-11): the card shows what the ring shows: the vendor's white mark, else the same white
         // monogram (DockVendorFallback) in the standard mark box, never an empty slot.
         if let key = reading.vendorResourceKey,
@@ -1280,9 +1282,17 @@ struct DockHelpInteraction: Equatable {
         let k = side / CGFloat(max(glyph.width, glyph.height))
         return NSImage(cgImage: glyph, size: NSSize(width: CGFloat(glyph.width) * k, height: CGFloat(glyph.height) * k))
     }
+    private static var teMarks: [String: NSImage] = [:]
     static func teVendorMark(_ vendor: String, zaiMarkEnabled: Bool) -> NSImage? {
         // The provider table (#2987); a maker mark no provider row declares (x, xiaomi) is named by its own key.
-        cardMark(ProviderMarks.resource(vendor, zaiMarkEnabled: zaiMarkEnabled) ?? "logo-\(vendor)", zaiMarkEnabled: zaiMarkEnabled)
+        let resource = ProviderMarks.resource(vendor, zaiMarkEnabled: zaiMarkEnabled) ?? "logo-\(vendor)"
+        if let image = teMarks[resource] { return image }
+        guard let store = cardResourceStore(zaiMarkEnabled: zaiMarkEnabled),
+              let raw = try? store.fittedGlyph(resource, targetPixelSize: 256),
+              let white = DockWhiteMark.whitened(raw),
+              let image = TEProviderMark.prepare(white) else { return nil }
+        teMarks[resource] = image
+        return image
     }
     /// The visible mark's longest side: the card title's line height.
     static var cardMarkSize: CGFloat { DockCardStyle.titleMarkSize(nameFontSize: QuotaWidgetCardMaterial.nameFontSize) }

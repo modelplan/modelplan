@@ -184,8 +184,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-sub { background:var(--te-number); color:var(--te-number-text); display:grid;
   grid-template-columns:1fr 1fr; align-items:center; justify-items:center; padding:0 8px }
 .te-deck .te-sub b { font-size:20px; font-weight:500 }
-.te-deck .te-vendor { width:16px; height:16px; object-fit:contain; filter:grayscale(1) brightness(0) invert(.94); flex-shrink:0 }
-.te-deck .te-vendor[src$="openai-white.svg"] { transform:scale(1.7) }
+.te-deck .te-vendor { position:relative; display:block; width:16px; height:16px; flex-shrink:0 }
+.te-deck .te-vendor > * { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; filter:grayscale(1) brightness(0) invert(.94) }
 .te-deck .te-sub[data-exhausted=true] .te-vendor { opacity:.45 }
 .te-deck .te-sub:disabled { opacity:1 }
 .te-deck .te-sub:disabled b { opacity:.35 }
@@ -345,12 +345,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reading strong > span:last-child { min-width:0 }
 /* E: the row marks use the key set in a 14 box (it was 16), centred at x 127 and row top + 14. */
 .te-deck .te-reading strong .te-vendor { margin-left:-18px; width:14px; height:14px; position:relative; top:0 }
-/* The box and its centre stay; the ink of two marks follows the key set's proportions, like the OpenAI line (designer, #1879): */
 .te-deck .te-quota-home-row > strong { gap:8px }
-.te-deck :is(.te-quota-home-row strong,.te-usage-name,.te-where-session) .te-vendor[src$="openai-white.svg"] { transform:scale(1.84) }
-.te-deck :is(.te-quota-home-row strong,.te-usage-name,.te-where-session) .te-vendor[src$="zai-white.svg"] { transform:scale(.92) }
-.te-deck :is(.te-quota-home-row strong,.te-usage-name,.te-where-session) .te-vendor[src$="antigravity.png"] { transform:scale(1.3) }
-.te-deck :is(.te-quota-home-row strong,.te-usage-name,.te-where-session) .te-vendor[src$="claude.svg"] { transform:scale(.86) }
 .te-deck .te-reading-name, .te-deck .te-reading strong small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-reading strong small { margin-top:5px; font:500 11px/1.18 var(--te-font) }
 .te-deck .te-reading > span:not(.te-value):not(.te-missing) { grid-column:2 / -1 }
@@ -938,7 +933,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-mark .te-vendor { display:block; width:16px; height:16px }
 .te-sub-name b, .te-sub-name small, .te-sub-grid b, .te-sub-grid small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .te-sub-name b { font:700 14px/16px var(--te-font) }
-.te-sub-manage-screen .te-vendor[src$="openai-white.svg"] { transform:scale(1.7) }
 .te-sub-status { display:flex; align-items:center; gap:5px; white-space:nowrap }
 .te-sub-status[data-state=signed-out] { align-items:flex-start }
 .te-sub-status small { display:block }

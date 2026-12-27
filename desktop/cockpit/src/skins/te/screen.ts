@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
 import { teParams } from '../../../generated/te-params.js';
+import { fitBrands } from './brand.js';
 import { hasConnected, hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
 import { teConsentWords } from '../../strings/te/consent.js';
@@ -174,6 +175,7 @@ export function refresh(c: TE, deliveredAt: number) {
     const scrollFocused = document.activeElement === windowScroll;
     const restoreWhereScroll = keepWhereScroll(c.top);
     c.top.innerHTML = topHTML;
+    fitBrands(c.top);
     restoreWhereScroll();
     updateWhereIndicator(c.top);
     const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');

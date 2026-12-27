@@ -61,7 +61,7 @@ for (const theme of ['day', 'night']) {
       reading19: await baseline(page, '.te-quota-home-row .te-home-quota-cell:first-of-type b', 0), name: await baseline(page, '.te-quota-home-row .te-reading-name', 0),
       small: await baseline(page, '.te-quota-home-row .te-value small', 0),
       planName: await baseline(page, '.te-quota-home-row > strong small', 0),
-      mark: { ...(await box(page, '.te-quota-home-row img.te-vendor', 0)), w: await page.locator('.te-quota-home-row img.te-vendor').first().evaluate(node => node.offsetWidth), h: await page.locator('.te-quota-home-row img.te-vendor').first().evaluate(node => node.offsetHeight) },
+      mark: await box(page, '.te-quota-home-row .te-vendor', 0),
       title: await box(page, '.te-screen-title'), time: await box(page, '.te-time'), days: await box(page, '.te-tape-days'),
       // Distinct resets split the white bar into segments within the first lane.
       track: await page.locator('[data-role=tape-lane]').first().locator('.te-tape-available').last().evaluate(measure),
@@ -125,11 +125,13 @@ for (const theme of ['day', 'night']) {
     // The row rules and the key ticks now stand within the picture around a mark.
     await page.evaluate(() => { const sheet = [...document.styleSheets].at(-1);
       sheet.insertRule('.te-deck .te-quota-home-row::after, .te-deck .te-screen-title::after, .te-deck .te-home-tick { visibility:hidden!important }', sheet.cssRules.length); });
-    const marks = await page.locator('.te-quota-home-row img.te-vendor').count();
+    const marks = await page.locator('.te-quota-home-row .te-vendor').count();
+    expect(marks).toBe(4);
+    await page.locator('.te-quota-home-row .te-vendor img').evaluateAll(nodes => Promise.all(nodes.map(node => node.decode())));
     const found = [];
     for (let index = 0; index < marks; index++) {
-      const mark = await box(page, '.te-quota-home-row img.te-vendor', index);
-      const source = await page.locator('.te-quota-home-row img.te-vendor').nth(index).getAttribute('src');
+      const mark = await box(page, '.te-quota-home-row .te-vendor', index);
+      const source = await page.locator('.te-quota-home-row .te-vendor img').nth(index).getAttribute('src');
       const shot = await page.screenshot({ clip: { x: Math.round(mark.cx) - 14, y: Math.round(mark.cy) - 14, width: 28, height: 28 } });
       const ink = await page.evaluate(async base64 => {
         const image = new Image(); image.src = 'data:image/png;base64,' + base64; await image.decode();
@@ -152,19 +154,117 @@ for (const theme of ['day', 'night']) {
       }, shot.toString('base64'));
       found.push({ source, ink });
     }
-    // The scales of the four marks in the Deck's quota row (designer, native 2x pictures).
-    const scales = await page.locator('.te-quota-home-row img.te-vendor').evaluateAll(nodes => nodes.map(node => [node.getAttribute('src').split('/').pop(), getComputedStyle(node).transform]));
-    const scaleOf = name => { const found = scales.find(([source]) => source === name); return found ? Number(found[1].match(/matrix\(([^,]+)/)[1]) : null; };
-    expect(scaleOf('openai-white.svg')).toBeCloseTo(1.84, 2); expect(scaleOf('zai-white.svg')).toBeCloseTo(.92, 2);
-    expect(scaleOf('antigravity.png')).toBeCloseTo(1.3, 2); expect(scaleOf('claude.svg')).toBeCloseTo(.86, 2);
+    // Check the signed dimensions directly, including the previously skipped OpenAI ink.
     console.log('INK ' + theme + ' ' + JSON.stringify(found));
     for (const { source, ink } of found) {
       const key = Object.keys(WANTED_INK).find(name => source.includes(name === 'zai' ? 'z' : name));
-      if (!key || key === 'openai' || ink[0] === 0) continue; // the OpenAI ink sits against the row rule; its scale is asserted below
+      expect(key, source).toBeTruthy();
       expect(Math.abs(ink[0] - WANTED_INK[key][0]), source).toBeLessThanOrEqual(1.5);
       expect(Math.abs(ink[1] - WANTED_INK[key][1]), source).toBeLessThanOrEqual(1.5);
     }
   });
+}
+
+// #2588. Use the real markup and styles, with clear space around each slot so the measurement
+// includes any spill. One sheet shows the same catalogue at both backing scales and finishes.
+test('provider marks centre their ink and balance coverage on every Deck slot', async ({ browser, baseURL }, info) => {
+  const pictures = [];
+  for (const scale of [1, 2]) {
+    const page = await browser.newPage({ baseURL, deviceScaleFactor: scale, viewport: { width: 600, height: 560 } });
+    try {
+      await open(page);
+      await page.setViewportSize({ width: 600, height: 560 });
+      const rows = await page.evaluate(async scale => {
+        const { providerCatalogue } = await import('/generated/providers.js');
+        const { brand, fitBrands } = await import('/src/skins/te/brand.js');
+        const providers = [...providerCatalogue.providers, { id: 'unknown', en: 'Acme' }];
+        const slots = ['te-sub', 'te-quota-home-row', 'te-usage-name', 'te-where-session', 'te-sub-mark'];
+        const sheet = document.createElement('main');
+        sheet.style.cssText = 'display:flex;background:#111;color:white;font:12px sans-serif';
+        document.body.replaceChildren(sheet);
+        for (const finish of ['silver', 'black']) {
+          const panel = document.createElement('section');
+          panel.className = 'te-deck';
+          panel.dataset.finish = finish;
+          panel.style.cssText = 'position:static;width:300px;height:560px;display:grid;grid-template-columns:90px repeat(5,42px);grid-auto-rows:30px;align-items:center;background:#111;color:white';
+          sheet.append(panel);
+          panel.innerHTML = `<b>${finish} ${scale}×</b><b>Key</b><b>Quota</b><b>Usage</b><b>Where</b><b>List</b>`;
+          for (const provider of providers) {
+            const label = document.createElement('label');
+            label.textContent = provider.id;
+            panel.append(label);
+            for (const slot of slots) {
+              const cell = document.createElement('div');
+              cell.className = slot;
+              cell.style.cssText = 'position:relative;display:block;inset:auto;margin:0;padding:0;width:42px;height:30px;min-height:0;max-height:30px;background:#111;transform:none;--te-font:sans-serif';
+              const html = brand(provider.id, provider.en);
+              cell.innerHTML = slot === 'te-quota-home-row' ? `<strong>${html}</strong>` : html;
+              const mark = cell.querySelector('.te-vendor');
+              if (slot === 'te-quota-home-row') cell.firstElementChild.style.cssText = 'position:static;margin:0;padding:0';
+              mark.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);margin:0';
+              panel.append(cell);
+            }
+          }
+        }
+        await Promise.all([...sheet.querySelectorAll('img')].map(img => img.decode()));
+        fitBrands(sheet);
+        return providers.map(p => p.id);
+      }, scale);
+      const png = await page.screenshot();
+      pictures.push(png.toString('base64'));
+      const measurements = await page.evaluate(async ({ raw, scale, rows }) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + raw;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        return [...document.querySelectorAll('.te-vendor')].map((mark, index) => {
+          const cell = mark.closest('div'), rect = cell.getBoundingClientRect();
+          const w = 42 * scale, h = 30 * scale;
+          const pixels = ctx.getImageData(rect.x * scale, (rect.y + rect.height / 2) * scale - h / 2, w, h).data;
+          let left = w, right = 0, top = h, bottom = 0, area = 0;
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const alpha = Math.max(0, (pixels[4 * (y * w + x)] - 17) / 223);
+            area += alpha;
+            if (alpha < .25) continue;
+            left = Math.min(left, x); right = Math.max(right, x + 1);
+            top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
+          }
+          const side = mark.offsetWidth * scale;
+          const id = rows[Math.floor(index / 5) % rows.length];
+          return { id, slot: cell.className, side, width: right - left, height: bottom - top,
+            dx: (left + right - w) / 2, dy: (top + bottom - h) / 2, weight: area / (side * side) };
+        });
+      }, { raw: pictures.at(-1), rows, scale });
+      expect(measurements).toHaveLength(rows.length * 10);
+      for (const m of measurements) {
+        const label = JSON.stringify(m);
+        expect(m.side / scale, label).toBe(['te-sub', 'te-sub-mark'].includes(m.slot) ? 16 : 14);
+        expect(Math.abs(m.dx), label).toBeLessThanOrEqual(1);
+        expect(Math.abs(m.dy), label).toBeLessThanOrEqual(1);
+        expect(Math.max(m.width, m.height), label).toBeGreaterThanOrEqual(.78 * m.side - 1);
+        expect(m.width, label).toBeLessThanOrEqual(1.4 * m.side + 1);
+        expect(m.height, label).toBeLessThanOrEqual(m.side + 1);
+        expect(m.weight, label).toBeGreaterThanOrEqual(.16);
+        expect(m.weight, label).toBeLessThanOrEqual(.5);
+      }
+    } finally { await page.close(); }
+  }
+  const overview = info.outputPath('provider-marks.png');
+  await pageForOverview(browser, pictures, overview);
+  await info.attach('provider-marks', { path: overview, contentType: 'image/png' });
+});
+
+async function pageForOverview(browser, pictures, path) {
+  const page = await browser.newPage({ viewport: { width: 1800, height: 1120 } });
+  try {
+    await page.setContent(`<body style="margin:0;display:flex;align-items:start;background:#111">${pictures.map(raw =>
+      `<img src="data:image/png;base64,${raw}">`).join('')}</body>`);
+    await page.screenshot({ path });
+  } finally { await page.close(); }
 }
 
 test('LCD H: the small model screen has the soft light (its own tint plus 3.5 % white at the top)', async ({ page }) => {

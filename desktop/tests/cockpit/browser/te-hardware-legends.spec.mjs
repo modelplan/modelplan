@@ -39,7 +39,7 @@ async function open(page, { name = 'normal', locale = 'en', native, change = dat
 const webPrint = page => page.evaluate(roles => {
   const print = {}, faded = element => !!element && Number(getComputedStyle(element).opacity) < 1;
   for (const [role, ids] of Object.entries(roles)) document.querySelectorAll('[data-role=' + role + ']').forEach((button, index) => {
-    const art = button.querySelector('img.te-vendor');
+    const art = button.querySelector('.te-vendor img');
     print[ids[index]] = { words: button.innerText.replace(/\s/g, ''), brand: art?.getAttribute('src').split('/').at(-1).replace(/(-white)?\.\w+$/, '') ?? null,
       icon: role !== 'te-range-key' && (!!button.querySelector(':scope > svg') || getComputedStyle(button, '::before').maskImage.startsWith('url')),
       faded: faded(button.querySelector('.te-vendor')) || faded(button.querySelector(':scope > b')) };

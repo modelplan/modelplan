@@ -6,7 +6,7 @@ import { COCKPIT_RANGES } from '../../range.js';
 import { teCommonWords, tePageNames, teRangeNames, teShellKeyWords } from '../../strings/te/common.js';
 import { lockedKeyReason } from './input.js';
 import { teModelWords } from '../../strings/te/models.js';
-import { brand, brandLegend } from './brand.js';
+import { brand, brandLegend, fitBrands } from './brand.js';
 import { dotMatrix, effortMark } from './dot.js';
 import { fitName } from './label.js';
 import { pendingTools } from './overlays/consent.js';
@@ -214,6 +214,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
     const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
     writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
+    fitBrands(button);
   });
   c.buttons('te-page-key').forEach((button, index) => {
     const { text } = print(c, button, { text: index === 2 ? teShellKeyWords[c.appearance.locale].where : tePageNames[c.appearance.locale][index], icon: ['quota', 'usage', 'where', 'models'][index] });

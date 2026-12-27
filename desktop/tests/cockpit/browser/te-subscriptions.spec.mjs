@@ -179,7 +179,11 @@ test('designer round 2: the subscription heading spaces its count and the OpenAI
     })),
   }))).toBe(true);
   await expect(page.locator('.te-sub-heading h2')).toHaveText('4 个订阅');
-  await expect(page.locator('.te-sub-summary img[src$="openai-white.svg"]')).toHaveCSS('transform', 'matrix(1.7, 0, 0, 1.7, 0, 0)');
+  const mark = page.locator('.te-sub-summary .te-vendor').filter({ has: page.locator('img[src$="openai-white.svg"]') });
+  await expect(mark).toHaveCSS('width', '16px');
+  await expect(mark).toHaveCSS('height', '16px');
+  // Half the source canvas carries the drawing. Measure the resulting span, independent of the transform syntax.
+  await expect.poll(() => mark.locator('img').evaluate(node => node.getBoundingClientRect().width / 2)).toBeCloseTo(14.8, 0);
 });
 
 test('D712: English subscription actions fit and login help stays in the status column', async ({ page }) => {

@@ -512,6 +512,13 @@ export const teParams = {
       stepOff: [60, 60, 58],
     },
   },
+  providerOptics: {
+    inkArea: 0.31,
+    minimumSpan: 0.78,
+    maximumSpan: 1,
+    wideAspect: 1.5,
+    maximumWidth: 1.4,
+  },
   deckPrint: {
     orange: [223, 96, 76],
     brandSize: 13,

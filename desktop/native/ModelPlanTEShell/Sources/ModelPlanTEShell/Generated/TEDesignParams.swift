@@ -512,6 +512,13 @@ public enum TEDesignParams {
       public static let stepOff: [Double] = [60, 60, 58]
     }
   }
+  public enum ProviderOptics {
+    public static let inkArea: Double = 0.31
+    public static let minimumSpan: Double = 0.78
+    public static let maximumSpan: Double = 1
+    public static let wideAspect: Double = 1.5
+    public static let maximumWidth: Double = 1.4
+  }
   public enum DeckPrint {
     public static let orange: [Double] = [223, 96, 76]
     public static let brandSize: Double = 13

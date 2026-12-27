@@ -1,8 +1,73 @@
 // SPDX-License-Identifier: MIT
 import { providerMarkFile } from '../../provider-marks.js';
+import { teParams } from '../../../generated/te-params.js';
+import { keyMonogram } from '../../key-monogram.js';
 import { escapeHTML as html } from './tape.js';
 
-const initials = (name: string) => name.slice(0, 2);
+const initials = (name: string) => name ? keyMonogram(name) : '';
+
+// Measure the actual drawing in a square, including the transparent margins of object-fit:contain.
+// The same ink-area rule and limits apply to the native marks. A wide wordmark can use the gaps
+// on either side of the slot. Dense marks keep a minimum span for legibility.
+const placements = new Map<string, { scale: number; x: number; y: number }>();
+function measure(mark: HTMLImageElement | HTMLCanvasElement) {
+  const side = 256, canvas = mark instanceof HTMLCanvasElement ? mark : document.createElement('canvas');
+  canvas.width = canvas.height = side;
+  const ctx = canvas.getContext('2d')!;
+  if (mark instanceof HTMLImageElement) {
+    const factor = side / Math.max(mark.naturalWidth, mark.naturalHeight);
+    const w = mark.naturalWidth * factor, h = mark.naturalHeight * factor;
+    ctx.drawImage(mark, (side - w) / 2, (side - h) / 2, w, h);
+  } else {
+    ctx.font = `bold 128px ${getComputedStyle(mark).fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(mark.textContent!, side / 2, side / 2);
+  }
+  const pixels = ctx.getImageData(0, 0, side, side).data;
+  let left = side, right = 0, top = side, bottom = 0, area = 0;
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+    const alpha = pixels[(y * side + x) * 4 + 3]! / 255;
+    area += alpha;
+    if (alpha <= .1) continue;
+    left = Math.min(left, x);
+    right = Math.max(right, x + 1);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y + 1);
+  }
+  if (right <= left || bottom <= top) return { scale: 1, x: 0, y: 0 };
+  const { inkArea, minimumSpan, maximumSpan, maximumWidth, wideAspect } = teParams.providerOptics;
+  const width = right - left, height = bottom - top;
+  const span = Math.max(width, height);
+  const weight = Math.max(minimumSpan, Math.sqrt(inkArea * span * span / area));
+  const widthLimit = width > height * wideAspect ? maximumWidth : maximumSpan;
+  const scale = Math.min(weight / span, widthLimit / width, maximumSpan / height) * side;
+  const x = (side - left - right) * scale / (2 * side);
+  const y = (side - top - bottom) * scale / (2 * side);
+  return { scale, x, y };
+}
+
+export function fitBrands(root: Element) {
+  for (const mark of root.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('.te-vendor > img, .te-vendor > canvas')) {
+    if (mark.style.left) continue;
+    const fit = () => {
+      const key = mark instanceof HTMLImageElement ? mark.src : '';
+      const placement = placements.get(key) ?? measure(mark);
+      if (key) placements.set(key, placement);
+      const { x, y } = placement;
+      // Round the artwork inward at the backing scale. A centred fractional width can
+      // otherwise expand to the next pixel on both edges when WebKit snaps the image.
+      const pixels = mark.parentElement!.offsetWidth * window.devicePixelRatio;
+      const scale = Math.floor(placement.scale * pixels) / pixels;
+      // Give the vector its final raster size. Enlarging a 14px raster blurs the small strokes.
+      mark.style.width = mark.style.height = `${scale * 100}%`;
+      mark.style.left = `${(x + (1 - scale) / 2) * 100}%`;
+      mark.style.top = `${(y + (1 - scale) / 2) * 100}%`;
+    };
+    if (mark instanceof HTMLImageElement && !mark.naturalWidth) mark.addEventListener('load', fit, { once: true });
+    else fit();
+  }
+}
 
 // The initials are for a name the provider table does not declare, never for a provider (#2987).
 /** The same mark for the native shell: the artwork's name without its variant, or the initials. */
@@ -13,6 +78,6 @@ export const brandLegend = (id: string, name: string): { icon?: string; detail?:
 
 export const brand = (id: string, name: string) => {
   const file = providerMarkFile(id);
-  return file ? `<img class="te-vendor" alt="" src="assets/brands/${file}">` :
-    `<span class="te-vendor" aria-hidden="true">${html(initials(name))}</span>`;
+  const art = file ? `<img alt="" src="assets/brands/${file}">` : `<canvas>${html(initials(name))}</canvas>`;
+  return `<span class="te-vendor" aria-hidden="true">${art}</span>`;
 };
