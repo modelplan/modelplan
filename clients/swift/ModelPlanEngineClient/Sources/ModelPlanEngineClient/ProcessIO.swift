@@ -142,20 +142,20 @@ final class EngineProcess: @unchecked Sendable {
         lock.lock(); aborted = true; lock.unlock()
     }
 
-    /// `admit` is asked on the writer queue, immediately before the frame's first byte. When it refuses, nothing of
-    /// the frame is written and the result is false.
+    /// Check admission before each attempt to write the first byte. A refusal returns false without writing
+    /// any of the frame. Once a write succeeds, finish the frame to keep the stream aligned.
     @discardableResult
     func send(_ bytes: Data, timeout: Double? = nil, admit: @escaping @Sendable () -> Bool = { true }) async throws -> Bool {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
             writer.async { [self] in
-                guard admit() else { continuation.resume(returning: false); return }
-                do { try writeFrame(bytes, timeout: timeout); continuation.resume(returning: true) }
+                do { continuation.resume(returning: try writeFrame(bytes, timeout: timeout, admit: admit)) }
                 catch { continuation.resume(throwing: EngineClientError.interrupted(.connectionLost)) }
             }
         }
     }
 
-    private func writeFrame(_ bytes: Data, timeout: Double?) throws {
+    private func writeFrame(_ bytes: Data, timeout: Double?, admit: () -> Bool) throws -> Bool {
+        if bytes.isEmpty && !admit() { return false }
         guard canWrite() else { throw EngineClientError.interrupted(.connectionLost) }
         // Linux SIGPIPE is thread-directed. Darwin uses F_SETNOSIGPIPE above.
         // Neither path changes the host app's process-wide signal disposition.
@@ -178,10 +178,11 @@ final class EngineProcess: @unchecked Sendable {
         }
         #endif
         let deadline = ProcessInfo.processInfo.systemUptime + min(writeTimeout, timeout ?? writeTimeout)
-        try bytes.withUnsafeBytes { raw in
+        return try bytes.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
                 guard canWrite(), ProcessInfo.processInfo.systemUptime < deadline else { throw EngineClientError.protocolViolation }
+                if offset == 0 && !admit() { return false }
                 let count = write(input.fileHandleForWriting.fileDescriptor, raw.baseAddress!.advanced(by: offset), raw.count - offset)
                 if count > 0 { offset += count; continue }
                 if count < 0 && errno == EINTR { continue }
@@ -189,6 +190,7 @@ final class EngineProcess: @unchecked Sendable {
                 var descriptor = pollfd(fd: input.fileHandleForWriting.fileDescriptor, events: Int16(POLLOUT), revents: 0)
                 _ = poll(&descriptor, 1, 25)
             }
+            return true
         }
     }
 

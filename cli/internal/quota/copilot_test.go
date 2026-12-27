@@ -17,6 +17,27 @@ import (
 // Hand-written from the official SDK schema, with no recorded account data.
 const copilotQuota = `{"quotaSnapshots":{"premium_interactions":{"usedRequests":75,"entitlementRequests":300,"remainingPercentage":75,"resetDate":"2026-11-01T00:00:00Z"},"chat":{"entitlementRequests":-1}}}`
 
+func TestIssue3906CopilotDisagreeingRequests(t *testing.T) {
+	e := parseCopilot(json.RawMessage(`{"quotaSnapshots":{
+		"premium_interactions":{"usedRequests":75,"entitlementRequests":300,"remainingPercentage":40},
+		"chat":{"usedRequests":300,"entitlementRequests":300,"remainingPercentage":40},
+		"completions":{"usedRequests":75,"entitlementRequests":300,"remainingPercentage":75}
+	}}`), time.Now())
+	if len(e.Windows) != 3 {
+		t.Fatal(e.Windows)
+	}
+	partial, exhausted, consistent := e.Windows[0], e.Windows[1], e.Windows[2]
+	if partial.UsedPercent == nil || *partial.UsedPercent != 60 || partial.Requests != nil {
+		t.Errorf("conflicting reply: %+v", partial)
+	}
+	if exhausted.UsedPercent == nil || *exhausted.UsedPercent != 100 {
+		t.Errorf("exhausted counter: %+v", exhausted)
+	}
+	if consistent.Requests == nil || consistent.Requests.Used == nil || *consistent.Requests.Used != 75 {
+		t.Error("lost agreeing counters")
+	}
+}
+
 func TestCopilotHelperProcess(t *testing.T) {
 	if os.Getenv("MODELPLAN_TEST_COPILOT_HELPER") != "1" {
 		return
