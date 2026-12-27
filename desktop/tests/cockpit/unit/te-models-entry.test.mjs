@@ -2,7 +2,9 @@
 // #2098: what the entry view of the Models page reads, apart from its drawing (the browser cases read that).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
@@ -484,6 +486,24 @@ test('#3217: a lit model of an unread tool opens 3D when the used models have no
   const first = rendered('', { from, lit: 'ClaudeBetter' });
   assert.match(first.top, /<svg.*data-view="ladder"/);
   assert.match(rendered('', { from, lit: 'ClaudeBetter', reselect: true }).top, /<svg.*data-view="wireframe"/);
+});
+
+// What the Mac capture waits for before its outside-tier pictures, on its own fixtures and in its own words. Model 1
+// is lit there, so no point of it can be pressed.
+test('#3217: at the capture\'s outside-tier entry the lit point is Model 1 at High', () => {
+  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
+  const reviewScene = Function(harness.split('private static let reviewScenes = """')[1].split('"""')[0] + '\nreturn reviewScene')();
+  const [, ...atHigh] = harness.match(/let atHigh = locale == "en-US" \? "([^"]+)" : "([^"]+)"/);
+  for (const scene of ['extreme', 'none']) for (const [locale, vs, words] of [['en', 'vs ', atHigh[0]], ['zh-CN', '比 ', atHigh[1]]]) {
+    const data = reviewScene(teEdgeFixture, scene, new Date(now).toISOString());
+    const rows = data.projection.rows.map(tool => ({ id: tool.accounts[0].subscriptionRef, row: tool, account: tool.accounts[0] }));
+    const { top, lower } = rendered('', { from: { data, rows }, locale, lit: 'comparison-0' });
+    assert.equal(lower.match(/data-role="te-base"[^>]*>(.*?)<\/[a-z]+><[a-z]+[^>]*data-role="te-verdict"/s)[1].replace(/<[^>]*>/g, ''), vs + 'Model 1 ★H');
+    assert.doesNotMatch(top, /data-role="te-preview-point"/);
+    const lit = top.match(/data-role="te-lit-model"[^>]*aria-label="([^"]*)"/)[1];
+    assert.ok(lit.startsWith('Model 1 · ') && lit.includes(words), lit);
+    assert.doesNotMatch(top, /data-model-id="comparison-0"/);
+  }
 });
 
 test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
