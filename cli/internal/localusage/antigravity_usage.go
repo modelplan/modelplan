@@ -1209,13 +1209,10 @@ func agAppend(events *[]agEvent, idTS map[string]agStamp, u agUsage, c agContext
 	return false
 }
 
-// agNameRank orders the names of two events of one call: none, borrowed, then the record's own by
-// how far it is resolved.
+// agNameRank orders the names of two events of one call: borrowed, then the record's own by how
+// far it is resolved, none included.
 func agNameRank(e agEvent) int {
-	switch {
-	case e.borrowed:
-		return 1
-	case agResolution(e.model) == 0:
+	if e.borrowed {
 		return 0
 	}
 	return 1 + agResolution(e.model)

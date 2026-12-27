@@ -690,6 +690,11 @@ func TestAntigravityStepModelNames(t *testing.T) {
 			&agFix{input: 100, response: "pro", provider: "p"},
 			[4]string{flash + "=200 " + pro + "=100", flash + "=200 " + pro + "=100 partial",
 				flash + "=200 " + pro + "=100", flash + "=200 " + pro + "=100 partial"}},
+		// The first generation has no name, and none comes before it: its mirror gives it none.
+		{"mirror of a nameless generation", map[int64][]byte{
+			1: gen("", keyed(100, "a"), []uint64{7}),
+			2: gen("Gemini 2.5 Flash", keyed(200, "b"), []uint64{8}),
+		}, 9, *keyed(100, "a"), nil, false, nil, all(agDefaultModel + "=100 " + flash + "=200")},
 		{"E listed distinct retry", one(keyed(100, "a"), 7), 7, *keyed(100, "a"), []agFix{*keyed(3, "c")}, false, nil, all(pro + "=103")},
 		{"listed by two models", map[int64][]byte{
 			1: gen("Gemini 2.5 Pro", keyed(100, "a"), []uint64{7}),
