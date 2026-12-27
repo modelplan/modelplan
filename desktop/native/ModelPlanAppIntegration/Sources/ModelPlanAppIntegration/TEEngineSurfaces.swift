@@ -26,6 +26,8 @@ import ModelPlanWire
 
     /// `display` may read differently now.
     var onChange: (() -> Void)?
+    /// Return the Deck and widget to now when a held instant cannot be refreshed.
+    var onPreviewFailure: ((Date) -> Void)?
 
     private let store: EngineStore
     private let client: any EngineClient
@@ -297,8 +299,8 @@ import ModelPlanWire
         return reply
     }
 
-    /// Asks for the previewed instant. What is drawn stays until the answer, and also when there is none.
-    private func askPreview() {
+    /// Asks for the previewed instant. The last preview stays until the answer unless its clock deadline has passed.
+    private func askPreview(atDeadline: Bool = false) {
         previewTask?.cancel()
         previewTask = nil
         guard let at = previewed, !closed, !suspended, widgetWanted, preferences != nil, liveDelivery != nil else { return }
@@ -316,7 +318,12 @@ import ModelPlanWire
                 } catch EngineClientError.localBusy {
                     // The open Deck's own queries take the same few places; the strip may rest here, so ask again.
                     try? await Task.sleep(for: .milliseconds(200))
-                } catch { return }
+                } catch {
+                    guard atDeadline, !Task.isCancelled, let self, self.previewed == at else { return }
+                    self.preview(at: nil)
+                    self.onPreviewFailure?(at)
+                    return
+                }
             }
         }
     }
@@ -336,14 +343,20 @@ import ModelPlanWire
     /// instant that has already passed cannot turn into a busy loop.
     private func wake(at stamp: WireTimestamp?, token: UInt64) {
         guard let next = EngineResetTimestampContract.date(stamp) else { return }
-        askLater(.seconds(max(1, next.timeIntervalSince(now()))), token: token)
+        askLater(.seconds(max(1, next.timeIntervalSince(now()))), token: token, clockDeadline: true)
     }
 
-    private func askLater(_ wait: Duration, token: UInt64) {
+    private func askLater(_ wait: Duration, token: UInt64, clockDeadline: Bool = false) {
         wakeTask = Task { [weak self, sleep] in
             do { try await sleep(wait); try Task.checkCancellation() } catch { return }
             guard let self, self.generation == token else { return }
             self.ask()
+            guard clockDeadline else { return }
+            // The old projection has expired. Show the current rows until the held instant has a fresh answer.
+            let hadPreview = self.previewedRows != nil
+            self.previewedRows = nil
+            self.askPreview(atDeadline: true)
+            if hadPreview { self.onChange?() }
         }
     }
 }
