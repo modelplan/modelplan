@@ -230,7 +230,7 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
       <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => {
         const reason = reasons.find(answer => answer.index === column);
         if (!reason) return `<span class="te-entry-figure"><strong>${value}</strong></span>`;
-        const why = row.nearest ? words.nearest : column === 2 ? words.answers[column]!.toLowerCase() : words.answers[column]!;
+        const why = row.nearest ? words.nearest : words.reasons[column]!;
         return `<span class="te-entry-figure" data-deciding="true"><strong data-role="te-answer-gain">${value}</strong><em data-role="te-answer-why" data-column="${column}">${why}</em></span>`;
       }).join('')}</div>`;
   }).join('');

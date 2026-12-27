@@ -880,7 +880,8 @@ extension G1SettingsJourneys {
                 try await press("key-model-1")
                 coordinator.refresh()
                 let mark = below ? "NONE" : "EXTR"
-                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]') && document.querySelector('[data-model-id=comparison-0]')?.dataset.cost === '3'")
+                // The selected point is a read-only image. Only peers have a model ID and a chart action.
+                try await waitDOM("\(plate) === '\(vs)Model 1 ★H' && !document.querySelector('[data-role=te-preview-point]') && \(chart)?.querySelector('[data-role=te-lit-model]')?.dataset.cost === '3'")
                 XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
                 if !below { images.append(try await image("deck-models-outside-tier-entry")) }
                 // An outside tier has no physical detent. Start from the native knob's actual
@@ -908,6 +909,25 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+            func comparisonTable(_ scene: String, gain: String, columns: Int, reasons: Int) async throws {
+                fixture = try edgeData(scene, clock: clock)
+                coordinator.refresh()
+                try await press("key-model-1")
+                let figures = "document.querySelectorAll('.te-entry-figure[data-deciding]')"
+                try await waitDOM("""
+                    \(plate) === '\(vs)Model 1 ★M' && !document.querySelector('[data-role=te-preview-point]') &&
+                    document.querySelectorAll('.te-entry-columns > span').length === \(columns) &&
+                    document.querySelector('[data-role=te-answer-gain]')?.textContent === '\(gain)' &&
+                    \(figures).length === \(reasons) &&
+                    document.querySelectorAll('[data-role=te-answer-why]:not([hidden])').length === \(reasons)
+                    """)
+            }
+            try await comparisonTable("models-combined-reasons", gain: "+100%", columns: 3, reasons: 3)
+            images.append(try await image("deck-models-combined-reasons"))
+            try await comparisonTable("models-wide-gain", gain: "+200%", columns: 3, reasons: 1)
+            images.append(try await image("deck-models-wide-gain"))
+            try await comparisonTable("models-no-speed", gain: "+3%", columns: 2, reasons: 2)
+            images.append(try await image("deck-models-no-speed"))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))

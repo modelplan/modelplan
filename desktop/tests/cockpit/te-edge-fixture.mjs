@@ -295,7 +295,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
-  } else if (['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended', 'models-empty-range', 'models-unscored-range', 'models-no-chart'].includes(scenario)) {
+  } else if (['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
+    'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed'].includes(scenario)) {
     const used = scenario === 'models-nine' ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
@@ -323,6 +324,19 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       catalog[2].name = 'GPT-6.2 Sol';
     }
     if (scenario === 'models-nine') catalog.at(-1).efforts.find(level => level.star).ability = 1;
+    if (scenario === 'models-combined-reasons') {
+      Object.assign(catalog[1].efforts[1], { ability: 20, cost: .5, time: 15 });
+    }
+    if (scenario === 'models-wide-gain') {
+      // Model 2 must be the cheapest stronger model, even with a 200% gain.
+      catalog[1].efforts[1].ability = 30;
+    }
+    if (scenario === 'models-no-speed') {
+      for (const model of catalog) for (const effort of model.efforts) effort.time = null;
+      Object.assign(catalog[0].efforts[1], { ability: 100, cost: 3 });
+      Object.assign(catalog[1].efforts[1], { ability: 103, cost: 4 });
+      Object.assign(catalog[2].efforts[1], { ability: 90, cost: 1 });
+    }
     if (scenario === 'models-no-chart') for (const model of catalog) for (const effort of model.efforts) effort.cost = null;
     data.details.publication.models = catalog.slice(0, 3);
     data.details.publishedModels = catalog;

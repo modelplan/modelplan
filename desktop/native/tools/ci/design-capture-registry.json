@@ -501,7 +501,19 @@
         "deck-models-below-low-tier-preview-silver-en-US.png",
         "deck-models-below-low-tier-preview-silver-zh-CN.png",
         "deck-models-below-low-tier-preview-black-en-US.png",
-        "deck-models-below-low-tier-preview-black-zh-CN.png"
+        "deck-models-below-low-tier-preview-black-zh-CN.png",
+        "deck-models-combined-reasons-silver-en-US.png",
+        "deck-models-combined-reasons-silver-zh-CN.png",
+        "deck-models-combined-reasons-black-en-US.png",
+        "deck-models-combined-reasons-black-zh-CN.png",
+        "deck-models-wide-gain-silver-en-US.png",
+        "deck-models-wide-gain-silver-zh-CN.png",
+        "deck-models-wide-gain-black-en-US.png",
+        "deck-models-wide-gain-black-zh-CN.png",
+        "deck-models-no-speed-silver-en-US.png",
+        "deck-models-no-speed-silver-zh-CN.png",
+        "deck-models-no-speed-black-en-US.png",
+        "deck-models-no-speed-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },

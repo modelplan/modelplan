@@ -1,1 +1,1 @@
-Comparison table reasons now name the group a model leads, and hide the label when the full wording does not fit.
+The model comparison table now uses shorter labels for the lowest cost among stronger models and the highest ability among cheaper models.
