@@ -33,6 +33,9 @@ import { ABSENT_TITLE, MAP_PATH, RECORD_TITLE, advisoryMaps, parseMap } from "./
 import { CI_FILE, MAC_TAIL_WORKFLOWS, macCovered, macCoverCandidate, macCoverRunState, SUCCESS, latestRuns, selectRuns, macBuildJob, macPrRunsOf, newestMacBuild, CONTEXT, GUI_COVER_TITLE, GUI_DEFER_JOB, parseCoverRecord, prGuiRunScope, isPrGuiRun, RETRY_WORKFLOWS, prPolicyRuns, queueNativeSmoke, DESKTOP_WORKFLOW, PR_GUI_TITLE, PENDING, FAILURE, ownerGuiList, parseFallbackUntil, portCitations, portTouch, prPaths, parseGlmTiers, parseLocalScope, description, prRunScope, evaluateGroup, evaluatePr, designTouch, designVerdict, queueRunScope, feed, isTrain, parseDesignConf, supersededPrs, TIER_TABLE, tiersFrom, trainMembers, claudeSelected, claudeWait, dataSyncProblem, dataSyncRunId, mirrorVersion, DATA_SYNC, queuePrOf, changesRequestedBy } from "./rules.mjs";
 
 const env = process.env;
+// The lander can submit twenty open members together. Use the same traversal
+// bound for both queue evaluation and finding groups affected by a changed head.
+const QUEUE_DEPTH = 20;
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i < 0 ? null : argv[i + 1] ?? ""; };
 const dryRun = argv.includes("--dry-run");
@@ -936,7 +939,7 @@ async function groupsForPrHead(head) {
     }
     try {
       let step = sha;
-      for (let depth = 0; depth < 10 && !G.isAncestor(cwd, step, MAIN); depth++) {
+      for (let depth = 0; depth < QUEUE_DEPTH && !G.isAncestor(cwd, step, MAIN); depth++) {
         const parents = G.parents(cwd, step);
         if (parents.length !== 2) break;
         if (parents[1] === head) {
@@ -1068,7 +1071,7 @@ async function groupResultOnce(groupSha, reads) {
   let open;
   const readOpen = () => (open ??= reads.once("open-pulls", () => openPulls(gh)));
   let c = groupSha;
-  for (let i = 0; i < 10 && !G.isAncestor(cwd, c, MAIN); i++) {
+  for (let i = 0; i < QUEUE_DEPTH && !G.isAncestor(cwd, c, MAIN); i++) {
     const p = G.parents(cwd, c);
     if (p.length !== 2) return { state: FAILURE, why: `${c.slice(0, 8)} is not a merge-queue merge` };
     let mergeProof = G.verifyCleanMerge(cwd, c);
@@ -1094,7 +1097,7 @@ async function groupResultOnce(groupSha, reads) {
     steps.unshift({ pr: pulls[0].number, prResult: result, mergeProof, sha: c, snapshot: pr, release, reviewEvidence });
     c = p[0];
   }
-  if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: "group does not start on main within 10 PRs" };
+  if (!G.isAncestor(cwd, c, MAIN)) return { state: FAILURE, why: `group does not start on main within ${QUEUE_DEPTH} PRs` };
   const macExempt = steps.every(({ prResult }) => prResult.hostedExempt === true);
   const diff = G.git(cwd, ["diff", "--no-renames", "--name-only", "-z", c, groupSha], { allowFail: true });
   if (diff === null) return { state: PENDING, why: "queue diff unavailable for producer scope validation" };

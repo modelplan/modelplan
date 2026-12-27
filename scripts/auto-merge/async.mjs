@@ -164,7 +164,7 @@ function asyncDecision(pr, ctx) {
 export const EVALUATION_BUDGET = 20;
 // Higher priorities that changed since they were evaluated are evaluated again right before a submission. That has its
 // own bound per run, so a sweep that spent its evaluation budget can still confirm a submission.
-export const REFRESH_BUDGET = 10;
+export const REFRESH_BUDGET = EVALUATION_BUDGET;
 const RECONCILE_MS = 5 * 60 * 1000;
 // An entry that can never be submitted needs no evidence: a queued entry (GitHub owns it) or a draft without an earlier
 // auto-merge request to withdraw.
@@ -446,11 +446,18 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     // Reserve the whole open stack before reading any member's evidence. A blocked suffix
     // still costs a slot per open PR, and a merged predecessor costs nothing.
     const cost = stack.members.length + (stack.blocked?.filter(m => m.live).length ?? 0);
-    if (cost > remaining) {
-      if (cost > EVALUATION_BUDGET)
-        out(`::warning::stack #${stack.number} needs ${cost} evaluations, exceeding the entire budget of ${EVALUATION_BUDGET}`);
-      return false;
+    if (cost > EVALUATION_BUDGET) {
+      out(`::warning::stack #${stack.number} needs ${cost} evaluations, exceeding the entire budget of ${EVALUATION_BUDGET}`);
+      // An oversized stack cannot land this sweep. Only an outstanding request can require
+      // an evaluation beyond the budget, and it must still be checked for withdrawal.
+      if (remaining !== Infinity || !first.autoMergeRequest) {
+        for (const member of stack.members) {
+          if (!cheap.get(member.number)?.autoMergeRequest) collected.add(member.number);
+        }
+        return;
+      }
     }
+    if (cost > remaining) return false;
     evaluations += cost;
     const unit = { key: `stack:${stack.number}`, stack, numbers: stack.members.map(m => m.number) };
     const entries = [];
@@ -528,8 +535,16 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const sweep = only === null;
   const examined = wanted.filter(pr => !sweep || pr.autoMergeRequest);
   const rest = await setAside(wanted.filter(pr => !examined.includes(pr)), examined.length);
-  for (const pr of wanted.filter(pr => examined.includes(pr) || rest.includes(pr)))
-    tiers.set(priority(pr), [...tiers.get(priority(pr)) ?? [], pr]);
+  // A child cannot land ahead of its bottom. Order the reservation by the bottom's
+  // priority too, so a high-priority child cannot spend the budget ahead of work
+  // that must land before its parent. Membership is still checked live at collection.
+  const bottoms = new Map([...(listed ?? cheap).values()]
+    .filter(pr => pr.stack?.id && pr.baseRefName === "main").map(pr => [pr.stack.id, pr]));
+  for (const pr of wanted.filter(pr => examined.includes(pr) || rest.includes(pr))) {
+    const bottom = stackable(pr.number) && bottoms.get(pr.stack?.id);
+    const rank = priority(bottom || pr);
+    tiers.set(rank, [...tiers.get(rank) ?? [], pr]);
+  }
   const turn = Math.floor(now / RECONCILE_MS);
   for (const rank of [...tiers.keys()].sort((a, b) => a - b)) {
     const tier = tiers.get(rank);

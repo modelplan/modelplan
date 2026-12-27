@@ -724,6 +724,72 @@ function layers(count, overrides = {}) {
   });
 }
 
+test("#3949 oversized stacks warn without deferring unrelated work across sweeps", async () => {
+  for (const [labels, next] of [[["priority:P1", "hold"], "priority:P2"], [["priority:P0"], "priority:P1"]]) {
+    const stack = layers(21, { 100: { labels } });
+    if (labels.includes("priority:P0")) {
+      for (const member of stack) member.labels = stack[0].labels;
+    }
+    const independent = pr({ labels: [next] });
+    const store = memory();
+    for (let turn = 0; turn < 3; turn++) {
+      const gh = fakeGh([...stack, independent]);
+      const lines = [];
+      await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: line => lines.push(line), store });
+      assert.ok(lines.some(line => line.includes("stack #1 needs 21 evaluations, exceeding the entire budget of 20")));
+      assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]], next);
+      assert.ok(!lines.some(line => line.startsWith("#7: deferred")));
+    }
+  }
+});
+
+test("#3949 an oversized stack cannot submit when its earlier request disappears during collection", async () => {
+  const { gh, lines } = await lander(layers(21, { 100: armed }), "on", stacked(), { atCandidate: layers(21) });
+  assert.ok(lines.some(line => line.includes("stack #1 needs 21 evaluations")));
+  assert.deepEqual(writes(gh), []);
+});
+
+test("#3949 a full-budget stack with a P2 bottom and a P0 child gives an independent P1 the first turn", async () => {
+  const stack = layers(20, { 100: { labels: ["priority:P2"] }, 101: { labels: ["priority:P0"] } });
+  const store = memory();
+  const submitted = [];
+  for (let turn = 0; turn < 3; turn++) {
+    const gh = fakeGh([...stack, pr()]);
+    await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: quiet, store });
+    submitted.push(...submissions(gh));
+  }
+  assert.deepEqual(submitted, Array(3).fill(["/pulls/7/merge-async", H]));
+});
+
+test("#3949 three seven-layer stacks with P2 bottoms and P1 children make progress across sweeps", async () => {
+  const stack = id => Array.from({ length: 7 }, (_, i) => {
+    const number = 100 * id + i;
+    return pr({ number, id: `PR_${number}`, headRefOid: sha(number), headRefName: `layer-${number}`,
+      baseRefName: i ? `layer-${number - 1}` : "main", stack: { id: `ST_${id}` }, stackEntry: { id: `SE_${number}` },
+      labels: [i ? "priority:P1" : "priority:P2"] });
+  });
+  const prs = [1, 2, 3].flatMap(stack);
+  const store = memory();
+  const submitted = [];
+  for (let turn = 0; turn < 3; turn++) {
+    const gh = fakeGh(prs);
+    await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: quiet, store });
+    submitted.push(...submissions(gh));
+  }
+  assert.ok(submitted.length > 0);
+  assert.ok(submitted.every(([path]) => /^\/pulls\/[123]06\/merge-async$/.test(path)));
+});
+
+test("#3949 an eleven-layer stack withdraws a lower request only on a fresh ready prefix", async () => {
+  const low = pr({ ...armed, id: "PR_7", labels: ["priority:P2"] });
+  const stack = layers(11);
+  const ready = await lander([low, ...stack], "on", stacked());
+  assert.deepEqual(disarms(ready.gh), ["PR_7"]);
+  const held = layers(11, { 100: { labels: ["priority:P1", "hold"] } });
+  const changed = await lander([low, ...stack], "on", stacked(), { fresh: [low, ...held] });
+  assert.deepEqual(disarms(changed.gh), []);
+});
+
 test("#3949 each of seven layers needs its own gate and only the green prefix lands", async () => {
   const prs = layers(7);
   const ready = await lander(prs, "on", stacked());
