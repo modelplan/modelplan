@@ -632,59 +632,108 @@ func kimiPairSignature(timestamp int64, c HistoryCounts) string {
 }
 
 type kimiReplay struct {
-	Entries  map[string]historyStored `json:"entries"`
-	Rejected map[string]bool          `json:"rejected,omitempty"`
+	Entries     map[string]historyStored `json:"entries"`
+	Rejected    map[string]bool          `json:"rejected,omitempty"`
+	PreviousIDs map[string]string        `json:"previousIds,omitempty"`
+}
+
+func kimiHadOversizedBucket(c HistoryCounts) bool {
+	for _, n := range []*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite} {
+		if n != nil && *n > maxHistoryCount {
+			return true
+		}
+	}
+	return false
+}
+
+// Version 3 hashed the counts after dropping oversized buckets. Keep the old
+// keyed identity across bounded reads, without persisting offsets or message IDs.
+func (pending *kimiReplay) rememberPreviousID(a HistoryAccess, fileKey, id string, row historyDatum, sequence int64) {
+	old := kimiTurnID(row, row.Counts.valid(), sequence)
+	previous := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", fileKey+"\x00"+old)
+	if pending.PreviousIDs == nil {
+		pending.PreviousIDs = map[string]string{}
+	}
+	pending.PreviousIDs[id] = previous
 }
 
 // Publish a completed replay together with its cursor. Rows whose original
 // records are gone survive under their old keys until normal retention expires.
 func finishKimiReplay(entries map[string]historyStored, pending *kimiReplay, previous []string) bool {
 	replay := pending.Entries
-	byTurn := map[string][]string{}
-	sort.Strings(previous)
-	for _, id := range previous {
-		if _, seen := replay[id]; !seen {
-			entry := entries[id]
-			key := kimiSignature(entry.At.UnixMilli(), entry.HistoryCounts)
-			byTurn[key] = append(byTurn[key], id)
-		}
-	}
 	ids := make([]string, 0, len(replay))
 	for id := range replay {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var replaced []string
-	for id := range pending.Rejected {
-		if _, kept := replay[id]; kept {
-			continue
-		}
+	// Reserve exact matches before using signatures, so a restored turn
+	// cannot consume a distinct turn with the same partial counts.
+	matches := map[string]string{}
+	replaced := map[string]bool{}
+	for _, id := range ids {
 		if _, found := entries[id]; found {
-			replaced = append(replaced, id)
+			matches[id] = id
+			replaced[id] = true
 		}
 	}
 	for _, id := range ids {
-		entry := replay[id]
-		oldID := id
-		if _, seen := entries[id]; !seen {
+		oldID := pending.PreviousIDs[id]
+		if _, found := entries[oldID]; found && !replaced[oldID] && matches[id] == "" {
+			matches[id] = oldID
+			replaced[oldID] = true
+		}
+	}
+	for id := range pending.Rejected {
+		if _, found := entries[id]; found {
+			replaced[id] = true
+		}
+	}
+	byTurn := map[string][]string{}
+	sort.Strings(previous)
+	for _, id := range previous {
+		if !replaced[id] {
+			entry := entries[id]
 			key := kimiSignature(entry.At.UnixMilli(), entry.HistoryCounts)
+			byTurn[key] = append(byTurn[key], id)
+		}
+	}
+	// Imported profiles and older caches may have different keys. Match
+	// complete signatures first, then the version-three form, one for one.
+	for _, sanitized := range []bool{false, true} {
+		for _, id := range ids {
+			if matches[id] != "" {
+				continue
+			}
+			entry := replay[id]
+			counts := entry.HistoryCounts
+			if sanitized {
+				if !kimiHadOversizedBucket(counts) {
+					continue
+				}
+				counts = counts.valid()
+			}
+			key := kimiSignature(entry.At.UnixMilli(), counts)
 			copies := byTurn[key]
 			if len(copies) == 0 {
 				continue
 			}
-			oldID = copies[len(copies)-1]
+			oldID := copies[len(copies)-1]
 			byTurn[key] = copies[:len(copies)-1]
+			matches[id] = oldID
+			replaced[oldID] = true
 		}
+	}
+	for id, oldID := range matches {
+		entry := replay[id]
 		if entry.Model == "" {
 			entry.Model = entries[oldID].Model
 			replay[id] = entry
 		}
-		replaced = append(replaced, oldID)
 	}
 	if len(entries)-len(replaced)+len(replay) > 20000 {
 		return false
 	}
-	for _, id := range replaced {
+	for id := range replaced {
 		delete(entries, id)
 	}
 	for id, entry := range replay {
@@ -1306,6 +1355,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				var id string
 				if tool == "kimi" {
 					id = historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", fileKey+"\x00"+kimiTurnID(row, c, sequence))
+					if cursor.KimiReplay != nil && kimiHadOversizedBucket(c) {
+						cursor.KimiReplay.rememberPreviousID(a, fileKey, id, row, sequence)
+					}
 				} else if row.Copilot != nil {
 					// Every OTel copy is kept until its cross-file metadata
 					// has been reconciled. Anonymous calls are distinct.

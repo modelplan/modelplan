@@ -43,8 +43,10 @@ type historyDecodeState struct {
 	StartAt      *time.Time `json:"startAt,omitempty"`
 }
 
+const maxHistoryCount = 1e15
+
 func historyCount(p *int64) *int64 {
-	if p == nil || *p < 0 || *p > 1e15 {
+	if p == nil || *p < 0 || *p > maxHistoryCount {
 		return nil
 	}
 	v := *p

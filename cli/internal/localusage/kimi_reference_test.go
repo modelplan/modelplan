@@ -122,6 +122,75 @@ func TestKimiPulseReplayDropsPartiallyStoredTurn(t *testing.T) {
 	}
 }
 
+func TestKimiPulseReplayRestoresLargeCounterOnce(t *testing.T) {
+	for _, key := range []string{"version-three", "imported"} {
+		t.Run(key, func(t *testing.T) {
+			a := historyTestAccess(t)
+			root, cache := t.TempDir(), t.TempDir()
+			at := testNow.Add(-time.Hour)
+			wire := filepath.Join(root, kimiCodeWire)
+			const large = 1_000_000_000_000_001
+			fixtureFile(t, wire, kimiCodeRecord("turn", "m", at, large, 2, 0, 0))
+			RefreshHistory(context.Background(), "kimi", root, cache, a, testNow)
+			s := historyReadState(cache, "kimi", a)
+			s.KimiDecoder = 3
+			if len(s.Entries) != 1 {
+				t.Fatal("expected one initial turn")
+			}
+			for id, entry := range s.Entries {
+				delete(s.Entries, id)
+				entry.Input = nil
+				oldID := "imported-turn"
+				if key == "version-three" {
+					row := historyDatum{KimiCode: true, Model: "m", At: at}
+					oldID = historyHash(a.Key, "history/entry/"+a.ProfileRef+"/kimi", entry.File+"\x00"+kimiTurnID(row, entry.HistoryCounts, 0))
+				}
+				s.Entries[oldID] = entry
+				break
+			}
+			if !historySave(historyPath(cache, "kimi", a), s) {
+				t.Fatal("seed version-three cache")
+			}
+			now := testNow.Add(time.Hour)
+			for _, r := range []HistoryResult{
+				RefreshHistory(context.Background(), "kimi", root, cache, a, now),
+				ReadHistoryCache(cache, "kimi", a, now),
+			} {
+				if len(r.Rows) != 1 || r.Rows[0].Input == nil || r.Rows[0].Output == nil {
+					t.Fatalf("expected one restored turn: %+v", r.Rows)
+				}
+				if input, output := *r.Rows[0].Input, *r.Rows[0].Output; input != large || output != 2 {
+					t.Fatalf("restored input=%d output=%d, want %d and 2", input, output, large)
+				}
+			}
+			if got := len(historyReadState(cache, "kimi", a).Entries); got != 1 {
+				t.Fatalf("stored %d turns, want 1", got)
+			}
+		})
+	}
+}
+
+func TestKimiPulseReplayReservesExactTurnsBeforeMatchingPartialCounts(t *testing.T) {
+	input, output := int64(1_000_000_000_000_001), int64(2)
+	partial := historyStored{At: testNow, HistoryCounts: HistoryCounts{Output: &output}}
+	restored := partial
+	restored.Input = &input
+	entries := map[string]historyStored{"unchanged": partial, "old": partial, "gone": partial}
+	pending := &kimiReplay{
+		Entries:     map[string]historyStored{"unchanged": partial, "restored": restored},
+		PreviousIDs: map[string]string{"restored": "old"},
+	}
+	if !finishKimiReplay(entries, pending, []string{"unchanged", "old", "gone"}) {
+		t.Fatal("replay failed")
+	}
+	if _, kept := entries["gone"]; !kept || len(entries) != 3 || entries["restored"].Input == nil {
+		t.Fatalf("replay replaced a different turn: %+v", entries)
+	}
+	if _, kept := entries["old"]; kept {
+		t.Fatal("old partial entry survived")
+	}
+}
+
 func TestD507KimiLegacyTotalDoesNotBecomeOutput(t *testing.T) {
 	at := testNow.Add(-time.Hour)
 	b := []byte(fmt.Sprintf(`{"timestamp":%d,"message":{"type":"StatusUpdate","payload":{"message_id":"turn","token_usage":{"input_other":100,"total":150}}}}`, at.Unix()))
