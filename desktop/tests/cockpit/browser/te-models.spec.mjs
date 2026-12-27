@@ -2331,8 +2331,8 @@ test('#2490: a long unlisted name gives way to the marker and keeps its observed
   await pages.nth(3).click();
   const keys = deck.locator('[data-role=te-model-key]');
   const glm = keys.and(page.getByTitle('GLM-5.3-Flash', { exact: true }));
-  await expect(glm.locator('.te-model-window > span').first()).toHaveText('GLM');
-  await expect(glm.locator('.te-model-bottom > span')).toHaveText('5.3-Flash');
+  await expect(glm.locator('.te-model-window > span').first()).toHaveText('GLM-5.3-');
+  await expect(glm.locator('.te-model-bottom > span')).toHaveText('Flash');
   await keys.and(page.getByTitle(longUnlisted, { exact: true })).click();
   const dot = deck.locator('[data-role=te-dot]');
   const caption = dot.locator('text.name').first();

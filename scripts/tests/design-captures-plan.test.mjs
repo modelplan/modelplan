@@ -735,27 +735,39 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
 
-test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {
-  const id = "2487-te-usage";
+function verifyEdgePictures(t, id, scaleOf, finishOf = name => name.includes("-black-") ? "black" : "silver") {
   const names = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-  const verify = (scaleOf) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "verify2487-"));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const output = path.join(root, id);
-    fs.mkdirSync(output);
-    const captures = names.map((name) => {
-      fs.writeFileSync(path.join(output, name), name);
-      const scale = scaleOf(name);
-      return { scenarioID: name.slice(0, -4), headSHA: "head", runAttempt: 1, locale: name.endsWith("zh-CN.png") ? "zh-CN" : "en-US",
-        displayScale: scale, teFinish: name.includes("-black-") ? "black" : "silver", windowSizePoints: { width: 580, height: 528 },
-        imageSizePixels: { width: 580 * scale, height: 528 * scale }, sha256: { [name]: createHash("sha256").update(name).digest("hex") } };
-    });
-    fs.writeFileSync(path.join(output, "manifest.json"),
-      JSON.stringify({ subjectPR: 1, headSHA: "head", harnessSHA: "harness", runAttempt: 1, captures }));
-    return spawnSync("python3", [new URL("../../desktop/native/tools/ci/design-capture-pilot/verify2487.py", import.meta.url).pathname], {
-      encoding: "utf8", env: { ...process.env, MODELPLAN_DESIGN_CAPTURE_OUT: output, MODELPLAN_DESIGN_CAPTURE_SHA: "head",
-        MODELPLAN_DESIGN_CAPTURE_PR: "1", MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA: "harness", GITHUB_RUN_ATTEMPT: "1" } });
-  };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "verify2487-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const output = path.join(root, id);
+  fs.mkdirSync(output);
+  const captures = names.map((name) => {
+    fs.writeFileSync(path.join(output, name), name);
+    const scale = scaleOf(name);
+    return { scenarioID: name.slice(0, -4), headSHA: "head", runAttempt: 1, locale: name.endsWith("zh-CN.png") ? "zh-CN" : "en-US",
+      displayScale: scale, teFinish: finishOf(name), windowSizePoints: { width: 580, height: 528 },
+      imageSizePixels: { width: 580 * scale, height: 528 * scale }, sha256: { [name]: createHash("sha256").update(name).digest("hex") } };
+  });
+  fs.writeFileSync(path.join(output, "manifest.json"),
+    JSON.stringify({ subjectPR: 1, headSHA: "head", harnessSHA: "harness", runAttempt: 1, captures }));
+  return spawnSync("python3", [new URL("../../desktop/native/tools/ci/design-capture-pilot/verify2487.py", import.meta.url).pathname], {
+    encoding: "utf8", env: { ...process.env, MODELPLAN_DESIGN_CAPTURE_OUT: output, MODELPLAN_DESIGN_CAPTURE_SHA: "head",
+      MODELPLAN_DESIGN_CAPTURE_PR: "1", MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA: "harness", GITHUB_RUN_ATTEMPT: "1" } });
+}
+
+test("#2490 the verifier checks the finish of the model key and dot pictures", (t) => {
+  const id = "2490-te-model-names";
+  const correct = verifyEdgePictures(t, id, () => 1);
+  assert.equal(correct.status, 0, correct.stderr);
+  for (const prefix of ["keys-split-", "dot-unlisted-"]) {
+    const wrong = verifyEdgePictures(t, id, () => 1, name =>
+      name.startsWith(prefix) || name.includes("-black-") ? "black" : "silver");
+    assert.match(wrong.stderr, /rendered TE finish does not match/);
+  }
+});
+
+test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {
+  const verify = scaleOf => verifyEdgePictures(t, "2487-te-usage", scaleOf);
   const asked = (name) => name.includes("-unconfirmed-") ? 2 : 1;
   const passed = verify(asked);
   assert.equal(passed.status, 0, passed.stderr);

@@ -31,7 +31,7 @@ for item in captures:
     scale = 2 if name.startswith(doubled) or "-unconfirmed-" in name else 1
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, scale):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
-    if name.startswith(("where-", "usage-", "alerts-", "deck-")):
+    if name.startswith(("where-", "usage-", "alerts-", "deck-", "keys-split-", "dot-unlisted-")):
         finish = "black" if "-black-" in name else "silver"
         if item.get("teFinish") != finish:
             raise SystemExit(f"{name}: rendered TE finish does not match its scenario")

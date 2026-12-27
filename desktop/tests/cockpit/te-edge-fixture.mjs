@@ -178,6 +178,11 @@ function afterRemove(clock) {
   return data;
 }
 
+export const splitKeyNames = {
+  first: ['GLM-5.3-Flash', 'Kimi K2.7 Code', 'GPT-5.4 mini'],
+  second: ['Kimi K3.1 Pro', 'Gemini 3.1 Pro', 'DeepSeek V4 Pro'],
+};
+
 export function teEdgeFixture(scenario, clock = edgeClock) {
   if (scenario === 'after-remove') return afterRemove(clock);
   const data = mutators.rich(scenes['edge-base']().data);
@@ -246,17 +251,22 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   } else if (Object.hasOwn(unconfirmedScenes, scenario)) {
     unconfirmedRecords(data, scenario, at, makeSession(0));
     return withQuotaDisplay(data);
-  } else if (scenario === 'usage-unpublished') {
+  } else if (scenario === 'usage-unpublished' || scenario === 'unlisted-effort') {
     // As the engine reports it: an unpublished model has the id "unknown" and its readable name in modelDisplay.
     const used = [{ model: 'model-a' }, ...unpublishedNames.map(modelDisplay => ({ model: 'unknown', modelDisplay }))];
+    if (scenario === 'unlisted-effort') {
+      used[1].modelDisplay = 'Aurora Labs 3';
+      used[2].effort = 'high';
+      delete data.details.effortComparisons;
+    }
     today.sessions = used.map((model, index) => ({ ...makeSession(index), ...model, tokens: tokens((3 - index) * 1000), share: (3 - index) / 6 }));
     today.sessionCount = 3;
     today.tokens = tokens(6000);
     today.projects = [{ ...today.projects[0], tokens: today.tokens, sessions: 3, sources: ['codex'], subscriptionRefs: [ref] }];
     today.bindings = [{ source: 'codex', subscriptionRef: ref, state: 'bound', sessions: 3, tokens: today.tokens, pricedTokens: 3000, costUsd: 0.003 }];
     today.subscriptionProjects = [{ subscriptionRef: ref, sessionCount: 3, projects: [], otherProjects: 0,
-      models: today.sessions.map(({ model, modelDisplay, lastObservedAt, tokens: { total } }) =>
-        ({ model, ...modelDisplay && { modelDisplay }, effort: null, lastObservedAt, tokens: total })) }];
+      models: today.sessions.map(({ model, modelDisplay, lastObservedAt, tokens: { total } }, index) =>
+        ({ model, ...modelDisplay && { modelDisplay }, effort: used[index].effort ?? null, lastObservedAt, tokens: total })) }];
     // The price list knows no unpublished name: their tokens share one unpriced entry.
     const models = [{ model: 'model-a', source: 'codex', pricedTokens: 3000, unpricedTokens: 0, estimatedUsd: 0.003 },
       { model: 'unknown', source: 'codex', pricedTokens: 0, unpricedTokens: 3000, estimatedUsd: null }];
@@ -295,8 +305,9 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
-  } else if (['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended', 'models-empty-range', 'models-unscored-range', 'models-no-chart'].includes(scenario)) {
-    const used = scenario === 'models-nine' ? 9 : 5;
+  } else if (scenario.startsWith('keys-split-') || ['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended', 'models-empty-range', 'models-unscored-range', 'models-no-chart'].includes(scenario)) {
+    const split = scenario.startsWith('keys-split-');
+    const used = split ? 3 : scenario === 'models-nine' ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
       const cost = 1 + index;
@@ -312,6 +323,18 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       { effort: 'xhigh', label: 'Extra high', ability: 15, cost: 1.7, time: 50, star: false },
       { effort: 'max', label: 'Max', ability: 17, cost: 2, time: 60, star: false },
     );
+    if (split) {
+      const [, , group, mark] = scenario.split('-');
+      for (const [index, name] of splitKeyNames[group].entries()) {
+        const model = catalog[index];
+        model.name = name;
+        if (index) model.efforts.push({ ...catalog[0].efforts[3] });
+        if (mark === 'xh') {
+          model.recommended = 'xhigh';
+          for (const level of model.efforts) level.star = level.effort === 'xhigh';
+        }
+      }
+    }
     if (scenario === 'models-provisional') {
       catalog[0].recommended = '';
       catalog[0].efforts.find(level => level.effort === 'medium').star = false;
@@ -335,7 +358,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (200 + index).toString(16).padStart(16, '0'),
       subscriptionRef: data.subscriptions[index % data.subscriptions.length].subscriptionRef,
       source: data.projection.rows[index % data.subscriptions.length].id,
-      model: model.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
+      model: model.id, effort: split ? (scenario.endsWith('-xh') ? 'xhigh' : 'high') : 'medium',
+      projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
     }));
     if (scenario === 'models-empty-range' || scenario === 'models-unscored-range') {
       data.details.publication.models = [];

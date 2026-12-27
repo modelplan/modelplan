@@ -4,7 +4,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
 import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { splitKeyNames, teEdgeFixture, unpublishedNames } from '../te-edge-fixture.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -14,13 +14,13 @@ const provider = id => {
   return { data: scenario.mut ? scenario.mut(made.data) : made.data, load: made.load };
 };
 
-async function open(page, { data, load = {} }, { locale = 'en' } = {}) {
+async function open(page, { data, load = {} }, { locale = 'en', theme = appearance.theme } = {}) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date('2026-11-04T12:00:00Z'));
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, locale, reduceMotion: true }, shell, ...load })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, locale, theme, reduceMotion: true }, shell, ...load })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   await page.evaluate(() => document.fonts.ready);
@@ -86,6 +86,74 @@ test('a model key breaks before a version such as M2.7', async ({ page }) => {
   expect(await whole(family)).toBe(true);
   expect(await whole(version)).toBe(true);
 });
+
+for (const [group, names] of Object.entries(splitKeyNames)) {
+  for (const [mark, detail] of [['h', 'H'], ['xh', '★XH']]) {
+    test(`#2490 both key lines fit beside ${detail} (${group})`, async ({ page }) => {
+      await open(page, { data: teEdgeFixture(`keys-split-${group}-${mark}`) });
+      const keys = page.locator('[data-role=te-model-key]');
+      for (const [index, name] of names.entries()) {
+        const key = keys.nth(index);
+        await expect(key).toHaveAttribute('title', name);
+        await expect(key.locator('.te-model-bottom b')).toHaveText(detail);
+        const lines = await key.evaluate(node => {
+          const [top, bottom] = node.querySelectorAll('.te-model-window > span');
+          const [rest, mark] = bottom.children;
+          return {
+            text: [top.textContent, rest.textContent],
+            widths: [top, rest, mark].map(line => [line.scrollWidth, line.clientWidth]),
+            gap: mark.getBoundingClientRect().left - rest.getBoundingClientRect().right,
+          };
+        });
+        const version = name.match(/\d+\.\d+|V4/)[0];
+        expect(lines.text.some(line => line.includes(version)), name).toBe(true);
+        for (const [width, room] of lines.widths)
+          expect(width, `${name} ${detail} ${lines.text.join(' / ')}`).toBeLessThanOrEqual(room);
+        expect(lines.gap, name).toBeGreaterThanOrEqual(0);
+      }
+    });
+  }
+}
+
+test('#2490 the dot condenses a slightly long unlisted name and shortens a very long one', async ({ page }) => {
+  await open(page, { data: teEdgeFixture('unlisted-effort') });
+  await page.getByRole('button', { name: /^1 · / }).click();
+  await page.locator('[data-role=te-page-key][data-act=page3]').click();
+  const keys = page.locator('[data-role=te-model-key]');
+  const caption = page.locator('[data-role=te-dot] text.name').first();
+  await keys.and(page.getByTitle('Aurora Labs 3', { exact: true })).click();
+  await expect(caption).toHaveText('Aurora Labs 3');
+  await expect(caption).toHaveAttribute('textLength', '58');
+  const width = await caption.evaluate(node => node.getComputedTextLength());
+  expect(width).toBeGreaterThan(58);
+  expect(width).toBeLessThanOrEqual(72);
+  expect(await caption.evaluate(node => node.getBBox().width)).toBeLessThanOrEqual(58.5);
+  await keys.and(page.getByTitle(unpublishedNames[1], { exact: true })).click();
+  await expect(caption).toHaveText(/^.+…$/);
+  expect(await caption.evaluate(node => node.getComputedTextLength())).toBeLessThanOrEqual(58);
+});
+
+for (const [locale, detail] of [['en', 'H · Unlisted'], ['zh-CN', 'H · 未收录']]) {
+  for (const theme of ['day', 'night']) {
+    test(`#2490 Usage keeps the unlisted effort on one line (${locale}, ${theme})`, async ({ page }) => {
+      await open(page, { data: teEdgeFixture('unlisted-effort') }, { locale, theme });
+      await page.getByRole('button', { name: /^1 · / }).click();
+      await page.locator('[data-role=te-page-key][data-act=page1]').click();
+      const rows = page.locator('[data-role=te-usage-rows] .te-usage-row');
+      const row = rows.filter({ hasText: unpublishedNames[1] });
+      const name = row.locator('.te-name');
+      const marker = row.locator('.te-unlisted');
+      await expect(marker).toHaveText(detail);
+      await expect(marker).toHaveCSS('white-space', 'nowrap');
+      expect(await whole(marker)).toBe(true);
+      await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+      expect(await whole(name)).toBe(false);
+      const grid = node => [node.offsetHeight, ...Array.from(node.children, cell => cell.offsetLeft)];
+      expect(await row.evaluate(grid)).toEqual(await rows.first().evaluate(grid));
+      expect(await row.evaluate(node => node.offsetHeight)).toBe(48);
+    });
+  }
+}
 
 test('the dot matrix ends a long model name in an ellipsis and keeps its version', async ({ page }) => {
   await open(page, provider('provider-deepseek-bound'));

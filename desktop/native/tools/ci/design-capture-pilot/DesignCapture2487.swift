@@ -90,6 +90,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
+    func testHostedDesignCaptureModelNames2490() async throws { try await edgeCaptures("2490-te-model-names") }
 
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -105,6 +106,10 @@ extension G1SettingsJourneys {
                 let suffix = "\(finish)-\(locale)"
                 if area == "quota-status" {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "2490-te-model-names" {
+                    for variant in ["keys-split-first-h", "keys-split-first-xh", "keys-split-second-h", "keys-split-second-xh", "unlisted-effort"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-rows" {
@@ -658,6 +663,27 @@ extension G1SettingsJourneys {
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+        case "keys-split-first-h", "keys-split-first-xh", "keys-split-second-h", "keys-split-second-xh":
+            try await press("key-page-models")
+            let mark = area.hasSuffix("-xh") ? "★XH" : "H"
+            let keys = "Array.from(document.querySelectorAll('[data-role=te-model-key]')).slice(0, 3)"
+            try await waitDOM("\(keys).filter(key => key.querySelector('.te-model-bottom b')?.textContent === '\(mark)').length === 3")
+            images.append(try await image(area))
+        case "unlisted-effort":
+            try await press("key-sub-1")
+            try await press("key-page-usage")
+            let detail = locale == "en-US" ? "H · Unlisted" : "H · 未收录"
+            let markers = "Array.from(document.querySelectorAll('[data-role=te-usage-rows] .te-unlisted'))"
+            try await waitDOM("\(markers).some(marker => marker.textContent === '\(detail)' && marker.scrollWidth <= marker.clientWidth)")
+            images.append(try await image("usage-unlisted-effort"))
+            try await press("key-page-models")
+            let caption = "document.querySelector('.te-dot text.name')"
+            try await press("key-model-2")
+            try await waitDOM("\(caption)?.textContent === 'Aurora Labs 3' && \(caption).getAttribute('textLength') === '58'")
+            images.append(try await image("dot-unlisted-condensed"))
+            try await press("key-model-3")
+            try await waitDOM("\(caption)?.textContent.endsWith('…') && \(caption).getComputedTextLength() <= 58")
+            images.append(try await image("dot-unlisted-long"))
         case "usage":
             try await press("key-sub-1")
             try await press("key-page-usage")

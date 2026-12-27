@@ -32,7 +32,8 @@ test('#2490 model keys measure once more with the loaded font after multiple pai
   const fonts = { status: 'loading', ready: Promise.resolve() };
   let measures = 0;
   t.mock.method(document, 'createElement', () => ({ getContext: () => ({
-    measureText() {
+    measureText(text) {
+      if (text !== 'DeepSeek V4 Pro') return { width: text.length * 5 };
       measures++;
       return { width: measures <= 2 ? 60 : 45 };
     },

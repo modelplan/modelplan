@@ -253,14 +253,35 @@ function paintModelKeys(c: TE) {
     } else if (entry) {
       const effort = keyEffort(entry.model, entry.current);
       const short = entry.unlisted ? entry.model.name : shortModelName(entry.model.name, peers);
-      if (measure) measure.font = '500 10px ' + getComputedStyle(button).getPropertyValue('--te-font');
+      const font = measure && getComputedStyle(button).getPropertyValue('--te-font');
+      if (measure) measure.font = '500 10px ' + font;
       // A family and version share the first line when they fit the 50 px key window. Longer names use two lines.
       const fitsKey = (text: string, width = 50) => !measure || measure.measureText(text.trimEnd()).width <= width;
       // Keep the first numbered word and everything after it together, including hyphenated versions.
-      const parts = entry.unlisted ? null : short.match(/^([^\d]+?)[ -]([^ ]*\d.*)$/) ??
-        short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
+      const versioned = entry.unlisted ? null : short.match(/^([^\d]+?)[ -]([^ ]*\d.*)$/);
+      const last = entry.unlisted ? null : short.match(/^(.*[- ])([A-Za-z][A-Za-z-]*)$/);
+      const mark = effort ? (effort === entry.model.recommended ? '★' : '') + effortMark(effort) : '';
+      let room = 50;
+      if (measure && mark && versioned) {
+        measure.font = '700 10px ' + font;
+        room = 48 - measure.measureText(mark).width;
+        measure.font = '500 10px ' + font;
+      }
+      let label = short;
+      if ((versioned || last) && !fitsKey(short)) {
+        const fitsLines = (parts: RegExpMatchArray) => fitsKey(parts[1]) && fitsKey(parts[2], room);
+        if (versioned && fitsLines(versioned)) {
+          label = versioned[1].trimEnd() + '\n' + versioned[2];
+        } else if (last && (!versioned || fitsLines(last))) {
+          label = last[1].trimEnd() + '\n' + last[2];
+        } else if (versioned) {
+          // Neither split fits. Keep the version on the line with enough room for it.
+          const parts = last && !fitsKey(versioned[2], room) ? last : versioned;
+          label = fitName(parts[1].trimEnd(), '', fitsKey) + '\n' + parts[2];
+        }
+      }
       const { text, detail, recommended } = print<TELegend>(c, button, {
-        text: parts && !fitsKey(short) ? parts[1].trimEnd() + '\n' + parts[2] : short,
+        text: label,
         detail: entry.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : effort ? effortMark(effort) : '',
         ...(effort && effort === entry.model.recommended ? { recommended: true } : {}),
       });
@@ -329,11 +350,11 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
       return name.getComputedTextLength() <= width;
     };
     if ((key.unlisted || !fits(key.model.name)) && !fits(caption)) {
-      if (key.unlisted) {
-        name.textContent = fitName(caption, '', fits, false);
-      } else if (fits(caption, 72)) {
+      if (fits(caption, 72)) {
         name.setAttribute('textLength', '58');
         name.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      } else if (key.unlisted) {
+        name.textContent = fitName(caption, '', fits, false);
       } else {
         // "DeepSeek V4 Pro" shortens its family, so the version and tier after it stay.
         const tail = caption.match(/ [A-Za-z]{0,2}\d+(?:\.\d+)*(?: [A-Za-z]+)*$/)?.[0] ?? '';

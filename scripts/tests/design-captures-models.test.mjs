@@ -40,6 +40,35 @@ test('Models capture registration covers each state exactly once for both finish
   assert.deepEqual(captured, states);
 });
 
+test('#2490 registers every key, dot and Usage picture for both finishes and locales', () => {
+  const [scene] = plan('Design-captures: 2490-te-model-names', registry).scenarios;
+  assert.equal(scene.filter, 'G1SettingsJourneys/testHostedDesignCaptureModelNames2490');
+  assert.equal(scene.verifier, 'desktop/native/tools/ci/design-capture-pilot/verify2487.py');
+  const keys = ['keys-split-first-h', 'keys-split-first-xh', 'keys-split-second-h', 'keys-split-second-xh'];
+  const views = [...keys, 'dot-unlisted-condensed', 'dot-unlisted-long', 'usage-unlisted-effort'];
+  const expected = ['manifest.json', 'contact-sheet.html'];
+  for (const view of views) {
+    for (const finish of ['silver', 'black']) {
+      for (const locale of ['en-US', 'zh-CN']) expected.push(`${view}-${finish}-${locale}.png`);
+    }
+  }
+  assert.deepEqual(scene.outputs, expected);
+  const harness = scene.harnessFiles.map(file => readFileSync(new URL(file, root), 'utf8')).join('\n');
+  assert.match(harness, /func testHostedDesignCaptureModelNames2490\(\).*edgeCaptures\("2490-te-model-names"\)/);
+  for (const key of keys) {
+    assert.ok(harness.includes(`"${key}"`));
+    const data = teEdgeFixture(key);
+    const models = data.details.effortComparisons.today.find(scope => scope.scope === 'all').models;
+    assert.equal(models.length, 3);
+    const effort = key.endsWith('-xh') ? 'xhigh' : 'high';
+    assert.ok(models.every(model => model.current.effort === effort));
+  }
+  for (const view of views.slice(keys.length)) assert.ok(harness.includes(`image("${view}")`));
+  const rows = teEdgeFixture('unlisted-effort').history.usage.today.subscriptionProjects[0].models;
+  assert.equal(rows[1].modelDisplay, 'Aurora Labs 3');
+  assert.equal(rows[2].effort, 'high');
+});
+
 test('the mixed-history scene has one read tool, one that waits, and models of both', () => {
   const { projection, history, details } = teEdgeFixture('models-mixed');
   const [read, waiting] = projection.rows;
