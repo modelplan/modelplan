@@ -135,7 +135,14 @@ test("LBL-2.2-09 relative times only; no calendar dates for resets or expiries",
 });
 
 test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () => {
-  const deckPairs = [...pairs];
+  // D935 gives just the Glance key its own name. Require the approved pair there and keep
+  // the Deck rule for every other label, including other labels in the same file.
+  const glance = JSON.parse(fs.readFileSync(path.join(root, "desktop/tests/shared/states/glance.json"), "utf8"));
+  const key = glance.find(row => row.id === "top-key-full-panel");
+  const source = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceNativeContent.swift:";
+  const panelKeys = pairs.filter(p => p.at.startsWith(source) && p.en === key.en && p.zh === key.zh);
+  assert.deepEqual(panelKeys.map(({ en, zh }) => [en, zh]), [["Full panel", "完整面板"]]);
+  const deckPairs = pairs.filter(p => p !== panelKeys[0]);
   // These TE strings are stored in separate locale blocks with matching keys.
   for (const [file, key, literal] of [
     ["tour.ts", "label", single],

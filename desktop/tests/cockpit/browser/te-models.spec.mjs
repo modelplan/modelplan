@@ -1511,7 +1511,7 @@ test.describe('B5-KNOB localized comparison', () => {
         const marks = page.locator('[data-role=comparison-now]');
         const base = known ? 'H' : '★M';
         const restBadge = known ? (zh ? '当前 H' : 'Now H') : '★M';
-        const mark = known ? restBadge : (zh ? '推荐 ★M' : 'Recommended ★M');
+        const mark = known ? (zh ? '当前 H' : 'now H') : (zh ? '推荐 ★M' : 'Recommended ★M');
         const captions = (zh ? ['编程任务得分', '每任务 API 价', '每个任务耗时'] : ['coding score', 'API $/task', 'by time/task'])
           .map(caption => (zh ? '比 ' : 'vs ') + base + ' · ' + caption);
 
@@ -1707,7 +1707,7 @@ test('macrevd-1896-4: each metric keys its reference to the current tier', async
         expect.soft((await barCells(page)).map(bar => bar.frame), context).toEqual(expectedFrames);
         const labels = await columns.evaluateAll(nodes => nodes.map(node =>
           node.querySelector('[data-role=comparison-now]')?.textContent ?? null));
-        expect.soft(labels, context).toEqual(expectedFrames.map(frame => frame < 0 ? null : 'Now H'));
+        expect.soft(labels, context).toEqual(expectedFrames.map(frame => frame < 0 ? null : 'now H'));
         if (missing === 'current' || (missing === 'preview' && state === 'preview')) {
           await expect(columns.nth(index).locator('[data-role=comparison-value]')).toHaveText('—');
         }
@@ -1811,7 +1811,7 @@ test('#2051: at MAX the English comparison note starts in lower case and fits wi
   const note = page.locator('.te-compare-head small');
   const marks = page.locator('[data-role=comparison-now]');
   await expect(note).toHaveText('compare only, nothing changes');
-  await expect(marks).toHaveText(['Now H', 'Now H', 'Now H']);
+  await expect(marks).toHaveText(['now H', 'now H', 'now H']);
   await page.evaluate(() => document.fonts.ready);
   expect(await note.evaluate(node => {
     const line = node.closest('h2').getBoundingClientRect(), own = node.getBoundingClientRect();
@@ -1821,6 +1821,24 @@ test('#2051: at MAX the English comparison note starts in lower case and fits wi
     const column = node.parentElement.getBoundingClientRect(), own = node.getBoundingClientRect();
     return node.scrollWidth <= node.clientWidth + 1 && own.left >= column.left - 1 && own.right <= column.right + 1;
   }))).toBe(true);
+});
+
+test('English preview markers follow the current tier', async ({ page }) => {
+  const { data, models } = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const badge = page.locator('.te-compare-head .te-badge');
+  const marks = page.locator('[data-role=comparison-now]');
+  await dial.press('ArrowLeft');
+  await expect(badge).toHaveText('Preview M');
+  await expect(marks).toHaveText(Array(3).fill('now H'));
+
+  models[0].recommended = 'high';
+  for (const level of models[0].efforts) level.star = level.effort === 'high';
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(badge).toHaveText('Preview M');
+  await expect(marks).toHaveText(Array(3).fill('now ★H'));
 });
 
 test('ruling-1216-A7-A8: English says Best value and Now, a single model has no frontier, the third page key says Where', async ({ page }) => {
@@ -1833,8 +1851,8 @@ test('ruling-1216-A7-A8: English says Best value and Now, a single model has no 
   const release = await holdCurrentLevel(page);
   await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('Best value');
   await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Now H');
-  await expect(page.locator('[data-role=comparison-now]')).toHaveText(['Now H', 'Now H', 'Now H']);
-  await expect(page.locator('.te-comparison')).not.toContainText(/now H/);
+  await expect(page.locator('[data-role=comparison-now]')).toHaveText(['now H', 'now H', 'now H']);
+  await expect(page.locator('.te-comparison')).not.toContainText(/Now H/);
   await release();
   // One model on the chart: its frontier would be its own line, so neither the line nor its name is drawn.
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);

@@ -245,7 +245,7 @@ import ModelPlanWire
 
     /// Keep the real Deck strip at the same instant while the engine answers the widget's clock deadline.
     func heldPreview(suffix: String, dark: Bool, locale: String, out: URL, noon: Date,
-                     hold: @MainActor (StaticDockPreviewHost) async throws -> Void,
+                     hold: @MainActor (StaticDockPreviewHost, TEEngineSurfaces) async throws -> Void,
                      display: @MainActor (CGImage) async throws -> CGImage) async throws {
         let ref = String(format: "%016x", 1)
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
@@ -298,7 +298,7 @@ import ModelPlanWire
                     feed.apply(composition.store.snapshot)
                     try await g1Wait("the 12:10 deadline is armed") { await timer.delay == .seconds(600) }
                     let view = dock.dockView
-                    try await hold(dock)
+                    try await hold(dock, feed)
                     try await g1Wait("the 13:00 projection") { view.teTilesForChecks.first?.spoken == "later" }
                     XCTAssertEqual(view.teTapeTimeForChecks, instant)
                     let held = await engine.previewedAt
@@ -307,7 +307,7 @@ import ModelPlanWire
                     XCTAssertEqual(feed.widget.rows.first?.bar?.lit, 5)
                     XCTAssertEqual(view.teTilesForChecks.first?.cells, 5)
                     XCTAssertTrue(words(ref, dock).contains("40%"))
-                    func save(_ name: String, _ image: CGImage) throws {
+                    @MainActor func save(_ name: String, _ image: CGImage) throws {
                         let file = "widget-held-preview-\(name)-\(suffix)-\(sizeName).png"
                         try write(image, to: out.appendingPathComponent(file))
                     }
@@ -333,7 +333,8 @@ import ModelPlanWire
                     XCTAssertTrue(words(ref, dock).contains("60%"))
                     XCTAssertTrue(words(ref, dock).contains(language == .chinese ? "旧" : "old"))
                     if !fail { XCTAssertEqual(view.teTapeTimeForChecks, instant) }
-                    else if let heldTime = view.teTapeTimeForChecks { XCTAssertEqual(heldTime, instant) }
+                    // The failed answer can arrive after the current rows do.
+                    else { try await g1Wait("the failed preview has ended") { view.teTapeTimeForChecks == nil } }
                     let image = try draw(view, scale: 2)
                     try save(fail ? "dropped" : "refreshed", image)
                     if fail {

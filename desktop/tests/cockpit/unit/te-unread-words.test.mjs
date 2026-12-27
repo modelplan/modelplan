@@ -10,6 +10,7 @@ import {capture} from '../fixture.mjs';
 linkCompiledStudy();
 const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
+const {paintReminderKey,remindersHTML}=await import(compiled+'skins/te/overlays/reminders.js');
 const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js');
 const {subscriptionPanel}=await import(compiled+'skins/te/subscriptions.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
@@ -88,6 +89,21 @@ test('a Keychain that is only busy for now asks for no access: the engine\'s wor
   assert.match(refused,denied[locale]);
   assert.match(refused,/te-badge">\?/);
  }
+});
+
+for(const locale of locales)test('Alerts lists a retained reading after a temporary Keychain failure: '+locale,()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.reason.code=row.accounts[0].lastFailure.code='keychain_temporarily_unavailable';
+ const key={dataset:{},setAttribute(){}};
+ const c={model:{data:seen.data},rows:quotaRows(seen.data,now,true),managedSubscriptions:true,redBelow:15,
+  appearance:{locale},text:name=>teCopy[locale][name],shortTime:clock,legends:new Map(),get:()=>key};
+ const list=remindersHTML(c,paintReminderKey(c,now),now,[]);
+ assert.match(list,/<li /);
+ const line=locale==='en'?row.name.en+': The Keychain is temporarily unavailable; it will retry on its own':
+  row.name.zh+'：钥匙串暂时不可用，稍后自动重试';
+ assert.ok(list.includes('<span>'+line+'<small>'),list);
+ assert.match(list,/data-act="reminder-retry"/);
+ assert.doesNotMatch(list,/access needed|permission|访问权限|reminder-settings/i);
 });
 
 test('failed-no-valid-reading-must-act: the date of the last good read, and no number, bar or time',()=>{

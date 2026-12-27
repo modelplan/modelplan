@@ -8825,6 +8825,17 @@
         "limitKey": {
           "type": "string"
         },
+        "mcpRemaining": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "minimum": 0
+        },
         "modelScope": {
           "$ref": "#/$defs/ModelScope"
         },

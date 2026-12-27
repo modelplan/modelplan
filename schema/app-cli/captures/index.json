@@ -927,6 +927,14 @@
           "nullPolicy": "coalesced"
         },
         {
+          "field": "mcpRemaining",
+          "omission": true,
+          "null": true,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "coalesced"
+        },
+        {
           "field": "remainingPercent",
           "omission": true,
           "null": true,
