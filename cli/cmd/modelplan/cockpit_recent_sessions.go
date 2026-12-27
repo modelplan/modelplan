@@ -19,7 +19,7 @@ const (
 // cockpitRecentSessions exports the recorded sessions last seen within the past seven days, newest first and
 // capped. The sessions are already admitted against the current grant epochs; a source whose consent scope is
 // not admitted is skipped. A session keeps only what the 7-day time view shows: when it was last seen, its
-// model and effort on its last recorded day, its project label while labels are on, and a subscription only
+// model on its last recorded day, that model's last dated effort, its project label while labels are on, and a subscription only
 // under a binding the cockpit already verified. It has no end time. Its title (the tool's own, while labels are on), total tokens and
 // ≈cost are added by enrichRecentSessions when known (D470).
 func cockpitRecentSessions(sessions []speed.PerfSession, allowed map[string]bool, sourceScope map[string]string, verified map[string]*wire.CockpitSubscriptionDetails, labels bool, models []digest.Model, now time.Time) []wire.CockpitRecentSession {
@@ -59,13 +59,7 @@ func cockpitWindowSessions(sessions []speed.PerfSession, allowed map[string]bool
 				}
 			}
 			raw, lastDay = last.Model, last.Day
-			switch last.Effort {
-			case "low", "medium", "high", "xhigh", "max", "ultra":
-				if last.EffortStatus == "reported" {
-					v := last.Effort
-					entry.Effort = &v
-				}
-			}
+			entry.Effort = recentSessionEffort(session.LastRequests, raw, lastDay, now)
 		}
 		// macrevb-1299-9: a Codex session under no named model is shown as the dated fallback model, marked as an
 		// approximation (the same rule as the usage rows); an observed model never is.
@@ -97,6 +91,21 @@ func cockpitWindowSessions(sessions []speed.PerfSession, allowed map[string]bool
 		out = append(out, entry)
 	}
 	return out
+}
+
+// Day groups count requests of each effort. Only a dated request can establish which effort ran last.
+func recentSessionEffort(requests []speed.SessionRequest, model, lastDay string, now time.Time) *string {
+	var history []comparisonEvidence
+	for _, r := range requests {
+		if r.Model != model || r.At.IsZero() || r.At.After(now) || r.At.Local().Format(time.DateOnly) < lastDay {
+			continue
+		}
+		history = append(history, comparisonEvidence{effort: r.Effort, at: r.At, minuteOnly: r.MinuteOnly()})
+	}
+	if winner := newestEffort(nil, history); winner != nil {
+		return reportedUsageEffort(winner.effort, "reported")
+	}
+	return nil
 }
 
 // enrichRecentSessions adds each session's total tokens and ≈cost so far (the tape's tokens slot, D470). Absent

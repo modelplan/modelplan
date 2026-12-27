@@ -4,6 +4,7 @@ import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 @testable import ModelPlanSettings
+import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -55,7 +56,10 @@ private struct G1WaitTimedOut: Error {}
         let locale = "en-US"
         NSApplication.shared.setActivationPolicy(.regular)
         let app = try await entry(locale: locale)
+        app.settingsHost.opensNewWindow = true
         let window = try await settings(app, pane: "general")
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(frame.selectedSection, "section-general")
         window.appearance = NSAppearance(named: .aqua)
         window.center()
         let image = try await capture.capture(window, scenario: "settings-general", locale: locale)
