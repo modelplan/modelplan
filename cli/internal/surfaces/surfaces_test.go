@@ -693,6 +693,40 @@ func TestGlanceExpiryWhileWaitingForAnAnswer(t *testing.T) {
 	}
 }
 
+func TestGlanceExpiryBehindRestUpdatesConclusionAndStrip(t *testing.T) {
+	expiring := sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}
+	p := project(claudeOK, gravity, kimi, gemini, expiring)
+	query := params()
+	query.GlanceSlots = 4
+	for i := range 5 {
+		query.Order = append(query.Order, fmt.Sprintf("%016x", i+1))
+	}
+	reply := BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: query})
+	before := reply.Glance
+	if len(before.Rows) != 4 || before.Rows[3].Kind != wire.SurfaceRowRest || !strings.Contains(before.Rows[3].Plan.EN, "Codex") {
+		t.Fatalf("expected Codex behind +2: %+v", before.Rows)
+	}
+	var deadlines []time.Time
+	for _, step := range reply.GlanceExpiries {
+		deadlines = append(deadlines, step.At)
+	}
+	if len(deadlines) < 2 || !deadlines[0].Equal(now.Add(time.Minute)) || !deadlines[1].Equal(now.Add(9*time.Minute)) {
+		t.Fatalf("expected the hidden reset before the visible readings go stale, got %v", deadlines)
+	}
+	after := reply.GlanceExpiries[0].Glance
+	if !reflect.DeepEqual(before.Rows, after.Rows) {
+		t.Fatal("the hidden reset changed a visible row or the +2 row")
+	}
+	if after.Sentence.EN != "Codex reading is out of date" {
+		t.Errorf("conclusion at reset: %q", after.Sentence.EN)
+	}
+	for _, step := range reply.GlanceExpiries {
+		if lanes := laneNames(t, step.Glance); slices.Contains(lanes, "Codex") {
+			t.Errorf("withdrawn reading in the strip at %v: %v", step.At, lanes)
+		}
+	}
+}
+
 func TestGlanceExpiryKeepsTheAgeInTheSingleWindowsSpeech(t *testing.T) {
 	p := project(sub{tool: "codex", windows: []rows.WindowInput{five(42, hour)}})
 	reply := BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})

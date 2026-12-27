@@ -33,7 +33,8 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 	}
 	changes := map[time.Time][]change{}
 	var times []time.Time
-	for i, m := range list[:visible] {
+	// Members behind +N still contribute to the conclusion and the dense strip.
+	for i, m := range list {
 		before := m.QuotaDisplay
 		for _, next := range m.account.QuotaDisplay {
 			if next.From == nil || !next.From.After(b.in.Now) {
@@ -59,7 +60,9 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 			old := list[c.index]
 			m := later.facts(member{id: old.id, name: old.name, row: old.row, account: old.account, QuotaDisplay: c.verdict})
 			list[c.index] = m
-			glance.Rows[c.index] = later.glanceRow(m)
+			if c.index < visible {
+				glance.Rows[c.index] = later.glanceRow(m)
+			}
 		}
 		expired, updates := expiredNotice(list)
 		glance.Sentence, glance.Note, glance.Subject = later.conclusion(list, glance.State, expired, updates)
