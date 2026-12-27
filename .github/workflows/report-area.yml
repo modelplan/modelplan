@@ -19,8 +19,7 @@ jobs:
         run: |
           node <<'NODE'
           const { GITHUB_API_URL, GITHUB_REPOSITORY, ISSUE_NUMBER, GH_TOKEN } = process.env
-          const issues = GITHUB_API_URL + "/repos/" + GITHUB_REPOSITORY + "/issues"
-          const issue = issues + "/" + ISSUE_NUMBER
+          const issue = GITHUB_API_URL + "/repos/" + GITHUB_REPOSITORY + "/issues/" + ISSUE_NUMBER
           const headers = {
             Authorization: "Bearer " + GH_TOKEN,
             "Content-Type": "application/json",
@@ -38,7 +37,7 @@ jobs:
           }
 
           async function applyArea() {
-            // Read current state on every attempt, including reruns of older events.
+            // Even a rerun of an older event must use the current issue.
             const { body, labels } = await request(issue, "GET")
             const current = labels.map(label => label.name)
             if (!current.includes("user-report")) return
@@ -58,25 +57,8 @@ jobs:
               await request(endpoint, "POST", { labels: [selected] })
             }
           }
-          async function reconcile() {
-            for (const delay of [0, 1000, 3000]) {
-              if (delay) await new Promise(resolve => setTimeout(resolve, delay))
-              try {
-                await applyArea()
-                return
-              } catch {
-                // A failed response can follow a successful write. Read again before retrying.
-              }
-            }
-            // Keep the handoff separate from the public report and omit all report text.
-            await request(issues, "POST", {
-              title: "Check area label on report #" + ISSUE_NUMBER,
-              body: "Automatic area labelling failed after three attempts. Check the current report #" + ISSUE_NUMBER + ".",
-              assignees: ["guanbear"],
-            })
-            throw new Error("Area reconciliation failed")
-          }
-          reconcile().catch(() => {
+
+          applyArea().catch(() => {
             console.error("::error::Check the area label on issue #" + ISSUE_NUMBER)
             process.exitCode = 1
           })

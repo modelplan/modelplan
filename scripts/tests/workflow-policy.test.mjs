@@ -71,29 +71,21 @@ product.test("report area uses the first dropdown and changes only its four labe
   const heading = "### " + area.attributes.label;
   const options = area.attributes.options;
 
-  async function run(body, labels = ["user-report", "bug"], failures = 0) {
+  async function run(body, labels = ["user-report", "bug"], failWrite = false) {
     const calls = [];
+    const requests = [];
     const env = { GITHUB_REPOSITORY: "example/project", ISSUE_NUMBER: "12", GITHUB_API_URL: "https://api.github.com" };
     const process = { env };
     const logs = [];
     const console = { error: message => logs.push(message) };
-    let reads = 0;
     const issue = "https://api.github.com/repos/example/project/issues/12";
     async function fetch(url, { method, body: payload }) {
+      requests.push([method, url]);
       assert.ok(!url.includes(body));
       assert.ok(!payload?.includes(body));
       if (method === "GET") {
-        reads++;
         assert.equal(url, issue);
         return { ok: true, json: async () => ({ body, labels: labels.map(name => ({ name })) }) };
-      }
-      if (url === "https://api.github.com/repos/example/project/issues") {
-        assert.equal(method, "POST");
-        const incident = JSON.parse(payload);
-        assert.match(incident.body, /#12\b/);
-        assert.deepEqual(incident.assignees, ["guanbear"]);
-        calls.push("handoff");
-        return { ok: true };
       }
       const path = issue + "/labels";
       if (method === "DELETE") {
@@ -106,16 +98,21 @@ product.test("report area uses the first dropdown and changes only its four labe
         assert.equal(url, path);
         const [name] = JSON.parse(payload).labels;
         calls.push("labels[]=" + name);
-        if (failures-- > 0) return { ok: false };
+        if (failWrite) return { ok: false };
         labels.push(name);
       }
       return { ok: true };
     }
-    await runInNewContext(script, { process, console, fetch, setTimeout: fn => fn() });
-    assert.ok(reads > 0);
-    const handedOff = calls.includes("handoff");
-    assert.deepEqual(logs, handedOff ? ["::error::Check the area label on issue #12"] : []);
-    assert.equal(process.exitCode, handedOff ? 1 : undefined);
+    await runInNewContext(script, { process, console, fetch });
+    assert.deepEqual(requests[0], ["GET", issue]);
+    if (failWrite) {
+      assert.deepEqual(requests, [["GET", issue], ["POST", issue + "/labels"]]);
+      assert.deepEqual(logs, ["::error::Check the area label on issue #12"]);
+      assert.equal(process.exitCode, 1);
+    } else {
+      assert.deepEqual(logs, []);
+      assert.equal(process.exitCode, undefined);
+    }
     return calls;
   }
 
@@ -135,13 +132,8 @@ product.test("report area uses the first dropdown and changes only its four labe
   await t.test("rerunning an older Mac app event keeps the current Website selection", async () => {
     assert.deepEqual(await run(website, ["user-report", "area:website"]), []);
   });
-  await t.test("a failed write after removing the old area is reconciled", async () => {
-    assert.deepEqual(await run(website, ["user-report", "area:app"], 1),
-      ["-area:app", "labels[]=area:website", "labels[]=area:website"]);
-  });
-  await t.test("persistent failure sends the issue number to a maintainer", async () => {
-    assert.deepEqual(await run(hostile, ["user-report"], 3),
-      ["labels[]=area:app", "labels[]=area:app", "labels[]=area:app", "handoff"]);
+  await t.test("one failed write exits with one issue-only error and no further requests", async () => {
+    assert.deepEqual(await run(hostile, ["user-report"], true), ["labels[]=area:app"]);
   });
 });
 
