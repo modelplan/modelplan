@@ -264,14 +264,20 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     }
 
     @MainActor func testStoppedSubscriptionStaysAttachedWithBothActions() async throws {
-        let (panel, entry, _) = try await Self.manager(.allowed)
+        let (panel, entry, stopping) = try await Self.manager(.allowed)
         let window = Self.window()
         defer { window.close() }
         let prompt = try XCTUnwrap(entry.controller.requestToolRevoke("codex"))
         await panel.confirm(prompt.id, rowID: "0000000000000011", window: window)
+        let stops = await stopping.grantRequests
+        XCTAssertEqual(stops.map(\.deny), [["codex.runtime_usage"]])
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let (restarted, stopped, client) = try await Self.manager(.denied, directory: root)
+        let scopes = try XCTUnwrap(stopped.controller.facts).scopes
+        let history = try WireConsentScope(scope: "codex.local_history", tool: "codex", route: .localLog,
+            detected: true, retired: false, state: .denied, defaultCheck: false, cleanupPending: false)
+        stopped.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: scopes + [history]))
         entry.acceptedFacts(try XCTUnwrap(stopped.controller.facts))
         for manager in [panel, restarted] {
             let row = try Self.row(manager)
@@ -282,9 +288,15 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
         let removal = try XCTUnwrap(stopped.controller.requestRemoval(forTool: "codex"))
         await restarted.confirm(removal.id, rowID: "0000000000000011", window: window)
-        let calls = await client.grantCount()
-        XCTAssertEqual(calls, 0)
+        let requests = await client.grantRequests
+        XCTAssertEqual(requests.count, 1)
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.forget, ["codex.account_usage.saved_login", "codex.runtime_usage"])
+        XCTAssertEqual(request.stopHistory, [history.scope])
+        XCTAssertTrue(request.allow.isEmpty && request.deny.isEmpty)
+        XCTAssertEqual(restarted.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
         let (removed, _, _) = try await Self.manager(.denied, directory: root)
+        XCTAssertEqual(removed.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
         XCTAssertEqual(try Self.row(removed)["attached"] as? Bool, false)
     }
 

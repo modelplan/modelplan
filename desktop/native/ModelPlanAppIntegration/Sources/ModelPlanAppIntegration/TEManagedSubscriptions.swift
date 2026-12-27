@@ -425,7 +425,6 @@ import ModelPlanWire
         do {
             if case .remove = confirmation.intent.mutation {
                 try await editor.commit(TESurfaceEdit.removedSubscription(tool, true))
-                if controller.allPathsDenied(forTool: tool) { return nil }
             } else if !confirmation.intent.allowIDs.isEmpty,
                       editor.snapshot?.preferences.te.removedSubscriptions?.contains(tool) == true {
                 try await editor.commit(TESurfaceEdit.removedSubscription(tool, false))

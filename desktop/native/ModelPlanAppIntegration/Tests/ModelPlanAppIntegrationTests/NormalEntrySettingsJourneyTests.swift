@@ -14,8 +14,8 @@ actor SettingsJourneyClient: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore
     let rows: WireRowsSnapshot
-    private(set) var grantCalls = 0
-    func grantCount() -> Int { grantCalls }
+    private(set) var grantRequests: [WireConsentGrantParams] = []
+    func grantCount() -> Int { grantRequests.count }
     let context = EngineDeliveryContext(sessionID: "synthetic-entry", floor: .init(storeEpoch: "synthetic-entry", generation: 1), revision: 1)
     private let grantError: EngineClientError?
     private let checkError: EngineClientError?
@@ -44,7 +44,7 @@ actor SettingsJourneyClient: EngineClient {
         return .init(requestID: .string("synthetic-check"))
     }
     func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
-        grantCalls += 1
+        grantRequests.append(request)
         if let grantError { throw grantError }
         return .init(requestID: .string(request.requestId))
     }
