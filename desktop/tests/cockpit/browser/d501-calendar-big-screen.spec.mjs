@@ -208,3 +208,20 @@ test('D501 a dense day popover stays inside the screen and scrolls to its last r
  const [last,p]=await Promise.all([rows.last().boundingBox(),pop.boundingBox()]);expect(last.y+last.height).toBeLessThanOrEqual(p.y+p.height+1);expect(last.y).toBeGreaterThanOrEqual(p.y-1);
  expect(await inBox()).toBe(true);
 });
+// #3493: two accounts of one tool read the same announcement differently: the week view draws both chips and neither covers the other.
+test('D501 #3493 two accounts that read one announcement differently get two week chips that do not intersect',async({page})=>{
+ const data=band(),row=data.projection.rows[0],a=row.accounts[0],b={...structuredClone(a),subscriptionRef:'00000000000000cc'};
+ row.accounts.push(b);data.subscriptions.push({subscriptionRef:b.subscriptionRef,accounts:[]});
+ const event={version:1,id:'codex-direct-1130',provider:'openai',rowId:row.id,kind:'direct_reset',status:'announced',publishedAt:iso(NOW-H),expiresAt:iso(NOW+72*H),
+  source:{kind:'publication',publicationId:'0123456789abcdef01234567'},schedule:{from:iso(local(30,13,0)),through:iso(local(30,13,0)),precision:'window'},
+  arrivals:[{subscriptionRef:a.subscriptionRef,state:'arrived',arrivedAt:iso(NOW-H/2)},{subscriptionRef:b.subscriptionRef,state:'not_arrived'}]};
+ data.details.resetEvents=[event];
+ const {cal,send,receive}=await open(page,{locale:'en',range:'7d',data}),chips=cal.locator('.w7-rc.official');
+ await expect(chips).toHaveCount(2);
+ const [live,past]=await Promise.all([cal.locator('.w7-rc.official.news').boundingBox(),cal.locator('.w7-rc.official.past').boundingBox()]);
+ expect(past.y).toBeGreaterThanOrEqual(live.y+live.height-.5);expect(past.x).toBeCloseTo(live.x,0);
+ // Both accounts arrived: one chip again.
+ event.arrivals[1]={...event.arrivals[0],subscriptionRef:b.subscriptionRef};
+ expect(await receive(send('display',{data}))).toBe(true);
+ await expect(chips).toHaveCount(1);
+});

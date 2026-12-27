@@ -599,12 +599,14 @@ test("the reset arrival scenarios run the pull request's captures from a harness
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift";
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.doesNotMatch(harness, /import ModelPlan/);
-  for (const [id, test, variable, names] of [
+  for (const [id, test, variable, names, finishes = ["silver", "black"]] of [
     ["3515-te-reset-arrival-card", "testCaptureTheResetArrivalCard", "TEARRIVAL_CARD_OUTPUT",
       ["card-arrived-announced", "card-arrived-confirmed", "card-arrived-earlier-day", "card-arrived-old-reading",
         "card-confirmed-cannot-tell"]],
     ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
-      ["alerts-arrived", "quota-arrived"]],
+      ["alerts-one-arrived", "quota-one-arrived", "alerts-all-arrived", "quota-all-arrived"]],
+    ["rocket-reset-arrival-calendar", "testCaptureTheResetArrivalCalendar", "ROCKETARRIVAL_CALENDAR_OUTPUT",
+      ["week-one-arrived", "day-one-arrived", "month-one-arrived", "day-no-answer"], ["graphite", "grey"]],
   ]) {
     const p = plan("Design-captures: " + id, registry);
     assert.equal(p.error, undefined);
@@ -614,7 +616,7 @@ test("the reset arrival scenarios run the pull request's captures from a harness
     // The registered outer test hands its own child test the directory, under the name that test reads.
     const outer = harness.split(`func ${scenario.filter.split("/")[1]}()`)[1].split("\n    }")[0];
     assert.ok(outer.includes(`run("D3515ResetArrivalCaptureTests/${test}", writingTo: "${variable}")`), id);
-    assert.deepEqual(scenario.outputs, names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    assert.deepEqual(scenario.outputs, names.flatMap((name) => finishes.flatMap((finish) =>
       ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`))), id);
   }
 });

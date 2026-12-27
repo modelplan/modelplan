@@ -1973,14 +1973,49 @@
       "swiftFlags": [],
       "npmBuild": true,
       "outputs": [
-        "alerts-arrived-silver-en-US.png",
-        "alerts-arrived-silver-zh-CN.png",
-        "alerts-arrived-black-en-US.png",
-        "alerts-arrived-black-zh-CN.png",
-        "quota-arrived-silver-en-US.png",
-        "quota-arrived-silver-zh-CN.png",
-        "quota-arrived-black-en-US.png",
-        "quota-arrived-black-zh-CN.png"
+        "alerts-one-arrived-silver-en-US.png",
+        "alerts-one-arrived-silver-zh-CN.png",
+        "alerts-one-arrived-black-en-US.png",
+        "alerts-one-arrived-black-zh-CN.png",
+        "quota-one-arrived-silver-en-US.png",
+        "quota-one-arrived-silver-zh-CN.png",
+        "quota-one-arrived-black-en-US.png",
+        "quota-one-arrived-black-zh-CN.png",
+        "alerts-all-arrived-silver-en-US.png",
+        "alerts-all-arrived-silver-zh-CN.png",
+        "alerts-all-arrived-black-en-US.png",
+        "alerts-all-arrived-black-zh-CN.png",
+        "quota-all-arrived-silver-en-US.png",
+        "quota-all-arrived-silver-zh-CN.png",
+        "quota-all-arrived-black-en-US.png",
+        "quota-all-arrived-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "rocket-reset-arrival-calendar": {
+      "filter": "DesignCapture3515/testHostedDesignCapture3515ResetArrivalCalendar",
+      "harnessFiles": [
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": true,
+      "outputs": [
+        "week-one-arrived-graphite-en-US.png",
+        "week-one-arrived-graphite-zh-CN.png",
+        "week-one-arrived-grey-en-US.png",
+        "week-one-arrived-grey-zh-CN.png",
+        "day-one-arrived-graphite-en-US.png",
+        "day-one-arrived-graphite-zh-CN.png",
+        "day-one-arrived-grey-en-US.png",
+        "day-one-arrived-grey-zh-CN.png",
+        "month-one-arrived-graphite-en-US.png",
+        "month-one-arrived-graphite-zh-CN.png",
+        "month-one-arrived-grey-en-US.png",
+        "month-one-arrived-grey-zh-CN.png",
+        "day-no-answer-graphite-en-US.png",
+        "day-no-answer-graphite-zh-CN.png",
+        "day-no-answer-grey-en-US.png",
+        "day-no-answer-grey-zh-CN.png"
       ],
       "verifier": null
     },

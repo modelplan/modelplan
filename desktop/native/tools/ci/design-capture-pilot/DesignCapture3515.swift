@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Runs a pull request's own opt-in captures of an arrived reset on the hover card and on the Deck (#3515). The
+// Runs a pull request's own opt-in captures of an arrived reset on the hover card, the Deck (#3515) and the Rocket
+// cockpit's calendar (#3493). The
 // design-captures workflow only sets MODELPLAN_DESIGN_CAPTURE_OUT, so each capture test runs in its own test process
 // with the variable it reads. Staged by the Design-captures registry into the integration target. It names no type of
 // the pull request, so it compiles against any head; on a head without the capture test no image is written and the
@@ -14,6 +15,10 @@ final class DesignCapture3515: XCTestCase {
 
     func testHostedDesignCapture3515ResetArrivalDeck() throws {
         try run("D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck", writingTo: "TEARRIVAL_DECK_OUTPUT")
+    }
+
+    func testHostedDesignCapture3515ResetArrivalCalendar() throws {
+        try run("D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCalendar", writingTo: "ROCKETARRIVAL_CALENDAR_OUTPUT")
     }
 
     /// The run that started this test already built it, so the same test bundle runs it. The child shares this process's

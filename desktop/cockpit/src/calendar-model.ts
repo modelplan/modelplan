@@ -15,6 +15,7 @@ import {newsClock,newsMark,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
 import {appliesToMember,withoutConfirmedAnnouncements} from './reset-events.js';
 import {stateOf} from './reset-evidence.js';
+import {accountLabel} from './account-line.js';
 import {undated,type ResetStage,type AccountNote} from './reset-lifecycle.js';
 import {planWidePeakRowID} from './provider-facts.js';
 
@@ -45,17 +46,31 @@ export interface CalItem {
  readonly note:AccountNote|null;
  /** An announcement with no schedule at all: "time to be set"; its words say the time is to be set (the item still sits on its publication day, as an all-day line). */
  readonly undated:boolean;
+ /** The other subscriptions this entry stands for: an announcement is one entry while their accounts read alike. */
+ readonly also:readonly number[];
+ /** The account, on an announcement whose subscriptions read differently; null: the tool's name, as on every other item. */
+ readonly who:{readonly en:string;readonly zh:string}|null;
 }
 export interface CalModel {readonly now:number;readonly subs:readonly CalSub[];readonly items:readonly CalItem[]}
 
 const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
-const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:null,allDay:false,tentative:false,status:null,news:false,mark:null,label:null,projected:false,until:null,stage:null,note:null,undated:false,...x});
+const item=(x:Partial<CalItem>&Pick<CalItem,'sub'|'kind'|'at'>):CalItem=>({end:null,allDay:false,tentative:false,status:null,news:false,mark:null,label:null,projected:false,until:null,stage:null,note:null,undated:false,also:[],who:null,...x});
+/** Whether an item is one of subscription `sub`'s. */
+export const covers=(x:CalItem,sub:number)=>x.sub===sub||x.also.includes(sub);
 
 /** Every time item of the user's own subscriptions from `now` on (and today's earlier all-day items), `horizon` days ahead. */
 export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalModel {
  // No transport cap here: the fixed page reads every admitted subscription (macrev2-1291-7).
  const members=cockpitMembers(data),shaped=calendarFromCockpit(data,now,false,startOfDay(now)),end=addDays(startOfDay(now),horizon);
  const subs:CalSub[]=members.map((m,i)=>({key:m.key,name:shaped.subs[i]?.name??m.row.name,colour:shaped.subs[i]?.colour??UI_TOKEN.ink2,rules:m.row.id===planWidePeakRowID||m.row.id.startsWith('declared:')}));
+ // An account is named by its plan; accounts that still read alike are told apart as the widget does (D40): in the engine's
+ // order, the first keeps the name and the rest add " · 2", " · 3".
+ const emitted=data.projection.rows.flatMap(r=>r.accounts),everyone=cockpitMembers(data,true).sort((a,b)=>emitted.indexOf(a.account)-emitted.indexOf(b.account));
+ const accountName=(m:typeof members[number],locale:'en'|'zh-CN')=>{
+  const of=(x:typeof m)=>accountLabel((locale==='en'?x.row.name.en:x.row.name.zh).split(' / ')[0]!,x.account,locale),name=of(m);
+  const nth=everyone.filter(x=>of(x)===name).findIndex(x=>x.account===m.account);
+  return nth>0?`${name} · ${nth+1}`:name;
+ };
  const items:CalItem[]=[];
  for(const p of shaped.peaks)if(p.from<end)items.push(item({sub:p.sub,kind:'peak',at:p.from,end:p.to,tentative:p.tentative}));
  for(const r of shaped.resets){
@@ -82,22 +97,23 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
-  for(const [sub,member] of members.entries()){
-   if(!appliesToMember(e,member))continue;
-   const state=stateOf(data,member,e,now);if(state.stage==='expired')continue;
-   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
-   const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
-   if(e.kind==='reset_credit'){
-    const issued=dated??(from!==null?startOfDay(from):null)??(e.status==='confirmed'?ms(e.confirmedAt)??published:published);
-    if(issued>=end)continue;
-    items.push(item({sub,kind:'credit',at:issued,allDay:true,status:e.status,news:newsClock.isNews(e,now),mark:newsMark(e),stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));break;
-   }
-   const timed=e.schedule&&e.schedule.precision!=='date'?from:null;
-   const day=dated??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
-   const at=timed??day;if(at>=end)continue;
-   const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
-   items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news:state.stage!=='observed'&&newsClock.isNews(e,now),mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));
+  const mine=[...members.entries()].filter(([,m])=>appliesToMember(e,m)).map(([sub,m])=>({sub,m,state:stateOf(data,m,e,now)})).filter(x=>x.state.stage!=='expired');
+  const first=mine[0];if(!first)continue;
+  const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
+  const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
+  if(e.kind==='reset_credit'){
+   const issued=dated??(from!==null?startOfDay(from):null)??(e.status==='confirmed'?ms(e.confirmedAt)??published:published);
+   if(issued>=end)continue;
+   items.push(item({sub:first.sub,kind:'credit',at:issued,allDay:true,status:e.status,news:newsClock.isNews(e,now),mark:newsMark(e),stage:first.state.stage,note:first.state.note,undated:undated(e)&&e.status==='announced'}));continue;
   }
+  const timed=e.schedule&&e.schedule.precision!=='date'?from:null;
+  const day=dated??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
+  const at=timed??day;if(at>=end)continue;
+  const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
+  // One announcement is one entry while the accounts read alike; where they differ, each entry names its account.
+  const alike=mine.every(x=>x.state.stage===first.state.stage&&x.state.note===first.state.note);
+  for(const {sub,m,state} of alike?[first]:mine)items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news:state.stage!=='observed'&&newsClock.isNews(e,now),mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced',
+   ...(alike?{also:mine.slice(1).map(x=>x.sub)}:{who:{en:accountName(m,'en'),zh:accountName(m,'zh-CN')}})}));
  }
  // The reserve's expiry: one all-day item per known expiry day (never a bar from now to it). A partial inventory states
  // only its own earliest expiry, so no later date is invented.
@@ -111,7 +127,7 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
 /** The model for one subscription only (the "只看 X" filter), or the whole model for null. */
 export function filterModel(model:CalModel,key:string|null):CalModel {
  const at=key===null?-1:model.subs.findIndex(s=>s.key===key);if(at<0)return model;
- return {now:model.now,subs:[model.subs[at]!],items:model.items.filter(x=>x.sub===at).map(x=>({...x,sub:0}))};
+ return {now:model.now,subs:[model.subs[at]!],items:model.items.filter(x=>covers(x,at)).map(x=>({...x,sub:0,also:[]}))};
 }
 /** Items that fall inside [from, to): a peak overlapping it counts. */
 export const within=(items:readonly CalItem[],from:number,to:number)=>items.filter(x=>x.kind==='peak'?x.at<to&&(x.end??x.at+1)>from:x.at>=from&&x.at<to);

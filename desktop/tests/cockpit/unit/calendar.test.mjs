@@ -568,3 +568,29 @@ test('ghglm-1589-1 the store/consent clear erases the reserve readings: a baseli
  assert.deepEqual([after.stage,after.note],['confirmed','creditNotSeen'],'Forget erases the derived readings');
  forgetReserveReadings();
 });
+
+test('one announcement is one entry while two same-named accounts read alike, and names each account where they differ',async()=>{
+ const {calendarModel,filterModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ let refs;
+ const data=lifecycle(({data,account,ev,iso})=>{
+  const second={...structuredClone(account),subscriptionRef:'00000000000000cc'};
+  data.projection.rows[0].accounts.push(second);
+  data.subscriptions.push({subscriptionRef:second.subscriptionRef,accounts:[]});
+  refs=[account.subscriptionRef,second.subscriptionRef];
+  data.details.resetEvents=[ev('a','announced',{schedule:{from:iso(NOW+3*3600e3),through:iso(NOW+3*3600e3),precision:'window'}})];
+ });
+ const event=data.details.resetEvents[0],items=()=>calendarModel(data,NOW).items.filter(x=>x.kind==='official');
+ // No answer at all: one entry, both subscriptions', under the tool's name.
+ assert.deepEqual(items().map(x=>[x.sub,x.also,x.who]),[[0,[1],null]]);
+ for(const key of refs)assert.equal(filterModel(calendarModel(data,NOW),key).items.filter(x=>x.kind==='official').length,1);
+ event.arrivals=refs.map(subscriptionRef=>({subscriptionRef,state:'cannot_tell'}));
+ assert.equal(items().length,1);
+ event.arrivals[0]={subscriptionRef:refs[0],state:'arrived',arrivedAt:new Date(NOW-600e3).toISOString()};
+ const differ=items();
+ assert.deepEqual(differ.map(x=>[x.sub,x.stage,x.also]),[[0,'observed',[]],[1,'due',[]]]);
+ // The two share a plan, so the second is numbered as the widget numbers it.
+ const [one,two]=differ.map(x=>x.who.en);
+ assert.equal(two,one+' · 2');
+ event.arrivals[1]={...event.arrivals[0],subscriptionRef:refs[1]};
+ assert.deepEqual(items().map(x=>[x.sub,x.also,x.who,x.stage]),[[0,[1],null,'observed']]);
+});

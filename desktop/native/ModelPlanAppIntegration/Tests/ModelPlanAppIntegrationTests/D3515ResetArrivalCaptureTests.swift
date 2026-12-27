@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // #3515 (issue #3494): pictures of the real hover card with a reset row, and of the hosted Deck with the same two
-// accounts, one arrived and one not. The engine is synthetic (D3494Scene). The capture harness sets the output
-// directories; each test is skipped without its own.
+// accounts, one arrived and both arrived; and of the Rocket cockpit's calendar with one arrived and with no answer
+// (#3493). The engine is synthetic (D3494Scene). The capture harness sets the output directories; each test is skipped
+// without its own.
 import AppKit
 import ImageIO
+import WebKit
 import XCTest
 @testable import ModelPlanCockpitWeb
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -32,6 +34,19 @@ import ModelPlanWire
     private static func announced(_ scene: D3494Scene) -> [String: Any] {
         scene.event(reset, "announced", published: -3_600, through: 3_600,
                     arrivals: [scene.arrived(a, at: -600), scene.answer(b, "not_arrived")])
+    }
+
+    /// The Deck's two states, by the accounts the reset has reached. Its time is three to three and a half hours ahead,
+    /// on a half hour so that the tape, the bottom line and the alert name one time: an announcement whose time has passed
+    /// has no mark on any account, which would prove nothing about an arrival.
+    private static let deckStates: [(name: String, arrived: [String])] = [("one-arrived", [a]), ("all-arrived", [a, b])]
+    private static func ahead(_ scene: D3494Scene, arrived refs: [String]) -> [String: Any] {
+        var event = scene.event(reset, "announced", published: -3_600,
+                                arrivals: [a, b].map { refs.contains($0) ? scene.arrived($0, at: -600) : scene.answer($0, "not_arrived") })
+        let halfHour = 1_800.0, now = scene.now.timeIntervalSince1970
+        let at = scene.iso(((now + 3 * 3_600) / halfHour).rounded(.up) * halfHour - now)
+        event["schedule"] = ["precision": "window", "from": at, "through": at]
+        return event
     }
 
     func testCaptureTheResetArrivalCard() async throws {
@@ -65,7 +80,7 @@ import ModelPlanWire
         let out = try output("TEARRIVAL_DECK_OUTPUT")
         // The page reads this Mac's clock, so the Deck's scene is around the present instant.
         let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
-        let data = try cockpit(scene, Self.announced(scene))
+        let replies = try Self.deckStates.map { (name: $0.name, data: try cockpit(scene, Self.ahead(scene, arrived: $0.arrived))) }
         let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -80,7 +95,8 @@ import ModelPlanWire
         application.setActivationPolicy(.regular)
         defer { application.setActivationPolicy(savedPolicy) }
 
-        for finish in Self.finishes {
+        for (state, data) in replies {
+          for finish in Self.finishes {
             for (locale, language) in Self.locales {
                 let dark = finish.appearance == .night
                 owner.appearance = .init(theme: dark ? .night : .day, locale: language == .english ? .en : .zhCN, profile: .full,
@@ -105,13 +121,119 @@ import ModelPlanWire
                 @MainActor func lit(_ id: String) -> Bool { deck.lastFrame?.lamps.first { $0.partId == id + "-lamp" }?.state == .orange }
                 // Both accounts have their key before the picture.
                 try await wait("the Quota page with both accounts") { lit("key-page-quota") && lamps().contains("key-sub-2-lamp") }
-                try await picture(window, to: out.appendingPathComponent("quota-arrived-\(finish.name)-\(locale).png"))
+                try await picture(window, to: out.appendingPathComponent("quota-\(state)-\(finish.name)-\(locale).png"))
 
                 let alerts = try XCTUnwrap(deck.input.parts["key-alert"])
                 XCTAssertTrue(alerts.accessibilityPerformPress(), "the Alerts key took no press")
                 try await wait("the Alerts page") { lit("key-alert") }
-                try await picture(window, to: out.appendingPathComponent("alerts-arrived-\(finish.name)-\(locale).png"))
+                try await picture(window, to: out.appendingPathComponent("alerts-\(state)-\(finish.name)-\(locale).png"))
             }
+          }
+        }
+    }
+
+    // MARK: - The calendar
+
+    /// One picture of the calendar: its view, the announcement's chips on it, and what opens its popover.
+    private struct CalendarShot {
+        let name: String
+        let data: WireCockpitData
+        let range: CockpitRange
+        let chips: String
+        let count: Int
+        var open: String? = nil
+    }
+
+    /// The calendar of the Rocket cockpit, the one surface that draws a chip for each announcement: two accounts of one
+    /// tool, one arrived and one not, in the week, day and month views, and the day view with no answer at all.
+    func testCaptureTheResetArrivalCalendar() async throws {
+        let out = try output("ROCKETARRIVAL_CALENDAR_OUTPUT")
+        let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
+        // Three hours ahead on a half hour, and no later than 23:30: the day view shows today only.
+        let halfHour = 1_800.0, now = scene.now.timeIntervalSince1970
+        let late = try XCTUnwrap(Calendar.current.date(bySettingHour: 23, minute: 30, second: 0, of: scene.now))
+        let at = scene.iso(min(((now + 3 * 3_600) / halfHour).rounded(.up) * halfHour, late.timeIntervalSince1970) - now)
+        func timed(_ arrivals: [[String: Any]]?) throws -> WireCockpitData {
+            var event = scene.event(Self.reset, "announced", published: -3_600, arrivals: arrivals)
+            event["schedule"] = ["precision": "window", "from": at, "through": at]
+            return try cockpit(scene, event)
+        }
+        let one = try timed([scene.arrived(Self.a, at: -600), scene.answer(Self.b, "not_arrived")])
+        func hover(_ chip: String) -> String {
+            "(()=>{document.querySelector('\(chip)').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));return true})()"
+        }
+        // The page's own event opens the calendar, and its own note of a picked day opens that day's list: a script's click
+        // is not one the page takes.
+        let calendar = "document.querySelector('.mfd-pk').dispatchEvent(new CustomEvent('cockpit-calendar',{bubbles:true,detail:{}}))"
+        let shots = [
+            CalendarShot(name: "week-one-arrived", data: one, range: .sevenDays, chips: ".w7-rc.official", count: 2),
+            CalendarShot(name: "day-one-arrived", data: one, range: .today, chips: ".ag-rc.official", count: 2,
+                         open: hover(".ag-rc.official.past")),
+            CalendarShot(name: "month-one-arrived", data: one, range: .thirtyDays, chips: ".mo-m.official", count: 2,
+                         open: "(()=>{document.querySelector('.cal-page').parentElement.dataset.calPop='0';\(calendar);return true})()"),
+            CalendarShot(name: "day-no-answer", data: try timed(nil), range: .today, chips: ".ag-rc.official", count: 1,
+                         open: hover(".ag-rc.official")),
+        ]
+        let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("d3515-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let owner = CockpitConsoleOwner(bundle: root,
+            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")))
+        owner.hasSubscriptions = { true }
+        let application = NSApplication.shared
+        try standInForTheFrontWindow()
+        let savedPolicy = application.activationPolicy()
+        application.setActivationPolicy(.regular)
+        defer { application.setActivationPolicy(savedPolicy) }
+
+        let skins: [(name: String, skin: CockpitAppearance.Skin)] = [("graphite", .graphite), ("grey", .grey)]
+        for shot in shots {
+            for finish in skins {
+                for (locale, language) in Self.locales {
+                    owner.appearance = .init(theme: .night, locale: language == .english ? .en : .zhCN, profile: .full,
+                                             reduceMotion: true, size: .percent100, skin: finish.skin)
+                    let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1),
+                                              verified: bundle)
+                    defer { page.discard() }
+                    var rendered = false
+                    page.onFailure = { XCTFail("Page failure: \($0)") }
+                    page.onRendered = { rendered = true }
+                    page.onReady = { [weak page] in
+                        if let ticket = page?.queryTicket { page?.display(shot.data, ticket: ticket) }
+                    }
+                    page.updateRange(shot.range)
+                    page.open()
+                    application.activate(ignoringOtherApps: true)
+                    let window = try XCTUnwrap(page.window)
+                    window.center()
+                    window.makeKeyAndOrderFront(nil)
+                    try await wait("a rendered page") { rendered }
+                    let web = try XCTUnwrap(page.web)
+                    try await waitDOM(web, "the calendar", "(()=>{\(calendar);return document.querySelector('.cal-page[data-view=\"\(shot.range.rawValue)\"]')!==null})()")
+                    // The picture is of the state its name says.
+                    try await waitDOM(web, "\(shot.count) chips", "document.querySelectorAll('\(shot.chips)').length===\(shot.count)")
+                    if shot.range == .sevenDays {
+                        try await waitDOM(web, "chips that do not cover each other",
+                            "(()=>{const [a,b]=[...document.querySelectorAll('\(shot.chips)')].map(e=>e.getBoundingClientRect());return a.bottom<=b.top+.5||b.bottom<=a.top+.5})()")
+                    }
+                    if let open = shot.open {
+                        try await waitDOM(web, "its popover's script", open)
+                        try await waitDOM(web, "a popover with nothing cut off",
+                            "(()=>{const p=[...document.querySelectorAll('.cal-pop,.cal-pop *')];return p.length>0&&p.every(e=>e.scrollWidth<=e.clientWidth+1)})()")
+                    }
+                    try await picture(window, to: out.appendingPathComponent("\(shot.name)-\(finish.name)-\(locale).png"))
+                }
+            }
+        }
+    }
+
+    private func waitDOM(_ web: WKWebView, _ what: String, _ script: String) async throws {
+        let end = ContinuousClock.now.advanced(by: .seconds(30))
+        while try await web.evaluateJavaScript(script) as? Bool != true {
+            guard ContinuousClock.now < end else { XCTFail("no " + what); throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(30))
         }
     }
 
