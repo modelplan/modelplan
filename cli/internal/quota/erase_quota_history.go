@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // AUD-01: the saved-sign-in reading feeds the derived quota-history ledgers (history.Observe:
@@ -64,37 +65,42 @@ func filterQuotaHistoryLedgers(observed string, drop func(row map[string]json.Ra
 // make a read fail.
 var readHistoryLedger = readBounded
 
-// savedLoginHistoryRow adapts the ledger's decoded evidence to the same
-// provenance rule used when exposing history.
-func savedLoginHistoryRow(row map[string]json.RawMessage, lastKey string, feeds []string, malformed bool) bool {
-	var source string
-	if json.Unmarshal(row["source"], &source) != nil || source != "codex" {
-		return false
-	}
-	var last, reset time.Time
-	_ = json.Unmarshal(row[lastKey], &last)
-	_ = json.Unmarshal(row["resetsAt"], &reset)
-	return malformed || CodexHistoryMayContainSavedLogin(last, reset, feeds)
+func eraseCodexHistory(observed, scope string) error {
+	return filterQuotaHistoryLedgers(observed, func(row map[string]json.RawMessage, lastKey string, feeds []string, malformed bool) bool {
+		var source string
+		if json.Unmarshal(row["source"], &source) != nil || source != toolid.Codex {
+			return false
+		}
+		var last, reset time.Time
+		_ = json.Unmarshal(row[lastKey], &last)
+		_ = json.Unmarshal(row["resetsAt"], &reset)
+		return malformed || CodexHistoryWithdrawn(last, reset, feeds, func(id string) bool { return scope == id })
+	})
 }
 
-// CodexHistoryMayContainSavedLogin classifies Codex quota history. A legacy
-// runtime feed may have carried an OAuth window with its earlier timestamp.
-// Treat it as ambiguous when it could still have been live on upgrade. New
-// scope-isolated captures have their own runtime feed.
-func CodexHistoryMayContainSavedLogin(last, reset time.Time, feeds []string) bool {
+// CodexHistoryWithdrawn reports whether a withdrawn scope may have contributed to a cycle.
+// Untracked readings could come from either established feed and, once available,
+// saved login. Legacy runtime windows could also carry OAuth data across an upgrade.
+func CodexHistoryWithdrawn(last, reset time.Time, feeds []string, withdrawn func(string) bool) bool {
 	untracked := len(feeds) == 0
+	var local, runtime, saved bool
+	savedPossible := last.IsZero() || !last.Before(savedLoginReaderSince)
 	for _, f := range feeds {
 		switch f {
+		case "local_history":
+			local = true
+		case ProvenanceCodexRuntime:
+			runtime = true
 		case ProvenanceSavedLogin:
-			return true
+			saved = true
 		case "runtime":
-			if (last.IsZero() || !last.Before(savedLoginReaderSince)) &&
-				(reset.IsZero() || reset.After(mixedCodexWindowsSince)) {
-				return true
-			}
-		case ProvenanceUnknown:
+			runtime = true
+			saved = saved || savedPossible && (reset.IsZero() || reset.After(mixedCodexWindowsSince))
+		default:
 			untracked = true
 		}
 	}
-	return untracked && (last.IsZero() || !last.Before(savedLoginReaderSince))
+	return (local || untracked) && withdrawn(consent.ScopeCodexLocalHistory) ||
+		(runtime || untracked) && withdrawn(consent.ScopeCodexRuntimeUsage) ||
+		(saved || untracked && savedPossible) && withdrawn(consent.ScopeCodexAccountUsageSavedLogin)
 }

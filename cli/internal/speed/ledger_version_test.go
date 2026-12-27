@@ -153,7 +153,7 @@ func TestNewerSchemaSpeedAndClearedAreNotReset(t *testing.T) {
 	if err := MarkCleared(cache, "claude", t0); err == nil {
 		t.Fatal("a clear boundary was written over a newer file")
 	}
-	if err := MarkClearedDB(cache, dir, "zai"); err == nil {
+	if err := MarkClearedDB(cache, "zai"); err == nil {
 		t.Fatal("a clear row was written over a newer file")
 	}
 	for _, f := range []string{Path(cache), ClearedPath(cache)} {
