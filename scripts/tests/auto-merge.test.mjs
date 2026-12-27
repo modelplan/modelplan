@@ -724,11 +724,12 @@ function layers(count, overrides = {}) {
   });
 }
 
-test("#3949 oversized stacks warn without deferring unrelated work across sweeps", async () => {
+test("#3949 a held or partly ready long stack leaves room for a lower tier", async () => {
   for (const [labels, next] of [[["priority:P1", "hold"], "priority:P2"], [["priority:P0"], "priority:P1"]]) {
     const stack = layers(21, { 100: { labels } });
     if (labels.includes("priority:P0")) {
       for (const member of stack) member.labels = stack[0].labels;
+      stack[0].labels = pr({ labels: ["priority:P0", "hold"] }).labels;
     }
     const independent = pr({ labels: [next] });
     const store = memory();
@@ -736,17 +737,72 @@ test("#3949 oversized stacks warn without deferring unrelated work across sweeps
       const gh = fakeGh([...stack, independent]);
       const lines = [];
       await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: line => lines.push(line), store });
-      assert.ok(lines.some(line => line.includes("stack #1 needs 21 evaluations, exceeding the entire budget of 20")));
       assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]], next);
       assert.ok(!lines.some(line => line.startsWith("#7: deferred")));
     }
   }
 });
 
-test("#3949 an oversized stack cannot submit when its earlier request disappears during collection", async () => {
-  const { gh, lines } = await lander(layers(21, { 100: armed }), "on", stacked(), { atCandidate: layers(21) });
-  assert.ok(lines.some(line => line.includes("stack #1 needs 21 evaluations")));
-  assert.deepEqual(writes(gh), []);
+test("#3949 twenty layers land in two sweeps with the first ten still queued in between", async () => {
+  const prs = layers(20);
+  const queued = prs.map((p, i) => ({ ...p, isInMergeQueue: i < 10 }));
+  const first = await lander(prs, "on", stacked(), { afterPut: queued });
+  assert.deepEqual(submissions(first.gh), [["/pulls/109/merge-async", sha(109)]]);
+  assert.deepEqual(first.result.acted[0].members, prs.slice(0, 10).map(p => p.number));
+  assert.deepEqual(writes((await lander(queued, "on", stacked())).gh), []);
+  const landed = prs.map((p, i) => i < 10 ? { ...p, state: "MERGED" } : i === 10 ? { ...p, baseRefName: "main" } : p);
+  const stacks = [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: landed.map(p => restPull(p, landed)) }];
+  const second = await lander(landed, "on", stacked(), { stacks });
+  assert.deepEqual(submissions(second.gh), [["/pulls/119/merge-async", sha(119)]]);
+  assert.deepEqual(second.result.acted[0].members, prs.slice(10).map(p => p.number));
+});
+
+test("#3949 a long stack submits its ready prefix and leaves a slot for a lower tier", async () => {
+  const stack = layers(25, { 104: { labels: ["priority:P2", "hold"] } });
+  for (const member of stack.slice(0, 4)) member.labels = pr({ labels: ["priority:P2"] }).labels;
+  const low = pr({ labels: ["priority:P3"] });
+  const { gh, result } = await lander([...stack, low], "on", stacked());
+  assert.deepEqual(submissions(gh), [["/pulls/103/merge-async", sha(103)], ["/pulls/7/merge-async", H]]);
+  assert.deepEqual(result.acted[0].members, [100, 101, 102, 103]);
+});
+
+test("#3949 a lower tier uses the last two evaluations beside a long stack", async () => {
+  const high = Array.from({ length: 18 }, (_, i) => pr({ number: i + 1, headRefOid: sha(i + 1), labels: ["priority:P0", "hold"] }));
+  const stack = layers(25, { 100: { labels: ["priority:P2"] } });
+  const { gh } = await lander([...high, ...stack], "on", stacked());
+  assert.deepEqual(submissions(gh), [["/pulls/101/merge-async", sha(101)]]);
+  assert.equal(reads(gh, "CANDIDATE").length, 20);
+});
+
+test("#3949 queued predecessors and earlier submissions reduce a stack's available walk", async () => {
+  const ahead = [1, 2, 3].map(number => pr({ number, isInMergeQueue: true, headRefOid: sha(number) }));
+  const stack = layers(20);
+  for (const sw of ["on", "canary:100,101,102,103,104,105,106,107,108,109"]) {
+    const { gh } = await lander([...ahead, ...stack], sw, stacked());
+    assert.deepEqual(submissions(gh), [["/pulls/106/merge-async", sha(106)]], sw);
+  }
+  const gh = fakeGh([...ahead, pr(), ...stack]);
+  await run(env("on", stacked()), { gh, now: 0, out: quiet });
+  assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H], ["/pulls/105/merge-async", sha(105)]]);
+  const stackFirst = fakeGh([...ahead, pr(), ...stack]);
+  await run(env("on", stacked()), { gh: stackFirst, now: 300_000, out: quiet });
+  assert.deepEqual(submissions(stackFirst), [["/pulls/106/merge-async", sha(106)]]);
+  const full = await lander([...ahead, ...stack], "on", stacked(), { fresh: [...ahead, ...stack].map((p, i) => i < 10 ? { ...p, isInMergeQueue: true } : p) });
+  assert.deepEqual(writes(full.gh), []);
+});
+
+test("#3949 an earlier request above the prefix blocks a duplicate and still gets checked for withdrawal", async () => {
+  const active = layers(21, { 120: armed });
+  assert.deepEqual(writes((await lander(active, "on", stacked())).gh), []);
+  const held = layers(21, { 120: { ...armed, labels: ["priority:P1", "hold"] } });
+  const { gh } = await lander(held, "on", stacked());
+  assert.deepEqual(disarms(gh), ["PR_120"]);
+  assert.deepEqual(submissions(gh), []);
+});
+
+test("#3949 a disappearing request never lets a long stack exceed the queue walk", async () => {
+  const { gh } = await lander(layers(21, { 100: armed }), "on", stacked(), { atCandidate: layers(21) });
+  assert.deepEqual(submissions(gh), [["/pulls/109/merge-async", sha(109)]]);
 });
 
 test("#3949 a full-budget stack with a P2 bottom and a P0 child gives an independent P1 the first turn", async () => {
@@ -770,14 +826,13 @@ test("#3949 three seven-layer stacks with P2 bottoms and P1 children make progre
   });
   const prs = [1, 2, 3].flatMap(stack);
   const store = memory();
-  const submitted = [];
   for (let turn = 0; turn < 3; turn++) {
     const gh = fakeGh(prs);
-    await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: quiet, store });
-    submitted.push(...submissions(gh));
+    const result = await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: quiet, store });
+    assert.match(submissions(gh)[0][0], /^\/pulls\/[123]06\/merge-async$/);
+    assert.deepEqual(result.acted.map(a => a.members.length), [7, 3]);
+    assert.notEqual(result.acted[0].why, result.acted[1].why);
   }
-  assert.ok(submitted.length > 0);
-  assert.ok(submitted.every(([path]) => /^\/pulls\/[123]06\/merge-async$/.test(path)));
 });
 
 test("#3949 an eleven-layer stack withdraws a lower request only on a fresh ready prefix", async () => {
@@ -817,28 +872,27 @@ test("#3949 a held, failed, moved or closed middle layer stops exactly the suffi
   }
 });
 
-test("#3949 a dispatch reserves all open layers, including members outside its scope", async () => {
-  for (const count of [1, 20, 21]) {
+test("#3949 a dispatch only submits the requested prefix when it fits the queue walk", async () => {
+  for (const count of [1, 10, 11, 20, 21]) {
     const prs = layers(count);
     const { gh, lines } = await lander(prs, "on", stacked({ PR: String(prs.at(-1).number) }));
-    if (count <= 20) {
+    if (count <= 10) {
       assert.deepEqual(submissions(gh), [[`/pulls/${prs.at(-1).number}/merge-async`, prs.at(-1).headRefOid]]);
     } else {
       assert.deepEqual(writes(gh), []);
-      assert.ok(lines.some(line => line.includes("stack #1 needs 21 evaluations, exceeding the entire budget of 20")));
-      assert.ok(!gh.calls.some(([kind, path]) => kind === "PAGES" && /statuses$/.test(path)));
+      assert.ok(lines.some(line => line.includes("submission dropped")));
     }
   }
 });
 
-test("#3949 rotation reaches a full-budget stack after a competing PR takes the first slot", async () => {
+test("#3949 rotation shares queue space between a competing PR and a long stack", async () => {
   const prs = [pr(), ...layers(20)];
   for (const turn of [0, 1]) {
     const gh = fakeGh(prs);
     const lines = [];
     await run(env("on", stacked()), { gh, now: turn * 300_000, out: line => lines.push(line) });
-    assert.deepEqual(submissions(gh), turn ? [["/pulls/119/merge-async", sha(119)]] : [["/pulls/7/merge-async", H]]);
-    assert.ok(lines.some(line => line.includes("deferred to a later run")));
+    assert.deepEqual(submissions(gh), turn ? [["/pulls/109/merge-async", sha(109)]] : [["/pulls/7/merge-async", H], ["/pulls/108/merge-async", sha(108)]]);
+    assert.ok(lines.some(line => line.includes("stack #1 submits")));
   }
 });
 

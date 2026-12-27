@@ -165,6 +165,8 @@ export const EVALUATION_BUDGET = 20;
 // Higher priorities that changed since they were evaluated are evaluated again right before a submission. That has its
 // own bound per run, so a sweep that spent its evaluation budget can still confirm a submission.
 export const REFRESH_BUDGET = EVALUATION_BUDGET;
+// evaluate.mjs walks at most ten first-parent merges back to main, including earlier queue entries.
+const QUEUE_DEPTH = 10;
 const RECONCILE_MS = 5 * 60 * 1000;
 // An entry that can never be submitted needs no evidence: a queued entry (GitHub owns it) or a draft without an earlier
 // auto-merge request to withdraw.
@@ -200,6 +202,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const acted = [];
   const requests = [];
   const submitted = new Set();
+  let queueSlots = QUEUE_DEPTH;
   const revoked = new Set();
   const record = pr => {
     const status = outcome(pr);
@@ -443,37 +446,32 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (admission.state !== "success") return refuse(admission.why, admission.state !== "failure");
     if (!admission.stack) return refuse("GitHub stack membership reads disagree", true);
     const { stack } = admission;
-    // Reserve the whole open stack before reading any member's evidence. A blocked suffix
-    // still costs a slot per open PR, and a merged predecessor costs nothing.
-    const cost = stack.members.length + (stack.blocked?.filter(m => m.live).length ?? 0);
-    if (cost > EVALUATION_BUDGET) {
-      out(`::warning::stack #${stack.number} needs ${cost} evaluations, exceeding the entire budget of ${EVALUATION_BUDGET}`);
-      // An oversized stack cannot land this sweep. Only an outstanding request can require
-      // an evaluation beyond the budget, and it must still be checked for withdrawal.
-      if (remaining !== Infinity || !first.autoMergeRequest) {
-        for (const member of stack.members) {
-          if (!cheap.get(member.number)?.autoMergeRequest) collected.add(member.number);
-        }
-        return;
-      }
-    }
-    if (cost > remaining) return false;
-    evaluations += cost;
+    // Reserve only a prefix that could fit. The whole stack still binds membership
+    // and outstanding requests, even when the remainder must wait for another sweep.
+    const available = remaining === Infinity ? Math.max(0, EVALUATION_BUDGET - evaluations) : remaining;
+    const slots = Math.min(available, QUEUE_DEPTH, stack.members.length);
+    if (!slots && remaining !== Infinity) return false;
     const unit = { key: `stack:${stack.number}`, stack, numbers: stack.members.map(m => m.number) };
     const entries = [];
     let rank = -Infinity;
-    for (const m of stack.members) {
-      const pr = m.number === first.number ? first
-        : await failures.withPr(m.number, async () => (await gh.graphql(CANDIDATE, { owner, name, number: m.number })).repository.pullRequest);
+    for (const [i, m] of stack.members.entries()) {
+      const scoped = listed?.get(m.number) ?? cheap.get(m.number);
+      const read = query => failures.withPr(m.number, async () =>
+        (await gh.graphql(query, { owner, name, number: m.number })).repository.pullRequest);
+      let pr = m.number === first.number ? first : i < slots ? await read(CANDIDATE) : scoped ?? await read(SCOPE_PR);
+      if (i >= slots && pr?.autoMergeRequest && m.number !== first.number) pr = await read(CANDIDATE);
       // Bind each GraphQL snapshot to the membership read: same head, same immediate base, still stacked.
       if (pr?.number !== m.number || pr.state !== "OPEN" || pr.headRefOid !== m.sha || pr.baseRefName !== m.base || !pr.stack)
         return refuse(`stack member #${m.number} changed during the membership read`, true);
+      if (pr.isInMergeQueue || pr.autoMergeRequest) unit.pending = pr.number;
+      if (i >= slots && !pr.autoMergeRequest) continue;
       rank = Math.max(rank, priority(pr));
+      evaluations++;
       entries.push({ pr, unit, rank, ...await failures.withPr(m.number, () => assess(asMember(pr, stack), { stackMember: true }, true)) });
     }
     for (const [i, entry] of entries.entries()) {
       const up = entries[i - 1]?.pr;
-      if (i && entry.ready && !await verifiedAncestry(gh, entry.statuses, up.headRefOid, entry.pr.headRefOid)) {
+      if (i && i < slots && entry.ready && !await verifiedAncestry(gh, entry.statuses, up.headRefOid, entry.pr.headRefOid)) {
         entry.ready = false;
         if (entry.decision.action === "arm") entry.decision = stale(up);
       }
@@ -481,7 +479,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     // Only the consecutive ready prefix from the bottom that the stack switch covers can land; other members hold nobody
     // back, already in the first pressure snapshot.
     let below = true;
-    for (const entry of entries) entry.included = below &&= entry.ready && inScope(stacks, entry.pr.number);
+    for (const [i, entry] of entries.entries()) entry.included = below &&= i < slots && entry.ready && inScope(stacks, entry.pr.number);
     for (const number of unit.numbers) collected.add(number);
     candidates.push(...entries);
   }
@@ -552,9 +550,12 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       ? turn % tier.length : 0;
     for (const pr of [...tier.slice(start), ...tier.slice(0, start)]) {
       if (collected.has(pr.number)) continue;
+      const bottom = bottoms.get(pr.stack?.id);
+      const number = !pr.autoMergeRequest && bottom && cheap.has(bottom.number) && stackable(bottom.number)
+        ? bottom.number : pr.number;
       // Withdrawing an earlier auto-merge request is never deferred. A deferred entry counts as an unreadable rank.
       const remaining = pr.autoMergeRequest ? Infinity : EVALUATION_BUDGET - evaluations;
-      if ((!pr.autoMergeRequest && (deferred.length || remaining < 1)) || await collect(pr.number, rank, remaining) === false) {
+      if ((!pr.autoMergeRequest && (deferred.length || remaining < 1)) || await collect(number, rank, remaining) === false) {
         deferred.push(pr.number);
         unreadableRank = Math.min(unreadableRank, rank);
         out(`#${pr.number}: deferred to a later run (evaluation budget ${EVALUATION_BUDGET})`);
@@ -780,7 +781,12 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
           if (confirmed) record(confirmed);
           return;
         }
+        if (!queueSlots) {
+          out(`#${pr.number}: submission dropped (queue walk is full)`);
+          return;
+        }
         action = "submit";
+        queueSlots--;
         submitted.add(pr.number);
         await send({ number: pr.number, action: "submitted", head: fresh.headRefOid, why: next.why });
         action = "observe submission";
@@ -824,6 +830,21 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     }
   }
 
+  // GitHub may already show our earlier writes, or still be processing them. Count each
+  // number once, including queued layers outside the dispatch or canary scope.
+  async function queueRoom(unit) {
+    const ahead = new Set(submitted);
+    for await (const page of pages(OPEN_SCOPE)) {
+      for (const pr of page) {
+        if (typeof pr.isInMergeQueue !== "boolean") throw new Error("queue membership unavailable");
+        if (pr.isInMergeQueue) ahead.add(pr.number);
+        if (unit.numbers.includes(pr.number) && (pr.isInMergeQueue || pr.autoMergeRequest)) return 0;
+      }
+    }
+    queueSlots = Math.max(0, QUEUE_DEPTH - ahead.size);
+    return queueSlots;
+  }
+
   // One submission per stack. GitHub's merge endpoint queues the submitted member together with every member below it,
   // so the top of the prefix chosen above is submitted, and every included member is revalidated right before.
   async function landStack(unit, entries) {
@@ -843,8 +864,17 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     if (entries.some(({ decision }) => decision.action === "disarm")) return;
     // A dispatch submits exactly the prefix that ends at the requested member: never a member above it, and never a
     // shorter prefix in its place.
-    const top = only === null ? unit.top : entries.findIndex(({ pr }) => pr.number === only);
-    if (top > unit.top) {
+    if (unit.top < 0 || unit.pending) return;
+    let room;
+    try {
+      room = await queueRoom(unit);
+    } catch (e) {
+      failures.record(entries[0].pr.number, "queue capacity read", e);
+      return;
+    }
+    const limit = Math.min(unit.top, room - 1);
+    const top = only === null ? limit : entries.findIndex(({ pr }) => pr.number === only);
+    if (top > limit || (only !== null && top < 0)) {
       if (unit.top >= 0) out(`#${only}: stack #${stack.number} submission dropped (a dispatch submits only the prefix ending at #${only})`);
       return;
     }
@@ -854,9 +884,6 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     const members = included.map(pr => pr.number);
     const drop = why => out(`#${target.number}: stack #${stack.number} submission dropped (${clean(why)})`);
     if (members.some(number => submitted.has(number))) return drop("a member was already submitted in this run");
-    // A queue entry or an earlier auto-merge request on any member is a pending request already: never add a second.
-    const pending = entries.find(({ pr }) => pr.isInMergeQueue || pr.autoMergeRequest);
-    if (pending) return drop(`#${pending.pr.number} already has a merge request`);
     let action = "stack revalidation";
     try {
       const again = await failures.withPr(target.number, () => membership(target.number));
@@ -886,10 +913,12 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       // required checks, all members at once right before the write.
       const last = await failures.withPr(target.number, () => membership(target.number));
       if (last.state !== "success" || !sameStack(last.stack, stack)) return drop(last.why ?? "stack membership changed");
+      if (await queueRoom(unit) < members.length) return drop("queue capacity changed");
       const confirmed = await Promise.all(judged.map(confirm));
       const changed = confirmed.findIndex(({ why }) => why);
       if (changed >= 0) return drop(`#${fresh[changed].number} ${confirmed[changed].why}`);
       action = "submit";
+      queueSlots -= members.length;
       for (const number of members) submitted.add(number);
       out(`#${target.number}: stack #${stack.number} submits ${members.map(n => `#${n}`).join(", ")}`);
       await send({ number: target.number, action: "submitted", head: target.headRefOid, why: `stack #${stack.number}`, members });
