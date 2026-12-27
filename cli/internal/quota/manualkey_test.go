@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
 
 // Synthetic keys only. Never a real one.
@@ -322,6 +324,46 @@ func TestMixedLegacyManualKeyPresence(t *testing.T) {
 				t.Fatal("incorrect provider record after migration")
 			}
 		})
+	}
+}
+
+func TestMixedLegacyOpenCodeGoKeyRoute(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("OPENCODE_API_KEY", "")
+	d529Set(t, nil, nil)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "observed"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"opencodego":2,"zai":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: map[string]ManualKey{
+		zaiVendor: {Key: fakeZaiKey, Region: "global"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ManualKeyPath(dir), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	read := readManualKeyFile
+	t.Cleanup(func() { readManualKeyFile = read })
+	readManualKeyFile = func(string, int64) ([]byte, string) {
+		t.Fatal("route diagnostics opened the saved key file")
+		return nil, "unreadable"
+	}
+	p := ProductionPaths(dir, "1.0.0")
+	scope := consent.ScopeOpenCodeGoAccountUsageAPIKey
+	// Settings offers the key scope only for this exact undecided route.
+	want := ReaderRouteDiagnostic{Route: "api-key", Scope: scope, Consent: "unset", Presence: "present", Reason: "consent_required"}
+	if got := OpenCodeGoRouteDiagnostics(p)[0]; got != want {
+		t.Errorf("undecided key route = %+v, want %+v", got, want)
+	}
+	d529Set(t, []string{scope}, nil)
+	want.Consent, want.Presence, want.Reason = "granted", "unknown", "not_admitted"
+	if got := OpenCodeGoRouteDiagnostics(p)[0]; got != want {
+		t.Errorf("granted key route = %+v, want %+v", got, want)
 	}
 }
 

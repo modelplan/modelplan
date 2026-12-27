@@ -2,6 +2,9 @@
 // Shared edge-case evidence. Staged by the Design-captures registry into the integration target.
 import AppKit
 import CryptoKit
+#if MODELPLAN_HELD_PREVIEW
+@_spi(DockResourceChecks) import ModelPlanDock // the held preview reads the widget's time-strip instant
+#endif
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
@@ -627,23 +630,39 @@ extension G1SettingsJourneys {
         case "held-preview":
             let widget = DesignCaptureWidget(selector: NSSelectorFromString("testHostedDesignCapture2088WidgetFace"))
             defer { owner.deckTape = nil }
-            try await widget.heldPreview(suffix: suffix, dark: dark, locale: locale, out: capture.output, noon: noon) { dock in
-                owner.deckTape = { date in dock.setTETapePreview(date) }
-                _ = try await web.evaluateJavaScript("document.querySelector('.te-tape-now')?.click()")
-                deck.verificationFreshnessTick(.clockChange)
-                let tape = "document.querySelector('[data-role=quota-tape]')"
-                try await waitDOM("\(tape)?.dataset.range === 'today' && document.querySelector('[data-role=reading-number]')?.textContent === '60%'")
+            let tape = "document.querySelector('[data-role=quota-tape]')"
+            /// Shift and an arrow key on the Deck's time strip: one hour on or back on Today.
+            func stepStrip(_ arrow: String, _ keyCode: UInt16) async throws {
                 window.makeFirstResponder(web)
-                _ = try await web.evaluateJavaScript("\(tape).focus()")
+                _ = try await web.evaluateJavaScript("\(tape).focus(); true") // no result would trap
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .shift,
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                        characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
+                        characters: arrow, charactersIgnoringModifiers: arrow, isARepeat: false, keyCode: keyCode))
                     if type == .keyDown { web.keyDown(with: event) } else { web.keyUp(with: event) }
                 }
+            }
+            try await widget.heldPreview(suffix: suffix, dark: dark, locale: locale, out: capture.output, noon: noon) { dock, feed in
+                owner.deckTape = { date in dock.setTETapePreview(date) }
+                // As the app wires its own feed: a preview that cannot be refreshed returns the Deck to now too.
+                feed.onPreviewFailure = { [weak owner] at in
+                    owner?.deckTape?(nil)
+                    owner?.currentPage?.endFailedPreview(at: at)
+                }
+                deck.verificationFreshnessTick(.clockChange)
+                try await waitDOM("\(tape)?.dataset.range === 'today'")
+                // An earlier round leaves the strip one hour on; at now this changes nothing.
+                try await stepStrip("\u{f702}", 123)
+                try await waitDOM("\(tape)?.dataset.range === 'today' && document.querySelector('[data-role=reading-number]')?.textContent === '60%'")
+                try await stepStrip("\u{f703}", 124)
                 try await waitDOM("!document.querySelector('[data-role=tape-handle]').hidden")
                 try await g1Wait("the held time reaches the widget") { dock.dockView.teTapeTimeForChecks == noon.addingTimeInterval(3600) }
             } display: { image in
+                // The page hears of the failed preview after the widget does.
+                try await waitDOM("document.querySelector('[data-role=tape-handle]').hidden")
+                _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+                try await edgeLampsSettled(window, mount, web, scenario: "widget-held-preview-dropped-display-\(suffix)")
+                try await Task.sleep(for: .milliseconds(400))
                 let screen = try XCTUnwrap(window.screen)
                 let bounds = screen.frame
                 let deckImage = try await captureSingleWindow(window, scale: 1)
