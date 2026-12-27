@@ -13,6 +13,11 @@ import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules
 import { decide } from "../mac-compile/pr.mjs";
 import { summary } from "../data-sync.mjs";
 import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
+import { render as ownerReport, tellReports } from "../train/owner-evidence.mjs";
+import { renderBody as hostedReport } from "../merge-gates/post-merge.mjs";
+import { hostedIssue } from "../rerun-once.mjs";
+import { alertIssue, alertText } from "../ci-pool/deferrals.mjs";
+import { followupIssue } from "../pr-review/codex-loop.mjs";
 import { revertBody } from "../train/revert.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -574,6 +579,43 @@ test("#3052: ISSUE_CHECK=off also covers a rule that does not load", (t) => {
 // The bodies as their generators write them.
 const PIN = /gh pr create --head "\$b" .* --body "([^"]+)"/.exec(read(".github/workflows/codexbar-pin.yml"))?.[1].replaceAll("$V", "0.40.0");
 const SHA = "a".repeat(40);
+
+test("#3981: every automated issue passes the PR gate's Done when check", async (t) => {
+  const run = { id: 1, path: ".github/workflows/train.yml", head_sha: SHA, head_branch: "main", event: "push", status: "completed" };
+  const latest = { sha: SHA, run: 1, keys: ["gui"] };
+  const deferred = [{ pr: 2, sha: SHA, run: 1 }];
+  const bodies = {
+    "red main": renderIncident({ green: SHA, red: SHA, latest: SHA, run: 1, attempt: 1, failed: [{ key: "gui", cls: "product" }] }, REPO),
+    "owner evidence": ownerReport({ latest, since: 0, candidates: [] }, REPO),
+    "hosted legs": hostedReport([{ sha: SHA, workflow: "ci", job: "mac", conclusion: "failure", run_id: 1 }], REPO),
+    "hosted retry": hostedIssue({ ...run, run_attempt: 2 }, "retry limit").body,
+    "nightly GUI": alertIssue(deferred, alertText(deferred), 1).body,
+    "review follow-up": followupIssue(REPO, 2, { claim: "Missing check", path: "file.js", commentId: 3, sev: "P2" }).body,
+  };
+  const gh = {
+    all: async () => [],
+    post: async (path, issue) => { if (path === "/issues") bodies.performance = issue.body; },
+  };
+  const judge = async () => ({ train: { reports: [{ key: "perf", conclusion: "failure", runner: "mac", attempt: 1 }] } });
+  await tellReports({ gh, order: [SHA], trains: [run], judge, repo: REPO });
+  assert.ok(bodies.performance);
+
+  const { doc, error } = parseWorkflowYaml(read(".github/workflows/route-selectors-weekly.yml"));
+  assert.ok(doc, error);
+  const step = doc.jobs.compare.steps.find((s) => s.run?.includes("gh issue create"));
+  const dir = mkdtempSync(join(tmpdir(), "weekly-issue-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "report.txt"), "Selector changed");
+  const mock = 'gh() { if [[ "$2" == create ]]; then cat "$RUNNER_TEMP/body.md"; fi; }';
+  bodies.weekly = execFileSync("bash", ["-c", mock + "\n" + step.run], {
+    env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CODE: "10", RUN_URL: "https://example.org/run" }, encoding: "utf8",
+  });
+
+  const rejected = Object.keys(bodies).filter((name) => !hasDoneWhen(bodies[name]));
+  assert.deepEqual(rejected, []);
+  assert.match(bodies["red main"], /## Done when\n+The repair is on main and the next train is green in the failed leg\./);
+});
+
 const GENERATED = [
   { ref: "data/sync-0.27.24-51789194923", bot: true, body: summary({ version: "0.27.24", previous: "0.27.10", changes: [{ name: "a.json", what: "2 values changed" }] }) },
   { ref: "deps/codexbar-v0.40.0", bot: true, body: PIN },
@@ -627,8 +669,12 @@ test("#3781: the author token's recorded train revert passes at its exact head o
     const accepted = f.step(event);
     assert.equal(accepted.status, 0, accepted.log);
     assert.match(accepted.log, /not asked, opened by a workflow of this repository/);
+    const off = f.step(event, { ISSUE_CHECK: "off" });
+    assert.equal(off.status, 0, off.log);
+    assert.match(off.log, /Approved target of #7: not asked, opened by a workflow of this repository/);
     serve(world({ pulls: [{ ...pr, headRefOid: SHA }], issues: [incident()] }));
     assert.equal(f.step(event).status, 1, "a later push requires the ordinary checks");
+    assert.match(f.step(event, { ISSUE_CHECK: "off" }).log, /changes the approved target/);
     for (const invalid of [incident({ revertPr: 8 }), incident({ revertHead: SHA }), incident({ revertHead: null }),
       { ...incident(), author: pr.author }]) {
       serve(world({ pulls: [pr], issues: [invalid] }));
@@ -649,6 +695,10 @@ test("#3645: a person on a train revert branch still needs both checks", (t) => 
   assert.equal(result.status, 1, result.log);
   assert.match(result.log, /names no issue/);
   assert.match(result.log, /changes the approved target/);
+  const off = f.step(pullEvent("Refs #5", from), { ISSUE_CHECK: "off" });
+  assert.equal(off.status, 1, off.log);
+  assert.match(off.log, /changes the approved target/);
+  assert.doesNotMatch(off.log, /names no issue/);
 });
 
 test("#3052: the workflows still open their pull requests from the exempt branches", () => {
@@ -788,6 +838,14 @@ test("#3052: an error on an issue that is only mentioned costs no other issue it
   // On a pull request: the event's body named #9, the current one names #5.
   const g = onPull(t);
   g.green("the event's old issue", world({ issues: [issue(5), issue(9)], errors: [refused(9)] }), "Closes #9");
+});
+
+test("#3613: an incomplete issue does not hide a closed issue in the same merge group read", (t) => {
+  const f = queued(t);
+  const result = f.run(pair({ issues: [{ ...issue(5), blockedBy: null }, issue(6, { state: "CLOSED" })] }));
+  assert.match(result.log, /::warning [^\n]*an incomplete answer for #5/);
+  assert.match(result.log, /::error [^\n]*Pull request #8: Issue #6 is closed/);
+  assert.equal(result.status, 1, result.log);
 });
 
 test("#3052: an error on the issue a body names is a failed read of that issue", (t) => {

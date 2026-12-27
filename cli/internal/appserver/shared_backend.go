@@ -647,6 +647,9 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			if record.KeyEnv == "" {
 				return consent.Record{}, errors.New("reader_unavailable")
 			}
+			if definition.ID == consent.ScopeKimiAccountUsageAPIKey {
+				record.KeyEnv = quota.KimiKeyEnv()
+			}
 			// D90: saving a manual GLM key allows this scope too. Where ZCode's own provider file is the detected
 			// source, the record must not name an environment key: that would count as a chosen source and switch ZCode's
 			// default route off, so removing the manual key would leave GLM unread. The manual key still wins first.

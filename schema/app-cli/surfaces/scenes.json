@@ -78490,6 +78490,1313 @@
       }
     },
     {
+      "name": "tight_announced",
+      "projection": {
+        "rowsVersion": 1,
+        "consentGeneration": 0,
+        "rows": [
+          {
+            "id": "claude",
+            "kind": "tool",
+            "order": 0,
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "vendorKey": "claude",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "fresh",
+            "reason": {
+              "code": "ok",
+              "text": {
+                "en": "Reading available",
+                "zh": "已读到用量"
+              }
+            },
+            "nextStep": null,
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "saved_login_api",
+                "subscriptionRef": "0000000000000002",
+                "accountLocator": null,
+                "plan": {
+                  "id": "unknown"
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "freshUntil": "2026-12-15T02:59:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 62,
+                    "resetsAt": "2026-12-15T05:30:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-15T05:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  },
+                  {
+                    "id": "weekly:604800:main:main",
+                    "role": "weekly",
+                    "durationSeconds": 604800,
+                    "label": {
+                      "en": "Weekly",
+                      "zh": "每周"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 71,
+                    "resetsAt": "2026-12-19T02:30:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-19T02:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-12-15T02:39:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "normal",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "normal"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "normal"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T02:39:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T03:29:00.001Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-15T05:30:00Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000029.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-19T02:30:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": "2026-12-15T02:59:00Z",
+            "stateAfterExpiry": {
+              "state": "stale",
+              "reason": {
+                "code": "stale_reading",
+                "text": {
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
+                }
+              },
+              "nextStep": {
+                "action": "refresh",
+                "text": {
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
+                }
+              }
+            }
+          },
+          {
+            "id": "codex",
+            "kind": "tool",
+            "order": 1,
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "vendorKey": "openai",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "fresh",
+            "reason": {
+              "code": "ok",
+              "text": {
+                "en": "Reading available",
+                "zh": "已读到用量"
+              }
+            },
+            "nextStep": null,
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "saved_login_api",
+                "subscriptionRef": "0000000000000001",
+                "accountLocator": null,
+                "plan": {
+                  "id": "unknown"
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "freshUntil": "2026-12-15T02:59:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "role": "weekly",
+                    "durationSeconds": 604800,
+                    "label": {
+                      "en": "Weekly",
+                      "zh": "每周"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 47,
+                    "resetsAt": "2026-12-21T02:30:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-21T02:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-12-15T02:39:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "runs_out",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "008202636999999053.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "runs_out",
+                        "runsOutAt": "2026-12-15T19:30:00Z"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T02:39:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000053.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T03:29:00.001Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000053.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-21T02:30:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": "2026-12-15T02:59:00Z",
+            "stateAfterExpiry": {
+              "state": "stale",
+              "reason": {
+                "code": "stale_reading",
+                "text": {
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
+                }
+              },
+              "nextStep": {
+                "action": "refresh",
+                "text": {
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
+                }
+              }
+            }
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      },
+      "resetEvents": [
+        {
+          "arrivals": [
+            {
+              "subscriptionRef": "0000000000000001",
+              "state": "not_arrived"
+            }
+          ],
+          "version": 1,
+          "id": "announced-codex",
+          "provider": "openai",
+          "rowId": "codex",
+          "status": "announced",
+          "kind": "direct_reset",
+          "publishedAt": "2026-12-15T01:30:00Z",
+          "schedule": {
+            "precision": "window",
+            "from": "2026-12-15T14:30:00Z",
+            "through": "2026-12-15T22:30:00Z"
+          },
+          "expiresAt": "2026-12-16T22:30:00Z",
+          "source": {
+            "kind": "",
+            "publicationId": ""
+          }
+        }
+      ],
+      "surfaces": {
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · All",
+            "zh": "额度 · 全部"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "5h",
+              "zh": "5时"
+            },
+            "long": {
+              "en": "Week",
+              "zh": "周"
+            }
+          },
+          "sentence": {
+            "en": "Codex announced reset by Wed 06:30",
+            "zh": "Codex 官方预告 周三 06:30 前重置"
+          },
+          "note": {
+            "en": "(if it covers your account)",
+            "zh": "（如果包含你的账号）"
+          },
+          "subject": {
+            "memberId": "0000000000000001",
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "rest": {
+              "en": " announced reset by Wed 06:30",
+              "zh": " 官方预告 周三 06:30 前重置"
+            },
+            "mark": "none",
+            "spoken": {
+              "en": "Codex, Return opens the Deck on it",
+              "zh": "Codex，按回车打开完整面板并选中"
+            }
+          },
+          "rows": [
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": false,
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "62",
+                "zh": "62"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "in 3h",
+                "zh": "3时后"
+              },
+              "mark": "none",
+              "emphasis": "value",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "short": {
+                "value": {
+                  "en": "62",
+                  "zh": "62"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 3h",
+                  "zh": "3时后"
+                },
+                "detailShort": {
+                  "en": "3h",
+                  "zh": "3时"
+                },
+                "mark": "none",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 8,
+                  "needle": 0.6
+                }
+              },
+              "long": {
+                "value": {
+                  "en": "71",
+                  "zh": "71"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d",
+                  "zh": "4天后"
+                },
+                "detailShort": {
+                  "en": "4d",
+                  "zh": "4天"
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 9,
+                  "needle": 0.5714
+                }
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Claude Code, 5-hour quota 62% left, resets in 3h, Return opens the Deck on it",
+                "zh": "Claude Code，5时额度剩 62%，3时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              },
+              "tooltip": {
+                "en": "Claude Code · last ok 10:29",
+                "zh": "Claude Code · 上次成功 10:29"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "markDimmed": false,
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "7d",
+                "zh": "周"
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "47",
+                "zh": "47"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "in 6d",
+                "zh": "6天后"
+              },
+              "mark": "warning",
+              "emphasis": "value",
+              "bar": {
+                "lit": 6,
+                "needle": 0.8571
+              },
+              "long": {
+                "value": {
+                  "en": "47",
+                  "zh": "47"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 6d",
+                  "zh": "6天后"
+                },
+                "detailShort": {
+                  "en": "6d",
+                  "zh": "6天"
+                },
+                "mark": "warning",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 6,
+                  "needle": 0.8571
+                }
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Codex, weekly quota 47% left, at this pace runs out in 17h, Return opens the Deck on it",
+                "zh": "Codex，周额度剩 47%，按当前速度约 17时后用完，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-15T19:30:00Z",
+                    "time": {
+                      "en": "Wed 03:30",
+                      "zh": "三 03:30"
+                    },
+                    "timeShort": {
+                      "en": "Wed 03:30",
+                      "zh": "三 03:30"
+                    }
+                  },
+                  {
+                    "usable": false,
+                    "until": "2026-12-21T02:30:00Z",
+                    "time": {
+                      "en": "Mon 10:30",
+                      "zh": "一 10:30"
+                    },
+                    "timeShort": {
+                      "en": "Mon 10:30",
+                      "zh": "一 10:30"
+                    }
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-21T02:30:00Z"
+                ],
+                "announced": [
+                  "2026-12-15T18:30:00Z"
+                ]
+              },
+              "tooltip": {
+                "en": "Codex · last ok 10:29",
+                "zh": "Codex · 上次成功 10:29"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "lanes": [
+            {
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              }
+            },
+            {
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-15T19:30:00Z",
+                    "time": {
+                      "en": "Wed 03:30",
+                      "zh": "三 03:30"
+                    },
+                    "timeShort": {
+                      "en": "Wed 03:30",
+                      "zh": "三 03:30"
+                    }
+                  },
+                  {
+                    "usable": false,
+                    "until": "2026-12-21T02:30:00Z",
+                    "time": {
+                      "en": "Mon 10:30",
+                      "zh": "一 10:30"
+                    },
+                    "timeShort": {
+                      "en": "Mon 10:30",
+                      "zh": "一 10:30"
+                    }
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-21T02:30:00Z"
+                ],
+                "announced": [
+                  "2026-12-15T18:30:00Z"
+                ]
+              }
+            }
+          ]
+        },
+        "widget": {
+          "state": "ready",
+          "title": {
+            "en": "Quota Bar",
+            "zh": "额度条"
+          },
+          "range": {
+            "en": "",
+            "zh": ""
+          },
+          "sentence": {
+            "en": "Codex runs out early",
+            "zh": "Codex 会提前用完"
+          },
+          "note": {
+            "en": "",
+            "zh": ""
+          },
+          "rows": [
+            {
+              "card": {
+                "name": {
+                  "en": "Claude Code",
+                  "zh": "Claude Code"
+                },
+                "plan": {
+                  "en": "",
+                  "zh": ""
+                },
+                "windows": [
+                  {
+                    "name": {
+                      "en": "Week",
+                      "zh": "周"
+                    },
+                    "value": {
+                      "en": "71",
+                      "zh": "71"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 4d",
+                      "zh": "4天后"
+                    },
+                    "period": {
+                      "en": "every 7d",
+                      "zh": "每 7 天"
+                    },
+                    "pace": {
+                      "en": "under pace",
+                      "zh": "用得比时间慢"
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "none",
+                    "bar": {
+                      "lit": 9,
+                      "needle": 0.5714
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  },
+                  {
+                    "name": {
+                      "en": "5h",
+                      "zh": "5时"
+                    },
+                    "value": {
+                      "en": "62",
+                      "zh": "62"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 3h",
+                      "zh": "3时后"
+                    },
+                    "period": {
+                      "en": "every 5h",
+                      "zh": "每 5 小时"
+                    },
+                    "pace": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "value",
+                    "bar": {
+                      "lit": 8,
+                      "needle": 0.6
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  }
+                ],
+                "lastOk": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                },
+                "cause": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "resetEvent": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "Claude Code",
+                  "zh": "Claude Code"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "5-hour",
+                  "zh": "5时"
+                },
+                "value": {
+                  "en": "62%",
+                  "zh": "62%"
+                },
+                "state": {
+                  "en": "left",
+                  "zh": "剩"
+                },
+                "timing": {
+                  "en": "resets in 3h",
+                  "zh": "3时后重置"
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": false,
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "labelLong": {
+                "en": "5h 3h",
+                "zh": "5时 3时"
+              },
+              "value": {
+                "en": "62",
+                "zh": "62"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "value",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "tile": "normal",
+              "reset": {
+                "en": "in 3h",
+                "zh": "3时后"
+              },
+              "spokenPlain": {
+                "en": "Claude Code, 5-hour quota, resets in 3h",
+                "zh": "Claude Code，5时额度，3时后重置"
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Claude Code, 5-hour quota 62% left, resets in 3h",
+                "zh": "Claude Code，5时额度剩 62%，3时后重置"
+              }
+            },
+            {
+              "card": {
+                "name": {
+                  "en": "Codex",
+                  "zh": "Codex"
+                },
+                "plan": {
+                  "en": "",
+                  "zh": ""
+                },
+                "windows": [
+                  {
+                    "name": {
+                      "en": "Week",
+                      "zh": "周"
+                    },
+                    "value": {
+                      "en": "47",
+                      "zh": "47"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 6d",
+                      "zh": "6天后"
+                    },
+                    "period": {
+                      "en": "every 7d",
+                      "zh": "每 7 天"
+                    },
+                    "pace": {
+                      "en": "runs out ~Wed 03:30",
+                      "zh": "约 周三 03:30 用完"
+                    },
+                    "paceBasis": {
+                      "en": "(at current pace)",
+                      "zh": "（按当前速度）"
+                    },
+                    "mark": "warning",
+                    "emphasis": "value",
+                    "bar": {
+                      "lit": 6,
+                      "needle": 0.8571
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  }
+                ],
+                "lastOk": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                },
+                "cause": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "resetEvent": {
+                  "en": "announced reset Wed 02:30 (unconfirmed)",
+                  "zh": "官宣 三 02:30 重置（待确认）"
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "Codex",
+                  "zh": "Codex"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "weekly",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "47%",
+                  "zh": "47%"
+                },
+                "state": {
+                  "en": "left",
+                  "zh": "剩"
+                },
+                "timing": {
+                  "en": "runs out in 17h",
+                  "zh": "预计 17时后用完"
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "markDimmed": false,
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "wk",
+                "zh": "周"
+              },
+              "labelLong": {
+                "en": "wk 6d",
+                "zh": "周 6天"
+              },
+              "value": {
+                "en": "47",
+                "zh": "47"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "inverted",
+              "emphasis": "value",
+              "bar": {
+                "lit": 6,
+                "needle": 0.8571
+              },
+              "tile": "normal",
+              "reset": {
+                "en": "in 6d",
+                "zh": "6天后"
+              },
+              "spokenPlain": {
+                "en": "Codex, weekly quota, at this pace runs out in 17h",
+                "zh": "Codex，周额度，按当前速度约 17时后用完"
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Codex, weekly quota 47% left, at this pace runs out in 17h",
+                "zh": "Codex，周额度剩 47%，按当前速度约 17时后用完"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T02:31:00Z"
+      }
+    },
+    {
       "name": "announced",
       "projection": {
         "rowsVersion": 1,
@@ -82687,6 +83994,734 @@
           "days": []
         },
         "nextChangeAt": "2026-12-15T02:31:00Z"
+      }
+    },
+    {
+      "name": "card_run_out",
+      "projection": {
+        "rowsVersion": 1,
+        "consentGeneration": 0,
+        "rows": [
+          {
+            "id": "codex",
+            "kind": "tool",
+            "order": 1,
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "vendorKey": "openai",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "fresh",
+            "reason": {
+              "code": "ok",
+              "text": {
+                "en": "Reading available",
+                "zh": "已读到用量"
+              }
+            },
+            "nextStep": null,
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "saved_login_api",
+                "subscriptionRef": "0000000000000001",
+                "accountLocator": null,
+                "plan": {
+                  "id": "unknown"
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "freshUntil": "2026-12-15T02:59:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "role": "weekly",
+                    "durationSeconds": 604800,
+                    "label": {
+                      "en": "Weekly",
+                      "zh": "每周"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 30,
+                    "resetsAt": "2026-12-19T09:40:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-19T09:40:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-12-15T02:39:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "runs_out",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "008202507999999070.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "runs_out",
+                        "runsOutAt": "2026-12-17T07:20:00Z"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T02:39:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000070.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T03:29:00.001Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000070.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-19T09:40:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": "2026-12-15T02:59:00Z",
+            "stateAfterExpiry": {
+              "state": "stale",
+              "reason": {
+                "code": "stale_reading",
+                "text": {
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
+                }
+              },
+              "nextStep": {
+                "action": "refresh",
+                "text": {
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
+                }
+              }
+            }
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      },
+      "forecasts": [
+        {
+          "source": "codex",
+          "subscriptionRef": "0000000000000001",
+          "windowId": "weekly:604800:main:main",
+          "runsOutAt": "2026-12-17T07:20:00Z",
+          "pace": "tight",
+          "basis": "recent-rate",
+          "observedAt": "2026-12-15T02:29:00Z"
+        }
+      ],
+      "surfaces": {
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · Codex",
+            "zh": "额度 · Codex"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "",
+              "zh": ""
+            },
+            "long": {
+              "en": "Week",
+              "zh": "周"
+            }
+          },
+          "sentence": {
+            "en": "At this pace, Codex weekly runs out ~Thu 15:15",
+            "zh": "按当前速度，Codex 每周额度约 周四 15:15 用完"
+          },
+          "note": {
+            "en": "",
+            "zh": ""
+          },
+          "subject": {
+            "memberId": "0000000000000001",
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "rest": {
+              "en": " weekly runs out ~Thu 15:15",
+              "zh": " 每周额度约 周四 15:15 用完"
+            },
+            "mark": "warning",
+            "spoken": {
+              "en": "Codex, Return opens the Deck on it",
+              "zh": "Codex，按回车打开完整面板并选中"
+            }
+          },
+          "rows": [
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "markDimmed": false,
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "7d",
+                "zh": "周"
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "30",
+                "zh": "30"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "in 4d 7h",
+                "zh": "4天7时后"
+              },
+              "mark": "warning",
+              "emphasis": "value",
+              "bar": {
+                "lit": 4,
+                "needle": 0.6131
+              },
+              "long": {
+                "value": {
+                  "en": "30",
+                  "zh": "30"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d 7h",
+                  "zh": "4天7时后"
+                },
+                "detailShort": {
+                  "en": "5d",
+                  "zh": "5天"
+                },
+                "mark": "warning",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 4,
+                  "needle": 0.6131
+                }
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Codex, weekly quota 30% left, at this pace runs out in 2d 4h, Return opens the Deck on it",
+                "zh": "Codex，周额度剩 30%，按当前速度约 2天4时后用完，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-17T07:20:00Z",
+                    "time": {
+                      "en": "Thu 15:15",
+                      "zh": "四 15:15"
+                    },
+                    "timeShort": {
+                      "en": "Thu 15:15",
+                      "zh": "四 15:15"
+                    }
+                  },
+                  {
+                    "usable": false,
+                    "until": "2026-12-19T09:40:00Z",
+                    "time": {
+                      "en": "Sat 17:40",
+                      "zh": "六 17:40"
+                    },
+                    "timeShort": {
+                      "en": "Sat 17:40",
+                      "zh": "六 17:40"
+                    }
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T09:40:00Z"
+                ]
+              },
+              "tooltip": {
+                "en": "Codex · last ok 10:29",
+                "zh": "Codex · 上次成功 10:29"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "single": {
+            "memberId": "0000000000000001",
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [
+              {
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "30",
+                  "zh": "30"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d 7h",
+                  "zh": "4天7时后"
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "runs out ~Thu 15:15",
+                  "zh": "约 周四 15:15 用完"
+                },
+                "paceBasis": {
+                  "en": "(at current pace)",
+                  "zh": "（按当前速度）"
+                },
+                "mark": "warning",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 4,
+                  "needle": 0.6131
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ]
+          },
+          "lanes": [
+            {
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "name": {
+                "en": "Week",
+                "zh": "周"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true,
+                    "until": "2026-12-17T07:20:00Z",
+                    "time": {
+                      "en": "Thu 15:15",
+                      "zh": "四 15:15"
+                    },
+                    "timeShort": {
+                      "en": "Thu 15:15",
+                      "zh": "四 15:15"
+                    }
+                  },
+                  {
+                    "usable": false,
+                    "until": "2026-12-19T09:40:00Z",
+                    "time": {
+                      "en": "Sat 17:40",
+                      "zh": "六 17:40"
+                    },
+                    "timeShort": {
+                      "en": "Sat 17:40",
+                      "zh": "六 17:40"
+                    }
+                  },
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T09:40:00Z"
+                ]
+              }
+            }
+          ]
+        },
+        "widget": {
+          "state": "ready",
+          "title": {
+            "en": "Quota Bar",
+            "zh": "额度条"
+          },
+          "range": {
+            "en": "",
+            "zh": ""
+          },
+          "sentence": {
+            "en": "Codex runs out early",
+            "zh": "Codex 会提前用完"
+          },
+          "note": {
+            "en": "",
+            "zh": ""
+          },
+          "rows": [
+            {
+              "card": {
+                "name": {
+                  "en": "Codex",
+                  "zh": "Codex"
+                },
+                "plan": {
+                  "en": "",
+                  "zh": ""
+                },
+                "windows": [
+                  {
+                    "name": {
+                      "en": "Week",
+                      "zh": "周"
+                    },
+                    "value": {
+                      "en": "30",
+                      "zh": "30"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 4d 7h",
+                      "zh": "4天7时后"
+                    },
+                    "period": {
+                      "en": "every 7d",
+                      "zh": "每 7 天"
+                    },
+                    "pace": {
+                      "en": "runs out ~Thu 15:15",
+                      "zh": "约 周四 15:15 用完"
+                    },
+                    "paceBasis": {
+                      "en": "(at current pace)",
+                      "zh": "（按当前速度）"
+                    },
+                    "mark": "warning",
+                    "emphasis": "value",
+                    "bar": {
+                      "lit": 4,
+                      "needle": 0.6131
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  }
+                ],
+                "lastOk": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                },
+                "cause": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "resetEvent": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "Codex",
+                  "zh": "Codex"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "weekly",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "30%",
+                  "zh": "30%"
+                },
+                "state": {
+                  "en": "left",
+                  "zh": "剩"
+                },
+                "timing": {
+                  "en": "runs out in 2d 4h",
+                  "zh": "预计 2天4时后用完"
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "markDimmed": false,
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "wk",
+                "zh": "周"
+              },
+              "labelLong": {
+                "en": "wk 5d",
+                "zh": "周 5天"
+              },
+              "value": {
+                "en": "30",
+                "zh": "30"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "inverted",
+              "emphasis": "value",
+              "bar": {
+                "lit": 4,
+                "needle": 0.6131
+              },
+              "tile": "normal",
+              "reset": {
+                "en": "in 5d",
+                "zh": "5天后"
+              },
+              "spokenPlain": {
+                "en": "Codex, weekly quota, at this pace runs out in 2d 4h",
+                "zh": "Codex，周额度，按当前速度约 2天4时后用完"
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Codex, weekly quota 30% left, at this pace runs out in 2d 4h",
+                "zh": "Codex，周额度剩 30%，按当前速度约 2天4时后用完"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T02:39:00Z"
       }
     },
     {
