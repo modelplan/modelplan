@@ -10,7 +10,7 @@ import (
 // SurfacesParamsLimit bounds the preferences of one query.
 const SurfacesParamsLimit = 256 << 10
 
-// SurfacesQueryParams are the App's own display preferences. They never widen what is read: the query starts no reader.
+// SurfacesQueryParams carry the App's display preferences and an optional look at the readings.
 type SurfacesQueryParams struct {
 	// Order is the one saved order of the Deck, the Glance and the widget (D244); Hidden the members left out of all three.
 	Order  []string `json:"order" schema:"maxItems=256"`
@@ -23,6 +23,8 @@ type SurfacesQueryParams struct {
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
 	// GlanceSlots is how many rows the client draws, from 4 to 8 (D880). The 368 x 424 Glance (D925) draws eight.
 	GlanceSlots int `json:"glanceSlots" schema:"minimum=4,maximum=8"`
+	// GlanceOpened marks the query sent on opening Glance. Background updates and widget previews omit it.
+	GlanceOpened *bool `json:"glanceOpened,omitempty" null:"forbidden"`
 	// At is the later instant the Deck's time strip previews (#2850): the widget's numbers, bars and return times are those
 	// of that instant (#3272). An old reading keeps showing now.
 	At *time.Time `json:"at,omitempty" null:"forbidden"`

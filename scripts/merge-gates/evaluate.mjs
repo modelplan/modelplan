@@ -481,7 +481,8 @@ class UnreadPatch extends Error {
 async function comparisonAtPrHead(pr) {
   const head = pr.head.sha;
   // #2966: GitHub keeps base.sha from an earlier moment. Against it, a head that merged main lists main's files and hides one
-  // put back to its state there. A stack layer keeps its base.sha: the admission proves it is the parent's live head.
+  // put back to its state there. Its changed_files is as old, so it says nothing about this list, which is always complete.
+  // A stack layer keeps its base.sha: the admission proves it is the parent's live head.
   if (pr.base.ref === "main") refreshMain();
   const base = !G.ensure(cwd, head) ? null : pr.base.ref === "main" ? G.mergeBase(cwd, MAIN, head) : pr.base.sha;
   if (base === head || !G.ensure(cwd, base)) throw new Error("PR comparison commits unavailable");
@@ -590,7 +591,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
-  let result = evaluatePr({ designMode, filesComplete: Number.isSafeInteger(pr.changed_files) && files.length === pr.changed_files, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -1263,7 +1264,7 @@ async function voidUnapprovedDesign(number) {
   if (!ready(pr)) return;
   const comparison = await comparisonAtPrHead(pr).catch((e) => { if (e instanceof RateLimitError) throw e; return null; });
   const files = comparison?.files;
-  if (!designTouch(files, conf, files?.length === pr.changed_files).touching) return;
+  if (!designTouch(files, conf).touching) return;
   const comments = await gh.pages(`/issues/${number}/comments`, null, 3000);
   if (comments.complete && designVerdict(feed(comments.items, []), pr.head.sha) === "pass") return;
   const combined = await gh.get(`/commits/${pr.head.sha}/status`);
