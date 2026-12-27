@@ -468,6 +468,46 @@ func TestAntigravityUnlinkedMirrorWithoutTimestampIsPartial(t *testing.T) {
 	}
 }
 
+// An undated step primary that may mirror a generation is left out alone: each retry is judged
+// by its own identity and counters.
+func TestAntigravityRetriesBesideAnAmbiguousPrimary(t *testing.T) {
+	a := agAccess(t)
+	u := agFix{input: 100}
+	step := func(retry agFix) map[int64][]byte {
+		return map[int64][]byte{7: agPutBytes(agStepBlob("", &u, 0), 28, agRetry(retry))}
+	}
+	gen := func(retries ...agFix) []byte { return agGenBlob("Gemini 2.5 Pro", &u, agBase(), retries, nil) }
+	for _, tc := range []struct {
+		name  string
+		gens  map[int64][]byte
+		steps map[int64][]byte
+		want  int64
+	}{
+		{"distinct response", map[int64][]byte{1: gen()}, step(agFix{input: 5, response: "c"}), 105},
+		{"distinct without ID", map[int64][]byte{1: gen()}, step(agFix{input: 5}), 105},
+		{"recorded without ID", map[int64][]byte{1: gen(agFix{input: 5})}, step(agFix{input: 5}), 105},
+		{"recorded response", map[int64][]byte{1: gen(agFix{input: 5, response: "c"})}, step(agFix{input: 5, response: "c"}), 105},
+		{"recorded beside a listed generation", map[int64][]byte{
+			1: gen(agFix{input: 5}),
+			2: agGenBlob("Gemini 2.5 Pro", nil, agBase(), []agFix{{input: 3}}, []uint64{7}),
+		}, step(agFix{input: 5}), 108},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			agWriteDB(t, path, agDB{gens: tc.gens, steps: tc.steps, traj: [][]byte{agPutBytes(nil, 2, agTS(agBase(), 0))}})
+			for _, typed := range []bool{false, true} {
+				if typed {
+					agTypeSteps(t, path)
+				}
+				r := agRead(t, a, path)
+				if got := agInput(r.HistoryResult); r.Availability != "partial" || got != tc.want {
+					t.Errorf("typed %t, want partial with %d input, got %s with %d", typed, tc.want, r.Availability, got)
+				}
+			}
+		})
+	}
+}
+
 func TestAntigravityCompactionUsesReviewedID(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "reviewed.db")

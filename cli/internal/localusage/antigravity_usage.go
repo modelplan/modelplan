@@ -572,10 +572,9 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 		default:
 			g, unsure := mirrors.take(s.ts, *s.usage)
 			if unsure {
-				for i := range retries {
-					retries[i] = true
-				}
-				return true, retries, 1
+				// Only the primary is left out. Each retry is still judged on its own.
+				primary = true
+				ambiguous++
 			}
 			if g != nil {
 				primary = true
@@ -601,7 +600,8 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 		case answered:
 			// A link covers what has no identity of its own.
 			retries[n] = len(r.identityKeys()) == 0
-		case len(covering) == 0:
+		case len(covering) == 0 || ambiguous > 0:
+			// A left-out primary names no generation, so an unlinked one may count this retry.
 			g, unsure := mirrors.take(s.ts, r)
 			if unsure {
 				ambiguous++
