@@ -219,6 +219,14 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
 });
 
+test("a harness that reads the window layout imports its package (#3796)", () => {
+  const pilot = new URL("../../desktop/native/tools/ci/design-capture-pilot/", import.meta.url);
+  const users = fs.readdirSync(pilot).filter((name) => name.endsWith(".swift")).map((name) => [name, fs.readFileSync(new URL(name, pilot), "utf8")])
+    .filter(([, text]) => text.includes("TEWindowLayoutResource"));
+  assert.ok(users.length, "no harness reads the layout: delete this test");
+  for (const [name, text] of users) assert.match(text, /^import ModelPlanTEWindowLayout$/m, name);
+});
+
 test("the Where notices wait accepts the account line a full list states below the projects", () => {
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
   assert.match(harness, /te-where-sessions\] \.te-muted, \[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
@@ -348,6 +356,52 @@ const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
   HEADLESS_SCRATCH: path.join(dir, "headless"), STARTED: String(Math.floor(Date.now() / 1000)) });
+
+test("the Mac job bootstraps the scene reader before main has the directory and uses main's reader afterwards", { skip: !HAVE_YAML }, t => {
+  const step = jobSteps().find(s => s.name === "Take the scripts from main");
+  const planner = "scripts/design-captures-plan.mjs";
+  for (const migrated of [false, true]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "capture-bootstrap-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+      { cwd: dir, encoding: "utf8" });
+    const commit = name => {
+      assert.equal(git("add", ".").status, 0);
+      assert.equal(git("commit", "-qm", name).status, 0);
+    };
+    assert.equal(git("init", "-qb", "main").status, 0);
+    assert.equal(git("remote", "add", "origin", ".").status, 0);
+    fs.mkdirSync(path.join(dir, "scripts/mac-compile"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "scripts/mac-compile/pr.mjs"), "main");
+    fs.writeFileSync(path.join(dir, planner), "main");
+    if (migrated) fs.cpSync(sceneFiles, path.join(dir, SCENE_DIR), { recursive: true });
+    commit("main");
+    assert.equal(git("switch", "-qc", "head").status, 0);
+    fs.writeFileSync(path.join(dir, "scripts/mac-compile/pr.mjs"), "head");
+    fs.cpSync(new URL("../../" + planner, import.meta.url), path.join(dir, planner));
+    if (!migrated) fs.cpSync(sceneFiles, path.join(dir, SCENE_DIR), { recursive: true });
+    const harness = registry.scenarios[registry.default].harnessFiles[0];
+    fs.cpSync(new URL("../../" + harness, import.meta.url), path.join(dir, harness));
+    commit("head");
+    const env = { ...process.env, ...stepEnv(dir), RUNNER_TEMP: dir, SHA: git("rev-parse", "HEAD").stdout.trim() };
+    const r = spawnSync("bash", ["-e", "-o", "pipefail", "-c", step.run], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.readFileSync(path.join(env.TRUSTED, "scripts/mac-compile/pr.mjs"), "utf8"), "main");
+    assert.equal(fs.readFileSync(path.join(env.TRUSTED, planner), "utf8"),
+      migrated ? "main" : fs.readFileSync(path.join(dir, planner), "utf8"));
+    assert.equal(fs.existsSync(path.join(env.TRUSTED, SCENE_DIR)), migrated);
+    if (!migrated) {
+      const captures = jobSteps().find(s => s.id === "captures");
+      fs.writeFileSync(path.join(dir, "gh"), "#!/bin/bash\necho 'Design-captures: settings-general'\n", { mode: 0o755 });
+      const output = path.join(dir, "output");
+      const planned = spawnSync("bash", ["-e", "-o", "pipefail", "-c", captures.run], {
+        cwd: dir, encoding: "utf8", env: { ...env, PATH: dir + ":" + env.PATH, GITHUB_OUTPUT: output },
+      });
+      assert.equal(planned.status, 0, planned.stderr);
+      assert.match(fs.readFileSync(output, "utf8"), /"id":"settings-general"/);
+    }
+  }
+});
 
 function stagedRun(t) {
     const step = jobSteps().find((item) => item.name === "Capture the declared scenarios");
