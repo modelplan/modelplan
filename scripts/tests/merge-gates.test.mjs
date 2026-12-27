@@ -8930,6 +8930,10 @@ test("#3594 and #3973: any block holds the head and only a final bare merge can 
     assert.deepEqual(gate(body), [R.PENDING, R.FAILURE]);
   }
   assert.deepEqual(gate(of(intro, merge)), [R.SUCCESS, R.SUCCESS]);
+  for (const suffix of ["  ", "\t"]) {
+    const refusal = `Independent review of ${H}${suffix}\n\n${block}`;
+    assert.deepEqual(gate(of(merge), refusal), [R.FAILURE, R.FAILURE], JSON.stringify(suffix));
+  }
   assert.deepEqual(gate(of(merge), of(`__${block}__`)), [R.FAILURE, R.FAILURE]);
   assert.equal(said(of(`__VERDICT: block at ${OLD}__`)), null);
   assert.deepEqual(gate(of("```", merge, "```", merge)), [R.PENDING, R.FAILURE]);

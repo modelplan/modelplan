@@ -494,7 +494,7 @@ export function independentVerdict(items, head, fencedMerge = null) {
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
     const review = lines(x.body);
-    if (review[0] !== `Independent review of ${head}`) continue;
+    if (review[0].trimEnd() !== `Independent review of ${head}`) continue;
     let hasFence = false, last = "";
     for (const line of review) {
       if (line.trim()) last = line.trimEnd();
