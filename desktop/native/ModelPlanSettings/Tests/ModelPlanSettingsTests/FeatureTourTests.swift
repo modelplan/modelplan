@@ -9,10 +9,10 @@ final class FeatureTourTests: XCTestCase {
         return (p, effects)
     }
     func testFullTourMarksEveryStepsHintsSeenAndEndsDone() {
-        let (p, _) = run([.start, .cockpitOpened, .next, .next, .next])
+        let (p, _) = run([.start, .cockpitOpened, .next, .next])
         XCTAssertEqual(p.tour.phase, .done)
         XCTAssertEqual(p.tour.completed, Set(TourStep.allCases))
-        XCTAssertEqual(p.seen, [.ignition, .detach, .putBack, .shutter, .field, .trial])
+        XCTAssertEqual(p.seen, [.ignition, .detach, .putBack, .trial])
         for kind in FirstUseHintKind.allCases { XCTAssertFalse(p.tourEnablesHint(kind)) }
     }
     func testStepOneWaitsForTheCockpitAndOpenItForMeEmitsTheEffect() {
@@ -21,23 +21,39 @@ final class FeatureTourTests: XCTestCase {
         let (p, effects) = run([.start, .openItForMe])
         XCTAssertEqual(effects, [.openCockpit]); XCTAssertEqual(p.tour.step, .attachOrFloat)
     }
-    func testOpeningTheModelMapPausesStepThreeAndClosingItContinuesToStepFour() {
-        var p = FirstUseHintPreferences(), s = TourSession()
-        for e in [TourEvent.start, .cockpitOpened, .next] { s.handle(e, preferences: &p) }
-        XCTAssertEqual(p.tour.step, .portholeAndModelMap)
-        s.handle(.modelMapOpened, preferences: &p)
-        XCTAssertTrue(s.paused); s.handle(.next, preferences: &p)
-        XCTAssertEqual(p.tour.step, .portholeAndModelMap, "Paused tour ignores Next")
-        s.handle(.modelMapClosed, preferences: &p)
-        XCTAssertFalse(s.paused); XCTAssertEqual(p.tour.step, .effortSliders)
+    func testOldToursResumeAtTheSlidersWithoutMarkingThemTaught() throws {
+        for (step, completed) in [(3, [1, 2]), (4, [1, 2, 3])] {
+            let json = """
+                {"phase":"running","step":\(step),"completed":\(completed),"interruptions":1}
+                """
+            let progress = try JSONDecoder().decode(TourProgress.self, from: Data(json.utf8))
+            XCTAssertEqual(progress.step, .effortSliders)
+            XCTAssertEqual(progress.completed, [.launchButton, .attachOrFloat])
+            XCTAssertEqual(progress.interruptions, 1)
+            let (p, _) = run([.next], from: .init(tour: progress))
+            XCTAssertEqual(p.tour.phase, .done)
+            XCTAssertEqual(p.seen, [.trial])
+        }
     }
     func testSkippingReEnablesOnlyTheHintsOfStepsNotTaught() {
         let (p, _) = run([.start, .cockpitOpened, .next, .skip])
         XCTAssertEqual(p.tour.phase, .skipped)
         XCTAssertEqual(p.seen, [.ignition, .detach, .putBack])
         XCTAssertFalse(p.tourEnablesHint(.ignition)); XCTAssertFalse(p.tourEnablesHint(.detach))
-        for kind in [FirstUseHintKind.shutter, .field, .trial] { XCTAssertTrue(p.tourEnablesHint(kind), "\(kind)") }
+        XCTAssertTrue(p.tourEnablesHint(.trial))
         XCTAssertFalse(p.tourEnablesHint(.drag)); XCTAssertFalse(p.tourEnablesHint(.ringRefresh))
+    }
+    func testStandaloneShutterHintRespectsTheSeenLedgerAfterTheTour() throws {
+        var context = HintContext(cockpitOpen: UUID())
+        context.v1MinimalHints = true
+        context.captureReady = true
+        let progress = TourProgress(phase: .done, step: .effortSliders, completed: Set(TourStep.allCases))
+        var unseen = FirstUseHints(preferences: .init(opens: 2, tour: progress))
+        try unseen.updateContext(context, at: 0)
+        XCTAssertEqual(try unseen.nextOffer(placeable: [.shutter], at: 0)?.kind, .shutter)
+        var seen = FirstUseHints(preferences: .init(seen: [.shutter], opens: 2, tour: progress))
+        try seen.updateContext(context, at: 0)
+        XCTAssertNil(try seen.nextOffer(placeable: [.shutter], at: 0))
     }
     func testEscapeEqualsSkipAndInviteSkipEndsForGood() {
         XCTAssertEqual(run([.start, .escape]).0.tour.phase, .skipped)
@@ -48,10 +64,10 @@ final class FeatureTourTests: XCTestCase {
     func testCockpitClosingResumesOnceThenEnds() {
         var p = FirstUseHintPreferences(), s = TourSession()
         for e in [TourEvent.start, .cockpitOpened, .next, .cockpitClosed] { s.handle(e, preferences: &p) }
-        XCTAssertEqual(p.tour.phase, .running); XCTAssertEqual(p.tour.step, .portholeAndModelMap)
+        XCTAssertEqual(p.tour.phase, .running); XCTAssertEqual(p.tour.step, .effortSliders)
         s.handle(.cockpitClosed, preferences: &p)
         XCTAssertEqual(p.tour.phase, .skipped)
-        XCTAssertTrue(p.tourEnablesHint(.shutter)); XCTAssertTrue(p.tourEnablesHint(.trial))
+        XCTAssertTrue(p.tourEnablesHint(.trial))
     }
     func testReplayRestartsFromStepOneAndKeepsTaughtHintsSeen() {
         var (p, _) = run([.start, .cockpitOpened, .skip])
@@ -107,26 +123,28 @@ final class FeatureTourTests: XCTestCase {
         var done = FirstUseHints(preferences: taught); try done.updateContext(context, at: 0)
         XCTAssertNil(done.reservedDockHint)
     }
-    func testBubblesCoverTheFourStepsWithOneSolidCircleRule() {
+    func testBubblesCoverTheThreeStepsWithOneSolidCircleRule() {
+        XCTAssertEqual(TourStep.allCases, [.launchButton, .attachOrFloat, .effortSliders])
+        XCTAssertEqual(TourStep.allCases.map(\.number), [1, 2, 3])
         for step in TourStep.allCases {
             let b = TourText.bubble(step)
-            XCTAssertEqual(b.count, 4); XCTAssertFalse(b.title.english.isEmpty); XCTAssertFalse(b.body.chinese.isEmpty)
+            XCTAssertEqual(b.count, 3); XCTAssertFalse(b.title.english.isEmpty); XCTAssertFalse(b.body.chinese.isEmpty)
             XCTAssertLessThanOrEqual(b.circles.filter(\.dashed).count, 1)
-            if step != .portholeAndModelMap { XCTAssertEqual(b.circles.filter { !$0.dashed }.count, 1) }
+            XCTAssertEqual(b.circles.filter { !$0.dashed }.count, 1)
         }
         XCTAssertEqual(TourText.bubble(.effortSliders).primary, TourText.done)
         var c = TourContext(); c.gaugesOff = true
         XCTAssertEqual(TourText.bubble(.launchButton, c).circles, [.init(anchor: .menuBarIcon, dashed: false)])
-        c = TourContext(); c.portholeClosedByDefault = true
-        XCTAssertEqual(TourText.bubble(.portholeAndModelMap, c).circles.count, 1)
-        c.portholeOpened = true
-        XCTAssertEqual(TourText.bubble(.portholeAndModelMap, c).circles.count, 2)
-        XCTAssertEqual(TourText.bubble(.portholeAndModelMap).circles.count, 2)
-        XCTAssertFalse(TourText.bubble(.portholeAndModelMap).body.chinese.contains("3D"), "Before D631 the last sentence is dropped")
+        XCTAssertEqual(TourText.bubble(.effortSliders).circles, [.init(anchor: .firstEffortSliderCap, dashed: false)])
     }
-    func testD653TourStepThreeCallsTheViewModelFleet() {
-        let body = TourText.bubble(.portholeAndModelMap).body
-        XCTAssertTrue(body.chinese.contains("模型舰队")); XCTAssertTrue(body.english.contains("Model Fleet"))
-        XCTAssertFalse(body.chinese.contains("星图")); XCTAssertFalse(body.english.contains("Model Map"))
+    func testTourCopyOmitsTheRetiredStepInBothLanguages() {
+        for step in TourStep.allCases {
+            let bubble = TourText.bubble(step)
+            for text in [bubble.title, bubble.body, bubble.footnote].compactMap({ $0 }) {
+                XCTAssertFalse(text.english.localizedCaseInsensitiveContains("porthole"))
+                XCTAssertFalse(text.english.contains("Model Fleet")); XCTAssertFalse(text.english.contains("Model Map"))
+                XCTAssertFalse(text.chinese.contains("舷窗")); XCTAssertFalse(text.chinese.contains("模型舰队"))
+            }
+        }
     }
 }

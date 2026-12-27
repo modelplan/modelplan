@@ -23,7 +23,7 @@ import ModelPlanWire
   var onDisplayAbandoned: (() -> Void)? { get set }
   /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
-  /// D641: the first-run tour's cockpit targets on screen (shutter, expand, cap); `refreshTourAnchors()` updates them.
+  /// D641: the first-run tour's cockpit targets on screen (window, cap); `refreshTourAnchors()` updates them.
   var tourAnchorFrames: [String: CGRect] { get }
   func refreshTourAnchors()
   /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.

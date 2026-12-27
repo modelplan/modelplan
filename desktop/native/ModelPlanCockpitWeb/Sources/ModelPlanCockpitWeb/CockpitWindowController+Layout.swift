@@ -316,7 +316,6 @@ extension CockpitWindowController {
     guard let web, shown, !ending, window?.isVisible == true else { tourAnchorFrames = [:]; return }
     let script = "(()=>{const q=s=>{const e=[...document.querySelectorAll(s)].find(x=>x.isConnected&&x.getClientRects().length);"
       + "if(!e)return null;const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};const o={};"
-      + "const a=q('[data-shutter]');if(a)o.shutter=a;const b=q('[data-bigfield]');if(b)o.expand=b;"
       + "const c=q('.fd-chs .fd-cap:not([hidden])')||q('.fd-chs .fd-travel');if(c)o.cap=c;return JSON.stringify(o)})()"
     Task { @MainActor [weak self] in
       let text = (try? await web.evaluateJavaScript(script)) as? String

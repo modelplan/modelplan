@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 
-// D641 (feature-tour-1208, option A): a four-step first-run tour. Pure state and text only: the overlay,
+// D641 (feature-tour-1208, option A): a three-step first-run tour. Pure state and text only: the overlay,
 // the anchors and the Help map entry live in the app layer and consume this model.
 
-/// The four tour steps, one surface each. Raw values are the stored step numbers.
+/// Raw values are persisted. The effort sliders keep their original identifier.
 public enum TourStep: Int, CaseIterable, Codable, Sendable {
-    case launchButton = 1, attachOrFloat, portholeAndModelMap, effortSliders
+    case launchButton = 1, attachOrFloat, effortSliders = 4
+    public var number: Int { Self.allCases.firstIndex(of: self)! + 1 }
     /// The one-time hints a seen step marks as seen, and a skipped step hands back (design 4.3 rule 12).
     public var hintKinds: [FirstUseHintKind] {
         switch self {
         case .launchButton: return [.ignition]
         case .attachOrFloat: return [.detach, .putBack]
-        case .portholeAndModelMap: return [.shutter, .field]
         case .effortSliders: return [.trial]
         }
     }
@@ -33,6 +33,25 @@ public struct TourProgress: Codable, Equatable, Sendable {
     }
     public var isRunning: Bool { phase == .running }
     public var isFinished: Bool { phase == .done || phase == .skipped }
+
+    private enum CodingKeys: CodingKey { case phase, step, completed, interruptions }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let current = try values.decode(Int.self, forKey: .step)
+        var taught = try values.decode(Set<Int>.self, forKey: .completed)
+        // Resume the retired third step at the sliders without crediting them as taught.
+        taught.remove(3)
+        self.init(phase: try values.decode(TourPhase.self, forKey: .phase),
+                  step: current == 3 ? .effortSliders : try Self.storedStep(current),
+                  completed: Set(try taught.map(Self.storedStep)),
+                  interruptions: try values.decode(Int.self, forKey: .interruptions))
+    }
+    private static func storedStep(_ value: Int) throws -> TourStep {
+        guard let step = TourStep(rawValue: value) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Unknown tour step"))
+        }
+        return step
+    }
 }
 
 public extension FirstUseHintPreferences {
@@ -53,7 +72,8 @@ public extension FirstUseHintPreferences {
         let step = tour.step
         tour.completed.insert(step)
         for kind in step.hintKinds { mark(kind) }
-        if let next = TourStep(rawValue: step.rawValue + 1) { tour.step = next } else { tour.phase = .done }
+        if step.number < TourStep.allCases.count { tour.step = TourStep.allCases[step.number] }
+        else { tour.phase = .done }
     }
     /// Skip (invite or running tour) and Esc.
     mutating func skipTour() {
@@ -80,21 +100,19 @@ public struct TourGate: Equatable, Sendable {
 }
 
 public enum TourEvent: Equatable, Sendable {
-    case start, skip, escape, next, openItForMe, cockpitOpened, cockpitClosed, modelMapOpened, modelMapClosed, replay
+    case start, skip, escape, next, openItForMe, cockpitOpened, cockpitClosed, replay
 }
 public enum TourEffect: Equatable, Sendable { case openCockpit }
 
-/// Event reducer; the only transient state is the pause while the Model Fleet is open on step 3.
 public struct TourSession: Equatable, Sendable {
-    public private(set) var paused = false
     public init() {}
     @discardableResult
     public mutating func handle(_ event: TourEvent, preferences: inout FirstUseHintPreferences) -> TourEffect? {
         switch event {
         case .start: preferences.startTour()
-        case .replay: paused = false; preferences.restartTour()
-        case .skip, .escape: paused = false; preferences.skipTour()
-        case .cockpitClosed: paused = false; preferences.interruptTour()
+        case .replay: preferences.restartTour()
+        case .skip, .escape: preferences.skipTour()
+        case .cockpitClosed: preferences.interruptTour()
         default: break
         }
         guard preferences.tour.isRunning else { return nil }
@@ -103,9 +121,6 @@ public struct TourSession: Equatable, Sendable {
         case (.cockpitOpened, .launchButton): preferences.completeTourStep()
         case (.openItForMe, .launchButton): preferences.completeTourStep(); return .openCockpit
         case (.next, .attachOrFloat), (.next, .effortSliders): preferences.completeTourStep()
-        case (.next, .portholeAndModelMap) where !paused: preferences.completeTourStep()
-        case (.modelMapOpened, .portholeAndModelMap): paused = true
-        case (.modelMapClosed, .portholeAndModelMap) where paused: paused = false; preferences.completeTourStep()
         default: break
         }
         return nil
@@ -113,7 +128,7 @@ public struct TourSession: Equatable, Sendable {
 }
 
 public struct TourCircle: Equatable, Sendable {
-    public enum Anchor: Equatable, Sendable { case launchButton, menuBarIcon, floatKey, portholeShutter, expandKey, firstEffortSliderCap }
+    public enum Anchor: Equatable, Sendable { case launchButton, menuBarIcon, floatKey, firstEffortSliderCap }
     public let anchor: Anchor
     /// At most one solid circle per step; a second entry point is dashed (rule 1).
     public let dashed: Bool
@@ -123,9 +138,6 @@ public struct TourContext: Equatable, Sendable {
     public var gaugesOff = false
     /// Step 2: the cockpit is currently floating as a window.
     public var floating = false
-    /// Step 3: D631 has landed, the porthole starts closed; both controls are circled once it is opened.
-    public var portholeClosedByDefault = false
-    public var portholeOpened = false
     public init() {}
 }
 public struct TourBubble: Equatable, Sendable {
@@ -138,8 +150,8 @@ public struct TourBubble: Equatable, Sendable {
 
 public enum TourText {
     public static let inviteTitle = SettingsText("The Quota Bar are here", "额度条在这里")
-    public static let inviteBody = SettingsText("Each circle is a subscription; the number is what is left. Take half a minute to meet 4 hidden controls?",
-                                                "每个圆圈是一个订阅，数字是剩余额度。花半分钟认识 4 个藏起来的操作？")
+    public static let inviteBody = SettingsText("Each circle is a subscription; the number is what is left. Take half a minute to meet 3 hidden controls?",
+                                                "每个圆圈是一个订阅，数字是剩余额度。花半分钟认识 3 个藏起来的操作？")
     public static let startTour = SettingsText("Start tour ›", "开始导览 ›"), skipInvite = SettingsText("Skip", "跳过")
     public static let skipTour = SettingsText("Skip tour", "跳过导览"), replayTour = SettingsText("Replay tour ›", "重看导览 ›")
     public static let next = SettingsText("Next ›", "下一步 ›"), done = SettingsText("Done", "完成")
@@ -169,16 +181,6 @@ public enum TourText {
                                    "点别处会自动收起。拖标题条或按 ↗ 改成独立窗口；按 ↙ 贴回菜单栏。"),
                 footnote: nil, primary: next, secondary: nil,
                 circles: [.init(anchor: .floatKey, dashed: false), .init(anchor: .menuBarIcon, dashed: true)])
-        case .portholeAndModelMap:
-            let both = !c.portholeClosedByDefault || c.portholeOpened
-            let tail = c.portholeClosedByDefault ? SettingsText(" The porthole shows the selected subscription in 3D.", "舷窗里是所选订阅的 3D 场景。") : nil
-            return .init(step: step, count: n,
-                title: SettingsText("① Porthole shutter: fold or open the porthole", "① 舷窗开关：收起或展开舷窗"),
-                body: SettingsText("② Press ⤢ or click the porthole to open the Model Fleet; Esc closes it." + (tail?.english ?? ""),
-                                   "② 点 ⤢ 或点舷窗，打开模型舰队；Esc 关闭。" + (tail?.chinese ?? "")),
-                footnote: nil, primary: next, secondary: nil,
-                circles: both ? [.init(anchor: .portholeShutter, dashed: false), .init(anchor: .expandKey, dashed: false)]
-                              : [.init(anchor: .portholeShutter, dashed: false)])
         case .effortSliders:
             return .init(step: step, count: n,
                 title: SettingsText("Each effort slider is a model", "每根档位推杆是一个模型"),
