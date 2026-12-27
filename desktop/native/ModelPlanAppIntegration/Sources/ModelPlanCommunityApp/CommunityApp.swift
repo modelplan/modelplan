@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Darwin
 import ModelPlanSettings
 import ModelPlanShell
 import ModelPlanCommunityHost
@@ -12,6 +13,13 @@ import ModelPlanWire
 /// Normal entry is above both packages. Probe modes remain in the shared root host and skip Settings.
 @main struct CommunityApp {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--reset"]) {
+            Task { @MainActor in
+                await reset()
+                exit(0)
+            }
+            dispatchMain()
+        }
         // D164: resolve the profile before anything reads or writes a store; a fresh profile also
         // refuses to start with an engine that would not follow it.
         ProfileRoot.current.prepareLaunch(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"))
@@ -141,6 +149,48 @@ import ModelPlanWire
         NSApplication.shared.delegate = delegate
         withExtendedLifetime((delegate, dock, surfaces)) { NSApplication.shared.run() }
     }
+    /// Run before opening any stores or starting an engine that could write a key back.
+    @MainActor private static func reset() async {
+        let language = SettingsLanguage.resolve(preferredLanguages: Locale.preferredLanguages)
+        func fail(_ text: SettingsText) -> Never {
+            fputs(text.value(language) + "\n", stderr)
+            exit(1)
+        }
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan").path
+        guard !ProfileRoot.current.isFresh, isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1,
+              FileManager.default.isExecutableFile(atPath: helper) else {
+            fail(.init("Run the installed app’s reset in Terminal on the real profile.", "请在终端中使用已安装的应用重置真实配置。"))
+        }
+        // Check the file plan and the bundled helper before touching any Keychain items.
+        let preview = Process()
+        preview.executableURL = URL(fileURLWithPath: helper)
+        preview.arguments = ["app-reset-files", "--preview"]
+        preview.standardInput = FileHandle.nullDevice
+        do { try preview.run() } catch {
+            fail(.init("Could not preview the reset.", "无法预览重置。"))
+        }
+        preview.waitUntilExit()
+        guard preview.terminationReason == .exit, preview.terminationStatus == 0 else { exit(1) }
+        print(SettingsText("This deletes ModelPlan’s settings, permissions, history, caches and pasted API keys, including its Keychain items. There is no undo.",
+                           "这会删除 ModelPlan 的设置、授权、历史记录、缓存和粘贴的 API 密钥，包括钥匙串中的项目。无法撤销。").value(language))
+        let confirmation = "reset"
+        print(SettingsText("Quit ModelPlan first. Type \(confirmation) to continue.", "请先退出 ModelPlan。输入 \(confirmation) 继续。").value(language))
+        guard readLine() == confirmation else { return }
+        if let id = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != getpid() }) {
+            fail(.init("Quit ModelPlan first.", "请先退出 ModelPlan。"))
+        }
+        guard await ReaderKeyVault.installed().resetKeys() else {
+            fail(.init("Keychain reset incomplete. Use the signed app and unlock the login Keychain, then retry.",
+                       "钥匙串重置未完成。请使用已签名的应用并解锁登录钥匙串后重试。"))
+        }
+        // Replace this process so the helper's running-app check still protects other instances.
+        let arguments = [helper, "app-reset-files", "--confirm"].map { strdup($0) } + [nil]
+        guard arguments.dropLast().allSatisfy({ $0 != nil }) else { exit(1) }
+        _ = execv(helper, arguments)
+        fail(.init("Could not start the file reset.", "无法启动文件重置。"))
+    }
+
     @MainActor private static func runEngineRows() {
         let profile = ProfileRoot.current
         // SWIFT-04: a failed open is shown (Retry / Quit) instead of ending the launch silently; lock contention from

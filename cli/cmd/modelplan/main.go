@@ -262,6 +262,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if cmd == "reset" { // before any store is opened: opening one would create it again
 		return resetCmd(rest, stdin, stdout, stderr)
 	}
+	if cmd == "app-reset-files" && resetKeychain {
+		return appResetFiles(rest, stdout, stderr)
+	}
 	var c common
 	fs := flags(cmd, &c)
 	fs.SetOutput(io.Discard)

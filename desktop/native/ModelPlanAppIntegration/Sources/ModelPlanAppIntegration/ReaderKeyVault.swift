@@ -4,6 +4,7 @@
 import Foundation
 import LocalAuthentication
 import ModelPlanEngineClient
+import ModelPlanSettings
 import ModelPlanWire
 import Security
 
@@ -165,6 +166,22 @@ protocol ReaderKeyItems: Sendable {
     /// True when no item is left.
     nonisolated func forget(_ provider: String) async -> Bool {
         await run { Self.gone($0.delete(provider)) && Self.gone($0.delete(Self.spare(provider))) }
+    }
+
+    /// A reset can follow an interrupted replacement or a reset of the engine's files.
+    /// Try both names for every provider, even when one deletion fails.
+    public func resetKeys() async -> Bool {
+        await serially {
+            await self.run { items in
+                var complete = true
+                for provider in ReaderKeyProvider.allCases {
+                    for account in [provider.rawValue, Self.spare(provider.rawValue)] {
+                        if !Self.gone(items.delete(account)) { complete = false }
+                    }
+                }
+                return complete
+            }
+        }
     }
 
     private nonisolated static func gone(_ status: OSStatus) -> Bool { status == errSecSuccess || status == errSecItemNotFound }

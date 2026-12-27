@@ -189,6 +189,33 @@ private actor VaultEngine: EngineClient {
 }
 
 @MainActor final class ReaderKeyVaultTests: XCTestCase {
+    func testAppResetDeletesBothNamesWithoutReadingKeysOrNeedingRecords() async {
+        let accounts = ReaderKeyProvider.allCases.flatMap { [$0.rawValue, $0.rawValue + ".replacement"] }
+        let items = MemoryItems(Journal(), Dictionary(uniqueKeysWithValues: accounts.map { ($0, keyA) }))
+        items.block(.denied)
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let success = await vault.resetKeys()
+        XCTAssertTrue(success)
+        for account in accounts { XCTAssertNil(items.key(account)) }
+        XCTAssertTrue(items.readAccounts.isEmpty)
+        let repeated = await vault.resetKeys()
+        XCTAssertTrue(repeated)
+    }
+
+    func testAppResetReportsRefusalAndSkipsUnsignedBuilds() async {
+        let journal = Journal()
+        let items = MemoryItems(journal, [spare: keyA])
+        let unsigned = ReaderKeyVault(items: items, keepsKeys: false)
+        let skipped = await unsigned.resetKeys()
+        XCTAssertFalse(skipped)
+        XCTAssertTrue(journal.take().isEmpty)
+        items.failDeletes(ofSpare: true)
+        let signed = ReaderKeyVault(items: items, keepsKeys: true)
+        let success = await signed.resetKeys()
+        XCTAssertFalse(success)
+        XCTAssertNotNil(items.key(spare))
+    }
+
     private struct Setup { let backend: AppServerReaderKeyBackend; let engine: VaultEngine; let items: MemoryItems; let vault: ReaderKeyVault; let journal: Journal }
     /// `grant` answers the consent grant of the provider's scope; it is noted as "allow".
     private func setup(fileKey: String? = nil, item: String? = nil, inKeychain: Bool = false, keepsKeys: Bool = true,

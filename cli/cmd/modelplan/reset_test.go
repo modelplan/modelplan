@@ -175,6 +175,29 @@ func TestResetStaysInsideAProfileRoot(t *testing.T) {
 	}
 }
 
+func TestAppResetFilesAfterKeychainDeletion(t *testing.T) {
+	_, cache := releasedState(t, nil)
+	resetSeams(t, true, nil, false)
+	resetKeychain = true
+	if err := quota.KeepManualKeyInKeychain(cache, "zai", "global"); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"app-reset-files", "--confirm"}
+	if code, out, _ := consentRun([]string{"app-reset-files", "--preview"}, ""); code != 0 || !strings.Contains(out, cache) || !present(quota.ManualKeyPath(cache)) {
+		t.Fatal("the preview must list the data folder without removing the record")
+	}
+	if code, _, _ := consentRun(args, ""); code != exitBusy || !present(quota.ManualKeyPath(cache)) {
+		t.Fatal("an open app must stop the file reset")
+	}
+	resetAppRunning = func() (bool, error) { return false, nil }
+	if code, _, _ := consentRun(args[:1], ""); code != exitUsage || !present(quota.ManualKeyPath(cache)) {
+		t.Fatal("file reset needs confirmation")
+	}
+	if code, out, errOut := consentRun(args, ""); code != 0 || present(quota.ManualKeyPath(cache)) {
+		t.Fatalf("file reset after app deletion: exit %d: %s%s", code, out, errOut)
+	}
+}
+
 // Keys pasted in the signed Mac app stay in its Keychain items, which the command neither reads nor
 // removes. It says so before and after the removal. With the engine's record of such a key the reset
 // ends as incomplete; without one it still never claims to be complete on macOS.
