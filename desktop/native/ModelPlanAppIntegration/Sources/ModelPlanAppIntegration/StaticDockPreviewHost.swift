@@ -3111,8 +3111,10 @@ struct DockHelpInteraction: Equatable {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""
         } else if failed, let failure = row.cardFailure {
+            let card = teSurface(teTapePreview).rows.first { $0.memberId == input.id }?.card
             (conclusion, reason) = TEWidgetCardWords.failedRead(failure, reason: row.reason, nextStep: row.nextStep,
-                                                               now: now, chinese: !english)
+                now: now, chinese: !english, signInCause: card.map { english ? $0.cause.en : $0.cause.zh },
+                signInStep: card.map { english ? $0.nextStep.en : $0.nextStep.zh })
         } else if failed {
             let observed = row.cardReadingState == .errorLastGood
                 ? row.cardObservedAt(selectedWindowID: spokenWindowID) : nil

@@ -375,7 +375,7 @@ public enum EngineDeadlineFacts {
                 (failureCode != nil && failureCode != "ok")
             if value.status == .ready, member.isStable, member.subscriptionRef == member.id,
                row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired {
-                if hasReading, let observed = date(member.account.observedAt), observed <= context.now {
+                if hasReading || failed, let observed = date(member.account.observedAt), observed <= context.now {
                     successfulReads[member.id] = (row.id, observed)
                 } else if failed, let previous = lastSuccessfulReads[member.id],
                           previous.rowID == row.id, previous.at <= context.now {
@@ -603,7 +603,7 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
-            if failed && account.observedAt == nil {
+            if failed && !hasReading {
                 let code = failureCode ?? message.0.code.rawValue
                 presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id]?.at,
                     expiredSignInTool: code == "login_expired" ? member.name(english: english) : nil)

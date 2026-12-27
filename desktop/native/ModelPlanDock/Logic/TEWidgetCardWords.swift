@@ -4,14 +4,17 @@ import Foundation
 /// Issue #2088: the hover card's decided lines that are built from readings. The card states facts and never advises.
 public enum TEWidgetCardWords {
     public static func failedRead(_ failure: DockCardFailure, reason: String, nextStep: String,
-                                  now: Date, chinese: Bool) -> (conclusion: String, basis: String) {
+                                  now: Date, chinese: Bool, signInCause: String? = nil,
+                                  signInStep: String? = nil) -> (conclusion: String, basis: String) {
         let date = failure.lastSuccessfulReadAt.flatMap { $0 <= now ? $0 : nil }
         guard let tool = failure.expiredSignInTool else {
             return (TEWidgetTime.cannotRead(lastReadAt: date, now: now, chinese: chinese),
                     [reason, nextStep].filter { !$0.isEmpty }.joined(separator: " · "))
         }
-        let cause = chinese ? "? 登录过期" : "? Sign-in expired"
-        let step = chinese ? "重新登录 \(tool) 后再读" : "Sign in to \(tool) again"
+        let cause = signInCause.flatMap { $0.isEmpty ? nil : "? " + $0 }
+            ?? (chinese ? "? 登录过期" : "? Sign-in expired")
+        let step = signInStep.flatMap { $0.isEmpty ? nil : $0 }
+            ?? (chinese ? "重新登录 \(tool) 后再读" : "Sign in to \(tool) again")
         guard let date else { return (cause, step) }
         let label = chinese ? " · 上次成功 " : " · last ok "
         return (cause + label + TEWidgetTime.lastRead(date, now: now, chinese: chinese), step)
