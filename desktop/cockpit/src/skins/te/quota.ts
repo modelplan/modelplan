@@ -14,6 +14,8 @@ import { accountWorkingUntil } from '../../session-activity.js';
 import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
+/** The four physical subscription keys repeat on each page. */
+export const subscriptionKeyNumber = (index: number) => index % PAGE_SIZE + 1;
 /** How long an activity record counts as running. The age of a quota reading is Go's (quotaDisplay), never compared here. */
 export const STALE_MS = 10 * 60_000;
 

@@ -10,13 +10,15 @@ import { teEventMonthDay, teQuotaNoun, teQuotaWords } from '../../../strings/te/
 import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import { readAt } from '../page.js';
+import { resetAlertName } from '../quota-events.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
   const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
   const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
-    c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
+    c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null,
+    (member, language) => resetAlertName(c, member, language))
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
   const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;

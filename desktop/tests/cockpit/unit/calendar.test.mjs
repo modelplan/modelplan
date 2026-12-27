@@ -447,27 +447,8 @@ const lifecycle=(mutate)=>{
  return data;
 };
 
-test('#3956 a regular rollover after confirmation keeps the card’s not_arrived answer in Deck news and calendar',async()=>{
+test('12-03 D466: a confirmed direct reset says this Mac has not seen it until the weekly period changes, then settles',async()=>{
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
- const {newsLive}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
- // D3494ResetArrivalTests.testARegularResetNearAnAnnouncementIsNotAnArrival
- const data=lifecycle(({data,account,weekly,ev,iso})=>{
-  weekly.resetsAt=iso(NOW+7*86400e3-1800e3);
-  data.details.resetEvents=[ev('c','confirmed',{
-   publishedAt:iso(NOW-3600e3),confirmedAt:iso(NOW-3600e3),
-   arrivals:[{subscriptionRef:account.subscriptionRef,state:'not_arrived'}],
-  })];
- });
- const item=calendarModel(data,NOW).items.find(x=>x.kind==='official');
- assert.deepEqual([newsLive(data.details.resetEvents[0],data,NOW),item.news,item.stage,item.note],
-  [true,true,'confirmed','weeklyNotSeen']);
-});
-
-test('12-03 D466: a confirmed direct reset settles on the matching subscription’s arrival',async()=>{
- const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
- const {itemWords}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
- const {setLanguage}=await import('../../../cockpit/.tmp/compiled/shared/runtime/i18n.js');
- setLanguage('en');
  const confirmed=({ev,iso,account})=>ev('c','confirmed',{confirmedAt:iso(NOW-3600e3),schedule:{from:iso(NOW-3600e3),through:iso(NOW-3600e3),precision:'exact'},
   arrivals:[{subscriptionRef:account.subscriptionRef,state:'not_arrived'}]});
  const before=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];});
@@ -476,74 +457,13 @@ test('12-03 D466: a confirmed direct reset settles on the matching subscription�
  const after=lifecycle(c=>{
   const event=confirmed(c);
   event.arrivals[0]={subscriptionRef:c.account.subscriptionRef,state:'arrived',arrivedAt:c.iso(NOW-1800e3)};
+  c.weekly.resetsAt=c.iso(NOW+7*86400e3-1800e3);
   c.data.details.resetEvents=[event];
  });
  const done=calendarModel(after,NOW).items.find(x=>x.kind==='official');
- assert.deepEqual([done.stage,done.note],['observed','accountReset']);
- assert.equal(itemWords(done,'en'),'This account reset at '+hhmm(NOW-1800e3));
- assert.equal(done.news,false);
+ assert.deepEqual([done.stage,done.note],['observed','weeklyObserved']);
  const stale=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];c.account.valueState='stale';});
  assert.equal(calendarModel(stale,NOW).items.find(x=>x.kind==='official').note,'readingStale');
-});
-
-test('#3956 the calendar keeps each matching account’s answer, even when the arrived reading ages or disappears',async()=>{
- const {calendarModel,filterModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
- const {itemWords}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
- const {cautionItems}=await import('../../../cockpit/.tmp/compiled/src/caution.js');
- const {setLanguage}=await import('../../../cockpit/.tmp/compiled/shared/runtime/i18n.js');
- setLanguage('en');
- for(const status of ['announced','confirmed'])for(const valueState of ['current','none']){
-  let first,second;
-  const data=lifecycle(({data,account,ev,iso})=>{
-   first=account.subscriptionRef;second='0123456789abcdef';
-   if(second===first)second='fedcba9876543210';
-   const row=data.projection.rows[0],peer=structuredClone(account);
-   peer.subscriptionRef=second;peer.plan={...peer.plan,name:{en:'Beta',zh:'乙'}};
-   account.plan={...account.plan,name:{en:'Alpha',zh:'甲'}};
-   account.valueState=valueState;account.freshUntil=iso(NOW-1);
-   row.accounts.push(peer);
-   data.subscriptions.push({subscriptionRef:second,accounts:[]});
-   data.details.resetEvents=[ev('c',status,{publishedAt:iso(NOW-3600e3),confirmedAt:iso(NOW-3600e3),
-    schedule:{from:iso(NOW+3600e3),through:iso(NOW+3600e3),precision:'exact'},
-    arrivals:[{subscriptionRef:first,state:'arrived',arrivedAt:iso(NOW-1800e3)},{subscriptionRef:second,state:'not_arrived'}]})];
-  });
-  const model=calendarModel(data,NOW),official=m=>m.items.filter(x=>x.kind==='official');
-  assert.equal(official(model).length,2);
-  const a=filterModel(model,first),b=filterModel(model,second);
-  assert.match(a.subs[0].name.en,/Alpha$/);assert.match(b.subs[0].name.en,/Beta$/);
-  const [arrived]=official(a),[waiting]=official(b);
-  assert.deepEqual([arrived.status,arrived.stage,arrived.news],[status,'observed',false]);
-  assert.equal(itemWords(arrived,'en'),'This account reset at '+hhmm(NOW-1800e3));
-  assert.deepEqual([waiting.stage,waiting.note,waiting.news],status==='confirmed'?['confirmed','weeklyNotSeen',true]:['due',null,true]);
-  const alerts=cautionItems(data,NOW,25).filter(x=>x.topic==='news');
-  assert.deepEqual(alerts.map(x=>x.member),[second]);
-  assert.match(alerts[0].text.en,/Beta/);
-  if(status==='announced'){
-   const event=data.details.resetEvents[0];
-   event.schedule={from:new Date(NOW-3600e3).toISOString(),through:new Date(NOW-3600e3).toISOString(),precision:'exact'};
-   const past=calendarModel(data,NOW);
-   assert.equal(official(filterModel(past,first))[0].stage,'observed');
-   assert.equal(official(filterModel(past,second))[0].stage,'awaiting');
-  }
- }
-});
-
-test('#3956 a missing, unrelated or inconclusive answer leaves the reset unknown for this account',async()=>{
- const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
- const {noteWords}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
- const {setLanguage}=await import('../../../cockpit/.tmp/compiled/shared/runtime/i18n.js');
- setLanguage('en');
- for(const answer of ['missing','other','cannot_tell']){
-  const data=lifecycle(({data,account,ev,iso})=>{
-   const event=ev('c','confirmed',{confirmedAt:iso(NOW-3600e3)});
-   if(answer==='other')event.arrivals=[{subscriptionRef:'another',state:'arrived',arrivedAt:iso(NOW-1800e3)}];
-   if(answer==='cannot_tell')event.arrivals=[{subscriptionRef:account.subscriptionRef,state:answer}];
-   data.details.resetEvents=[event];
-  });
-  const item=calendarModel(data,NOW).items.find(x=>x.kind==='official');
-  assert.deepEqual([item.stage,item.note,item.news],['confirmed','weeklyUnknown',true],answer);
-  assert.equal(noteWords(item),'It is unknown whether this account has reset');
- }
 });
 
 test('12-03 D537: an announcement past its time awaits confirmation, and leaves the calendar 24 h after it',async()=>{

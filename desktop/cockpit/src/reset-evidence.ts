@@ -33,15 +33,17 @@ export function noteReserveReadings(data:WireCockpitData,now:number):void {for(c
 
 /** This Mac's evidence for `e` on member `m` at `now`. */
 export function localEvidence(data:WireCockpitData,m:Member,e:WireResetEvent,now:number):LocalEvidence {
- const account=m.account,arrival=resetArrival(e,account.subscriptionRef);
- if(account.valueState==='none')return {...NO_EVIDENCE,arrival};
+ const account=m.account;if(account.valueState==='none')return NO_EVIDENCE;
  // A reading is fresh only until its own freshUntil: the snapshot keeps valueState 'current' while the cockpit stays open (ghglm P1).
  const until=ms(account.freshUntil),fresh=account.valueState==='current'&&(until===null||until>now),confirmed=ms(e.confirmedAt)??ms(e.publishedAt)??now;
  const around=reserveLedger.around(m.key,confirmed);
- return {readable:true,fresh,arrival,reserveCount:around.count,reserveBaseline:around.baseline};
+ return {readable:true,fresh,arrival:resetArrival(e,account.subscriptionRef),reserveCount:around.count,reserveBaseline:around.baseline};
 }
 /** The stage and account note of `e` on `m` (the one answer every surface reads). */
 export function stateOf(data:WireCockpitData,m:Member,e:WireResetEvent,now:number):ResetState {
  noteReserveReading(data,m,now);
- return resetState(e,now,localEvidence(data,m,e,now));
+ const state=resetState(e,now,e.status==='confirmed'?localEvidence(data,m,e,now):NO_EVIDENCE);
+ // The old calendar only has notes for the original reading states.
+ if(state.note==='weeklyUnknown')return {...state,note:null};
+ return state;
 }

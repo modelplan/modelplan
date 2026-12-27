@@ -9,8 +9,7 @@ import {cockpitMembers} from './members.js';
 import {memberColours} from './session-binding.js';
 import {currentWindow,isAPIAccount} from './prototype-data-adapter.js';
 import {exact,record} from './schema.js';
-import {matchesReset,newsLive} from './news-clock.js';
-import {resetArrival} from './reset-lifecycle.js';
+import {newsLive} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {exactMoment} from './reset-lifecycle.js';
 import {planWidePeakRowID} from './provider-facts.js';
@@ -147,18 +146,16 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
  // Announced (or confirmed) public resets for the user's rows, still current.
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // A plan-scoped announcement belongs to that plan's subscription only (as the alert list and the key dot join it).
+  const found=members.findIndex(m=>m.row.id===e.rowId&&!isAPIAccount(m.account)&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id))),sub=found<0?null:found;
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);
-  if(published===null||expires===null||expires<=now)continue;
+  if(sub===null||published===null||expires===null||expires<=now)continue;
   const at=effectiveAt(e.schedule);
   // D466 (macrevb-1290-2): the same news clock as the key dot, the reserve "+1" and the alert list. An announcement is
   // drawn while it is news; a timed one also until its time passes. An untimed banked reset leaves with the others.
-  for(const [sub,member] of members.entries()){
-   if(!matchesReset(e,member)||isAPIAccount(member.account)||resetArrival(e,member.account.subscriptionRef)==='arrived')continue;
-   if(!newsLive(e,data,now,member)&&!(at!==null&&at>now))continue;
-   // A banked reset (+1) is placed where the website puts it: the stated time, else the day it was published.
-   if(e.kind==='reset_credit'){spans.push({sub,kind:e.status==='confirmed'?'creditConfirmed':'credit',from:at??published,to:at,count:1});continue;}
-   spans.push({sub,kind:e.status==='confirmed'?'confirmed':'announced',from:Math.min(published,now),to:at!==null&&at>=Math.min(published,now)?at:null,count:null});
-  }
+  if(!newsLive(e,data,now)&&!(at!==null&&at>now))continue;
+  // A banked reset (+1) is placed where the website puts it: the stated time, else the day it was published.
+  if(e.kind==='reset_credit'){spans.push({sub,kind:e.status==='confirmed'?'creditConfirmed':'credit',from:at??published,to:at,count:1});continue;}
+  spans.push({sub,kind:e.status==='confirmed'?'confirmed':'announced',from:Math.min(published,now),to:at!==null&&at>=Math.min(published,now)?at:null,count:null});
  }
  const clip=<T,>(xs:T[],n:number)=>xs.slice(0,n);
  // Peak rules exist for a declared plan, and for a subscription the tool reads itself whose provider publishes plan-wide

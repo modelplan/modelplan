@@ -178,6 +178,21 @@ test('macrev2-1289-4 the shared restart fixture: only the engine answer retires 
  }
 });
 
+test('#3956 a regular rollover after confirmation keeps the alert for the card’s not_arrived account',()=>{
+ // D3494ResetArrivalTests.testARegularResetNearAnAnnouncementIsNotAnArrival
+ const {data,e}=withWeekly(T0+30*MIN,'direct_reset'),account=data.projection.rows[0].accounts[0];
+ data.details.resetEvents=[e];
+ e.arrivals=[{subscriptionRef:account.subscriptionRef,state:'not_arrived'}];
+ const alerts=()=>cautionItems(data,T0+H,25).filter(x=>x.topic==='news');
+ assert.equal(newsLive(e,data,T0+H),true);
+ assert.equal(alerts().length,1);
+ for(const answer of [undefined,[{subscriptionRef:'other',state:'arrived',arrivedAt:iso(T0+MIN)}],
+  [{subscriptionRef:account.subscriptionRef,state:'cannot_tell'}]]){
+  e.arrivals=answer;
+  assert.equal(alerts().length,1);
+ }
+});
+
 test('#3956 arrival for one subscription leaves the other subscription’s news live',async()=>{
  const {cockpitMembers}=await import('../../../cockpit/.tmp/compiled/src/members.js');
  const {drawnNews}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');

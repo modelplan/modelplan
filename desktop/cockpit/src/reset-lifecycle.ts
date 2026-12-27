@@ -8,7 +8,7 @@ import type {WireResetArrival,WireResetEvent} from '../generated/wire.js';
 
 export type ResetStage='announced'|'due'|'awaiting'|'confirmed'|'observed'|'expired';
 /** An arrival can precede public confirmation. */
-export type AccountNote='weeklyNotSeen'|'accountReset'|'weeklyUnknown'|'creditNotSeen'|'creditObserved'|'readingStale'|'readingUnreadable';
+export type AccountNote='weeklyNotSeen'|'weeklyObserved'|'weeklyUnknown'|'creditNotSeen'|'creditObserved'|'readingStale'|'readingUnreadable';
 
 /** Only the engine can identify a direct reset for this subscription. Older replies may omit arrivals. */
 export function resetArrival(e:WireResetEvent,ref:string|null):WireResetArrival['state'] {
@@ -72,7 +72,7 @@ export function resetState(e:WireResetEvent,now:number,local:LocalEvidence=NO_EV
  const credit=e.kind==='reset_credit';
  const expires=ms(e.expiresAt);
  if(expires!==null&&expires<=now)return {stage:'expired',note:null};
- if(observed(e,local))return {stage:'observed',note:credit?'creditObserved':'accountReset'};
+ if(observed(e,local))return {stage:'observed',note:credit?'creditObserved':'weeklyObserved'};
  if(e.status==='confirmed'){
   if(!local.readable)return {stage:'confirmed',note:'readingUnreadable'};
   if(!local.fresh)return {stage:'confirmed',note:'readingStale'};

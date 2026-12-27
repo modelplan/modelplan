@@ -5,7 +5,6 @@
 import AppKit
 import ImageIO
 import XCTest
-import WebKit
 @testable import ModelPlanCockpitWeb
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
@@ -66,7 +65,9 @@ import ModelPlanWire
         let out = try output("TEARRIVAL_DECK_OUTPUT")
         // The page reads this Mac's clock, so the Deck's scene is around the present instant.
         let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
-        let data = try cockpit(scene, Self.announced(scene))
+        let waiting = scene.event(Self.reset, "announced", published: -3_600, through: 3_600,
+                                  arrivals: [scene.answer(Self.a, "not_arrived"), scene.answer(Self.b, "not_arrived")])
+        let states = [("arrived", try cockpit(scene, Self.announced(scene))), ("both-waiting", try cockpit(scene, waiting))]
         let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -81,6 +82,14 @@ import ModelPlanWire
         application.setActivationPolicy(.regular)
         defer { application.setActivationPolicy(savedPolicy) }
 
+        for (state, data) in states {
+            try await captureDeck(data, state: state, owner: owner, bundle: bundle, out: out)
+        }
+    }
+
+    private func captureDeck(_ data: WireCockpitData, state: String, owner: CockpitConsoleOwner,
+                             bundle: VerifiedCockpitBundle, out: URL) async throws {
+        let application = NSApplication.shared
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
                 let dark = finish.appearance == .night
@@ -106,111 +115,13 @@ import ModelPlanWire
                 @MainActor func lit(_ id: String) -> Bool { deck.lastFrame?.lamps.first { $0.partId == id + "-lamp" }?.state == .orange }
                 // Both accounts have their key before the picture.
                 try await wait("the Quota page with both accounts") { lit("key-page-quota") && lamps().contains("key-sub-2-lamp") }
-                try await picture(window, to: out.appendingPathComponent("quota-arrived-\(finish.name)-\(locale).png"))
+                try await picture(window, to: out.appendingPathComponent("quota-\(state)-\(finish.name)-\(locale).png"))
 
                 let alerts = try XCTUnwrap(deck.input.parts["key-alert"])
                 XCTAssertTrue(alerts.accessibilityPerformPress(), "the Alerts key took no press")
                 try await wait("the Alerts page") { lit("key-alert") }
-                try await picture(window, to: out.appendingPathComponent("alerts-arrived-\(finish.name)-\(locale).png"))
+                try await picture(window, to: out.appendingPathComponent("alerts-\(state)-\(finish.name)-\(locale).png"))
             }
-        }
-    }
-
-    // MARK: - Rocket reset news (#3956)
-
-    func testCaptureTheResetArrivalCalendar() async throws {
-        let out = try output("ROCKETARRIVAL_CALENDAR_OUTPUT")
-        let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
-        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("d3956-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: profile) }
-        let owner = CockpitConsoleOwner(bundle: root,
-            settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")))
-        owner.hasSubscriptions = { true }
-        let application = NSApplication.shared
-        try standInForTheFrontWindow()
-        let savedPolicy = application.activationPolicy()
-        application.setActivationPolicy(.regular)
-        defer { application.setActivationPolicy(savedPolicy) }
-
-        for finish in Self.finishes {
-            for (locale, language) in Self.locales {
-                let dark = finish.appearance == .night
-                owner.appearance = .init(theme: dark ? .night : .day, locale: language == .english ? .en : .zhCN,
-                                         profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .graphite : .grey)
-                for state in ["not-arrived", "cannot-tell", "arrived", "two-accounts"] {
-                    let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
-                    let two = state == "two-accounts", arrived = state == "arrived"
-                    var answers = [arrived || two ? scene.arrived(Self.a, at: -60) :
-                        scene.answer(Self.a, state == "cannot-tell" ? "cannot_tell" : "not_arrived")]
-                    if two { answers.append(scene.answer(Self.b, "not_arrived")) }
-                    var event = scene.event(Self.reset, arrived ? "announced" : "confirmed", published: -180, arrivals: answers)
-                    event["kind"] = "direct_reset"
-                    if !arrived { event["confirmedAt"] = scene.iso(-120) }
-                    let data = try cockpit(scene, event, without: two ? nil : Self.b)
-                    let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1),
-                                              verified: bundle)
-                    defer { page.discard() }
-                    page.updateRange(.today)
-                    var rendered = false
-                    page.onFailure = { XCTFail("Page failure: \($0)") }
-                    page.onRendered = { rendered = true }
-                    page.onReady = { [weak page] in
-                        if let ticket = page?.queryTicket { page?.display(data, ticket: ticket) }
-                    }
-                    page.open()
-                    application.activate(ignoringOtherApps: true)
-                    let window = try XCTUnwrap(page.window)
-                    window.center()
-                    window.makeKeyAndOrderFront(nil)
-                    try await wait("a rendered Rocket page") { rendered }
-                    let web = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? WKWebView }.first)
-                    let suffix = "\(state)-\(finish.name)-\(locale).png"
-                    try await checkRocket(web, selector: ".eng-keys .ek-news", count: arrived ? 0 : 1)
-                    try await checkRocket(web, selector: ".pg-overview .mfd-alerts li.al-blue", count: arrived ? 0 : 1)
-                    if arrived || state == "not-arrived" {
-                        try await picture(window, to: out.appendingPathComponent("band-" + suffix))
-                    }
-                    try await openCalendar(web, in: window)
-                    try await checkRocket(web, selector: ".cal-page[data-view=today] .ag-chip.official", count: two ? 2 : 1)
-                    try await checkRocket(web, selector: ".cal-news", count: arrived ? 0 : 1)
-                    let fits = try await web.evaluateJavaScript("""
-                        Array.from(document.querySelectorAll('.cal-news, .ag-ad')).every(e =>
-                            e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)
-                        """) as? Bool
-                    XCTAssertEqual(fits, true, "Clipped reset news: " + suffix)
-                    try await picture(window, to: out.appendingPathComponent("calendar-today-" + suffix))
-                }
-            }
-        }
-    }
-
-    private func checkRocket(_ web: WKWebView, selector: String, count: Int) async throws {
-        let end = ContinuousClock.now.advanced(by: .seconds(10))
-        repeat {
-            let found = try await web.evaluateJavaScript("document.querySelectorAll('\(selector)').length") as? Int
-            if found == count { return }
-            try await Task.sleep(for: .milliseconds(30))
-        } while ContinuousClock.now < end
-        XCTFail("Expected \(count) matches for \(selector)")
-    }
-
-    private func openCalendar(_ web: WKWebView, in window: NSWindow) async throws {
-        // The production page requires a trusted press. Use the live key's centre in window coordinates.
-        let centre = try await web.evaluateJavaScript("""
-            (() => {
-                const r = document.querySelector('[data-mfd="page:calendar"]').getBoundingClientRect()
-                return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]
-            })()
-            """)
-        let xy = try XCTUnwrap(centre as? [Double])
-        let point = web.convert(NSPoint(x: CGFloat(xy[0]) * web.bounds.width, y: CGFloat(xy[1]) * web.bounds.height), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            window.sendEvent(event)
         }
     }
 
@@ -303,10 +214,10 @@ import ModelPlanWire
 
     /// The engine's cockpit reply with the card's rows and event: the checked-in wire capture, without its own sessions,
     /// alerts and history.
-    private func cockpit(_ scene: D3494Scene, _ event: [String: Any], without: String? = nil) throws -> WireCockpitData {
+    private func cockpit(_ scene: D3494Scene, _ event: [String: Any]) throws -> WireCockpitData {
         let capture = Self.repository().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-        let projection = try XCTUnwrap(try scene.reply([event], without: without)["projection"] as? [String: Any])
+        let projection = try XCTUnwrap(try scene.reply([event])["projection"] as? [String: Any])
         let accounts = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first?["accounts"] as? [[String: Any]])
         root["projection"] = projection
         var subscriptions: [[String: Any]] = []

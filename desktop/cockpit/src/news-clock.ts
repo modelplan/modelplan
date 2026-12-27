@@ -165,16 +165,16 @@ type Member=ReturnType<typeof cockpitMembers>[number];
 export const matchesReset=(e:WireResetEvent,m:Member)=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id));
 const arrived=(e:WireResetEvent,m:Member)=>resetArrival(e,m.account.subscriptionRef)==='arrived';
 
-/** The alert list shows one entry per event. Prefer a matching subscription that still has news. */
-export function newsMember(e:WireResetEvent,members:readonly Member[]):Member|undefined {
- const matching=members.filter(m=>matchesReset(e,m));
- return matching.find(m=>!arrived(e,m))??matching[0];
+/** Only matching subscriptions still waiting for this reset contribute to its alert. */
+export function waitingMembers(e:WireResetEvent,members:readonly Member[]):Member[] {
+ return members.filter(m=>matchesReset(e,m)&&!arrived(e,m));
 }
 
 export function newsRetired(e:WireResetEvent,data:WireCockpitData,now:number,member?:Member):boolean {
  if(pendingRetired(e,now))return true;
- const target=member??newsMember(e,cockpitMembers(data));
- return !!target&&arrived(e,target);
+ if(member)return arrived(e,member);
+ const matching=cockpitMembers(data).filter(m=>matchesReset(e,m));
+ return matching.length>0&&matching.every(m=>arrived(e,m));
 }
 /** Whether a reset event is news on the cockpit now: the shared clock, minus the retirements above. Every surface (key
  *  dot, reserve "+1", alert list, calendar news line) asks this. */
@@ -186,8 +186,7 @@ export const newsLive=(e:WireResetEvent,data:WireCockpitData,now:number,member?:
 export function drawnNews(data:WireCockpitData,now?:number):WireResetEvent[] {
  const members=cockpitMembers(data);
  return (data.details?.resetEvents??[]).filter(e=>{
-  const member=newsMember(e,members);
-  return !!member&&(now===undefined||!newsRetired(e,data,now,member));
+  return now===undefined?members.some(m=>matchesReset(e,m)):!pendingRetired(e,now)&&waitingMembers(e,members).length>0;
  });
 }
 /** D466 (macrevb-1290-1 round 2): the mark a surface puts on what it draws for an announcement (`data-news`, space

@@ -16,10 +16,6 @@ final class DesignCapture3515: XCTestCase {
         try run("D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck", writingTo: "TEARRIVAL_DECK_OUTPUT")
     }
 
-    func testHostedDesignCapture3956RocketResetNews() throws {
-        try run("D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCalendar", writingTo: "ROCKETARRIVAL_CALENDAR_OUTPUT")
-    }
-
     /// The run that started this test already built it, so the same test bundle runs it. The child shares this process's
     /// output, so its first compile or test error reaches the workflow's annotation.
     private func run(_ test: String, writingTo variable: String) throws {

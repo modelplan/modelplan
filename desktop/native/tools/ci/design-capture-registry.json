@@ -2036,42 +2036,15 @@
         "quota-arrived-silver-en-US.png",
         "quota-arrived-silver-zh-CN.png",
         "quota-arrived-black-en-US.png",
-        "quota-arrived-black-zh-CN.png"
-      ],
-      "verifier": null
-    },
-    "3956-rocket-reset-news": {
-      "filter": "DesignCapture3515/testHostedDesignCapture3956RocketResetNews",
-      "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
-      ],
-      "swiftFlags": [],
-      "npmBuild": true,
-      "outputs": [
-        "band-not-arrived-silver-en-US.png",
-        "band-not-arrived-silver-zh-CN.png",
-        "band-not-arrived-black-en-US.png",
-        "band-not-arrived-black-zh-CN.png",
-        "band-arrived-silver-en-US.png",
-        "band-arrived-silver-zh-CN.png",
-        "band-arrived-black-en-US.png",
-        "band-arrived-black-zh-CN.png",
-        "calendar-today-not-arrived-silver-en-US.png",
-        "calendar-today-not-arrived-silver-zh-CN.png",
-        "calendar-today-not-arrived-black-en-US.png",
-        "calendar-today-not-arrived-black-zh-CN.png",
-        "calendar-today-cannot-tell-silver-en-US.png",
-        "calendar-today-cannot-tell-silver-zh-CN.png",
-        "calendar-today-cannot-tell-black-en-US.png",
-        "calendar-today-cannot-tell-black-zh-CN.png",
-        "calendar-today-arrived-silver-en-US.png",
-        "calendar-today-arrived-silver-zh-CN.png",
-        "calendar-today-arrived-black-en-US.png",
-        "calendar-today-arrived-black-zh-CN.png",
-        "calendar-today-two-accounts-silver-en-US.png",
-        "calendar-today-two-accounts-silver-zh-CN.png",
-        "calendar-today-two-accounts-black-en-US.png",
-        "calendar-today-two-accounts-black-zh-CN.png"
+        "quota-arrived-black-zh-CN.png",
+        "alerts-both-waiting-silver-en-US.png",
+        "alerts-both-waiting-silver-zh-CN.png",
+        "alerts-both-waiting-black-en-US.png",
+        "alerts-both-waiting-black-zh-CN.png",
+        "quota-both-waiting-silver-en-US.png",
+        "quota-both-waiting-silver-zh-CN.png",
+        "quota-both-waiting-black-en-US.png",
+        "quota-both-waiting-black-zh-CN.png"
       ],
       "verifier": null
     },

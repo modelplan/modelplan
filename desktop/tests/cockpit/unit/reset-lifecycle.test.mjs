@@ -42,11 +42,11 @@ test('confirmed, this Mac still shows the old week: the note says so (and never 
 
 test('a fresh arrival settles the reset, an unknown answer leaves it confirmed',()=>{
  const c=ev('c','confirmed',{confirmedAt:iso(T+H),schedule:exact(T+H)});
- assert.deepEqual(resetState(c,T+2*H,fresh({arrival:'arrived'})),{stage:'observed',note:'accountReset'});
+ assert.deepEqual(resetState(c,T+2*H,fresh({arrival:'arrived'})),{stage:'observed',note:'weeklyObserved'});
  assert.deepEqual(resetState(c,T+2*H,fresh({arrival:'cannot_tell'})),{stage:'confirmed',note:'weeklyUnknown'});
  assert.equal(resetState(c,T+2*H,fresh()).stage,'confirmed');
- assert.deepEqual(resetState(c,T+2*H,fresh({arrival:'arrived',fresh:false})),{stage:'observed',note:'accountReset'});
- assert.deepEqual(resetState(c,T+2*H,{...NO_EVIDENCE,arrival:'arrived'}),{stage:'observed',note:'accountReset'});
+ assert.deepEqual(resetState(c,T+2*H,fresh({arrival:'arrived',fresh:false})),{stage:'observed',note:'weeklyObserved'});
+ assert.deepEqual(resetState(c,T+2*H,{...NO_EVIDENCE,arrival:'arrived'}),{stage:'observed',note:'weeklyObserved'});
 });
 
 test('a banked reset is seen only when a count read after the confirmation exceeds the count read before it',()=>{

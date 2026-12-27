@@ -76,17 +76,22 @@ const sentences = list => list.locator('li > span').evaluateAll(spans =>
 
 // WebKit counterpart of D3515ResetArrivalCaptureTests.testCaptureTheResetArrivalDeck.
 for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
-  test(`#3956 the TE alert names only the waiting account (${theme}, ${locale})`, async ({ page }) => {
+  for (const state of ['arrived', 'both-waiting', 'different-plans', 'offset-key'])
+  test(`#3956 the TE alert names the waiting account or the tool (${state}, ${theme}, ${locale})`, async ({ page }) => {
     const data = listFixture();
     const row = data.projection.rows[0], first = row.accounts[0], second = structuredClone(first);
     second.subscriptionRef = 'fedcba9876543210';
     second.accountLocator = second.subscriptionRef;
     first.plan.name = second.plan.name = { en: 'Pro', zh: 'Pro' };
+    if (state === 'different-plans') second.plan.name = { en: 'Plus', zh: 'Plus' };
     for (const account of [first, second]) for (const window of account.windows) window.remainingPercent = 80;
     row.accounts = [first, second];
-    data.projection.rows = [row];
-    data.subscriptions = row.accounts.map(account => ({ subscriptionRef: account.subscriptionRef,
-      accounts: [{ tool: row.id, account: structuredClone(account) }] }));
+    const other = data.projection.rows[2];
+    other.accounts = [{ ...structuredClone(first), subscriptionRef: '00000000000000ab', accountLocator: '00000000000000ab' }];
+    data.projection.rows = state === 'offset-key' ? [other, row] : [row];
+    data.subscriptions = data.projection.rows.flatMap(tool => tool.accounts.map(account => ({
+      subscriptionRef: account.subscriptionRef, accounts: [{ tool: tool.id, account: structuredClone(account) }],
+    })));
     data.details.subscriptions = [];
     data.details.forecasts = [];
     data.details.resetEvents = [{ version: 1, id: 'reset', rowId: row.id, provider: 'openai', kind: 'direct_reset',
@@ -95,14 +100,18 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       arrivals: [{ subscriptionRef: first.subscriptionRef, state: 'arrived', arrivedAt: later(-1/6) },
         { subscriptionRef: second.subscriptionRef, state: 'not_arrived' }],
       source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+    if (state === 'both-waiting') data.details.resetEvents[0].arrivals[0] = { subscriptionRef: first.subscriptionRef, state: 'not_arrived' };
     const { list } = await openList(page, data, locale, theme);
     const alert = list.locator('[data-news]');
     await expect(alert).toHaveCount(1);
-    await expect(alert).toContainText('Pro 2');
+    const key = await page.locator('[data-role=te-subscription] b').nth(state === 'offset-key' ? 2 : 1).innerText();
+    const name = state === 'both-waiting' ? 'Codex' : state === 'different-plans' ? 'Codex Plus' : 'Codex Pro ' + key;
+    const sentence = locale === 'en' ? name + ' announced reset ~12:30' : name + ' 官方公告约 12:30 重置';
+    await expect(alert.locator('span')).toHaveText(sentence);
     expect(await wrapped(list)).toEqual([]);
     const directory = process.env.MODELPLAN_ROCKET_RESET_CAPTURE_OUT;
     const suffix = (theme === 'day' ? 'silver' : 'black') + '-' + (locale === 'en' ? 'en-US' : locale);
-    if (directory) await page.screenshot({ path: join(directory, '3515-te-reset-arrival-deck', 'alerts-arrived-' + suffix + '.png') });
+    if (directory && (state === 'arrived' || state === 'both-waiting')) await page.screenshot({ path: join(directory, '3515-te-reset-arrival-deck', 'alerts-' + state + '-' + suffix + '.png') });
   });
 }
 

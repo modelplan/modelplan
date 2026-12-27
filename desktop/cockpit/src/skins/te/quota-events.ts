@@ -5,15 +5,25 @@ import { resetArrival } from '../../reset-lifecycle.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teGlanceWords } from '../../strings/te/quota.js';
 import { readAt } from './page.js';
-import { planWide, readingCurrent, returnsWithinQuota } from './quota.js';
+import { planWide, readingCurrent, returnsWithinQuota, subscriptionKeyNumber } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { HOUR, nextUnblockedReset, tapeSpan } from './tape.js';
 
 /** Two subscriptions of one tool are told apart by their plan. */
-function memberName(c: TE, row: QuotaRow) {
-  const twin = row.account?.plan.name && c.rows.filter(other => other.row.id === row.row.id).length > 1 ? c.local(row.account.plan.name) : '';
-  return [c.local(row.row.name), twin].filter(Boolean).join(' ');
+function memberName(c: TE, row: QuotaRow, local = c.local) {
+  const twin = row.account?.plan.name && c.rows.filter(other => other.row.id === row.row.id).length > 1 ? local(row.account.plan.name) : '';
+  return [local(row.row.name), twin].filter(Boolean).join(' ');
+}
+
+/** Use the quota lane label, adding the printed key only when that label is shared. */
+export function resetAlertName(c: TE, member: string, language: 'en' | 'zh-CN') {
+  const row = c.rows.find(other => other.id === member);
+  if (!row) return undefined;
+  const local = (name: {en: string; zh: string}) => language === 'en' ? name.en : name.zh;
+  const label = memberName(c, row, local);
+  const shared = c.rows.some(other => other !== row && other.row.id === row.row.id && memberName(c, other, local) === label);
+  return shared ? label + ' ' + subscriptionKeyNumber(c.rows.indexOf(row)) : label;
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';

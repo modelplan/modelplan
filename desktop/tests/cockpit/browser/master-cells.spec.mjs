@@ -8,17 +8,15 @@
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
-import {join} from 'node:path';
 
 test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const NOW=Date.parse('2026-11-27T12:00:00Z'),iso=minutes=>new Date(NOW+minutes*60000).toISOString();
-async function open(page,data,locale='zh-CN',before=[],finish){
+async function open(page,data,locale='zh-CN',before=[]){
  await page.addInitScript(()=>{window.sent=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.sent.push(JSON.parse(raw));}}}};});
  await page.clock.setFixedTime(new Date(NOW));
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
- const settings=finish?{skin:finish==='silver'?'grey':'graphite',shell:{...shell,range:'today'}}:{shell};
- expect(await receive(send('load',{appearance:{...appearance,locale,theme:finish==='silver'?'day':'night'},...settings,redBelow:25}))).toBe(true);
+ expect(await receive(send('load',{appearance:{...appearance,locale},shell,redBelow:25}))).toBe(true);
  for(const [type,fields] of before)expect(await receive(send(type,fields))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
@@ -129,93 +127,25 @@ test('macrevb-1290-6 a privacy clear drops the seen set before the next display'
  await expect(page.locator('[data-role=subscription-column][data-col]')).toHaveCount(3);
 });
 
-// A regular rollover keeps the dot and list row until the engine reports arrival for this subscription.
-test('macrevb-1290-7 a direct reset retires on the engine answer for the account',async({page})=>{
+// macrevb-1290-7, through the page: a confirmed direct reset stays news while the weekly cycle began before the
+// confirmation (four minutes earlier); once the reading shows a cycle that began after it, the key dot and the list row
+// retire together.
+test('macrevb-1290-7 a direct reset retires only when the window restarted after the confirmation',async({page})=>{
  const {data,account,sync}=fixture(2);
  const row=data.projection.rows[0],week=account(0).windows[1];
  const confirmedAt=NOW-10*60000,cycle=start=>{Object.assign(week,{durationSeconds:604800,resetsAt:new Date(start+7*864e5).toISOString()});sync();};
  data.details.resetEvents=[{version:1,id:'direct-1127',provider:'openai',rowId:row.id,kind:'direct_reset',status:'confirmed',publishedAt:new Date(confirmedAt-36e5).toISOString(),confirmedAt:new Date(confirmedAt).toISOString(),expiresAt:iso(7*1440),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
  cycle(confirmedAt-4*60000);
- const event=data.details.resetEvents[0],subscriptionRef=account(0).subscriptionRef;
- event.arrivals=[{subscriptionRef,state:'not_arrived'}];
  const {send,receive}=await open(page,data,'en');
  const dot=page.locator('.eng-keys [data-role=scope-key][data-sub]').first().locator('.ek-news');
  await expect(dot).toHaveCount(1);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);
  cycle(confirmedAt+60000);
- expect(await receive(send('display',{data}))).toBe(true);
- await expect(dot).toHaveCount(1);
- await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(1);
- event.arrivals=[{subscriptionRef,state:'arrived',arrivedAt:new Date(confirmedAt+60000).toISOString()}];
+ data.details.resetEvents[0].arrivals=[{subscriptionRef:account(0).subscriptionRef,state:'arrived',arrivedAt:new Date(confirmedAt+60000).toISOString()}];
  expect(await receive(send('display',{data}))).toBe(true);
  await expect(dot).toHaveCount(0);
  await expect(page.locator('.pg-overview .mfd-alerts li.al-blue')).toHaveCount(0);
 });
-
-for(const finish of ['silver','black'])for(const locale of ['en','zh-CN'])
- for(const state of ['not-arrived','cannot-tell','arrived','two-accounts','two-accounts-same-plan'])
- test(`#3956 ${state}, ${finish}, ${locale}`,async({page})=>{
-  const samePlan=state==='two-accounts-same-plan',two=state==='two-accounts'||samePlan,arrived=state==='arrived';
-  const {data,account}=fixture(two?2:1);
-  const row=data.projection.rows[0],first=account(0);
-  row.name={en:'Codex',zh:'Codex'};
-  if(two){
-   const peer=account(1);
-   first.plan.name=samePlan?{en:'Pro 200',zh:'Pro 200'}:{en:'Alpha',zh:'甲'};
-   peer.plan.name=samePlan?first.plan.name:{en:'Beta',zh:'乙'};
-   row.accounts.push(peer);
-   data.projection.rows.pop();
-  }
-  data.subscriptions=row.accounts.map(a=>({subscriptionRef:a.subscriptionRef,accounts:[{tool:row.id,account:structuredClone(a)}]}));
-  data.details.subscriptions=[];
-  const answer=(a,state)=>({subscriptionRef:a.subscriptionRef,state,...(state==='arrived'?{arrivedAt:iso(-10)}:{})});
-  data.details.resetEvents=[{version:1,id:'reset-capture',rowId:row.id,provider:'openai',kind:'direct_reset',
-   status:arrived?'announced':'confirmed',publishedAt:iso(-30),...(arrived?{}:{confirmedAt:iso(-20)}),expiresAt:iso(1440),
-   arrivals:[answer(first,arrived||two?'arrived':state==='cannot-tell'?'cannot_tell':'not_arrived'),...(two?[answer(row.accounts[1],'not_arrived')]:[])],
-   source:{kind:'publication',publicationId:'0123456789abcdef01234567'}}];
-  await open(page,data,locale,[],finish);
-  const dots=page.locator('.eng-keys .ek-news'),alerts=page.locator('.pg-overview .mfd-alerts li.al-blue');
-  await expect(dots).toHaveCount(arrived?0:1);
-  await expect(alerts).toHaveCount(arrived?0:1);
-  if(two)await expect(alerts).toContainText(samePlan?'Pro 200 2':locale==='en'?'Beta':'乙');
-  const directory=process.env.MODELPLAN_ROCKET_RESET_CAPTURE_OUT;
-  const suffix=finish+'-'+(locale==='en'?'en-US':locale)+'.png';
-  if(directory&&(state==='not-arrived'||arrived))await page.screenshot({path:join(directory,'3956-rocket-reset-news','band-'+state+'-'+suffix)});
-  await page.locator('.mfd-pk [data-mfd="page:calendar"]').click();
-  const calendar=page.locator('.pg-calendar .cal-page');
-  await expect(calendar).toHaveAttribute('data-view','today');
-  const chips=calendar.locator('.ag-chip.official'),news=calendar.locator('.cal-news');
-  await expect(chips).toHaveCount(two?2:1);
-  await expect(news).toHaveCount(arrived?0:1);
-  if(arrived||two)await expect(chips.filter({hasText:locale==='en'?'Reset':'已重置'})).toHaveClass(/past/);
-  if(samePlan){
-   await expect(chips.filter({hasText:'Pro 200 1'})).toHaveClass(/past/);
-   await expect(chips.filter({hasText:'Pro 200 2'})).toHaveClass(/news/);
-   await expect(news).toContainText('Pro 200 2');
-   const dot=await news.locator('.al-dot').boundingBox();
-   const sentence=await news.locator('span').boundingBox();
-   expect(dot.x+dot.width).toBeLessThanOrEqual(sentence.x);
-   expect(dot.width).toBeGreaterThanOrEqual(8);
-   // Match the hosted calendar capture, including the all-day lane and its two complete chips.
-   const sizes=await calendar.locator('.cal-news, .ag-ad, .ag-chip.official').evaluateAll(elements=>elements.map(e=>({
-    element:e.className,width:e.clientWidth,scrollWidth:e.scrollWidth,height:e.clientHeight,scrollHeight:e.scrollHeight,
-   })));
-   for(const size of sizes){
-    expect(size.scrollWidth,JSON.stringify(size)).toBeLessThanOrEqual(size.width);
-    expect(size.scrollHeight,JSON.stringify(size)).toBeLessThanOrEqual(size.height);
-   }
-  }
-  if(!arrived){
-   await expect(news).toContainText(locale==='en'?(state==='cannot-tell'?'Reset status unknown':'Reset not seen yet'):(state==='cannot-tell'?'本账号重置情况未知':'本账号尚未见重置'));
-   const fit=await news.locator('span').evaluate(e=>{
-    const row=e.parentElement.getBoundingClientRect(),text=e.getBoundingClientRect();
-    return {width:text.width,available:row.right-text.left,height:text.height,lineHeight:parseFloat(getComputedStyle(e).lineHeight)};
-   });
-   expect(fit.width,JSON.stringify(fit)).toBeLessThanOrEqual(fit.available+.5);
-   expect(fit.height,JSON.stringify(fit)).toBeLessThanOrEqual(fit.lineHeight+1);
-  }
-  if(directory)await page.screenshot({path:join(directory,'3956-rocket-reset-news','calendar-today-'+state+'-'+suffix)});
- });
 
 // D504: weekly window resetting within 12 h with 25 % or more left and no run-out forecast: line 2 is the teal hint, on that
 // window only (the 5h cell keeps its own line); a forecast before the reset or under 25 % left brings the old lines back.

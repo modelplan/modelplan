@@ -3,7 +3,7 @@
 // escaped once before the prototype's trusted HTML renderer; its fmt wrapper
 // does not escape again. All non-text substitutions use closed vocabularies.
 import {ht} from '../../host-text.js';
-import {accountLabel,subscriptionName,updatedCopy,accountState} from '../../account-line.js';
+import {accountLabel,updatedCopy,accountState} from '../../account-line.js';
 import {effectiveRedBelow,effectiveYellowBelow} from '../../threshold.js';
 import type {WireCockpitData,WireWindow,WireAccount} from '../../../generated/wire.js';
 import type {Appearance} from '../../bridge.js';
@@ -128,11 +128,8 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
  const shortOf=(row:typeof members[number]['row'])=>{const name=locale==='en'?row.name.en:row.name.zh;return name.split(' / ')[0]!.trim()||name;};
  const shortCount=new Map<string,number>();for(const m of members)shortCount.set(shortOf(m.row),(shortCount.get(shortOf(m.row))??0)+1);
  const keyNames=new Map<string,string>();
- for(const m of members){
-  const s=shortOf(m.row),shared=m.row.accounts.length>1;
-  keyNames.set(m.key,shared?subscriptionName(members,m,locale,s):(shortCount.get(s)??0)>1?accountLabel(s,m.account,locale):s);
- }
- const accounts=members.map(member=>{const {key,row,account}=member;
+ for(const m of members){const s=shortOf(m.row);keyNames.set(m.key,(shortCount.get(s)??0)>1?accountLabel(s,m.account,locale):s);}
+ const accounts=members.map(({key,row,account})=>{const member={key,row,account};
   const file=engineMarkFile(row.vendorKey||row.id),brand=file?{colour:colours.get(key)!,logo:file}:null;
   const name=locale==='en'?row.name.en:row.name.zh,label=accountLabel(name,account,locale);
   const ids=new Map<string,number>(),bases=new Map<string,number>(),meanings=new Map<string,number>(),semantics=new Map<WireWindow,string>();
@@ -144,7 +141,7 @@ export function renderPrototypeEngine(data:WireCockpitData,locale:Appearance['lo
   const extras=account.windows.filter(w=>!general(w)).map(w=>({...convert(w),period:role(w),named:!!w.modelScope||namedLimitKeys.has(w.limitKey),name:esc(locale==='en'?w.label.en:w.label.zh),label:esc(locale==='en'?w.label.en:w.label.zh),scope:{label:esc(locale==='en'?w.label.en:w.label.zh)}}));
   // D466: a reset announcement is news on the key (one blue dot) and, once a banked reset is confirmed, a "+1" in the
   // reserve, both for its news clock only (DOCK-3.7-05). It never reaches a quota cell.
-  const live=(data.details?.resetEvents??[]).filter(e=>newsLive(e,data,now,member));
+  const live=(data.details?.resetEvents??[]).filter(e=>e.rowId===row.id&&(!e.planIds?.length||e.planIds.includes(account.plan.id))&&newsLive(e,data,now));
   // b8-owner-73: the dot speaks for ONE event (the newest phase); a confirmation that names its announcement replaces it, and
   // an older confirmed event no longer turns a newer announcement solid. Only the shown event is marked as seen.
   // 12-03 design: the dot only asks while the message is still to be read (announced, due, confirmed); a past-due message awaiting
