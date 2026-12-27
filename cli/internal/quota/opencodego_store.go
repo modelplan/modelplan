@@ -167,8 +167,15 @@ func plainOpenCodeKey(key string) string {
 
 // openCodeGoStorePresent: OpenCode's store has an opencode-go entry (existence only, as detection checks it).
 func openCodeGoStorePresent() bool {
+	return Paths{}.openCodeGoStorePresent()
+}
+
+func (p Paths) openCodeGoStorePresent() bool {
 	home, _ := os.UserHomeDir()
-	return detect.Env{Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB")}.OpenCodeGoStorePresent()
+	return detect.Env{
+		Home: home, DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"),
+		OpenCodeStoreFilesOnly: p.diagnosticsOnly,
+	}.OpenCodeGoStorePresent()
 }
 
 // OpenCode Go key sources (D90 order, D529 last). Each source is sent only under its own scope.
@@ -310,6 +317,10 @@ func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *native
 	case openCodeGoFromEnv:
 		key, basis = nativeDetectedKey(p, x), nativeIdentityBasis(x)
 	case openCodeGoFromStore:
+		if p.diagnosticsOnly {
+			// Selection checked file presence and the join checked the capture stamp.
+			return x.KeySet
+		}
 		live := openCodeGoStoreLive(admissionFor(p).Fence())
 		if !live() {
 			return false
