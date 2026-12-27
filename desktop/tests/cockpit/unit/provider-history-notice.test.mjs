@@ -201,13 +201,46 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/);
   assert.match(cell, /te-home-line-two">Observed locally</);
   assert.doesNotMatch(home(true).detailRows(row).join(''), /%/);
-  // A measured subscription keeps its share when the local count disappears.
-  const share = home(true).detailRows(other).join('');
-  assert.match(share, /50% of measured usage/);
-  assert.match(home(true, 'zh-CN').detailRows(other).join(''), /占已统计用量的 50%/);
+  // The same two readings give 50% in both ranges, with wording that names the omission.
+  const shares = (en, zh) => {
+    for (const [locale, wording] of [['en', en], ['zh-CN', zh]]) {
+      for (const detail of home(true, locale).detailRows(other)) assert.match(detail, wording);
+    }
+  };
+  shares(/50% excl\. local counts/, /不含本地计数占 50%/);
+  const fourth = 'abcdefabcdefabcd';
+  data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: fourth });
+  rows.push({ ...row, id: fourth, account: { ...row.account, subscriptionRef: fourth } });
+  // A local count takes precedence over a missing record.
+  shares(/50% excl\. local counts/, /不含本地计数占 50%/);
+  const unassigned = { source: row.row.id, subscriptionRef: null, state: 'unbound', sessions: 1, tokens: { total: 0, output: 0, complete: true } };
+  const window = { bindings: [unassigned] };
+  data.history.usage = { today: window, recent7d: window };
+  // Unassigned history takes precedence over both a local count and a missing record.
+  shares(/50% of assigned usage/, /占已归到账号用量的 50%/);
+  rows.pop();
+  data.subscriptions.pop();
+  delete data.history.usage;
   data.history.localCounts = [];
-  assert.equal(share, home(true).detailRows(other).join(''));
+  shares(/50% of measured usage/, /占已统计用量的 50%/);
   assert.match(home(true).column(row), /No record/);
+  const zero = { ...measured, tokens: 0 };
+  data.history.subscriptions.push({ subscriptionRef: row.id, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
+  data.history.usage = { today: window, recent7d: window };
+  assert.match(home(true).column(row), /Unassigned history/);
+  shares(/50% of assigned usage/, /占已归到账号用量的 50%/);
+  // Only the week has unassigned tokens. Today's empty binding is harmless.
+  const empty = { ...unassigned, sessions: 0 };
+  const unlisted = { ...unassigned, source: 'codex' };
+  data.history.usage.today = { bindings: [empty, unlisted] };
+  data.history.usage.recent7d = { bindings: [{ ...empty, tokens: { ...empty.tokens, total: 42 } }] };
+  const [today, week] = home(true).detailRows(other);
+  assert.match(today, /50% of all subscriptions/);
+  assert.match(week, /50% of assigned usage/);
+  data.history.usage.today = { bindings: [{ ...empty, tokens: { ...empty.tokens, output: 42 } }] };
+  shares(/50% of assigned usage/, /占已归到账号用量的 50%/);
+  data.history.subscriptions.pop();
+  delete data.history.usage;
   // The only measured subscription has no share to draw.
   rows.splice(2);
   assert.doesNotMatch(home(true).detailRows(other).join(''), /%/);

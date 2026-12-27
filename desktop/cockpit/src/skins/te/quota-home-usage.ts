@@ -39,10 +39,12 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
 
   const history = c.model?.data.history?.coverage === 'local-history' ? c.model.data.history : null;
   const bindings = history?.usage?.[committedRange === 'today' ? 'today' : committedRange === '7d' ? 'recent7d' : 'recent30d']?.bindings;
+  const unassignedTools = new Set(bindings?.filter(binding => binding.subscriptionRef === null &&
+    (binding.sessions || binding.tokens.total || binding.tokens.output)).map(binding => sessionTool(binding.source)));
+  const hasUnassigned = c.rows.some(row => unassignedTools.has(row.row.id));
   // #2609: a zero counts only what the account can claim, so it is no proof of no use beside unassigned history.
   function emptyLine(row: QuotaRow, used?: boolean) {
-    const unassigned = bindings?.some(binding => binding.subscriptionRef === null && sessionTool(binding.source) === row.row.id &&
-      (binding.sessions || binding.tokens.total || binding.tokens.output));
+    const unassigned = unassignedTools.has(row.row.id);
     if (used && !unassigned) return '';
     const [title, text] = unassigned ? [teWhereWords[locale].unboundHistory, words.unassignedHistory] : [words.unusedRangeTitle, words.unusedRange];
     return '<small class="te-home-line-two" title="' + html(title) + '">' + html(text) + '</small>';
@@ -109,8 +111,12 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const compatible = measured.filter(value => value.unit === usage.unit);
     const total = compatible.reduce((sum, value) => sum + value.tokens, 0);
     // #3192: the share of a single subscription is 100% and says nothing, so it is not drawn.
+    // Name unassigned history first, then local counts, then missing figures.
+    const shareOf = hasUnassigned ? words.shareOfAssigned :
+      values.size > measured.length ? words.shareExcludingLocal :
+      compatible.length < c.rows.length ? words.shareOfMeasured : words.shareOf;
     const share = !usage.localObserved && compatible.length > 1 && compatible.length === measured.length ?
-      words.shareOf(Math.round(100 * usage.tokens / total), compatible.length === c.rows.length) : '';
+      shareOf(Math.round(100 * usage.tokens / total)) : '';
     // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';

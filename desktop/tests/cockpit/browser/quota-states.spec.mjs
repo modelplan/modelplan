@@ -4,6 +4,7 @@
 // (test.fail) naming the pull request that changes the code. No pictures. Fixed clock, synthetic subscriptions only.
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, openSubscriptions, panelTool, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
 
@@ -974,6 +975,50 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
     expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
   }
 });
+
+// #3775: use the same three scenes and finishes as the native Deck captures.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (const locale of LOCALES) {
+  for (const [scenario, en, zh] of [
+    ['share-no-record', '50% of measured usage', '占已统计用量的 50%'],
+    ['share-local-count', '50% excl. local counts', '不含本地计数占 50%'],
+    ['share-unassigned', '50% of assigned usage', '占已归到账号用量的 50%'],
+  ]) test(`Deck share fits beside Usage (${scenario}, ${finish}, ${locale})`, async ({ page }) => {
+    const data = teEdgeFixture(scenario);
+    const d = deck(page, locale);
+    await d.open({ data, now: edgeClock, theme, range: '7d', scope: 'all', hiddenMembers: [] });
+    await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+    await d.openRow();
+    await page.evaluate(() => document.fonts.ready);
+    for (const range of ['today', '7d']) {
+      const detail = page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] .te-home-usage-detail`);
+      const model = detail.locator('.te-home-line-one');
+      const line = detail.locator('.te-home-line-two');
+      await expect(detail).toBeInViewport({ ratio: 1 });
+      await expect(model).toContainText(locale === 'en' ? 'Top model' : '主力');
+      await expect(line).toContainText(locale === 'en' ? en : zh);
+      await expect(line.locator('button')).toHaveText(locale === 'en' ? 'See Usage' : '看「用量」页');
+      const layout = await line.evaluate(node => {
+        const text = document.createRange();
+        text.selectNodeContents(node.firstChild);
+        const share = text.getBoundingClientRect();
+        const link = node.querySelector('button').getBoundingClientRect();
+        const above = node.previousElementSibling.getBoundingClientRect();
+        const cell = node.getBoundingClientRect();
+        const list = node.closest('[data-role=quota-home-window-scroll]').getBoundingClientRect();
+        return {
+          boxes: { share, link, above, cell, list },
+          visible: above.top >= list.top && cell.bottom <= list.bottom,
+          fits: node.scrollWidth <= node.clientWidth && share.left >= cell.left && link.right <= cell.right,
+          // WebKit rounds inline text and button edges independently to fractions of a pixel.
+          oneLine: text.getClientRects().length === 1 && Math.round(share.right) <= Math.round(link.left) &&
+            share.top < link.bottom && link.top < share.bottom,
+          clear: above.bottom <= Math.min(share.top, link.top),
+        };
+      });
+      expect(layout, range + ' ' + JSON.stringify(layout.boxes)).toMatchObject({ visible: true, fits: true, oneLine: true, clear: true });
+    }
+  });
+}
 
 /* ---------- transitions ---------- */
 

@@ -1984,6 +1984,35 @@
       ],
       "verifier": null
     },
+    "3775-te-usage-share": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3775UsageShare",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-share-no-record-silver-en-US.png",
+        "deck-share-no-record-silver-zh-CN.png",
+        "deck-share-no-record-black-en-US.png",
+        "deck-share-no-record-black-zh-CN.png",
+        "deck-share-local-count-silver-en-US.png",
+        "deck-share-local-count-silver-zh-CN.png",
+        "deck-share-local-count-black-en-US.png",
+        "deck-share-local-count-black-zh-CN.png",
+        "deck-share-unassigned-silver-en-US.png",
+        "deck-share-unassigned-silver-zh-CN.png",
+        "deck-share-unassigned-black-en-US.png",
+        "deck-share-unassigned-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
     "3691-te-no-usage-source": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture3691",
       "harnessFiles": [
