@@ -12,7 +12,7 @@ func TestAgyBlockedFiveHourShowsExhausted(t *testing.T) {
 	if turn || e.Status != "ok" {
 		t.Fatalf("turn=%v %+v", turn, e)
 	}
-	if got, want := antigravityKinds(e), "five_hour 100 -,weekly 100 reset"; got != want {
+	if got, want := antigravityKinds(e), "five_hour 100 reset,weekly 100 reset"; got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
 }
@@ -29,9 +29,9 @@ func agyWeeklyExhausted(fiveHour string) []byte {
 func TestAgyBlockedFiveHourAbsentResetForms(t *testing.T) {
 	blocked := `"disabled":true,"description":"` + antigravityWeeklyBlockNote + `"`
 	for _, c := range []struct{ name, reset, want string }{
-		{"omitted", "", "five_hour 100 -,weekly 100 reset"},
-		{"null", `,"reset_time":null`, "five_hour 100 -,weekly 100 reset"},
-		{"empty", `,"reset_time":""`, "five_hour 100 -,weekly 100 reset"},
+		{"omitted", "", "five_hour 100 reset,weekly 100 reset"},
+		{"null", `,"reset_time":null`, "five_hour 100 reset,weekly 100 reset"},
+		{"empty", `,"reset_time":""`, "five_hour 100 reset,weekly 100 reset"},
 		{"own reset", `,"reset_time":"2099-01-01T00:00:00Z"`, "five_hour 100 reset,weekly 100 reset"},
 	} {
 		e, _ := parseAntigravityAgy(agyWeeklyExhausted(blocked+c.reset), now)

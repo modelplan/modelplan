@@ -315,6 +315,87 @@ func TestAntigravityRetryMirrorDroppedDistinctRetryKept(t *testing.T) {
 	}
 }
 
+func TestAntigravityUnlinkedStepResponses(t *testing.T) {
+	a := agAccess(t)
+	for _, tc := range []struct {
+		name                 string
+		generation, step     agFix
+		retries, stepRetries []agFix
+		input                int64
+		availability         string
+	}{
+		{"distinct", agFix{input: 100, response: "a"}, agFix{input: 100, response: "b"}, nil, nil, 200, "ok"},
+		{"same", agFix{input: 100, response: "a"}, agFix{input: 100, response: "a"}, nil, nil, 100, "ok"},
+		{"unkeyed", agFix{input: 100}, agFix{input: 100}, nil, nil, 100, "partial"},
+		{"missing generation ID", agFix{input: 100}, agFix{input: 100, response: "b"}, nil, nil, 100, "partial"},
+		{"matches retry", agFix{input: 100, response: "a"}, agFix{input: 100, response: "b"},
+			[]agFix{{input: 100, response: "b"}}, nil, 200, "ok"},
+		{"unkeyed retry", agFix{input: 100, response: "a"}, agFix{input: 100, response: "b"},
+			[]agFix{{input: 5}}, nil, 105, "partial"},
+		{"distinct step retry", agFix{input: 100, response: "a"}, agFix{input: 100, response: "a"},
+			nil, []agFix{{input: 5, response: "b"}}, 105, "ok"},
+		// Synthetic case. ccusage fa4fdc22 loader/tests.rs shows primary
+		// mirrors, but no unlinked pair with primary and retry swapped.
+		{"reversed", agFix{input: 100}, agFix{input: 5}, []agFix{{input: 5}}, []agFix{{input: 100}}, 105, "partial"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			blob := agStepBlob("", &tc.step, 0)
+			for _, retry := range tc.stepRetries {
+				blob = agPutBytes(blob, 28, agRetry(retry))
+			}
+			agWriteDB(t, path, agDB{
+				gens:  map[int64][]byte{1: agGenBlob("Gemini 3 Pro", &tc.generation, agBase(), tc.retries, nil)},
+				steps: map[int64][]byte{7: blob},
+				traj:  [][]byte{agPutBytes(nil, 2, agTS(agBase(), 0))},
+			})
+			for _, typed := range []bool{false, true} {
+				if typed {
+					agTypeSteps(t, path)
+				}
+				r := agRead(t, a, path)
+				if r.Availability != tc.availability || len(r.Rows) != 1 || n64(r.Rows[0].Input) != tc.input {
+					t.Fatalf("typed %t: want %d input and %s, got %+v", typed, tc.input, tc.availability, r)
+				}
+			}
+		})
+	}
+}
+
+func TestAntigravityLegacyUnlinkedMirrorMerges(t *testing.T) {
+	a := agAccess(t)
+	for _, tc := range []struct {
+		name string
+		step agFix
+	}{
+		{"cache read", agFix{input: 100, response: "a", cacheRead: 50}},
+		{"identity bridge", agFix{input: 100, response: "a", message: "alias", cacheRead: 50}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			gens := map[int64][]byte{
+				1: agGenBlob("Gemini 3 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, nil),
+			}
+			if tc.step.message != "" {
+				// Only the step ties this generation's message ID to response a.
+				gens[2] = agGenBlob("Gemini 3 Pro", &agFix{input: 100, message: "alias"}, agBase(), nil, nil)
+			}
+			agWriteDB(t, path, agDB{
+				gens:  gens,
+				steps: map[int64][]byte{7: agStepBlob("", &tc.step, 0)},
+			})
+			r := agRead(t, a, path)
+			row := agFindRow(r, "gemini-3-pro")
+			if r.Availability != "ok" || len(r.Rows) != 1 || row == nil {
+				t.Fatalf("expected one complete row, got %s and %d rows", r.Availability, len(r.Rows))
+			}
+			if n64(row.Input) != 100 || n64(row.CacheRead) != 50 {
+				t.Fatalf("want 100 input and 50 cache read, got %d and %d", n64(row.Input), n64(row.CacheRead))
+			}
+		})
+	}
+}
+
 func TestAntigravityStepsStayOutBesideGenerations(t *testing.T) {
 	a := agAccess(t)
 	answer := agFix{input: 100}
