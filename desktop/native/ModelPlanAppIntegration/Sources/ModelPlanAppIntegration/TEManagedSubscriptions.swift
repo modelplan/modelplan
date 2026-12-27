@@ -393,11 +393,11 @@ import ModelPlanWire
     private func clearReconnectedTools(_ facts: WireConsentFacts) {
         let allowed = Set(facts.scopes.filter { $0.state == .allowed }.map(\.tool))
         for tool in editor.snapshot?.preferences.te.removedSubscriptions ?? [] where allowed.contains(tool) {
-            recordRemoval(tool, removed: false)
+            Self.recordRemoval(tool, removed: false, editor: editor, refresh: refresh)
         }
     }
 
-    private func recordRemoval(_ tool: String, removed: Bool) {
+    private static func recordRemoval(_ tool: String, removed: Bool, editor: SettingsEditor, refresh: (() -> Void)?) {
         guard (editor.snapshot?.preferences.te.removedSubscriptions?.contains(tool) == true) != removed else { return }
         Task { [editor] in
             do {
@@ -405,7 +405,28 @@ import ModelPlanWire
             } catch {
                 await editor.reload()
             }
-            self.refresh?()
+            refresh?()
+        }
+    }
+
+    /// The consent entry outlives the window. Only the first accepted readback can settle
+    /// this removal, even if the user has closed the panel or opened a new manager.
+    private func trackRemoval(_ notice: PermissionNotice, after before: UUID) {
+        let controller = entry.controller
+        let save: @MainActor (WireConsentFacts) -> Void = { [weak self, editor] facts in
+            guard notice.applied(to: facts) else { return }
+            Self.recordRemoval(notice.tool, removed: true, editor: editor, refresh: self?.refresh)
+        }
+        if let facts = controller.facts, controller.acceptedFactsCallbackToken != before {
+            save(facts)
+            return
+        }
+        var observer: UUID?
+        observer = controller.observe { [weak controller] in
+            guard let controller, let facts = controller.facts,
+                  controller.acceptedFactsCallbackToken != before, let observer else { return }
+            controller.removeObserver(observer)
+            save(facts)
         }
     }
 
@@ -416,9 +437,6 @@ import ModelPlanWire
 
     private func resolve(_ id: String, _ notice: PermissionNotice, facts: WireConsentFacts) {
         if notice.applied(to: facts) {
-            if case .remove = notice.intent.mutation, notice.state != .failed {
-                recordRemoval(notice.tool, removed: true)
-            }
             notices[id] = nil
         } else if notice.state != .failed {
             notice.state = .failed
@@ -464,6 +482,9 @@ import ModelPlanWire
         else { state = .committed }
         let notice = PermissionNotice(intent: confirmation.intent, row: row, window: window,
                                       state: state, alreadyDenied: alreadyDenied)
+        if case .remove = confirmation.intent.mutation, attempt == .sent {
+            trackRemoval(notice, after: before)
+        }
         notices[row.id] = notice
         if let facts = controller.facts, before != controller.acceptedFactsCallbackToken {
             resolve(row.id, notice, facts: facts)
