@@ -46,7 +46,7 @@ const REPO = "modelplan/modelplan", NEW = `https://github.com/${REPO}/pull/9`;
 const BOT = { login: "github-actions[bot]", id: 41898282 }, PERSON = { login: "someone", id: 5 };
 const mirror = (number, version, { user = BOT, repo = REPO } = {}) =>
   ({ number, user, head: { ref: `data/sync-${version}-${number}00`, repo: { full_name: repo } } });
-function publish(open) {
+function publish(open, missing = "") {
   const dir = mkdtempSync(path.join(tmpdir(), "data-sync-"));
   try {
     const at = name => path.join(dir, name), script = fileURLToPath(new URL("./data-sync.mjs", import.meta.url));
@@ -63,6 +63,11 @@ function publish(open) {
     stub("git", 'if [ "$1" = status ]; then echo " M data/plans.json"; fi');
     stub("gh", `case "$1 $2" in
   "api --paginate") if [ -e created ]; then cat after.json; else cat before.json; fi ;;
+  "pr view") echo "data/sync-0.27.26-900 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
+  "api repos/"*) case "$2" in
+    *"/${missing}/runs?head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&event=workflow_dispatch") echo 0 ;;
+    *) echo 1 ;;
+  esac ;;
   "pr create") touch created; echo ${NEW} ;;
 esac`);
     execFileSync("bash", ["-c", step], { cwd: dir, stdio: "pipe", env: { ...process.env, PATH: `${at("bin")}${path.delimiter}${process.env.PATH}`,
@@ -72,6 +77,7 @@ esac`);
       opened: calls.some(c => c.startsWith("gh pr create ")),
       pushed: calls.some(c => c.startsWith("git push ")),
       closed: calls.filter(c => c.startsWith("gh pr close ")),
+      dispatched: calls.filter(c => c.startsWith("gh workflow run ")),
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -87,7 +93,15 @@ test("#3322: a newer release closes the open mirror of an older one, with the re
 });
 
 test("#3322: an open mirror of the published release is left alone and no second one is opened", () => {
-  assert.deepEqual(publish([mirror(1, "0.27.26")]), { opened: false, pushed: false, closed: [] });
+  assert.deepEqual(publish([mirror(1, "0.27.26")]), { opened: false, pushed: false, closed: [], dispatched: [] });
+});
+
+test("#3645: a held mirror retries only the missing dispatch at its head", () => {
+  for (const workflow of ["ci.yml", "repo-checks.yml"]) {
+    const result = publish([mirror(9, "0.27.26")], workflow);
+    assert.deepEqual(result.dispatched, [`gh workflow run ${workflow} --ref data/sync-0.27.26-900`]);
+    assert.equal(result.opened, false);
+  }
 });
 
 test("#3338: a held release still closes the older mirror without opening a second one", () => {

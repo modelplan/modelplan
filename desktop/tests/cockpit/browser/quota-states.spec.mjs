@@ -669,6 +669,33 @@ const STATES = {
       await d.openRow('Claude Code');
     }),
   ],
+  'monthly-overage': [false, true].map(full => check(
+    full ? 'paid until day five, then included' : 'unavailable until day five, then included',
+    async d => {
+      const [paid, blocked, included] = words('monthly-overage', d.locale);
+      const legend = d.page.locator('[data-role=te-tape-legend]');
+      await d.page.addInitScript(() => localStorage.setItem('te-tape-hover-help', '1'));
+      for (const theme of ['day', 'night']) {
+        const month = win('month', { left: 0, full, reset: after(5 * 1440) });
+        const plan = sub('copilot', { name: 'Copilot', ref: '0000000000000036', windows: [month] });
+        await d.open({ ...opened(plan, { range: '30d' }), theme });
+        const bands = d.page.locator('.te-month-track rect');
+        await expect(bands).toHaveCount(2);
+        const first = bands.first(), second = bands.last();
+        await expect(first).toHaveClass(full ? 'te-tape-metered' : 'te-tape-unavailable');
+        await expect(first).toHaveAttribute('height', full ? '3' : '1');
+        await expect(second).toHaveClass('te-tape-available');
+        await expect(second).toHaveAttribute('x', '56.3');
+        await expect(second).toHaveAttribute('width', '281.7');
+        await first.hover();
+        await expect(legend).toBeVisible();
+        await expect(legend).toHaveText(pattern(full ? paid : blocked));
+        await second.hover();
+        await expect(legend).toBeVisible();
+        await expect(legend).toHaveText(pattern(included));
+      }
+    }, full ? both('#3857') : {},
+  )),
   'announced-reset': [
     check('the line with the time', async d => {
       await d.open(nextReset('announced'));
