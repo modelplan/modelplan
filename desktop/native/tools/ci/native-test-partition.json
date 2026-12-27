@@ -143,6 +143,11 @@
           "reason": "requires the output directory set by the hosted design-captures workflow",
           "ownMacSkipsToo": true
         },
+        "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCalendar": {
+          "leg": "gui",
+          "reason": "opt-in capture of the Rocket calendar with a reset: runs only with ROCKETARRIVAL_CALENDAR_OUTPUT naming an output directory, which no CI leg supplies",
+          "ownMacSkipsToo": true
+        },
         "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCard": {
           "leg": "gui",
           "reason": "opt-in capture of the hover card with a reset row: runs only with TEARRIVAL_CARD_OUTPUT naming an output directory, which no CI leg supplies",
