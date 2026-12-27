@@ -153,3 +153,20 @@ test('a row whose key was removed stays in view, and the list it moves to opens 
   assert.match(view, /self\?\.keyEntryOpen\.insert\(provider\.rawValue\); self\?\.removedKeyTools\.insert\(provider\.rawValue\)/);
   assert.match(view, /if !moved\.isEmpty \{ notInstalledExpanded = true; removedKeyTools\.subtract\(moved\) \}/);
 });
+
+test('a removed key has a result on its row even when the field goes away (#3975)', () => {
+  const view = settings('SettingsScopeConsentView.swift');
+  const row = found(view, /(private func rowKeyEntry\([\s\S]*?\n    })/);
+  const rule = found(row, /guard (row\.section != \.notInstalled \|\| provider\.isAPIAccount) else/);
+  const missing = found(row, /guard row\.section != \.notInstalled[^\n]*\n\s*return (.+)/);
+  const entry = settings('ReaderKeyEntryView.swift');
+  assert.match(entry, /view\.entry\.message == ReaderKeyOutcome\.removed\.message else \{ return nil \}\n\s*return view\.resultForRow\(\)/);
+  assert.match(row, /return \(entry, entry\.resultForRow\(\)\)/);
+  assert.match(settings('SubscriptionRowsView.swift'), /if let result \{\s*below\.addArrangedSubview\(result\)/);
+  assert.match(settings('SubscriptionRowsView+Hosted.swift'), /if let result \{ views\.append\(result\) \}/);
+  for (const tool of ['zai', 'opencodego', 'deepseek']) {
+    const provider = { isAPIAccount: tool === 'deepseek' };
+    const field = run(rule.replace('!= .notInstalled', "!== 'notInstalled'"), { row: { section: 'notInstalled' }, provider });
+    if (!field) assert.equal(missing, '(nil, keySection?.removalNote(for: provider))', tool);
+  }
+});

@@ -139,6 +139,12 @@ import AppKit
 
     /// Bring the field into view and put the cursor in it (the row's "Add key" fix).
     func focusField() { field.scrollToVisible(field.bounds); window?.makeFirstResponder(field) }
+    /// A subscription row mounts the live result separately so it can outlast the field.
+    func resultForRow() -> NSView {
+        if result.superview === self { removeArrangedSubview(result) }
+        result.removeFromSuperview()
+        return result
+    }
     func apply(language: SettingsLanguage) { self.language = language; field.setAccessibilityLabel(SettingsWords.text("API key", "密钥", language)); refresh() }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -202,7 +208,7 @@ import AppKit
     var look: (any SettingsHostedLook)? { didSet { for view in entries + Array(inlineEntries.values) { view.look = look } } }
     /// The host re-renders its rows when an inline entry's saved-key presence changes.
     var onPresenceChange: (() -> Void)?
-    /// A row's entry removed its key (#3404: the host keeps that entry where it can be seen).
+    /// A row's entry removed its key (#3404: the host keeps the result where it can be seen).
     var onKeyRemoved: ((ReaderKeyProvider) -> Void)?
 
     init(backend: ReaderKeyBackend, language: SettingsLanguage) {
@@ -234,6 +240,10 @@ import AppKit
         inlineEntries[provider] = view
         let model = view.entry; Task { @MainActor in await model.load() }
         return view
+    }
+    func removalNote(for provider: ReaderKeyProvider) -> NSView? {
+        guard let view = inlineEntries[provider], view.entry.message == ReaderKeyOutcome.removed.message else { return nil }
+        return view.resultForRow()
     }
     /// macrev2/macrevd-795-1: after each accepted reading the inline entries ask the engine again, so the
     /// "another key" line follows a detected key that appeared, changed or went away.

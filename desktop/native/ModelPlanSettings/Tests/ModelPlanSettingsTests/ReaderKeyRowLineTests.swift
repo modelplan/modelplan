@@ -210,6 +210,37 @@ import ModelPlanWire
         XCTAssertNil(element(view, "subscriptions.row.deepseek"))
     }
 
+    func testRemovalNoteFollowsEachProviderIntoTheCollapsedList() async throws {
+        for provider in ReaderKeyProvider.allCases {
+            let tool = provider.rawValue
+            let controller = controller()
+            let scope = tool + ".account_usage.api_key"
+            controller.receiveAcceptedFacts(try facts([(scope, tool, "api_key_api", "unset", false, false)]))
+            let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+            view.readerKeys = RemovableKeyBackend(present: true)
+            let added = SettingsSubscription(id: tool, name: provider.title, vendor: tool, source: .fresh, tool: tool)
+            view.setSubscriptionRows(.init(subscriptions: [added], orderedIDs: [tool], hiddenIDs: [], canSave: true))
+            let entryID = "readerkey." + tool
+            let rowID = "subscriptions.row." + tool
+            for _ in 0..<200 where element(view, entryID) == nil { try await Task.sleep(for: .milliseconds(10)) }
+            let entry = try XCTUnwrap(element(view, entryID) as? ReaderKeyEntryView, tool)
+            await entry.entry.remove()
+            let addedRow = try XCTUnwrap(element(view, rowID), tool)
+            XCTAssertEqual(text(addedRow, entryID + ".result"), "Key removed.", tool)
+
+            view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+            let moved = try XCTUnwrap(element(view, rowID), tool)
+            XCTAssertEqual(text(moved, entryID + ".result"), "Key removed.", tool)
+            XCTAssertEqual(element(moved, entryID + ".field") != nil, provider.isAPIAccount, tool)
+            try press(view, "subscriptions.notInstalled.toggle")
+            XCTAssertNil(element(view, rowID), tool)
+            view.apply(language: .chinese)
+            try press(view, "subscriptions.notInstalled.toggle")
+            let reopened = try XCTUnwrap(element(view, rowID), tool)
+            XCTAssertEqual(text(reopened, entryID + ".result"), "密钥已移除。", tool)
+        }
+    }
+
     /// #3404: "no longer detected" is said of a path with a saved choice; one nobody decided was never seen here.
     func testAnUndetectedPathWithoutASavedChoiceIsNotSaidToBeGone() throws {
         let gone = "This tool is no longer detected. Saved permissions can still be revoked or forgotten."
