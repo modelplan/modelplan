@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as Q from "../merge-gates/queue-mac.mjs";
+import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { PUSH_SKIP } from "../merge-gates/hosted.mjs";
 import { workflowProblems } from "../workflow-policy.mjs";
 
@@ -644,12 +645,27 @@ const sharedJob = (c) => c.queueRuns.find((r) => r.path === CI).jobs.find((j) =>
 const mutateFamily = (c, path, fn) => { const run = c.queueRuns.find((r) => r.path === path); fn(run); };
 const TF = ".github/workflows/transport-fuzz.yml";
 
+test("#3658 switching to train cannot waive a legacy group's skipped distribution build", () => {
+  const c = sharedCommit();
+  mutateFamily(c, ".github/workflows/macos-distribution.yml", (r) => {
+    r.jobs.find((j) => j.name === "neutral-build").conclusion = "skipped";
+  });
+  for (const hostedExempt of [false, true]) {
+    const verdict = group(c, { mode: "train", prResult: { ...okPr, hostedExempt } });
+    assert.equal(verdict.state, R.FAILURE);
+    assert.match(verdict.why, /neutral-build must succeed/);
+  }
+});
+
 test("#2331 legacy shared distribution scope requires a real build or verified covering evidence", () => {
   const path = ".github/workflows/macos-distribution.yml";
   const c = sharedCommit();
   mutateFamily(c, path, (r) => { r.jobs = r.jobs.filter((j) => j.name !== "neutral-build"); });
   assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE);
-  assert.equal(group(c, { mode: "train" }).state, R.SUCCESS);
+  assert.equal(group(c, { mode: "train" }).state, R.FAILURE);
+  const train = sharedCommit(G, 7, { [`${DESKTOP}:train`]: true });
+  mutateFamily(train, path, (r) => { r.jobs = r.jobs.filter((j) => j.name !== "neutral-build"); });
+  assert.equal(group(train, { mode: "train" }).state, R.SUCCESS);
   mutateFamily(c, path, (r) => { r.jobs[0].steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }]; });
   assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE, "a defer marker alone cannot cover");
   mutateFamily(c, path, (r) => {
@@ -785,6 +801,7 @@ test("#2296 production job reader loads shared evidence and every family on the 
 // separate workflow runs for each family. These are the real names from the root jobs API.
 function reusableGroup(c = sharedCommit()) {
   const root = c.queueRuns.find((r) => r.path === CI);
+  root.jobs.push(...Object.values(resultNames).map((name) => job(name)));
   const families = c.queueRuns.filter((r) => r !== root);
   for (const r of families) {
     const prefix = r.path.slice(".github/workflows/".length, -4);

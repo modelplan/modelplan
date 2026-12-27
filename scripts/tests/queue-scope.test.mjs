@@ -313,6 +313,29 @@ test("#2312 legacy mode keeps the macOS tail and an unrelated group green", { sk
   assert.equal(full(flipped, "legacy", false).state, R.FAILURE, "a group built in train mode needs a rebuild after a rollback of the variable");
 });
 
+test("#3658 a failed desktop result alone blocks the exempt train group", { skip: !HAVE_YAML }, () => {
+  const run = groupRun(replay(DESKTOP_CHANGE));
+  run.jobs.find((j) => j.name === "desktop result").conclusion = "failure";
+  run.conclusion = "failure";
+  assert.equal(smoke(run).state, R.FAILURE);
+});
+
+test("#3658 each shared result must appear exactly once and succeed", { skip: !HAVE_YAML }, () => {
+  const jobs = replay(DESKTOP_CHANGE);
+  for (const name of RESULTS) {
+    const result = jobs.find((j) => j.name === name);
+    assert.equal(smoke(groupRun(jobs.filter((j) => j !== result))).state, R.PENDING, name);
+    assert.equal(smoke(groupRun([...jobs, { ...result, id: 99999 }])).state, R.FAILURE, name);
+    assert.equal(smoke(groupRun(jobs.map((j) => j === result ? { ...j, conclusion: "skipped" } : j))).state, R.FAILURE, name);
+  }
+});
+
+test("#3658 an unfinished desktop result keeps the exempt train group pending", { skip: !HAVE_YAML }, () => {
+  const run = groupRun(replay(DESKTOP_CHANGE), { status: "in_progress", conclusion: null });
+  Object.assign(run.jobs.find((j) => j.name === "desktop result"), { status: "in_progress", conclusion: null });
+  assert.equal(smoke(run).state, R.PENDING);
+});
+
 test("#2312 a missing, failed or skipped required job blocks the replayed group and its native check", { skip: !HAVE_YAML }, () => {
   for (const [job, result] of [["transport-fuzz / linux", "transport-fuzz result"], ["u11-cockpit / webkit-shard / 3", "u11-cockpit result"], ["u11-cockpit / visual", "u11-cockpit result"],
     ["desktop / cockpit-pins", "desktop result"], ["repo-checks / checks", "repo-checks result"], ["u6-engine-store-core / sequences (ubuntu-latest) / sequences", "u6-engine-store-core result"], ["cli", "ci result"]]) {

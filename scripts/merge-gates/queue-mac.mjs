@@ -458,10 +458,11 @@ export function runWithoutTrainLegs(run, shared = null) {
 // explicit required jobs and their scope decisions, including the native smoke.
 export function queueRequiredEvidence(runs, shared = null, { hasMacCover = () => false, train = false, exactJobs = false } = {}) {
   const missing = [], unexpected = [];
+  const waiveBuild = train && shared?.get(`${DESKTOP}:train`) === true;
   for (const run of runs) {
     if (!Object.hasOwn(SHARED_SCOPE_OUTPUTS, run.path)) continue;
     if (!Array.isArray(run.jobs) || !run.jobs.length) { missing.push(`${family(run.path)} jobs not read`); continue; }
-    if (!train && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
+    if (!waiveBuild && run.path === ".github/workflows/macos-distribution.yml" && shared?.get(`${run.path}:run`) === true && !hasMacCover(run.jobs)) {
       const builds = run.jobs.filter((j) => j.name === "neutral-build");
       if (builds.length !== 1 || !onMacRunner(builds[0]) || builds[0].status !== "completed" || builds[0].conclusion !== "success")
         unexpected.push("macos-distribution: neutral-build must succeed under shared run=true or have verified macOS cover");

@@ -2137,7 +2137,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
   if (shared && shared.state !== SUCCESS && ci.state !== FAILURE) ci = shared;
   // Every actual group has a SHA. Legacy callers without one retain their whole-run
   // contract; an exact group requires readable family scope and job evidence in both modes.
-  if (ci.state === SUCCESS && !train && (sharedScope || groupSha)) {
+  if (ci.state === SUCCESS && (sharedScope || (!train && groupSha))) {
     const evidence = queueRequiredEvidence(selected, sharedScope, { train: trainMode, hasMacCover: macCovered });
     if (evidence.unexpected.length) ci = { state: FAILURE, why: evidence.unexpected.join(", ") };
     else if (evidence.missing.length) ci = { state: PENDING, why: evidence.missing.join(", ") };
@@ -2176,7 +2176,7 @@ export function queueCommitState({ queueRuns, queueStatuses = [], queueCheckRuns
 // queue base, which may already contain an earlier entry's visual change.
 // The native Linux checks are required on each group SHA. In train mode the
 // desktop native smoke is the only pre-merge Mac job; its scope and job evidence
-// still come from the exact group, independently of the Linux result.
+// still come from the exact group, along with the shared run's required results.
 export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = REPO, now = Date.now() }) {
   const status = ciState([], queueStatuses, { required: [] });
   if (status.state === FAILURE) return status;
@@ -2184,6 +2184,15 @@ export function queueNativeSmoke({ queueRuns, queueStatuses, groupSha, repo = RE
   const layout = queueSmokeLayout(selected, groupSha, now);
   if (layout.state !== SUCCESS) return layout;
   const evidence = queueRequiredEvidence(layout.runs, layout.decisions, { train: true, exactJobs: true });
+  const shared = layout.runs.find((run) => run.path === ANCHOR_WORKFLOW && run.sharedRun);
+  if (shared) {
+    for (const name of Object.values(resultNames)) {
+      const jobs = shared.jobs.filter((job) => job.name === name);
+      if (jobs.length > 1) evidence.unexpected.push(`multiple ${name} jobs`);
+      else if (!jobs.length || jobs[0].status !== "completed") evidence.missing.push(`waiting for ${name}`);
+      else if (jobs[0].conclusion !== "success") evidence.unexpected.push(`${name} must succeed`);
+    }
+  }
   if (evidence.unexpected.length) return { state: FAILURE, why: evidence.unexpected.join(", ") };
   if (layout.smokeRetry) return layout.smokeRetry;
   const desktop = layout.runs.find((run) => run.path === DESKTOP_WORKFLOW);
