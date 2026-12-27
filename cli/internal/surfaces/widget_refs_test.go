@@ -56,6 +56,38 @@ func readWidgetTable(t *testing.T) []widgetTableRow {
 
 type widgetFact = sceneFact
 
+// The native capture substitutes the arrival time. Check the approved templates
+// independently of the Mac capture, including the position of the placeholder.
+func TestAccountResetCardWording(t *testing.T) {
+	for _, row := range readWidgetTable(t) {
+		if row.ID != "card-reset-on-account" {
+			continue
+		}
+		if want := "Reset on this account since {time}"; row.EN != want {
+			t.Errorf("English reset wording: got %q, want %q", row.EN, want)
+		}
+		if want := "本账号 {time} 起已重置"; row.ZH != want {
+			t.Errorf("Chinese reset wording: got %q, want %q", row.ZH, want)
+		}
+		return
+	}
+	t.Fatal("missing card-reset-on-account in the widget table")
+}
+
+// DesignCapture3051 draws this native card from the account's arrival, not the
+// engine's announcement text. Check the same inputs without adding a Glance scene.
+func widgetScenes(t *testing.T) map[string]scene {
+	t.Helper()
+	scenes := goldenScenes(t)
+	p := project(sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{week(80, 100*hour)}})
+	event := announcedReset("codex", hour)
+	event.Schedule = &rows.ResetSchedule{Precision: "window", From: now.Add(-hour), Through: now.Add(hour)}
+	event.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "arrived", ArrivedAt: in(-10 * time.Minute)}}
+	scenes["reset-on-account"] = scene{Name: "reset-on-account", Projection: p, ResetEvents: []rows.ResetEvent{event},
+		Surfaces: at(p, now, told(event))}
+	return scenes
+}
+
 // widgetFacts lists what each checked row needs. The strip's words are read from the table.
 func widgetFacts(t *testing.T) map[string][]widgetFact {
 	t.Helper()
@@ -282,6 +314,16 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"card-confirmed-reset": {card("a confirmed reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return reads(c.ResetEvent, said("card-confirmed-reset"))
 		})},
+		"card-reset-on-account": {fact("a timed arrival for the account on the card", func(s scene) bool {
+			return slices.ContainsFunc(s.ResetEvents, func(e rows.ResetEvent) bool {
+				return e.Kind == "direct_reset" && slices.ContainsFunc(e.Arrivals, func(a rows.ResetArrival) bool {
+					return a.State == "arrived" && a.ArrivedAt != nil && !a.ArrivedAt.After(now) &&
+						slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+							return r.Card != nil && r.RowID == e.RowID && r.MemberID == a.SubscriptionRef
+						})
+				})
+			})
+		})},
 		"card-long-names": {card("the full long name", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return c.Name == same("Claude Code of the research group")
 		})},
@@ -372,7 +414,7 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 }
 
 func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
-	for _, problem := range widgetProblems(readWidgetTable(t), nil, goldenScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
+	for _, problem := range widgetProblems(readWidgetTable(t), nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
 	}
 }
@@ -429,7 +471,7 @@ func TestStripFailedChecksEachScene(t *testing.T) {
 
 // The check is only worth what it refuses.
 func TestTheWidgetSceneCheckRefuses(t *testing.T) {
-	facts, scenes := widgetFacts(t), goldenScenes(t)
+	facts, scenes := widgetFacts(t), widgetScenes(t)
 	at := func(table []widgetTableRow, id string) *widgetTableRow {
 		return &table[slices.IndexFunc(table, func(r widgetTableRow) bool { return r.ID == id })]
 	}
@@ -497,7 +539,7 @@ func TestWidgetSingleFactChangesAreRefused(t *testing.T) {
 		{"a11y-cell", "spoken", func(r *wire.SurfaceRow) { r.Speech.Running = rows.Text{} }},
 		{"tile-refill", "refill", func(r *wire.SurfaceRow) { r.Refill = nil }},
 	} {
-		scenes := goldenScenes(t)
+		scenes := widgetScenes(t)
 		list := scenes[test.name].Surfaces.Widget.Rows
 		i := slices.IndexFunc(list, func(r wire.SurfaceRow) bool {
 			return r.Card != nil && (test.name != "spent_today" || r.Card.Today != (rows.Text{}))

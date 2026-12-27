@@ -2341,16 +2341,17 @@ function releaseWorld(t) {
   git("checkout", "-qb", "open"); git("commit", "-q", "--allow-empty", "-m", "never merged");
   const open = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
-  // node and python3 stand in for train.mjs verify (tested in train-gui-fallback) and update_publish.py check-build
+  // node and python3 stand in for train.mjs verify and build-check (tested in train-gui-fallback and train) and update_publish.py check-build
   // (tested in test_update_publish.py): they record their arguments and answer as told.
   const bin = path.join(dir, "bin"), log = path.join(dir, "calls"), out = path.join(dir, "out");
   fs.mkdirSync(bin);
   for (const tool of ["node", "python3"]) fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${log}"\ncase "$1" in scripts/train/candidate-routes.mjs) exit "$ROUTES_STATUS";; esac\nexit "$${tool.toUpperCase()}_STATUS"\n`, { mode: 0o755 });
   const { doc } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8"));
   // The candidate job's run steps in order, with their own env bindings, until one fails, as the runner does.
-  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, channel = "beta" } = {}) => {
+  const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, walkthrough = "77", channel = "beta" } = {}) => {
     // The workflow pins the boundary on this repository's main; the synthetic history has its own.
     const value = { "7c612a8089397e0e79dd4187a0d972b497943f4d": boundary, "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    value["${{ inputs.walkthrough_run }}"] = walkthrough;
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
     for (const step of doc.jobs.candidate.steps.filter((s) => s.run)) {
@@ -2442,8 +2443,19 @@ test("#3059: a publishable build must be higher than the published one; an owner
   assert.ok(owner.ok, owner.text);
   assert.deepEqual([owner.calls.length, owner.output], [1, `sha=${one.merge}\n`]);
   // #3053: only the private owner build may owe the owner hardware evidence; a public release may not.
-  assert.deepEqual(owner.calls, [`node scripts/train/train.mjs verify --sha ${one.merge} --allow-owed`]);
+  assert.deepEqual(owner.calls, [`node scripts/train/train.mjs build-check --sha ${one.merge} --walkthrough-run 77 --allow-owed`]);
   assert.equal(candidate(one.merge).calls[0], `node scripts/train/train.mjs verify --sha ${one.merge}`);
+});
+
+product.test("#2584: missing or failed walkthrough proof stops an owner test before candidate acceptance", { skip: !HAVE_YAML }, (t) => {
+  const { candidate, one } = releaseWorld(t);
+  for (const walkthrough of ["", "82"]) {
+    const r = candidate(one.merge, { ownerTest: true, walkthrough, proof: 1 });
+    assert.equal(r.ok, false);
+    assert.match(r.text, /needs a passing train and a successful walkthrough/);
+    assert.deepEqual(r.calls, [`node scripts/train/train.mjs build-check --sha ${one.merge} --walkthrough-run ${walkthrough} --allow-owed`]);
+    assert.equal(r.output, "");
+  }
 });
 
 product.test("#3059: a main commit older than the release boundary is refused, whatever its files say", { skip: !HAVE_YAML }, (t) => {
@@ -2464,20 +2476,32 @@ product.test("#3059: a main commit older than the release boundary is refused, w
 function trainRecheck(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-recheck-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\necho "$1 $2 $3" >> "${dir}/calls"\n[ -z "$GH_FAILS" ] || { echo "HTTP 502" >&2; exit 1; }\nexec jq -r "$4" "${dir}/runs.json"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh
+echo "$1 $2 $3" >> "${dir}/calls"
+[ -z "$GH_FAILS" ] || { echo "HTTP 502" >&2; exit 1; }
+case "$2" in
+  repos/modelplan/modelplan/actions/runs/77) exec jq -r "$4" "${dir}/walk.json";;
+esac
+exec jq -r "$4" "${dir}/runs.json"
+`, { mode: 0o755 });
   const { jobs } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8")).doc;
-  return (id, runs, { accepted = "7/1", fails = false } = {}) => {
+  return (id, runs, { accepted = "7/1", fails = false, ownerTest = false, walkthrough = "77/1", walk = {} } = {}) => {
     const steps = jobs[id].steps, at = steps.findIndex((s) => s.env?.ACCEPTED_TRAIN);
     assert.ok(at >= 0, id + " checks the train proof again");
     const step = steps[at];
     assert.match(JSON.stringify(steps[at + 1].env), /secrets\./, id + ": right before the first key");
     assert.doesNotMatch(JSON.stringify(steps.slice(0, at)), /secrets\./, id);
     const value = { "${{ github.token }}": "synthetic", "${{ needs.candidate.outputs.sha }}": "a".repeat(40), "${{ needs.candidate.outputs.train }}": accepted };
+    value["${{ inputs.owner_test }}"] = String(ownerTest);
+    value["${{ needs.candidate.outputs.walkthrough }}"] = walkthrough;
+    fs.writeFileSync(path.join(dir, "walk.json"), JSON.stringify({ id: 77, run_attempt: 1, status: "completed", conclusion: "success", ...walk }));
     const bound = Object.fromEntries(Object.entries(step.env).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));
     fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify({ workflow_runs: runs }));
     fs.writeFileSync(path.join(dir, "calls"), "");
     const r = spawnSync("bash", ["-e", "-c", step.run], { cwd: dir, encoding: "utf8", env: { PATH: dir + ":" + process.env.PATH, GITHUB_REPOSITORY: "modelplan/modelplan", ...(fails ? { GH_FAILS: "1" } : {}), ...bound } });
-    assert.equal(fs.readFileSync(path.join(dir, "calls"), "utf8"), `api repos/modelplan/modelplan/actions/workflows/train.yml/runs?branch=main&head_sha=${"a".repeat(40)}&per_page=100 --jq\n`);
+    const calls = fs.readFileSync(path.join(dir, "calls"), "utf8");
+    const trainCall = `api repos/modelplan/modelplan/actions/workflows/train.yml/runs?branch=main&head_sha=${"a".repeat(40)}&per_page=100 --jq\n`;
+    assert.equal(calls, trainCall + (ownerTest && walkthrough ? "api repos/modelplan/modelplan/actions/runs/77 --jq\n" : ""));
     return { ok: r.status === 0, text: r.stdout + r.stderr };
   };
 }
@@ -2509,6 +2533,32 @@ test("#3059: sign and feed refuse to use a key once the accepted train is no lon
     assert.ok(!unreadable.ok, id);
     assert.match(unreadable.text, /HTTP 502/);
   }
+});
+
+product.test("#2584: signing rechecks the accepted walkthrough after approval before importing Developer ID", { skip: !HAVE_YAML }, (t) => {
+  const run = trainRecheck(t);
+  const sign = (options) => run("sign", [trainAt(7)], { ownerTest: true, ...options });
+  assert.ok(sign({}).ok, "unchanged successful attempt");
+  for (const walk of [
+    { run_attempt: 2, status: "queued", conclusion: null },
+    { run_attempt: 2, conclusion: "failure" },
+    { run_attempt: 2 },
+    { conclusion: "failure" },
+  ]) {
+    const r = sign({ walk });
+    assert.equal(r.ok, false, JSON.stringify(walk));
+    assert.match(r.text, /walkthrough proof/);
+  }
+  assert.equal(sign({ walkthrough: "" }).ok, false);
+  assert.ok(sign({ ownerTest: false, walkthrough: "", walk: { conclusion: "failure" } }).ok);
+  const { jobs } = parseWorkflowYaml(fs.readFileSync(MACOS_RELEASE_PATH, "utf8")).doc;
+  const recheck = jobs.sign.steps.find((s) => s.env?.ACCEPTED_TRAIN);
+  for (const key of ["OWNER_TEST", "ACCEPTED_WALKTHROUGH"]) {
+    const altered = structuredClone(jobs);
+    delete altered.sign.steps.find((s) => s.env?.ACCEPTED_TRAIN).env[key];
+    assert.ok(macosReleaseProblems(JSON.stringify({ jobs: altered }), MACOS_RELEASE_PATH).some((p) => p.includes("recheck the accepted walkthrough")), key);
+  }
+  assert.equal(recheck.env.ACCEPTED_WALKTHROUGH, "${{ needs.candidate.outputs.walkthrough }}");
 });
 
 test("#3059: the recheck counts the same runs as train.mjs", { skip: !HAVE_YAML }, (t) => {
