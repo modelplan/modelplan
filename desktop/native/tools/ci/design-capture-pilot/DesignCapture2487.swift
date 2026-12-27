@@ -144,6 +144,7 @@ extension G1SettingsJourneys {
                     images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark, native: true)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                    #if MODELPLAN_COUNTED_USED_GLANCE
                     if area == "quota-counted-used" {
                         for size in ["four", "eight"] {
                             let name = "quota-counted-used-glance-\(size)-\(suffix)"
@@ -157,6 +158,7 @@ extension G1SettingsJourneys {
                             ])
                         }
                     }
+                    #endif
                 }
             }
         }

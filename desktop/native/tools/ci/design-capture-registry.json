@@ -1852,10 +1852,12 @@
       "harnessFiles": [
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceFaceTests.swift",
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
       ],
       "swiftFlags": [
-        "-DMODELPLAN_TEST_ONLY_SPI"
+        "-DMODELPLAN_TEST_ONLY_SPI",
+        "-DMODELPLAN_COUNTED_USED_GLANCE"
       ],
       "npmBuild": true,
       "outputs": [
