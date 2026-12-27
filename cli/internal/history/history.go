@@ -202,7 +202,10 @@ func withdrawnHistory(ledger string, rows []quota.LedgerFeed) func(quota.LedgerF
 }
 
 func withdrawnHistoryUnder(ledger string, rows []quota.LedgerFeed, admission consent.Admission) func(quota.LedgerFeed, []string) bool {
-	codex, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin)
+	allowed := map[string]bool{}
+	for _, scope := range []string{consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage, consent.ScopeCodexAccountUsageSavedLogin} {
+		allowed[scope], _, _, _ = admission.ScopeGrant(scope)
+	}
 	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
 	side, _ := loadFeeds(ledger)
 	return func(row quota.LedgerFeed, feeds []string) bool {
@@ -211,7 +214,9 @@ func withdrawnHistoryUnder(ledger string, rows []quota.LedgerFeed, admission con
 		}
 		switch row.Source {
 		case toolid.Codex:
-			return !codex && quota.CodexHistoryMayContainSavedLogin(row.Last, row.ResetsAt, feeds)
+			return quota.CodexHistoryWithdrawn(row.Last, row.ResetsAt, feeds, func(scope string) bool {
+				return !allowed[scope]
+			})
 		case toolid.ClaudeCodeSource:
 			return !claude && quota.ClaudeHistoryMayContainLocal(feeds)
 		}

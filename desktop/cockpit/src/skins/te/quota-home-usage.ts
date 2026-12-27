@@ -46,7 +46,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   function emptyLine(row: QuotaRow, used?: boolean) {
     const unassigned = unassignedTools.has(row.row.id);
     if (used && !unassigned) return '';
-    const [title, text] = unassigned ? [teWhereWords[locale].unboundHistory, words.unassignedHistory] : [words.unusedRangeTitle, words.unusedRange];
+    const [title, text] = unassigned ? [teWhereWords[locale].quotaUnboundHistory, words.unassignedHistory] : [words.unusedRangeTitle, words.unusedRange];
     return '<small class="te-home-line-two" title="' + html(title) + '">' + html(text) + '</small>';
   }
 
@@ -92,7 +92,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
   function detail(row: QuotaRow) {
     const usage = values.get(row.id);
     if (!usage || usage.tokens === 0) return '';
-    // The row's own range ranks its models and says which effort ran; c.models follows the lever.
+    // Rank by the row's range. Only Today shows the latest effort.
     const keys = c.model ? modelKeys(c.model.data, [row], committedRange, now, false, currentDay) : [];
     let model = keys[0] as typeof keys[number] | undefined;
     if (usage.localObserved) {
@@ -104,7 +104,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       const unnamed = (window?.tokens ?? 0) - named.reduce((sum, entry) => sum + entry.tokens, 0);
       model = top && unnamed < top.tokens ? keys.find(key => key.model.id === top.model) : undefined;
     }
-    const effort = model?.current ? effortMark(model.current) : '';
+    const effort = committedRange === 'today' && model?.current ? effortMark(model.current) : '';
     const star = effort && model?.current === model?.model.recommended ? '<i>★</i>' : '';
     // A local count is a narrower observation than the ledger's figures, so it takes no part in shares.
     const measured = [...values.values()].filter(value => !value.localObserved);
@@ -122,9 +122,9 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     const full = model ? model.model.name + marker : '';
     const short = !model ? '' : model.unlisted ? model.model.name : shortModelName(model.model.name, [...keys, ...c.models].map(key => key.model.name));
     return '<span class="te-home-usage-detail" role="cell">' +
-      (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + ' ' + effort) + '">' +
+      (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + (effort ? ' ' + effort : '')) + '">' +
         (marker ? '<span class="te-name">' + words.mainModel + ' ' + html(short) + '</span>' + unlistedHTML(marker, effort) :
-          words.mainModel + ' ' + html(short) + ' ' + star + html(effort)) + '</small>' : '') +
+          words.mainModel + ' ' + html(short) + (effort ? ' ' + star + html(effort) : '')) + '</small>' : '') +
       '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
       '</button></small></span>';
   }
