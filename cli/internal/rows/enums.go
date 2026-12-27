@@ -114,6 +114,18 @@ const (
 	SummaryStatePending    SummaryState = "pending"
 )
 
+type SummaryMessageKey string
+
+const (
+	SummaryReady          SummaryMessageKey = "summary.ready"
+	SummaryConsentChanged SummaryMessageKey = "summary.consentChanged"
+	SummaryReadersOff     SummaryMessageKey = "summary.readersOff"
+	SummaryNoConsent      SummaryMessageKey = "summary.noConsent"
+	SummaryNoQuota        SummaryMessageKey = "summary.noQuota"
+	SummaryReading        SummaryMessageKey = "summary.reading"
+	SummaryAction         SummaryMessageKey = "summary.action"
+)
+
 type Code string
 
 const (
@@ -276,4 +288,23 @@ const (
 	QuotaStateRunsOut QuotaState = "runs_out" // trusted: before its reset
 	QuotaStateNormal  QuotaState = "normal"
 	QuotaStateNone    QuotaState = "none"
+)
+
+type DisplayEventKind string
+
+const (
+	EventReset     DisplayEventKind = "reset"
+	EventRestore   DisplayEventKind = "restore"
+	EventOverage   DisplayEventKind = "overage"
+	EventForecast  DisplayEventKind = "forecast"
+	EventAnnounced DisplayEventKind = "announced"
+	EventConfirmed DisplayEventKind = "confirmed"
+)
+
+type DisplayEventStatus string
+
+const (
+	EventMeasured DisplayEventStatus = "confirmed"
+	EventEstimate DisplayEventStatus = "estimated"
+	EventPending  DisplayEventStatus = "announced"
 )

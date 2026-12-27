@@ -28,31 +28,13 @@ func (b *builder) announcements(m member) []announcement {
 			continue
 		}
 		b.wake(e.ExpiresAt)
-		next := announcement{at: b.moment(*e.Schedule), dateOnly: e.Schedule.Precision == "date"}
+		next := announcement{at: e.Schedule.Moment(b.in.Zone), dateOnly: e.Schedule.Precision == "date"}
 		if b.inRange(&next.at) {
 			out = append(out, next)
 		}
 	}
 	slices.SortFunc(out, func(x, y announcement) int { return x.at.Compare(y.at) })
 	return out
-}
-
-// moment places a schedule as the Deck does: a date at the start of that day, an exact deadline to the minute, else the
-// middle of the window on the day's half-hour grid.
-func (b *builder) moment(s rows.ResetSchedule) time.Time {
-	at := s.From
-	if s.Precision != "date" && !s.Through.IsZero() {
-		at = at.Add(s.Through.Sub(s.From) / 2)
-	}
-	y, m, d := at.In(b.in.Zone).Date()
-	start := time.Date(y, m, d, 0, 0, 0, 0, b.in.Zone)
-	switch {
-	case s.Precision == "date":
-		return start
-	case s.Precision == "deadline" && s.Through.Equal(s.From):
-		return s.From
-	}
-	return start.Add(at.Sub(start).Truncate(30 * time.Minute))
 }
 
 // nextAnnouncement is the earliest one of a subscription with a current reading, and whose it is.

@@ -294,6 +294,20 @@ type QuotaDisplay struct {
 	// Balance is the wallet of a pay-as-you-go account in finished words. Absent on any other account, and on one without
 	// a money balance to show.
 	Balance *QuotaBalance `json:"balance,omitempty" null:"forbidden"`
+	// Events is present only in a negotiated cockpit projection. An empty list is authoritative.
+	Events *[]DisplayEventCandidate `json:"events,omitempty" null:"forbidden" schema:"maxItems=256"`
+}
+
+// DisplayEventCandidate belongs to its parent account and timeline entry. Restore
+// ends a plan-wide block, overage ends metering and forecast starts a projected block.
+type DisplayEventCandidate struct {
+	Kind      DisplayEventKind   `json:"kind"`
+	Status    DisplayEventStatus `json:"status"`
+	Priority  int                `json:"priority" schema:"minimum=0,maximum=2"`
+	At        time.Time          `json:"at"`
+	ExpiresAt time.Time          `json:"expiresAt"`
+	WindowID  string             `json:"windowId,omitempty" null:"forbidden"`
+	DateOnly  bool               `json:"dateOnly,omitempty" null:"forbidden"`
 }
 
 // QuotaBalance is a wallet, current or kept (#3289): its name, the amount with its currency and when it was read.

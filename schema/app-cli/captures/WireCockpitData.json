@@ -1,4 +1,17 @@
 {
+  "summaryMessage": {
+    "key": "summary.action",
+    "args": {
+      "tools": {
+        "en": "Tool A, Tool B",
+        "zh": "工具 A、工具 B"
+      },
+      "action": {
+        "en": "Sign in",
+        "zh": "登录"
+      }
+    }
+  },
   "calculatedOn": "2026-12-15",
   "details": {
     "publicationState": "absent",
@@ -655,6 +668,8 @@
       }
     },
     "usage": {
+      "accountingVersion": 1,
+      "pricingPublicationId": "synthetic",
       "measure": "synthetic",
       "today": {
         "bindings": [
@@ -815,7 +830,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -826,7 +842,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       },
       "recent7d": {
         "bindings": [
@@ -987,7 +1005,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -998,7 +1017,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       },
       "recent30d": {
         "bindings": [
@@ -1159,7 +1180,8 @@
                 "effort": "synthetic",
                 "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
               }
-            ]
+            ],
+            "otherModels": 1
           }
         ],
         "unboundModels": [
@@ -1170,7 +1192,9 @@
             "effort": "synthetic",
             "lastObservedAt": "2026-10-29T12:00:00.123456789Z"
           }
-        ]
+        ],
+        "otherSubscriptionProjects": 1,
+        "otherUnboundModels": 1
       }
     },
     "providerHistory": [
