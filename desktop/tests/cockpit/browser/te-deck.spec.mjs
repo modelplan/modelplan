@@ -857,7 +857,8 @@ for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '
       await screen.screenshot({ animations: 'disabled', path });
       await info.attach(`${theme}-${name}`, { path, contentType: 'image/png' });
     };
-    await expect(row.locator('.te-lead-name')).toContainText('›');
+    await expect(row.locator('.te-lead-mark')).toBeVisible();
+    expect(await row.locator('.te-lead-mark').evaluate(node => getComputedStyle(node, '::after').content)).toBe('"›"');
     await expect(screen.locator('[tabindex="0"]')).toHaveCount(0);
     await expect(screen).toHaveAttribute('tabindex', '0');
     await page.mouse.move(0, 0);
@@ -899,7 +900,7 @@ for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '
     await expect(button).toHaveCount(0);
     await expect(title).toHaveText(overview);
     const conclusion = screen.locator('.te-quota-conclusion');
-    await expect(conclusion.locator('.te-lead-name')).toContainText('›');
+    await expect(conclusion.locator('.te-lead-mark')).toBeVisible();
     await expect(conclusion.locator('button')).toHaveCount(0);
     await conclusion.click({ position: { x: 260, y: 8 } });
     await expect(title).toContainText('Codex');

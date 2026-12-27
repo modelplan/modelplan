@@ -798,8 +798,8 @@ for (const locale of ['en', 'zh-CN']) {
     const model = page.locator('[data-role=te-model-key][aria-pressed=true]');
     const rows = sessions.getByRole('row');
     const original = await title.innerText();
-    await expect(rows.first().locator('.te-where-tool')).toContainText('›');
-    await expect(rows.first().locator('.te-where-model')).not.toContainText('›');
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toBeVisible();
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toHaveCount(0);
     for (const [key, index] of [['Home', 0], ['PageDown', 4], ['ArrowDown', 5], ['PageUp', 1], ['End', 7], ['ArrowUp', 6]]) {
       await page.keyboard.press(key);
       await expect(rows.nth(index)).toBeFocused();
@@ -807,8 +807,8 @@ for (const locale of ['en', 'zh-CN']) {
     expect(await scrolled(sessions)).toBeGreaterThan(0);
     await page.keyboard.press('Enter');
     await expect(title).toContainText('Codex');
-    await expect(rows.first().locator('.te-where-model')).toContainText('›');
-    await expect(rows.first().locator('.te-where-tool')).not.toContainText('›');
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
     await rows.first().click();
     await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
     await expect(model).toHaveAttribute('title', 'Alpha');
@@ -836,7 +836,7 @@ for (const locale of ['en', 'zh-CN']) {
     const codex = usage.filter({ hasText: 'Codex' });
     await codex.click();
     await expect(title).toContainText('Codex');
-    await expect(usage.first().locator('.te-lead-name')).toContainText('›');
+    await expect(usage.first().locator('.te-lead-mark')).toBeVisible();
     await usage.first().click();
     await expect(model).toHaveAttribute('title', 'Alpha');
     await back.click();
@@ -989,6 +989,9 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expect(page.locator('[data-role=te-where-account]')).toContainText('3 sessions without an account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-back]')).toHaveCount(0);
 });
 
 for (const how of ['number key', 'subscription key']) {

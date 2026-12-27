@@ -174,7 +174,9 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
       nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort || !published ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${html(mark)}</span>`);
-    return `<div class="te-where-session" role="row"${leadRow(session.sessionRef, member, modelID)}><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
+    const link = leadRow(session.sessionRef, member, modelID);
+    const attributes = link || ` data-session="${html(session.sessionRef)}" tabindex="-1"`;
+    return `<div class="te-where-session" role="row"${attributes}><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
       <small class="te-where-tool">${leadName(nameHTML(tool), !!member)}</small></span>
       <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + '<i aria-hidden="true"></i>' +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : ''}</small>

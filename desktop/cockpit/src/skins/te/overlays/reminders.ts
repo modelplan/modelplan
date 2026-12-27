@@ -155,7 +155,7 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const word = member && c.local(member.row.name);
     const at = word ? sentence.indexOf(word) : -1;
     const link = at >= 0 ? leadRow(item.stable, item.member) : '';
-    const text = link ? html(sentence.slice(0, at + word!.length)) + '<span class="te-lead-mark" aria-hidden="true">›</span>' +
+    const text = link ? html(sentence.slice(0, at + word!.length)) + '<span class="te-lead-mark" aria-hidden="true"></span>' +
       html(sentence.slice(at + word!.length)) : html(sentence);
     const record = link && item.unreadID ? ` data-unread-id="${html(item.unreadID)}"` : '';
     return `<li${news}${link}${record} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>

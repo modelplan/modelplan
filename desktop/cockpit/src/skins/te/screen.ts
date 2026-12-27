@@ -29,7 +29,7 @@ import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
-  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.hasAttribute('data-lead');
+  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.matches('[data-lead], .te-where-session');
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
@@ -145,7 +145,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageMarker = emptyQuota || !bank ? '' : `<small data-role="page-index">${bank}</small>`;
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
-  const back = c.navigation?.back ? `<button type="button" data-back aria-label="${locale === 'en' ? 'Back' : '返回'}">‹</button>` : '';
+  const back = c.navigation?.back ? `<button type="button" data-back aria-label="${c.text('back')}">‹</button>` : '';
   const topHTML = `<header class="te-screen-title">${back}${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;

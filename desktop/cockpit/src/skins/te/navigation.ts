@@ -4,7 +4,8 @@ import { keepTape, resetTape } from './tape-input.js';
 import type { TEKey } from './input.js';
 
 const sessions = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions');
-const rows = (c: TE) => [...(c.alerts ? c.lower : c.screen).querySelectorAll<HTMLElement>('[data-lead]')]
+const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session;
+const rows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session]')]
   .filter(row => !row.closest('.te-ghost') && getComputedStyle(row).visibility === 'visible');
 
 export function clearNavigation(c: TE) {
@@ -49,7 +50,7 @@ function back(c: TE) {
   c.lower.scrollTop = saved.lower;
   const list = sessions(c);
   if (list) list.scrollTop = saved.sessions;
-  const row = rows(c).find(item => item.dataset.lead === saved.row);
+  const row = rows(c).find(item => rowID(item) === saved.row);
   focusElement(c, row ?? c.screen);
   c.root.dispatchEvent(new Event('cockpit-deadline'));
 }
@@ -60,10 +61,10 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     return true;
   }
   if (target.closest('[data-role=te-dial],[data-role=te-detent-key], [data-role=te-model-point]')) return false;
-  const list = rows(c);
-  const current = list.findIndex(row => row === target || row.dataset.lead === c.navigation?.row);
+  const list = rows(c).filter(row => !c.alerts || c.lower.contains(row));
+  const current = list.findIndex(row => row === target || rowID(row) === c.navigation?.row);
   if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && current >= 0 && c.screen.contains(target)) {
-    if (!event.repeat) open(c, list[current]);
+    if (!event.repeat && list[current].dataset.lead) open(c, list[current]);
     return true;
   }
   const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 4, PageUp: -4, Home: -Infinity, End: Infinity };
@@ -71,7 +72,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
   if (!step || !list.length) return false;
   const start = current < 0 && step < 0 ? list.length : current;
   const next = list[Math.max(0, Math.min(list.length - 1, start + step))];
-  c.navigation = { ...c.navigation, row: next.dataset.lead };
+  c.navigation = { ...c.navigation, row: rowID(next) };
   c.root.dataset.kbdNav = '';
   focusElement(c, next);
   next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -82,7 +83,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
 export function paintNavigation(c: TE, focused: boolean) {
   for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) control.setAttribute('tabindex', '-1');
   if (!focused) return;
-  const row = rows(c).find(item => item.dataset.lead === c.navigation?.row);
+  const row = rows(c).find(item => rowID(item) === c.navigation?.row);
   (row ?? c.screen).focus({ preventScroll: true });
 }
 
@@ -94,7 +95,7 @@ export function wireRows(c: TE) {
     press = undefined;
   };
   c.screen.addEventListener('pointerdown', event => {
-    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element) || event.target.closest('button, [data-act]')) return;
+    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element) || event.target.closest('button, [data-act]:not([data-lead])')) return;
     const row = event.target.closest<HTMLElement>('[data-lead]');
     if (!row || !rows(c).includes(row)) return;
     cancel();

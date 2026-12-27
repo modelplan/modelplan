@@ -49,6 +49,34 @@ async function openReminders(page, data) {
 const reminderKey = page => page.locator('[data-role=te-alert]');
 const acks = page => page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck'));
 
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 an alert leads to the subscription and returns to its row in ${locale}`, async ({ page }) => {
+    const receive = await openReminders(page, reminderFixture());
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const key = reminderKey(page), alert = page.locator('[data-unread-id="' + weeklyID + '"]');
+    const title = page.locator('.te-screen-title b'), overview = await title.innerText();
+    await key.press('Enter');
+    await expect(alert).toContainText('Codex');
+    await expect(alert.locator('.te-lead-mark')).toBeVisible();
+    await alert.hover();
+    await page.mouse.down();
+    await expect(alert).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.17)');
+    expect(await acks(page)).toHaveLength(0);
+    await page.mouse.up();
+    await expect(title).toContainText('Codex');
+    await expect(key).toHaveAttribute('aria-pressed', 'false');
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+    await page.locator('[data-back]').click();
+    await expect(title).toHaveText(overview);
+    await expect(alert).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(alert).toBeFocused();
+    await expect(key).toHaveAttribute('aria-pressed', 'true');
+  });
+}
+
 test('TE reminders acknowledge the pressed quota cycle alone, including a new arrival', async ({ page }) => {
   const data = reminderFixture();
   const receive = await openReminders(page, data);
