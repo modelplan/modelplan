@@ -31,7 +31,7 @@
 {"id":"paid-use-api","scene":"spent_today"},
 {"id":"paid-use-overage","scene":"overage"},
 {"id":"prepaid-balance","scene":"eight"},
-{"id":"tight-announced-reset","scene":"announced","gaps":{"the conclusion":3793}},
+{"id":"tight-announced-reset","tableScene":"announced","scene":"tight_announced"},
 {"id":"announced-reset","scene":"announced"},
 {"id":"confirmed-reset","scene":"confirmed_reset"},
 {"id":"strip","scene":"normal"},
