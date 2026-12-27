@@ -163,7 +163,12 @@ import ModelPlanTEWindowLayout
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
-                                          addSubscription: { [weak application] in application?.openEmptyGlanceTarget() })
+                                          addSubscription: { [weak application] in application?.openEmptyGlanceTarget() },
+                                          deckPlace: { [weak owner] frame in
+                guard let owner else { return nil }
+                return owner.currentPage?.deckPlace(fromGlance: frame)
+                    ?? owner.shell.deckPlace(fromGlance: frame, size: owner.appearance.size, anchor: owner.anchor?())
+            })
             // Sol G1 (D695): a Deck that finishes opening late closes a Glance on its display.
             let openedForGlance = coordinator.onOpened
             coordinator.onOpened = { [weak application] in
@@ -175,6 +180,10 @@ import ModelPlanTEWindowLayout
         owner.presence = application.dockPresence
         application.currentCockpitPage = { [weak owner] in owner?.currentPage }
         owner.deckTape = { [weak application] date in application?.composition.dock.setTETapePreview(date) }
+        application.composition.teSurfaces.onPreviewFailure = { [weak owner] at in
+            owner?.deckTape?(nil)
+            owner?.currentPage?.endFailedPreview(at: at)
+        }
         owner.anchor = { [weak application] in application?.cockpitAnchor }
         owner.statusScreen = { [weak application] in application?.cockpitStatusScreen }
         owner.takesDisplay = { [weak application] in application?.deckTookDisplay($0) }
