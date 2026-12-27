@@ -213,7 +213,7 @@ export function judge(root, base, head, body, warnings = []) {
     const grown = now.map(path => [path, count(head, path) - (was.includes(renamed.get(path) ?? path) ? count(base, renamed.get(path) ?? path) : 0)])
       .filter(([, more]) => more > 0).map(([path, more]) => `${path} +${more}`);
     found.push(`${surface}: ${total} texts chosen in Swift, ${atBase} at the base (${grown.join(', ')}). Let the engine send the new text (ADR 0002). `
-      + `If it has to stay for a while, say so in the pull request body: Swift-texts: +${delta} ${surface}, <reason>`);
+      + `If it has to stay for a while, put this on its own line before any examples or comments in the pull request body: Swift-texts: +${delta} ${surface}, <reason>`);
   }
   return found;
 }

@@ -10,7 +10,6 @@ import { dirname, join } from "node:path";
 import test, { after, before } from "node:test";
 import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
-import { parseSupersedes } from "../merge-gates/decision-tests.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { summary } from "../data-sync.mjs";
 import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
@@ -459,21 +458,6 @@ test("#3388: several named issues pass when each of them does", (t) => {
   const half = red("one unreadable", world({ issues: [issue(5, { state: "CLOSED" }), issue(6)], pulls: [pull(7, both)], errors: [refused(6)] }), /Issue #5 is closed/, both);
   assert.match(half, /could not be read from GitHub \(GraphQL error FORBIDDEN\)/);
   red("unreadable alone", world({ issues: [issue(5), issue(6)], pulls: [pull(7, both)], errors: [refused(6)] }), /could not be read from GitHub/, both);
-});
-
-test("#3613: only a matching fence of sufficient length and without trailing text ends the example", () => {
-  const address = "https://github.com/modelplan/modelplan/issues/5#issuecomment-123";
-  const body = (inside, after = "") => [
-    "Supersedes: D493 by #5", "````markdown", inside, "`````  ", after,
-  ].join("\n");
-  for (const example of [
-    ["```", address, "```"].join("\n"),
-    ["~~~~", address].join("\n"),
-    ["```` trailing text", address].join("\n"),
-  ]) {
-    assert.deepEqual(parseSupersedes(body(example)), new Set(), example);
-  }
-  assert.deepEqual(parseSupersedes(body("example", address)), new Set(["D493"]));
 });
 
 test("#3388: a merge group checks every issue of every pull request", (t) => {

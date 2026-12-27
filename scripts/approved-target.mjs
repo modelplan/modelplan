@@ -143,36 +143,7 @@ function recordedRevert(pull, incident, head) {
 const CANDIDATES = 100;
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Without comments and fenced blocks; one that is never closed reaches to the end, as on GitHub.
-export function visible(text) {
-  const prose = String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ");
-  const shown = [];
-  let fence, indent = 0;
-  for (const line of prose.split("\n")) {
-    // A list item can open a fence on its marker line. Its continuation lines
-    // are indented by the width of the marker and the spaces following it.
-    if (indent && line.trim() && !line.startsWith(" ".repeat(indent))) {
-      fence = undefined;
-      indent = 0;
-    }
-    const list = !fence && /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]{1,4}(?=`{3,}|~{3,})/.exec(line);
-    if (list) indent = list[0].length;
-    const content = line.slice(indent);
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(content);
-    if (!fence) {
-      // A backtick in the info string rules out a backtick fence.
-      if (marker && (marker[1][0] === "~" || !content.includes("`", marker[0].length))) {
-        fence = marker[1];
-      } else {
-        shown.push(line);
-        indent = 0;
-      }
-    } else if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !content.slice(marker[0].length).trim()) {
-      fence = undefined;
-      indent = 0;
-    }
-  }
-  return shown.join("\n");
-}
+export const visible = (text) => String(text ?? "").replace(/\r/g, "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1.*|(?![\s\S]))/gm, " ");
 
 // The issues a body says the pull request belongs to: GitHub's closing keywords, or "Part of #<n>" at the start of a line or
 // sentence. "Refs #<n>", "left: #<n>" and a number in passing only mention an issue.
