@@ -447,17 +447,57 @@ const lifecycle=(mutate)=>{
  return data;
 };
 
-test('12-03 D466: a confirmed direct reset says this Mac has not seen it until the weekly period changes, then settles',async()=>{
+test('#3956 a regular rollover after confirmation keeps the card’s not_arrived answer in Deck news and calendar',async()=>{
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
- const confirmed=({ev,iso})=>ev('c','confirmed',{confirmedAt:iso(NOW-3600e3),schedule:{from:iso(NOW-3600e3),through:iso(NOW-3600e3),precision:'exact'}});
+ const {newsLive}=await import('../../../cockpit/.tmp/compiled/src/news-clock.js');
+ // D3494ResetArrivalTests.testARegularResetNearAnAnnouncementIsNotAnArrival
+ const data=lifecycle(({data,account,weekly,ev,iso})=>{
+  weekly.resetsAt=iso(NOW+7*86400e3-1800e3);
+  data.details.resetEvents=[ev('c','confirmed',{
+   publishedAt:iso(NOW-3600e3),confirmedAt:iso(NOW-3600e3),
+   arrivals:[{subscriptionRef:account.subscriptionRef,state:'not_arrived'}],
+  })];
+ });
+ const item=calendarModel(data,NOW).items.find(x=>x.kind==='official');
+ assert.deepEqual([newsLive(data.details.resetEvents[0],data,NOW),item.news,item.stage,item.note],
+  [true,true,'confirmed','weeklyNotSeen']);
+});
+
+test('12-03 D466: a confirmed direct reset settles on the matching subscription’s arrival',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const confirmed=({ev,iso,account})=>ev('c','confirmed',{confirmedAt:iso(NOW-3600e3),schedule:{from:iso(NOW-3600e3),through:iso(NOW-3600e3),precision:'exact'},
+  arrivals:[{subscriptionRef:account.subscriptionRef,state:'not_arrived'}]});
  const before=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];});
  const off=calendarModel(before,NOW).items.find(x=>x.kind==='official');
  assert.deepEqual([off.stage,off.note],['confirmed','weeklyNotSeen']);
- const after=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];c.weekly.resetsAt=c.iso(NOW+7*86400e3-1800e3);});
+ const after=lifecycle(c=>{
+  const event=confirmed(c);
+  event.arrivals[0]={subscriptionRef:c.account.subscriptionRef,state:'arrived',arrivedAt:c.iso(NOW-1800e3)};
+  c.data.details.resetEvents=[event];
+ });
  const done=calendarModel(after,NOW).items.find(x=>x.kind==='official');
  assert.deepEqual([done.stage,done.note],['observed','weeklyObserved']);
+ assert.equal(done.news,false);
  const stale=lifecycle(c=>{c.data.details.resetEvents=[confirmed(c)];c.account.valueState='stale';});
  assert.equal(calendarModel(stale,NOW).items.find(x=>x.kind==='official').note,'readingStale');
+});
+
+test('#3956 a missing, unrelated or inconclusive answer leaves the reset unknown for this account',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const {noteWords}=await import('../../../cockpit/.tmp/compiled/src/calendar-page.js');
+ const {setLanguage}=await import('../../../cockpit/.tmp/compiled/shared/runtime/i18n.js');
+ setLanguage('en');
+ for(const answer of ['missing','other','cannot_tell']){
+  const data=lifecycle(({data,account,ev,iso})=>{
+   const event=ev('c','confirmed',{confirmedAt:iso(NOW-3600e3)});
+   if(answer==='other')event.arrivals=[{subscriptionRef:'another',state:'arrived',arrivedAt:iso(NOW-1800e3)}];
+   if(answer==='cannot_tell')event.arrivals=[{subscriptionRef:account.subscriptionRef,state:answer}];
+   data.details.resetEvents=[event];
+  });
+  const item=calendarModel(data,NOW).items.find(x=>x.kind==='official');
+  assert.deepEqual([item.stage,item.note,item.news],['confirmed','weeklyUnknown',true],answer);
+  assert.equal(noteWords(item),'It is unknown whether this account has reset');
+ }
 });
 
 test('12-03 D537: an announcement past its time awaits confirmation, and leaves the calendar 24 h after it',async()=>{

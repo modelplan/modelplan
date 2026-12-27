@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // 12-03 reset/calendar design: what THIS Mac's own reading says about a reset event, shaped from the cockpit display data
-// (the account's current weekly window, its reserve count). The stage rules themselves are in reset-lifecycle.ts.
+// (the engine's arrival answer and the account's reserve count). The stage rules themselves are in reset-lifecycle.ts.
 import type {WireCockpitData,WireResetEvent} from '../generated/wire.js';
 import {cockpitMembers} from './members.js';
-import {currentWindow} from './prototype-data-adapter.js';
-import {createReserveLedger,resetState,NO_EVIDENCE,type LocalEvidence,type ResetState} from './reset-lifecycle.js';
+import {createReserveLedger,resetArrival,resetState,NO_EVIDENCE,type LocalEvidence,type ResetState} from './reset-lifecycle.js';
 
 type Member={key:string;row:{id:string};account:WireCockpitData['projection']['rows'][number]['accounts'][number]};
 const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
@@ -37,11 +36,9 @@ export function localEvidence(data:WireCockpitData,m:Member,e:WireResetEvent,now
  const account=m.account;if(account.valueState==='none')return NO_EVIDENCE;
  // A reading is fresh only until its own freshUntil: the snapshot keeps valueState 'current' while the cockpit stays open (ghglm P1).
  const until=ms(account.freshUntil),fresh=account.valueState==='current'&&(until===null||until>now),confirmed=ms(e.confirmedAt)??ms(e.publishedAt)??now;
- const weekly=account.windows.find(w=>w.role==='weekly'&&currentWindow(account,w,now)&&w.resetsAt!==null&&w.durationSeconds!==null&&w.durationSeconds>5*3600);
- const reset=ms(weekly?.resetsAt),length=weekly?.durationSeconds??null;
- const weeklyPeriodStart=reset!==null&&length!==null?reset-length*1000:null;
+ const arrival=resetArrival(e,account.subscriptionRef);
  const around=reserveLedger.around(m.key,confirmed);
- return {readable:true,fresh,weeklyPeriodStart,reserveCount:around.count,reserveBaseline:around.baseline};
+ return {readable:true,fresh,arrival,reserveCount:around.count,reserveBaseline:around.baseline};
 }
 /** The stage and account note of `e` on `m` (the one answer every surface reads). */
 export function stateOf(data:WireCockpitData,m:Member,e:WireResetEvent,now:number):ResetState {

@@ -11,7 +11,7 @@ import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {calendarFromCockpit,cardFacts} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
-import {newsClock,newsMark,pendingRetired} from './news-clock.js';
+import {newsLive,newsMark,newsMember,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {stateOf} from './reset-evidence.js';
@@ -81,21 +81,22 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
  // event: one all-day item on the day it was issued (its stated day, else when it was confirmed or published).
  // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
-  const sub=members.findIndex(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));
-  const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(sub<0||published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
-  const state=stateOf(data,members[sub]!,e,now);if(state.stage==='expired')continue;
+  const member=newsMember(e,members);
+  const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(!member||published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
+  const sub=members.indexOf(member),state=stateOf(data,member,e,now);if(state.stage==='expired')continue;
+  const news=newsLive(e,data,now,member);
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
   const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
   if(e.kind==='reset_credit'){
    const issued=dated??(from!==null?startOfDay(from):null)??(e.status==='confirmed'?ms(e.confirmedAt)??published:published);
    if(issued>=end)continue;
-   items.push(item({sub,kind:'credit',at:issued,allDay:true,status:e.status,news:newsClock.isNews(e,now),mark:newsMark(e),stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));continue;
+   items.push(item({sub,kind:'credit',at:issued,allDay:true,status:e.status,news,mark:newsMark(e),stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));continue;
   }
   const timed=e.schedule&&e.schedule.precision!=='date'?from:null;
   const day=dated??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
   const at=timed??day;if(at>=end)continue;
   const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
-  items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news:newsClock.isNews(e,now),mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));
+  items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news,mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));
  }
  // The reserve's expiry: one all-day item per known expiry day (never a bar from now to it). A partial inventory states
  // only its own earliest expiry, so no later date is invented.

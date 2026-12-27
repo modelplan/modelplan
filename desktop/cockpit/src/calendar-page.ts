@@ -21,7 +21,7 @@ const nameOf=(model:CalModel,sub:number,locale:Locale)=>{const s=model.subs[sub]
 /** D466/D519: an announcement chip says its state in one whole short word (never a cut "官方重"); the dot beside it is hollow (announced) or solid (confirmed). */
 const officialWord=(x:CalItem)=>t(x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
 /** The account sentence of a confirmed message (what changed for THIS account), or '' before a confirmation. */
-const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',weeklyObserved:'cal.noteWeeklyObserved',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
+const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',weeklyObserved:'cal.noteWeeklyObserved',weeklyUnknown:'cal.noteWeeklyUnknown',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
 export const noteWords=(x:CalItem):string=>x.note?t(NOTE[x.note]!):'';
 const stateClass=(x:CalItem)=>x.kind==='official'||x.kind==='credit'?(x.status==='confirmed'?' conf':' ann'):'';
 const weekday=(at:number)=>t('plugin.calWd'+new Date(at).getDay());

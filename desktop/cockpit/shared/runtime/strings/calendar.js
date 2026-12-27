@@ -32,6 +32,7 @@ register('cal', {
   creditAwait: ['line', '官方额外重置 · 待确认', 'Official banked reset · awaiting confirmation'],
   timeTbd: ['line', '时间待定', 'Time to be set'],
   noteWeeklyNotSeen: ['line', '本机每周额度尚未见重置', 'This Mac has not seen the weekly reset yet'],
+  noteWeeklyUnknown: ['line', '尚不清楚此账号是否已重置', 'It is unknown whether this account has reset'],
   noteWeeklyObserved: ['line', '本机读到新的每周周期', 'This Mac now reads a new weekly period'],
   noteCreditNotSeen: ['line', '本机尚未读到新增次数', 'This Mac has not read the extra reset yet'],
   noteCreditObserved: ['line', '本机储备已增加', 'This Mac reserve has grown'],
