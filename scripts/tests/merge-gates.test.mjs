@@ -2512,7 +2512,7 @@ test("a failed queue ref read reports an incomplete stacked refresh", async () =
   });
 });
 
-test("#4002: idle drafts, holds and overlaps add no requests to a full pass", async () => {
+test("#4002: idle drafts, holds and overlaps add no requests to a full pass", async (t) => {
   await gateReplay(async ({ replay, requests, pulls, setRefs }) => {
     setRefs([]);
     const count = async () => {
@@ -2529,6 +2529,7 @@ test("#4002: idle drafts, holds and overlaps add no requests to a full pass", as
       if (number === 1) baseline = await count();
     }
     assert.equal(await count(), baseline);
+    t.diagnostic(`Requests for one idle draft and for 90 idle PRs: ${baseline} each`);
     assert.equal(requests.filter((path) => path === "/graphql").length, 1);
     assert.ok(!requests.some((path) => path.startsWith("/pulls/")));
   });
@@ -2546,7 +2547,7 @@ test("#4002: named PR and head wakes still handle an idle hold", async () => {
   });
 });
 
-test("#4002: withdraw before ready PRs, including a stacked member and an unreadable gate", async () => {
+test("#4002: withdraw before ready PRs, including a stacked member and an unreadable gate", async (t) => {
   await gateReplay(async ({ replay, posts, statuses, pulls, setRefs, refs, first, second, other, descendant,
     evaluationFile, setPulls, intercept, requests }) => {
     setRefs([refs[1]]);
@@ -2579,9 +2580,16 @@ test("#4002: withdraw before ready PRs, including a stacked member and an unread
     const result = await replay(undefined, "schedule", undefined, evaluationFile, { GATE_SCHEDULE_MODE: "pr" });
     assert.equal(result.code, 0, result.out);
     assert.equal(disabled, 1);
+    t.diagnostic(`Requests for five withdrawals and two ready PRs: ${requests.length}`);
     for (const sha of [first, second, auto, unknown, green, descendant]) assert.equal(posts.get(sha), R.PENDING);
-    // One ref listing for serveHeadGroup and one for the full PR pass.
-    assert.equal(requests.filter((path) => path === "/git/matching-refs/heads/gh-readonly-queue/main/").length, 2);
+    // One ref listing for serveHeadGroup and one for the full PR pass before any withdrawals.
+    const refsRead = (path) => path === "/git/matching-refs/heads/gh-readonly-queue/main/";
+    assert.equal(requests.slice(0, requests.indexOf("/pulls/13")).filter(refsRead).length, 2);
+    for (const sha of [green, unknown, auto, second, first]) {
+      const write = requests.indexOf(`/statuses/${sha}`);
+      assert.ok(write >= 0 && refsRead(requests[write + 1]), `fresh group lookup after withdrawing ${sha}`);
+    }
+    assert.equal(requests.filter(refsRead).length, 7);
     const order = [...new Set(requests.filter((path) => /^\/pulls\/\d+$/.test(path)))];
     assert.deepEqual(order, ["/pulls/13", "/pulls/11", "/pulls/10", "/pulls/8", "/pulls/7", "/pulls/12", "/pulls/9"]);
   });
