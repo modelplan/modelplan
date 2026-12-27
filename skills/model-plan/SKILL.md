@@ -1,33 +1,19 @@
 ---
 name: model-plan
-description: Choose an AI coding model and reasoning effort, show what each step up buys and costs as a multiplier, and plan around the user's own remaining quota and reset times (Claude Code, Codex, other coding plans) using ModelPlan's live published data. Use when the user asks which model or effort to use, whether a stronger model, a higher effort or fast mode is worth it, how to pace a subscription, or when their limits or public Codex resets happen. Also use for any question about remaining quota, before answering it: how much is left, when it resets, whether GPT, Codex or Claude quota has run out, before starting a batch of subagents or a large task, and which of the user's other plans still has quota when one runs out. 也用于额度问题：还剩多少额度、什么时候重置、GPT/Codex/Claude 额度用完了吗、开始批量任务或批量子代理之前、还有哪个 plan 有额度、Claude 用完了换什么、哪个 coding plan 还能用。
+description: Choose coding models, effort and fast mode, compare gains and costs, and pace subscriptions. Use before large tasks or subagent batches and before answering any quota question, including GPT, Codex or Claude limits, resets and other available plans. 也用于额度问题：还剩多少额度、什么时候重置、GPT/Codex/Claude 额度用完了吗、开始批量任务或批量子代理之前、还有哪个 plan 有额度、Claude 用完了换什么、哪个 coding plan 还能用。
 ---
 
 # ModelPlan
 
-Answer with live ModelPlan data (modelplan.ai), never with remembered rankings or prices. This Skill needs a shell and anonymous HTTPS. No account, key or MCP server is involved, and nothing about the user leaves the machine. Read [reference.md](reference.md) for commands, fields and edge cases before the lookup you need.
+Use live ModelPlan data (modelplan.ai), never remembered rankings or prices. Consult [reference.md](reference.md) by section.
 
-## 1. Get the data
+Claude Code quota comes from Claude Code's own saved login when readable (on macOS a Keychain-only login needs the user's permission first), else from the optional ModelPlan status line's snapshot.
 
-With the `modelplan` CLI (`command -v modelplan`, else `~/.local/bin/modelplan` or the bundled plugin copy at `~/.cache/modelplan-cli/modelplan`):
+## Lookup
 
-```sh
-modelplan sync                                   # once per answer; later reads are offline
-modelplan effort '<model>' --json --offline      # one model's effort ladder
-modelplan lineup --dev <maker> --json --offline  # a maker's models at their ★ effort
-modelplan windows --plan <id> --json             # public time rates, cache only (if --help lists it)
-modelplan quota --json                           # the user's own windows, read locally
-modelplan advise --json                          # what is worth saying about them now (v0.4+)
-```
+Read **Lookup and publication consistency** for CLI discovery, anonymous HTTPS and matching releases. In the Codex plugin, answer in text, use the absolute path from `sh "<plugin root>/hooks/find-cli.sh"` and follow the setup skill if unavailable. Do not run the standalone installation flow in this plugin.
 
-Without it the Skill still works, and the published data is the same:
-
-```sh
-curl -fsS --max-time 20 https://modelplan.ai/v1/client
-python3 '<this skill directory>/scripts/quota.py'
-```
-
-The CLI adds local quota readings when available, remembered `advise` hints, account reset credits when available, quota history, measured speed and a hash-verified publication cache. Claude Code quota comes from Claude Code's own saved login when readable (on macOS a Keychain-only login needs the user's permission first), else from the optional ModelPlan status line's snapshot. Neither is required: without a reading, Claude Code quota stays unknown while public model/effort advice and other available readings still work. The Python helper above is **deprecated**; keep it only as a temporary fallback until CLI auto-detection lands for every supported tool.
+Run `modelplan sync` once, then read `lineup` or `effort` with `--json --offline`. Without CLI use `/v1/client`. Read **Plans, access and time of use** for eligibility and rates, **Public resets and opportunities** for announcements.
 
 ### Own quota: ask once before installing
 
@@ -43,53 +29,23 @@ sh '<this skill directory>/scripts/install-cli.sh'
 
 It uses this Skill's `cli-pin.json` and the same checksum-verifying fetcher as the plugins, then installs into `~/.local/bin`. It keeps an installed CLI at or above the pinned version. It does not edit PATH or shell profiles. Use the full installed path if PATH does not include it. On failure report the script's error; do not claim installation succeeded or install from another source without the user's request.
 
-Before answering a quota question, read it, never from memory. For Codex, run `modelplan quota --json --refresh-account`; `refresh.status` says what happened: `refreshed`, `too_soon` (use the cached reading and give its age), `failed` or `not_allowed`. `refresh` reports on Codex only. The flag also asks the Claude, Cursor, Gemini, Grok and Kimi saved logins the user allowed, each at most every five minutes; every other source keeps its own schedule. Never report a window with `stale: true`, or an account with `stale: true`, as the current figure: give its age and say it may have moved.
+## Quota
 
-`quota` reports one account per source: Claude Code (its own saved login when readable, else a local reading), Codex (its account reading and session logs), other connected plans and plans the user typed into `~/.config/modelplan/local.json`. Each window has `usedPercent`, `resetsInMinutes`, `pace`, its own `ageMinutes` and, with recent readings, `runsOutInMinutes` (used up that soon at the recent rate, before the reset; say it as "at the recent rate", never as a forecast), and each account a `headroom` and a `harness` model/effort when known. `harness.attribution` says whose model and effort these are: `current-thread` only when the reader ran inside this thread (Codex: it matched `CODEX_THREAD_ID`; Claude Code: the status line last rendered for this `CLAUDE_CODE_SESSION_ID`, or kept this session's own last reading); `recent-thread` is another conversation's (Codex: the newest interactive thread on the machine; Claude Code: the session the status line rendered for last). Claude Code's usage windows are the account's either way. Say "latest local reading, this conversation unknown" for it, and give its `observedAt`. A window missing from the report was not seen, not proven absent.
+Before answering a quota question, read it, never from memory. Run `modelplan quota --json` (with `--refresh-account` for Codex) or use the deprecated fallback in **Personal state (local only)**. Check refresh, attribution, sources and window ages there. Never report a window with `stale: true`, or an account with `stale: true`, as the current figure: give its age and say it may have moved.
 
-### When one plan runs low: the user's other plans
-
-For "which plan still has quota", "Claude ran out, what now" or before a large batch on a tight plan, use the same `modelplan quota --json` (with `--refresh-account` for Codex). Answer with:
-
-1. The current tool: what is left and when it resets.
-2. Every other account in the report: what is left, which window, its reset and its reading age. A plan whose account or window has `stale: true`, whose window has `unknownReason` (`reset_passed`: waiting for a reading of the new cycle), or that is listed in `sources` as not read is **not** "still has quota": say it is unknown and why (`sources[].reason`). Never fill in a number.
-3. One recommendation: wait for the reset, or switch to a named plan's model and effort. Compare models only with ModelPlan's published ability and cost (lineup, ladder); when a model has no published data, say so instead of comparing from memory. Percentages of different windows (5-hour, weekly, monthly) are not the same unit: say which window each one is.
+A window missing from the report was not seen, not proven absent. For alternatives read **Other plans**. Never fill in a number.
 
 List only plans the report shows; never suggest buying a plan. Nothing switches on its own: the user decides.
-## 2. Pick the model and effort
 
-1. Work out what the task needs. Ask only for facts that change the choice.
-2. Start from ModelPlan's ★ recommended effort and the published lineup: `best_value`, `strongest`, and `dominated` / `equivalent_costlier` models to skip. Do not recompute these verdicts.
-   - ★ is the best-value effort among the model's own efforts, weighing ability, cost and task time. It is not the top effort and is not meant to match the vendor's default. Never describe it as an error or as "not recommending the top"; when the user wants maximum quality regardless of cost, point to the top effort from the same ladder.
-   - Ability is a frozen scale (50 = the September 2026 frontier average). A negative or above-100 value is valid data, not a bug.
-3. Show the ladder as **multipliers**, the step-by-step view the user cares about: for each step up, ability `+N points` and cost `×R` against the step below; time `×T` only when both efforts share a time basis. Give USD per reference task only if asked.
-4. Call out steps that are not worth it: no ability gain or a loss for more cost (for example a Max that scores below XHigh).
-5. Match the configuration to the task, then to the pace. With `headroom` `spend` or `normal`, lean to the stronger configuration (the ★ effort, a step up, the stronger model) whenever the task could use it; never go below ★ to save quota. Cheapest-first is for `conserve` only (usage running ahead of time). If you cannot tell whether a configuration is sufficient, say so instead of underpowering it.
+## Choose
 
-## 3. Fit it to the quota
+Start with task needs, published lineup and ★ effort. Do not recompute verdicts. Read **Model and lineup fields** for selection and **Effort ladder arithmetic** for each step's ability gain, cost multiplier and comparable time. Flag cost increases without gains.
 
-| `headroom` | What it means | What to suggest |
-| --- | --- | --- |
-| `spend` | Usage runs slower than time: the `deciding` window has at least 5 points more allowance left than time left (and at least 5% left) | Room to spare: at this pace it resets unused. Step up or use the stronger model until usage catches up; do not advise saving. On Codex, Fast too (it draws included usage) |
-| `normal` | On pace | Use the ★ effort; nothing pushes below it, and there is no need to save |
-| `conserve` | The `deciding` window runs ahead of time: less allowance left than time left, or a recent burst runs it out within three hours | Stay at ★ or one step lower, use the cheaper sibling for routine work, keep the strong model for the hard parts |
-| `exhausted` | A window is used up | Wait for its reset, or use another plan or the API |
-| `unknown` | No usable reading | Give public advice and say how to enable readings (see reference) |
+## Pace
 
-- With the CLI, start from `modelplan advise --json`: it already matched the harness's current model and effort, picked the next effort that scores higher, and remembers windows it advised on, with the configuration in use then, so after their reset it can point back to it. A tight window may also carry `alternative`: a cheaper published model that scores at least as high. Offer it beside stepping down; the user decides, and the current model may still be right for the task.
-- Within one model, quota burn per task scales roughly with the cost multiplier: a ×1.45 step burns about 1.45× as much quota per task. Say it is an estimate. Across different models, vendors weight usage their own way: a ×0.25 reference cost is a reason to consider the switch, never a promise that quota lasts four times as long.
-- The longer window decides, in both directions: a five-hour surplus does not justify spending when the weekly window is `conserve`, and a five-hour window that is tight under a weekly surplus (or on pace) is a short wait for its refill, not a reason to save or cut work; a weekly surplus beside a calm five-hour window means spend. Compare allowance left with time left yourself before you call anything tight or low: 8% left with 6% of the week to go is on pace.
-- A reading older than an hour (`stale`) may have moved; say how old it is. `reset_passed` means the window has reset since the reading.
-- Speed tiers bill differently per harness. Read them from `/v1/client` `data.speedTiers` (client-v1.2; `modelplan effort --json` includes the model's `speedTiers`): each tier lists models (`modelId`, `speed.ratio` with `up-to`/`approximate`/`unstated`) and `billing[]` with what it draws on (`plan-quota`, `usage-credits`, `credits`, `api`). Speed is token generation, not task time: an `up-to ×8` tier means generation time ≥ ×0.13, never a promise. If the publication has no `speedTiers` yet, use these official figures (October 2026):
-  - **Codex Fast** (Sol 6.1, Astra, Sol 6, Luna): about 2.5× included usage (2× credits), about 1.5× faster generation (the Codex app shows 1.5×; task time saves less, since tools and tests do not speed up). Reasonable with `spend` headroom or when time matters.
-  - **Codex Ultrafast** (Astra, Sol 6.1; Pro $500 and eligible Enterprise/Edu only): 8× included usage (6× credits), up to 8× faster on Astra. Only for urgent work with plenty of allowance.
-  - **Claude Code fast mode** (Opus 5.5, Opus 5, Opus 4.8): about 2× the token price, up to 2.5× faster, billed to **usage credits (money) even when plan allowance is left**, and enabling it mid-conversation re-bills the whole context once. Plan quota headroom is never a reason for it; suggest it only when the user puts time first and accepts the extra spend.
-  - Without published data for a model, say its speed tier is unknown; never invent a multiplier.
+Check `modelplan advise --json`, **Advice events** and **Pace and headroom**. Exhaustion wins. Otherwise the longest known window decides both ways. Compare allowance left with time left. For `spend` or `normal`, favor ★ or stronger. Only `conserve` warrants stepping down. For `exhausted`, suggest waiting or another plan. For `unknown`, give public advice.
 
-## 4. Public timing (when it matters)
-
-- Quota multiplier windows (peak and off-peak rates for a plan) are available through `modelplan windows` when listed in `--help`, otherwise `/v1/client` `data.multipliers`; follow the reference's matching rules. `lineup` / `plan` and task-start briefs may include `billingContext` with `multiplierNow` and `nextCheaperAt` for explicitly declared plans. These are context only: keep base costs and published verdicts, mark tentative rates as unverified, and offer waiting as an option. The user decides; never switch models, effort or Fast. Expired horizons are unknown.
-- Public resets and reset cards, such as Codex's, come from `/v1/reset-events`. A public reset is not this user's balance: their meter is in the quota report.
+Read **Speed and billing** for Fast. For paid Fast, plan quota headroom is never a reason for it; suggest it only when the user puts time first and accepts the extra spend. Without published data for a model, say its speed tier is unknown; never invent a multiplier.
 
 ## Rules
 
@@ -100,14 +56,6 @@ List only plans the report shows; never suggest buying a plan. Nothing switches 
 
 ## Answer shape
 
-Reply in the user's language, short:
-
-```text
-Recommend: Claude Opus 5.5 · High (★ Med)
-Ladder (vs one step lower): High +4.8 pts ×1.37 · XHigh +3.7 pts ×1.45 · Max +3.6 pts ×1.92
-Your quota (Claude Code, 2 min ago): 5h 39% used, resets in 42 min · week 41% used with 45% of the week to go → surplus
-Why: usage runs slower than time, so the week will reset with allowance unused: High for this refactor costs nothing extra; go back to ★ Med when usage catches up.
-Data: modelplan.ai publication df01c4d4…, as of 2026-10-14. Unknown: time ratio for High.
-```
+Answer briefly in the user's language. Give choice, ladder, balances, ages, resets, reason, publication ID, date and unknowns.
 
 Use `recommend`, `wait`, `needs_confirmation` or `abstain` as the opening verb when the decision is not a plain recommendation.
