@@ -871,6 +871,19 @@ class OwnerTestPackage(unittest.TestCase):
         devid.setup_keychain(trusted_env(), self.root, mac, fetch_ca=lambda: SYNTH_CA)
         return devid.sign_app(self.app, trusted_env(), self.root, mac, pin_file=self.pin, owner_test=owner_test)
 
+    def test_widget_and_host_preserve_their_entitlements_in_signing_order(self):
+        widget = self.app / 'Contents/PlugIns/ModelPlanWidget.appex'
+        binary = widget / 'Contents/MacOS/ModelPlanWidget'
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(MACHO + b'CODE:widget|SIG:adhoc')
+        mac = FakeMac(self.app)
+        self.sign(mac, True)
+        paths = (binary, widget, self.app)
+        calls = [c for c in mac.calls if '--sign' in c and Path(c[-1]) in paths]
+        self.assertEqual(tuple(Path(c[-1]) for c in calls), paths)
+        for call in calls:
+            self.assertIn('--preserve-metadata=identifier,entitlements', call)
+
     def test_owner_test_package_is_signed_notarized_and_marked(self):
         mac = FakeMac(self.app)
         record = self.sign(mac, True)

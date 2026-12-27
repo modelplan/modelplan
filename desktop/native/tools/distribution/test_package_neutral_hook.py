@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -134,6 +135,9 @@ elif name == 'ditto':
 elif name == 'install_name_tool':
     pass
 elif name == 'xcrun':
+    if args[0] == 'swiftc':
+        Path(args[args.index('-o') + 1]).write_bytes(b'synthetic widget')
+        raise SystemExit(0)
     if args[:2] == ['lipo', '-archs']:
         print(os.environ.get('PACKAGING_ARCHS', 'arm64')); raise SystemExit(0)
     if args[:2] != ['lipo', '-create']:
@@ -251,7 +255,39 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertFalse((resources / 'AppIcon.icns').exists())
         self.assertFalse((resources / 'TE').exists())
         self.assertNotIn('CFBundleIconFile', (resources.parent / 'Info.plist').read_text())
+        self.assertNotIn('ModelPlanWidgetGroup', (resources.parent / 'Info.plist').read_text())
+        self.assertFalse((resources.parent / 'PlugIns').exists())
         self.assertTrue((resources / 'THIRD-PARTY-TRADEMARKS.md').is_file())
+
+    def test_widget_owner_package_shares_only_the_group_and_seals_inside_out(self):
+        result = self.fixture.run(arguments=('--widget-test',), environment={
+            'MODELPLAN_EDITION': 'official', 'MACOS_TEAM_ID': 'TEAM123456'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        app = self.fixture.output / 'ModelPlan.app'
+        widget = app / 'Contents/PlugIns/ModelPlanWidget.appex'
+        host = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+        info = plistlib.loads((widget / 'Contents/Info.plist').read_bytes())
+        self.assertTrue(host['ModelPlanOwnerTestBuild'])
+        self.assertEqual(host['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['modelplan-widget'])
+        self.assertEqual(info['CFBundleIdentifier'], host['CFBundleIdentifier'] + '.widget')
+        self.assertEqual(info['NSExtension']['NSExtensionPointIdentifier'], 'com.apple.widgetkit-extension')
+        self.assertEqual(info['LSMinimumSystemVersion'], '14.0')
+        self.assertTrue((widget / 'Contents/MacOS' / info['CFBundleExecutable']).is_file())
+        group = 'TEAM123456.ai.modelplan.app.widget'
+        self.assertEqual(host['ModelPlanWidgetGroup'], group)
+        self.assertEqual(info['ModelPlanWidgetGroup'], group)
+        commands = self.fixture.commands()
+        build = next(c['args'] for c in commands if c['command'] == 'xcrun' and c['args'][0] == 'swiftc')
+        self.assertIn('-application-extension', build)
+        self.assertIn('arm64-apple-macosx14.0', build)
+        seals = [c['args'] for c in commands if c['command'] == 'codesign' and '--entitlements' in c['args']]
+        self.assertEqual([Path(s[-1]) for s in seals], [widget, app])
+        for seal in seals:
+            expected = {'com.apple.security.application-groups': [group]}
+            if Path(seal[-1]) == widget:
+                expected['com.apple.security.app-sandbox'] = True
+            path = Path(seal[seal.index('--entitlements') + 1])
+            self.assertEqual(plistlib.loads(path.read_bytes()), expected)
 
     def test_official_edition_adds_the_official_icon_and_visuals_licence(self):
         result = self.fixture.run(environment={'MODELPLAN_EDITION': 'official'})

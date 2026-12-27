@@ -20,6 +20,8 @@ beta_cockpit=false
 cockpit_pins=false
 owner_test_parts=false
 owner_test_plist=''
+widget_plist=''
+app_entitlements=()
 tuning_check=()
 # D57/D321: one app, named ModelPlan. A build from source defaults to the neutral edition; only the
 # project's own release and test-build flows set MODELPLAN_EDITION=official to include the official
@@ -79,8 +81,20 @@ case "${3:-}" in
     '') ;;
     --unverified) identity_mode=unverified ;;
     --e2e-journey) identity_mode=unverified; configuration=debug ;;
-    --owner-test|--debug-tuning) identity_mode=unverified; cockpit_entry=true; cockpit_pins=true
+    --owner-test|--debug-tuning|--widget-test) identity_mode=unverified; cockpit_entry=true; cockpit_pins=true
         owner_test_plist='<key>ModelPlanOwnerTestBuild</key><true/>'$'\n'
+        if [ "$3" = --widget-test ]; then
+            if [[ ! "${MACOS_TEAM_ID:-}" =~ ^[A-Z0-9]{10}$ ]]; then
+                echo '--widget-test needs the Developer ID team identifier in MACOS_TEAM_ID' >&2
+                exit 1
+            fi
+            widget_group="$MACOS_TEAM_ID.ai.modelplan.app.widget"
+            widget_plist="<key>ModelPlanWidgetGroup</key><string>$widget_group</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>ai.modelplan.app.widget</string>
+<key>CFBundleURLSchemes</key><array><string>modelplan-widget</string></array>
+</dict></array>"
+        fi
         if [ "$3" = --debug-tuning ]; then
             if [ "$edition" != official ] || [ "$updater" != 0 ]; then
                 echo '--debug-tuning needs MODELPLAN_EDITION=official and MODELPLAN_SPARKLE=0' >&2
@@ -91,7 +105,7 @@ case "${3:-}" in
         fi ;;
     --owner-test-parts) identity_mode=unverified; cockpit_pins=true; owner_test_parts=true ;;
     --beta-cockpit) cockpit_entry=true; cockpit_pins=true; beta_cockpit=true ;;
-    *) echo 'Optional third argument must be --unverified, --e2e-journey, --owner-test, --debug-tuning, --owner-test-parts or --beta-cockpit' >&2; exit 1 ;;
+    *) echo 'Optional third argument must be --unverified, --e2e-journey, --owner-test, --widget-test, --debug-tuning, --owner-test-parts or --beta-cockpit' >&2; exit 1 ;;
 esac
 if [ "$#" -gt 3 ]; then echo 'Too many packaging arguments' >&2; exit 1; fi
 if [ "$beta_cockpit" = true ]; then
@@ -239,7 +253,7 @@ $icon_plist<key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 <key>ModelPlanCockpitEntryEnabled</key><$cockpit_entry/>
 <key>ModelPlanEdition</key><string>$edition</string>
-$owner_test_plist$update_plist<key>NSHighResolutionCapable</key><true/>
+$widget_plist$owner_test_plist$update_plist<key>NSHighResolutionCapable</key><true/>
 <key>NSHumanReadableCopyright</key><string>$copyright_en</string>
 </dict></plist>
 PLIST
@@ -261,6 +275,43 @@ cp "$repo_root/THIRD-PARTY-TRADEMARKS.md" "$app/Contents/Resources/THIRD-PARTY-T
 cp "$output_dir/cli-arm64/modelplan_darwin_arm64/THIRD-PARTY-NOTICES.md" "$app/Contents/Resources/CLI-THIRD-PARTY-NOTICES.md"
 python3 "$credential_tools/embed_fixed_helper.py" --artifact "$credential_artifact" \
     --expected-sha256 "$credential_sha" --universal "$app"
+if [ -n "$widget_plist" ]; then
+    widget="$app/Contents/PlugIns/ModelPlanWidget.appex"
+    mkdir -p "$widget/Contents/MacOS"
+    xcrun swiftc -parse-as-library -application-extension -O -target arm64-apple-macosx14.0 \
+        "$native_root/ModelPlanDock/Logic/SystemWidget.swift" "$native_root/ModelPlanSystemWidget/ModelPlanWidget.swift" \
+        -o "$widget/Contents/MacOS/ModelPlanWidget"
+    cat > "$widget/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>ModelPlanWidget</string>
+<key>CFBundleDisplayName</key><string>ModelPlan</string>
+<key>CFBundleIdentifier</key><string>ai.modelplan.app.widget</string>
+<key>CFBundleExecutable</key><string>ModelPlanWidget</string>
+<key>CFBundlePackageType</key><string>XPC!</string>
+<key>CFBundleShortVersionString</key><string>$app_version</string>
+<key>CFBundleVersion</key><string>$app_build</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>ModelPlanWidgetGroup</key><string>$widget_group</string>
+<key>NSExtension</key><dict>
+<key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
+</dict></dict></plist>
+PLIST
+    # developer_id.py re-signs nested .appex bundles before the app, preserving entitlements.
+    for target in app widget; do
+        sandbox=''
+        if [ "$target" = widget ]; then sandbox='<key>com.apple.security.app-sandbox</key><true/>'; fi
+        cat > "$output_dir/$target.entitlements" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+$sandbox
+<key>com.apple.security.application-groups</key><array><string>$widget_group</string></array>
+</dict></plist>
+PLIST
+    done
+    app_entitlements=(--entitlements "$output_dir/app.entitlements")
+    codesign --force --sign - --options runtime --entitlements "$output_dir/widget.entitlements" "$widget"
+fi
 # Refuse malformed, Intel or universal executables before sealing the app.
 for executable in "$app/Contents/MacOS/ModelPlan" "$app/Contents/Helpers/modelplan"; do
     architecture=$(xcrun lipo -archs "$executable")
@@ -284,7 +335,7 @@ shasum -a 256 "$app/Contents/Helpers/modelplan" | awk '{print $1}' > "$app/Conte
 python3 "$native_root/tools/write-consent-bundle-identity.py" --mode "$identity_mode" --app "$app" --public-source "$public_source" \
     --arm64-input "$output_dir/cli-arm64/modelplan_darwin_arm64/modelplan" \
     --x86-64-input "$output_dir/cli-x86_64/modelplan_darwin_amd64/modelplan"
-codesign --force --sign - --options runtime "$app"
+codesign --force --sign - --options runtime ${app_entitlements[@]+"${app_entitlements[@]}"} "$app"
 codesign --verify --deep --strict "$app"
 python3 "$credential_tools/check_embedded_agent.py" --pin "$credential_artifact/credential-agent.json" \
     --expected-sha256 "$credential_sha" --single "$app"
