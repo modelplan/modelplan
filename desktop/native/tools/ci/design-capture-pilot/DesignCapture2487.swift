@@ -825,7 +825,7 @@ extension G1SettingsJourneys {
             }
             if !hardStop {
                 try await press("key-sub-1")
-                try await waitDOM("document.querySelector('.te-screen-title')?.textContent.includes('Copilot') && \(tape)?.dataset.lanes === '\(announced ? 2 : 1)'")
+                try await waitDOM("!!document.querySelector('[data-role=quota-home-window-scroll]') && \(tape)?.dataset.lanes === '\(announced ? 2 : 1)'")
                 try await waitForStrip()
                 if area == "30d-overage-paid" && suffix == "silver-en-US" {
                     _ = try await web.evaluateJavaScript("""
