@@ -1252,6 +1252,14 @@ func managedReadingRetained(e readerEntry) bool {
 // admission, and a missing store alone is not evidence of a replacement login.
 func visibleReaderEntries(p Paths, provider string, state *readerState) []readerEntry {
 	entries := state.Entries
+	if provider == toolid.Gemini {
+		if project := configuredGeminiProject(); project != "" {
+			scope := lookupReaderHash(p.Cache, "gemini:project", project)
+			entries = slices.DeleteFunc(entries, func(e readerEntry) bool {
+				return e.Account != nil && (scope == "" || e.Metadata.ScopeKey != scope)
+			})
+		}
+	}
 	if p.ReaderAccess == nil || len(entries) == 0 {
 		return entries
 	}
