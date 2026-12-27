@@ -141,6 +141,11 @@ of that contract. The unreadable synthetic runtime yields `parse_error`. Only
 `hostDetails[].host` supplies bare DNS metadata, never a URL or a permission to
 contact that host. The existing display labels remain unchanged.
 
+With `displayMessagesV1`, `cockpit/query` can include `summaryMessage`. Its key and localized
+`tools` and `action` arguments represent the same summary as `projection.rowsSummary.text`.
+The Go summary functions supply both the compatibility text and the generated catalog.
+Clients preserve the delivered text if the message is absent or the catalog has drifted.
+
 ## Generate and verify
 
 A wire change has four generators. From the repository root (Go 1.24 and Node

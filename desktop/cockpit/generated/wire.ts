@@ -145,6 +145,7 @@ export type WireCockpitData = {
   readonly "history"?: WireCockpitHistory | null;
   readonly "projection": WireRowsProjection;
   readonly "subscriptions": ReadonlyArray<WireCockpitSubscription>;
+  readonly "summaryMessage"?: WireDisplayMessage;
 };
 
 export type WireCockpitDetails = {
@@ -660,6 +661,16 @@ export type WireDesktopNotice = {
   readonly "windowId"?: string;
 };
 
+export type WireDisplayMessage = {
+  readonly "args": WireDisplayMessageArgs;
+  readonly "key": "summary.ready" | "summary.consentChanged" | "summary.readersOff" | "summary.noConsent" | "summary.noQuota" | "summary.reading" | "summary.action";
+};
+
+export type WireDisplayMessageArgs = {
+  readonly "action"?: WireText;
+  readonly "tools"?: WireText;
+};
+
 export type WireExpiryState = {
   readonly "nextStep": WireNextStep | null;
   readonly "reason": WireReason;
@@ -897,6 +908,37 @@ export type WireWindow = {
   readonly "source"?: "local_history" | "runtime" | "saved_login" | "api_key" | "other";
   readonly "validUntil": string | null;
 };
+
+export const displayMessages = {
+  "summary.action": {
+    "en": "{tools}: {action}",
+    "zh": "{tools}：{action}"
+  },
+  "summary.consentChanged": {
+    "en": "Consent changed; waiting for a stable snapshot",
+    "zh": "授权已更改，等待稳定快照"
+  },
+  "summary.noConsent": {
+    "en": "Choose tools to allow in Settings",
+    "zh": "在设置中选择允许读取的工具"
+  },
+  "summary.noQuota": {
+    "en": "No quota to show yet",
+    "zh": "还没有可显示的额度"
+  },
+  "summary.readersOff": {
+    "en": "Reading is off",
+    "zh": "读取已关闭"
+  },
+  "summary.reading": {
+    "en": "Reading {tools}…",
+    "zh": "正在读取 {tools}…"
+  },
+  "summary.ready": {
+    "en": "Readings and actions are available",
+    "zh": "读数或操作可用"
+  }
+} as const satisfies Record<WireDisplayMessage["key"], WireText>;
 
 export const definitions: Readonly<Record<string, Schema>> = {
   "Account": {
@@ -1628,6 +1670,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "$ref": "#/$defs/CockpitSubscription"
         },
         "type": "array"
+      },
+      "summaryMessage": {
+        "$ref": "#/$defs/DisplayMessage"
       }
     },
     "required": [
@@ -4352,6 +4397,44 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "text",
       "form"
     ],
+    "type": "object"
+  },
+  "DisplayMessage": {
+    "additionalProperties": false,
+    "properties": {
+      "args": {
+        "$ref": "#/$defs/DisplayMessageArgs"
+      },
+      "key": {
+        "enum": [
+          "summary.ready",
+          "summary.consentChanged",
+          "summary.readersOff",
+          "summary.noConsent",
+          "summary.noQuota",
+          "summary.reading",
+          "summary.action"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "key",
+      "args"
+    ],
+    "type": "object"
+  },
+  "DisplayMessageArgs": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "$ref": "#/$defs/Text"
+      },
+      "tools": {
+        "$ref": "#/$defs/Text"
+      }
+    },
+    "required": [],
     "type": "object"
   },
   "ExpiryState": {

@@ -10,6 +10,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/queries"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 type sharedCockpit struct {
@@ -62,6 +63,12 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 	}
 	if appserver.CockpitPublicationStateEnabled(ctx) {
 		data.Projection.PublicationState = view.PublicationState
+	}
+	if appserver.DisplayMessagesEnabled(ctx) {
+		key, tools, action := rows.SummaryMessage(data.Projection.RowsSummary, data.Projection.Rows)
+		if key != "" {
+			data.SummaryMessage = &wire.DisplayMessage{Key: key, Args: wire.DisplayMessageArgs{Tools: tools, Action: action}}
+		}
 	}
 	groups := map[string][]wire.CockpitAccount{}
 	for _, row := range data.Projection.Rows {

@@ -2268,6 +2268,43 @@ public enum RowsState: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public enum RowsSummaryMessageKey: Codable, Sendable, Equatable {
+    case `summaryReady`
+    case `summaryConsentChanged`
+    case `summaryReadersOff`
+    case `summaryNoConsent`
+    case `summaryNoQuota`
+    case `summaryReading`
+    case `summaryAction`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "summary.ready": self = .`summaryReady`
+        case "summary.consentChanged": self = .`summaryConsentChanged`
+        case "summary.readersOff": self = .`summaryReadersOff`
+        case "summary.noConsent": self = .`summaryNoConsent`
+        case "summary.noQuota": self = .`summaryNoQuota`
+        case "summary.reading": self = .`summaryReading`
+        case "summary.action": self = .`summaryAction`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`summaryReady`: return "summary.ready"
+        case .`summaryConsentChanged`: return "summary.consentChanged"
+        case .`summaryReadersOff`: return "summary.readersOff"
+        case .`summaryNoConsent`: return "summary.noConsent"
+        case .`summaryNoQuota`: return "summary.noQuota"
+        case .`summaryReading`: return "summary.reading"
+        case .`summaryAction`: return "summary.action"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public enum RowsSummaryState: Codable, Sendable, Equatable {
     case `ok`
     case `readersOff`
@@ -3232,19 +3269,22 @@ public struct WireCockpitCycleShare: Codable, Sendable {
 }
 
 public struct WireCockpitData: Codable, Sendable {
+    public let `summaryMessage`: WireDisplayMessage?
     public let `calculatedOn`: String?
     public let `details`: WireCockpitDetails?
     public let `history`: WireCockpitHistory?
     public let `projection`: WireRowsProjection
     public let `subscriptions`: [WireCockpitSubscription]
     private enum CodingKeys: String, CodingKey {
+        case `summaryMessage`
         case `calculatedOn`
         case `details`
         case `history`
         case `projection`
         case `subscriptions`
     }
-    public init(`calculatedOn`: String? = nil, `details`: WireCockpitDetails? = nil, `history`: WireCockpitHistory? = nil, `projection`: WireRowsProjection, `subscriptions`: [WireCockpitSubscription]) throws {
+    public init(`summaryMessage`: WireDisplayMessage? = nil, `calculatedOn`: String? = nil, `details`: WireCockpitDetails? = nil, `history`: WireCockpitHistory? = nil, `projection`: WireRowsProjection, `subscriptions`: [WireCockpitSubscription]) throws {
+        self.`summaryMessage` = `summaryMessage`
         self.`calculatedOn` = `calculatedOn`
         self.`details` = `details`
         self.`history` = `history`
@@ -3254,6 +3294,8 @@ public struct WireCockpitData: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`summaryMessage`), try c.decodeNil(forKey: .`summaryMessage`) { throw WireDecodeError.invalidIdentity }
+        self.`summaryMessage` = try c.decodeIfPresent(WireDisplayMessage.self, forKey: .`summaryMessage`)
         if c.contains(.`calculatedOn`), try c.decodeNil(forKey: .`calculatedOn`) { throw WireDecodeError.invalidIdentity }
         self.`calculatedOn` = try c.decodeIfPresent(String.self, forKey: .`calculatedOn`)
         self.`details` = try c.decodeIfPresent(WireCockpitDetails.self, forKey: .`details`)
@@ -3265,6 +3307,7 @@ public struct WireCockpitData: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`summaryMessage`, forKey: .`summaryMessage`)
         try c.encodeIfPresent(`calculatedOn`, forKey: .`calculatedOn`)
         try c.encodeIfPresent(`details`, forKey: .`details`)
         try c.encodeIfPresent(`history`, forKey: .`history`)
@@ -6722,6 +6765,64 @@ public struct WireDiagnostics: Codable, Sendable {
         try c.encode(`uptimeSeconds`, forKey: .`uptimeSeconds`)
         try c.encode(`scopes`, forKey: .`scopes`)
         try c.encodeIfPresent(`lastErrorClass`, forKey: .`lastErrorClass`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireDisplayMessage: Codable, Sendable {
+    public let `key`: RowsSummaryMessageKey
+    public let `args`: WireDisplayMessageArgs
+    private enum CodingKeys: String, CodingKey {
+        case `key`
+        case `args`
+    }
+    public init(`key`: RowsSummaryMessageKey, `args`: WireDisplayMessageArgs) throws {
+        self.`key` = `key`
+        self.`args` = `args`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`key` = try c.decode(RowsSummaryMessageKey.self, forKey: .`key`)
+        self.`args` = try c.decode(WireDisplayMessageArgs.self, forKey: .`args`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`key`, forKey: .`key`)
+        try c.encode(`args`, forKey: .`args`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireDisplayMessageArgs: Codable, Sendable {
+    public let `tools`: RowsText?
+    public let `action`: RowsText?
+    private enum CodingKeys: String, CodingKey {
+        case `tools`
+        case `action`
+    }
+    public init(`tools`: RowsText? = nil, `action`: RowsText? = nil) throws {
+        self.`tools` = `tools`
+        self.`action` = `action`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`tools`), try c.decodeNil(forKey: .`tools`) { throw WireDecodeError.invalidIdentity }
+        self.`tools` = try? c.decodeIfPresent(RowsText.self, forKey: .`tools`)
+        if c.contains(.`action`), try c.decodeNil(forKey: .`action`) { throw WireDecodeError.invalidIdentity }
+        self.`action` = try? c.decodeIfPresent(RowsText.self, forKey: .`action`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`tools`, forKey: .`tools`)
+        try c.encodeIfPresent(`action`, forKey: .`action`)
     }
     private func validate() throws {
     }
@@ -10316,5 +10417,37 @@ public struct WireUnreadState: Codable, Sendable {
         try c.encode(`records`, forKey: .`records`)
     }
     private func validate() throws {
+    }
+}
+
+public extension WireDisplayMessage {
+    var resolvedText: RowsText? {
+        switch key {
+        case .`summaryReady`:
+            return try? RowsText(en: "Readings and actions are available", zh: "读数或操作可用")
+        case .`summaryConsentChanged`:
+            return try? RowsText(en: "Consent changed; waiting for a stable snapshot", zh: "授权已更改，等待稳定快照")
+        case .`summaryReadersOff`:
+            return try? RowsText(en: "Reading is off", zh: "读取已关闭")
+        case .`summaryNoConsent`:
+            return try? RowsText(en: "Choose tools to allow in Settings", zh: "在设置中选择允许读取的工具")
+        case .`summaryNoQuota`:
+            return try? RowsText(en: "No quota to show yet", zh: "还没有可显示的额度")
+        case .`summaryReading`:
+            guard let tools = args.tools else { return nil }
+            return try? RowsText(en: "Reading \(tools.en)…", zh: "正在读取 \(tools.zh)…")
+        case .`summaryAction`:
+            guard let tools = args.tools else { return nil }
+            guard let action = args.action else { return nil }
+            return try? RowsText(en: "\(tools.en): \(action.en)", zh: "\(tools.zh)：\(action.zh)")
+        case .unknown: return nil
+        }
+    }
+}
+public extension WireCockpitData {
+    var summaryText: RowsText {
+        let fallback = projection.rowsSummary.text
+        guard let text = summaryMessage?.resolvedText, text.en == fallback.en, text.zh == fallback.zh else { return fallback }
+        return text
     }
 }

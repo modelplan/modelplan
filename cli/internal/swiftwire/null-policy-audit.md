@@ -23,6 +23,9 @@ key or authorization rejection.
 | Field | Declaration | Actual consumer and observed rule | Regression evidence |
 | --- | --- | --- | --- |
 | CockpitQueryParams.RedBelow | forbidden | `cockpitParams` accepts an omitted default or one of the App's committed thresholds for a negotiated client; explicit null and unsupported values are rejected before admission. |
+| CockpitData.SummaryMessage | forbidden | `ReadCockpit` emits the row summary key and arguments with displayMessagesV1. Its absence uses the existing bilingual summary. |
+| DisplayMessageArgs.Tools | forbidden | `SummaryMessage` supplies the joined, localized tool names only for reading and action messages. |
+| DisplayMessageArgs.Action | forbidden | `SummaryMessage` supplies the engine's localized next step only for action messages. |
 | CockpitQueryParams.HiddenSubscriptions | forbidden | `cockpitParams` accepts at most 128 distinct references from a client that negotiated `cockpitVisibleScopeV1`; explicit null, malformed or repeated references and an unnegotiated parameter are rejected before admission. |
 | CockpitEffortComparisons.HiddenSubscriptions | forbidden | The verified references the `all` scope leaves out. Omission means none was applied, so `all` holds every verified subscription. |
 | SurfacesQueryParams.Seen | forbidden | `surfacesParams` ([surfaces.go](../appserver/queries/surfaces.go)): absence means the host keeps no memory of good readings; an empty list is a memory that knows none. Null is refused. |

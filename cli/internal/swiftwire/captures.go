@@ -21,6 +21,7 @@ type captureRoot struct {
 
 func captureRoots() []captureRoot {
 	roots := []reflect.Type{
+		reflect.TypeFor[wire.DisplayMessage](), reflect.TypeFor[wire.DisplayMessageArgs](),
 		reflect.TypeFor[wire.Request](), reflect.TypeFor[wire.ErrorContext](), reflect.TypeFor[wire.RPCError](), reflect.TypeFor[wire.Failure](),
 		reflect.TypeFor[wire.InitializeParams](), reflect.TypeFor[wire.SystemSignal](), reflect.TypeFor[wire.ReadExclusions](), reflect.TypeFor[wire.InitializeResult](), reflect.TypeFor[wire.Empty](), reflect.TypeFor[wire.CancelParams](),
 		reflect.TypeFor[wire.RowsSnapshot](), reflect.TypeFor[wire.ConsentScope](), reflect.TypeFor[wire.ConsentFacts](), reflect.TypeFor[wire.ReaderRouteFact](), reflect.TypeFor[wire.FirstRunUsage](), reflect.TypeFor[wire.ConsentGrantParams](), reflect.TypeFor[wire.ConsentReceipt](), reflect.TypeFor[wire.ConsentRefusal](),
@@ -50,6 +51,11 @@ func captureRoots() []captureRoot {
 }
 func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	if t == reflect.TypeFor[wire.DisplayMessage]() {
+		return reflect.ValueOf(wire.DisplayMessage{Key: rows.SummaryAction, Args: wire.DisplayMessageArgs{
+			Tools: &rows.Text{EN: "Tool A, Tool B", ZH: "工具 A、工具 B"}, Action: &rows.Text{EN: "Sign in", ZH: "登录"},
+		}}), nil
+	}
 	if t == reflect.TypeFor[wire.CockpitUsageBinding]() {
 		return reflect.ValueOf(wire.CockpitUsageBinding{Source: "zcode", State: "unbound", Reason: "signed_out_at_read", Sessions: 1, Tokens: wire.CockpitUsageTokens{Total: 300, Output: 300, Complete: true}}), nil
 	}

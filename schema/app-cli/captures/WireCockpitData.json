@@ -1,4 +1,17 @@
 {
+  "summaryMessage": {
+    "key": "summary.action",
+    "args": {
+      "tools": {
+        "en": "Tool A, Tool B",
+        "zh": "工具 A、工具 B"
+      },
+      "action": {
+        "en": "Sign in",
+        "zh": "登录"
+      }
+    }
+  },
   "calculatedOn": "2026-12-15",
   "details": {
     "publicationState": "absent",

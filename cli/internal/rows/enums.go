@@ -114,6 +114,18 @@ const (
 	SummaryStatePending    SummaryState = "pending"
 )
 
+type SummaryMessageKey string
+
+const (
+	SummaryReady          SummaryMessageKey = "summary.ready"
+	SummaryConsentChanged SummaryMessageKey = "summary.consentChanged"
+	SummaryReadersOff     SummaryMessageKey = "summary.readersOff"
+	SummaryNoConsent      SummaryMessageKey = "summary.noConsent"
+	SummaryNoQuota        SummaryMessageKey = "summary.noQuota"
+	SummaryReading        SummaryMessageKey = "summary.reading"
+	SummaryAction         SummaryMessageKey = "summary.action"
+)
+
 type Code string
 
 const (

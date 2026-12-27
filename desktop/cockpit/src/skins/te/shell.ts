@@ -130,6 +130,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; c.showAllModels = allModels === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
   const view: Omit<CockpitView, 'render'> = {
+    pluginScreens: [],
     configure,
     seen(ids) {
       c.managedSubscriptions = true;

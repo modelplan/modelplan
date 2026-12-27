@@ -222,6 +222,16 @@ func WindowDeadlinesEnabled(ctx context.Context) bool {
 // rows.Row.QuotaDisplay for a row without an account.
 const CapabilityQuotaDisplayV1 = "quotaDisplayV1"
 
+// CapabilityDisplayMessagesV1 opts in to domain messages alongside bilingual compatibility text.
+const CapabilityDisplayMessagesV1 = "displayMessagesV1"
+
+type displayMessagesContextKey struct{}
+
+func DisplayMessagesEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(displayMessagesContextKey{}).(bool)
+	return enabled
+}
+
 const CapabilityWidgetRefillV1 = "widgetRefillV1"
 
 // CapabilityWindowExpiryV1 opts in to rows.Window.ExpiresAt, the end of a one-time grant that never resets.

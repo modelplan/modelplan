@@ -1230,6 +1230,14 @@
       "type": "WireCockpitData",
       "optional": [
         {
+          "field": "summaryMessage",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "calculatedOn",
           "omission": true,
           "null": false,
@@ -3133,6 +3141,38 @@
         "uptimeSeconds",
         "scopes"
       ]
+    },
+    {
+      "file": "WireDisplayMessage.json",
+      "type": "WireDisplayMessage",
+      "optional": [],
+      "required": [
+        "key",
+        "args"
+      ]
+    },
+    {
+      "file": "WireDisplayMessageArgs.json",
+      "type": "WireDisplayMessageArgs",
+      "optional": [
+        {
+          "field": "tools",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "action",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": []
     },
     {
       "file": "WireEmpty.json",

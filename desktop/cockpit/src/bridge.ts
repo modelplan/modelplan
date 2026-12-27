@@ -100,6 +100,8 @@ export interface CockpitView {
   /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
   /** `reading`: a delivered list that is not idle means a tool reads. The host writes `idle` only when it is true. */
   detected?(tools:readonly DetectedTool[],idle?:boolean,reading?:boolean):void;
+  /** Only bundled presentations implemented by the active skin. Absent means none. */
+  readonly pluginScreens?:readonly string[];
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -377,7 +379,8 @@ export class CockpitBridge {
         this.sequence=BigInt(m.sequence);return true;
       case 'pluginScreen':
         // Only for a host that negotiated plugins; presentation only, so a screen the page cannot open is refused, never an unload.
-        if(!this.pluginsNegotiated||!this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
+        if(!this.pluginsNegotiated||!this.view.pluginScreens?.includes(m.id)||
+          !this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
         this.sequence=BigInt(m.sequence);return true;
       case 'news':
         // D466: a host that sends the shared news clock also takes the page's first looks (newsLook).

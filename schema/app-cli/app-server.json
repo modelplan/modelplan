@@ -742,6 +742,9 @@
             "$ref": "#/$defs/CockpitSubscription"
           },
           "type": "array"
+        },
+        "summaryMessage": {
+          "$ref": "#/$defs/DisplayMessage"
         }
       },
       "required": [
@@ -4019,6 +4022,44 @@
         "consentGeneration",
         "data"
       ],
+      "type": "object"
+    },
+    "DisplayMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "$ref": "#/$defs/DisplayMessageArgs"
+        },
+        "key": {
+          "enum": [
+            "summary.ready",
+            "summary.consentChanged",
+            "summary.readersOff",
+            "summary.noConsent",
+            "summary.noQuota",
+            "summary.reading",
+            "summary.action"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "args"
+      ],
+      "type": "object"
+    },
+    "DisplayMessageArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Text"
+        },
+        "tools": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "Empty": {
