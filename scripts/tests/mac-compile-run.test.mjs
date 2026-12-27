@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { plan, toTsv } from "../mac-compile/plan.mjs";
 
 const runSh = new URL("../mac-compile/run.sh", import.meta.url).pathname;
 
@@ -26,6 +27,23 @@ function setupTests(mode, out) {
   fs.writeFileSync(path.join(d, "plan.tsv"), `desktop/native/Pkg\tdesktop_native_Pkg\t${mode}\tSomeTests\tNone\n`);
   return d;
 }
+
+test("#3970: a display-dependent failure in the owner plan fails the compile check", () => {
+  const pkg = "desktop/native/ModelPlanAppIntegration";
+  const file = `${pkg}/Tests/ModelPlanAppIntegrationTests/NativeShellBatchTests.swift`;
+  const rows = plan([file], [`${pkg}/Package.swift`, file], (f) => fs.readFileSync(new URL(`../../${f}`, import.meta.url), "utf8"));
+  const d = setupTests("filter", `if [ "$1" = test ]; then
+  [[ " $* " == *" --filter NativeShellBatchTests "* ]] || exit 2
+  echo "Test Case '-[ModelPlanAppIntegrationTests.NativeShellBatchTests testAWidgetCarryKeepsTheAttachedCockpitOpen]' failed (0.1 seconds)."
+  exit 1
+fi`);
+  fs.writeFileSync(path.join(d, "plan.tsv"), toTsv(rows) + "\n");
+  const result = run(d);
+  assert.match(result.stdout, /COMPILE fail/);
+  assert.match(result.stdout, /pass 0 \/ fail 1/);
+  assert.notEqual(result.status, 0);
+  assert.deepEqual([rows[0].mode, rows[0].filter], ["filter", "NativeShellBatchTests"]);
+});
 
 test("mac-compile prints every executed test result beyond the log tail", () => {
   const early = "Test Case '-[Pkg.SomeTests testEarly]' passed (0.1 seconds).";

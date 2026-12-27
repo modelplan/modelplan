@@ -56,17 +56,23 @@ export function testClasses(source) {
   return [...source.matchAll(CLASS_RE)].map((m) => m[1]);
 }
 
-// Track the owner at each opening brace. A nested type or method body ends at its own
-// closing brace, so the next method belongs to the enclosing class again.
-function testCases(source) {
+function swiftCode(source) {
   // Ignore braces in comments and strings. Leave unsupported syntax in the filter
   // when it could change which declarations the scanner sees.
-  if (source.includes('#"')) return null;
-  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"""[ \t]*\n[\s\S]*?\n[ \t]*"""|"(?:\\.|[^"\\\n])*"/g, (text) => {
+  if (/##"|#"""|\\#\(/.test(source)) return null;
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|#"[^\n]*?"#|"""[ \t]*\n[\s\S]*?\n[ \t]*"""|"(?:\\.|[^"\\\n])*"/g, (text) => {
     if (text.startsWith("/*") && text.includes("/*", 2)) return text;
     return " ";
   });
-  if (/["\x60]|\/\*|\*\/|#(?:if|else|elseif|endif)\b/.test(code)) return null;
+  return /["\x60]|\/\*|\*\//.test(code) ? null : code;
+}
+
+// Track the owner at each opening brace. A nested type or method body ends at its own
+// closing brace, so the next method belongs to the enclosing class again.
+function testCases(source) {
+  if (source.includes('#"')) return null;
+  const code = swiftCode(source);
+  if (code === null || /#(?:if|else|elseif|endif)\b/.test(code)) return null;
   const scopes = [];
   const cases = [];
   const tokens = /\b(?:class|extension)\s+(\w+)\s*(?::[\w., \t]+)?\{|\bfunc\s+(test\w*)|[{}]/g;
@@ -113,11 +119,26 @@ function testPolicy(read) {
   return { skips, buildFlags, allowed };
 }
 
+// The plain compile row never supplies the U11 CLI. Other partition skips
+// (e.g. a missing display) can still run, so unknown reasons keep their tests.
+function needsRealCLI({ reason }) {
+  return /^requires the (?:real synthetic-test|synthetic real) CLI supplied and required by the U11 workflow$/.test(reason)
+    || /^needs the real synthetic-test CLI, which the native job does not build(?:; U11 builds and supplies it)?$/.test(reason);
+}
+
 // A file wholly behind an opt-in build flag contributes no class to the plain build.
 // Keep conditional declarations with other branches in the filter.
 function flaggedFile(source, buildFlags) {
-  const guard = source.trim().match(/^(?:[ \t]*(?:\/\/[^\n]*)?\n)*[ \t]*#if[ \t]+(\w+)[ \t]*\n([\s\S]*)\n[ \t]*#endif$/);
-  return guard && Object.hasOwn(buildFlags, guard[1]) && !/^\s*#(?:if|else|elseif|endif)\b/m.test(guard[2]);
+  if (!source.includes("#if")) return false;
+  const guard = swiftCode(source)?.trim().match(/^#if[ \t]+(\w+)[ \t]*\n([\s\S]*)\n[ \t]*#endif$/);
+  if (!guard || !Object.hasOwn(buildFlags, guard[1])) return false;
+  let depth = 0;
+  for (const [, directive] of guard[2].matchAll(/^[ \t]*#(if|else|elseif|endif)\b/gm)) {
+    if (directive === "if") depth++;
+    else if (depth === 0) return false; // An outer branch or an earlier end to the guard.
+    else if (directive === "endif") depth--;
+  }
+  return depth === 0;
 }
 
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
@@ -125,6 +146,8 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
   // The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
   { skips = {}, buildFlags = {}, allowed = {} } = testPolicy((file) =>
     JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")))) {
+  const cliSkips = Object.entries(allowed).filter(([, rule]) => needsRealCLI(rule));
+  const appSkips = { ...skips, ...Object.fromEntries(cliSkips) };
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
   const touched = new Set();
   const touchedFiles = new Map();
@@ -160,7 +183,7 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     function* packageSources() {
       for (const f of swift) yield sources.get(f) ?? read(f);
     }
-    const excluded = optInClasses(classes, packageSources(), limited ? { ...skips, ...allowed } : skips);
+    const excluded = optInClasses(classes, packageSources(), limited ? appSkips : skips);
     for (const c of excluded) classes.delete(c);
     const filter = [...classes].sort().join("|");
     let mode = "filter";

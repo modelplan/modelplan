@@ -87,31 +87,81 @@ function planSingleChange(name) {
 }
 
 test("#3970: the three files changed by #3911 at 06de7c6b only build tests", () => {
-  // The details file extends a class, the diagnostics class needs a build flag,
-  // and all three runtime cases need the real CLI. Use the actual Swift sources.
+  // Freeze the declarations and policy at #3911 so new product tests can run.
   const changed = [
     "CommunityCockpitDetailsRealServerTests",
     "DockCodexRuntimeRealServerTests",
     "DockRealDiagnosticsMenuTests",
   ].map((name) => `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`);
   const files = [`${AI}/Package.swift`, ...changed];
-  const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
-  const app = buildPlan({ changed, files, read }).split("\n").map((row) => row.split("\t"))
-    .find(([dir]) => dir === AI);
+  const sources = {
+    [`${AI}/Package.swift`]: "",
+    [changed[0]]: "extension CommunityCockpitEntryTests { func testNormalEntryReceivesCockpitDetailsFromRealAppServer() {} }",
+    [changed[1]]: `@MainActor final class DockCodexRuntimeRealServerTests: XCTestCase {
+      func testSameRuntimeMemberUpdatesTheOpenCard() async throws {
+        let script = """
+          if [ "$1" = app-server ]; then echo '{"id":1}'; fi
+          """
+      }
+      func testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime() async throws {}
+      func testR06LocalHistoryChangeReachesTheSameSubscribedMember() async throws {}
+    }`,
+    [changed[2]]: `#if MODELPLAN_DOCK_REAL_CONTEXT_JOURNEY
+    @MainActor final class DockRealDiagnosticsMenuTests: XCTestCase {
+      func testD24RealReaderFailureAddsOnlyOneLocalizedDiagnosticsAction() async throws {}
+    }
+    #endif`,
+  };
+  const rule = { leg: "headless", reason: "requires the real synthetic-test CLI supplied and required by the U11 workflow" };
+  const policy = {
+    buildFlags: { MODELPLAN_DOCK_REAL_CONTEXT_JOURNEY: "manual journey" },
+    allowed: {
+      "DockCodexRuntimeRealServerTests/testSameRuntimeMemberUpdatesTheOpenCard": rule,
+      "DockCodexRuntimeRealServerTests/testR01ExplicitLocalGrantShowsFourThenThreePercentWithSourceTime": rule,
+      "DockCodexRuntimeRealServerTests/testR06LocalHistoryChangeReachesTheSameSubscribedMember": rule,
+    },
+  };
+  const read = (file) => sources[file];
+  const rows = plan(changed, files, read, {}, undefined, policy);
+  const app = toTsv(forHosted(rows)).split("\t");
   assert.deepEqual(app.slice(2, 4), ["build-tests", "-"]);
+
+  const [ordinary] = plan(changed, files, (file) => file === changed[1]
+    ? read(file).replace("XCTestCase {", "XCTestCase { func testOrdinary() {}")
+    : read(file), {}, undefined, policy);
+  assert.deepEqual([ordinary.mode, ordinary.filter], ["filter", "DockCodexRuntimeRealServerTests"]);
 
   const extension = `${AI}/Tests/More.swift`;
   const [mixed] = plan(changed, [...files, extension], (file) => file === extension
     ? "extension DockCodexRuntimeRealServerTests { func testOrdinary() {} }"
-    : read(file));
+    : read(file), {}, undefined, policy);
   assert.deepEqual([mixed.mode, mixed.filter], ["filter", "DockCodexRuntimeRealServerTests"]);
 });
+
+for (const journey of ["DockStripRealServerTests", "DockResetRealServerTests"]) {
+  test(`#3970: ${journey} has nested guards and leaves the runnable shell class in the filter`, () => {
+    const file = (name) => `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`;
+    const changed = [file(journey), file("NativeShellBatchTests")];
+    const files = [`${AI}/Package.swift`, ...changed];
+    const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+    for (const paths of [[changed[0]], changed]) {
+      const rows = plan(paths, files, read);
+      const expected = paths.length === 1 ? ["build-tests", ""] : ["filter", "NativeShellBatchTests"];
+      for (const row of [rows[0], forHosted(rows)[0]]) {
+        assert.deepEqual([row.mode, row.filter], expected);
+      }
+    }
+  });
+}
 
 test("#3970: a build flag only removes a file when it guards every declaration", () => {
   const file = `${AI}/Tests/Journey.swift`;
   const guarded = "#if OPTIONAL\nfinal class Journey: XCTestCase {}\n#endif";
   const ordinary = "final class Ordinary: XCTestCase { func testOrdinary() {} }";
-  for (const source of [ordinary + "\n" + guarded, guarded + "\n" + ordinary, guarded.replace("#endif", "#else\n" + ordinary + "\n#endif")]) {
+  const nested = guarded.replace("#endif", "#if INNER\n#else\n#endif\n#endif");
+  for (const source of [ordinary + "\n" + guarded, guarded + "\n" + ordinary,
+    guarded.replace("#endif", "#else\n" + ordinary + "\n#endif"),
+    nested.replace(/#endif$/, "#elseif OTHER\n" + ordinary + "\n#endif")]) {
     const [row] = plan([file], [...Object.keys(aiFiles), file], () => source, {}, undefined, { buildFlags: { OPTIONAL: "manual" } });
     assert.equal(row.mode, "filter");
     assert.ok(row.filter.split("|").includes("Ordinary"));
@@ -339,7 +389,7 @@ test("#3386: the CLI takes opt-in cases from the base even when the head changes
 });
 
 test("#3970: only base partition skips can remove a class from the CLI filter", () => {
-  const rule = { leg: "headless", reason: "requires the real CLI" };
+  const rule = { leg: "headless", reason: "requires the real synthetic-test CLI supplied and required by the U11 workflow" };
   const row = planFromRepo({}, {}, undefined, undefined, undefined, {
     base: { "RocketOnlyTests/testY": rule },
     head: { "SkinNeutralTests/testX": rule },
