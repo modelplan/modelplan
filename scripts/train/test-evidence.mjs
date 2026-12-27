@@ -26,7 +26,9 @@ export function failedTestIds(output, { structuredOnly = false } = {}) {
     const python = /^(?:FAIL|ERROR): \w+ \(([\w.]+)\)/.exec(line);
     // Node and TAP titles are arbitrary prose, even when they look like IDs.
     // Never derive public incident identifiers from those descriptions.
-    const id = swift ? `${swift[1]}.${swift[2]}` : go?.[1] ?? python?.[1] ?? (structuredOnly ? null : nodeTestId(line));
+    // A Go subtest name is free text as well; the test function before it is not.
+    const goId = structuredOnly ? go?.[1].split("/")[0] : go?.[1];
+    const id = swift ? `${swift[1]}.${swift[2]}` : goId ?? python?.[1] ?? (structuredOnly ? null : nodeTestId(line));
     if (ID.test(id ?? "")) ids.push(id);
   }
   return [...new Set(ids)];

@@ -812,6 +812,9 @@ for (const scenario of ["private descriptions", "annotations unavailable", "unti
         stamp + "✖ reads /tmp/hidden-workspace in " + job.runner_group_name + " (2ms)",
         stamp + "not ok 2 - " + job.runner_name,
         stamp + "✖ prefix/hidden-workspace (3ms)",
+        stamp + "--- FAIL: TestCapture (0.2s)",
+        stamp + "    --- FAIL: TestCapture//Users/example-private/" + job.runner_name + " (0.1s)",
+        stamp + "    --- FAIL: TestCapture/" + job.runner_group_name + " (0.1s)",
         scenario === "untimestamped failure" ? xctest : stamp + xctest,
       ];
       logs.set(job.id, lines.join("\n"));
@@ -835,10 +838,10 @@ for (const scenario of ["private descriptions", "annotations unavailable", "unti
       assert.doesNotMatch(text, /SECRET|example-private|hidden-workspace/);
     }
     if (scenario === "untimestamped failure") {
-      assert.doesNotMatch(body, /test_visible|failed the same way twice/);
+      assert.doesNotMatch(body, /test_visible/);
     } else {
-      assert.match(body, /ExampleTests.test_visible \(failed the same way twice\)/);
-      for (const leg of [...state.failed, ...state.previous]) assert.deepEqual(leg.tests, ["ExampleTests.test_visible"]);
+      assert.match(body, /ExampleTests.test_visible, TestCapture \(failed the same way twice\)/);
+      for (const leg of [...state.failed, ...state.previous]) assert.deepEqual(leg.tests, ["ExampleTests.test_visible", "TestCapture"]);
     }
   });
 }
