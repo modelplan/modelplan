@@ -100,7 +100,8 @@
           "RingCardTimingTests",
           "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
