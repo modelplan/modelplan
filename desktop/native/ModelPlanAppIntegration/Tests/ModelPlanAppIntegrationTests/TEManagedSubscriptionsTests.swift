@@ -16,7 +16,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     @MainActor static func manager(_ state: WireConsentState, error: EngineClientError? = nil,
                                     language: SettingsLanguage = .english, directory: URL? = nil,
                                     ready: @escaping @MainActor () -> Bool = { true },
-                                    checkError: EngineClientError? = nil) async throws
+                                    checkError: EngineClientError? = nil, cleanupPending: Bool = false) async throws
         -> (TEManagedSubscriptions, ScopeConsentEntry, SettingsJourneyClient) {
         _ = NSApplication.shared
         let root = directory ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -43,7 +43,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let runtime = try WireConsentScope(scope: tool + ".runtime_usage", tool: tool, route: .runtimeRpc,
             detected: true, retired: false, state: state, defaultCheck: false, cleanupPending: false)
         let login = try WireConsentScope(scope: "codex.account_usage.saved_login", tool: "codex", route: .savedLoginApi,
-            detected: true, retired: false, state: .denied, defaultCheck: true, cleanupPending: false)
+            detected: true, retired: false, state: .denied, defaultCheck: true, cleanupPending: cleanupPending)
         entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: state == .unset ? [runtime] : [runtime, login]))
         let panel = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil)
         entry.controller.observe { [weak panel] in panel?.factsChanged() }
@@ -298,6 +298,84 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let (removed, _, _) = try await Self.manager(.denied, directory: root)
         XCTAssertEqual(removed.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
         XCTAssertEqual(try Self.row(removed)["attached"] as? Bool, false)
+    }
+
+    @MainActor func testRemovalWaitsForQuotaCleanupAcrossRestartWithoutRepeatingForget() async throws {
+        let window = Self.window()
+        defer { window.close() }
+        let (_, clean, _) = try await Self.manager(.denied)
+        let done = try XCTUnwrap(clean.controller.facts)
+        for initial in [WireConsentState.allowed, .denied] {
+            for lost in [false, true] {
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: root) }
+                let (panel, entry, client) = try await Self.manager(initial,
+                    error: lost ? .interrupted(.outcomeUnknown) : nil, directory: root)
+                defer { client.finishInspection() }
+                var spoken: [String] = []
+                panel.announce = { _, message in spoken.append(message) }
+                let removal = try XCTUnwrap(entry.controller.requestRemoval(forTool: "codex"))
+                #if DEBUG
+                // A duplicate readback during the settings save predates the request.
+                let old = try XCTUnwrap(entry.controller.facts)
+                panel.editor.storeReceiptBarrierForChecks = { entry.acceptedFacts(old) }
+                #endif
+                await panel.confirm(removal.id, rowID: "0000000000000011", window: window)
+                XCTAssertEqual(try Self.row(panel)["attached"] as? Bool, true, "pre-dispatch denials cannot confirm Forget")
+
+                // Only the saved-login path still owes erasure. The runtime denial is already clean.
+                let (restarted, next, afterRestart) = try await Self.manager(.denied, directory: root, cleanupPending: true)
+                let pending = try XCTUnwrap(next.controller.facts)
+                entry.acceptedFacts(pending)
+                entry.acceptedFacts(pending)
+                let message = SettingsScopeConsentView.cleanupPendingLine.english
+                XCTAssertEqual(spoken.last, "Codex. " + message)
+                XCTAssertEqual(spoken.count, lost ? 2 : 1)
+                for (manager, consent) in [(panel, entry), (restarted, next)] {
+                    let row = try Self.row(manager)
+                    XCTAssertEqual(row["attached"] as? Bool, true)
+                    XCTAssertEqual(row["status"] as? String, "stopped")
+                    XCTAssertEqual(row["notice"] as? String, message)
+                    XCTAssertEqual(row["permissionNotice"] as? Bool, true)
+                    let actions = try XCTUnwrap(row["actions"] as? [String])
+                    XCTAssertTrue(actions.contains("remove"))
+                    XCTAssertFalse(actions.contains("allow"))
+                    consent.acceptedFacts(done)
+                    let removed = try Self.row(manager)
+                    XCTAssertEqual(removed["attached"] as? Bool, false)
+                    XCTAssertNil(removed["notice"])
+                    XCTAssertTrue(try XCTUnwrap(removed["actions"] as? [String]).contains("allow"))
+                }
+                let calls = await client.grantCount(), later = await afterRestart.grantCount()
+                XCTAssertEqual(calls, 1)
+                XCTAssertEqual(later, 0)
+            }
+        }
+    }
+
+    @MainActor func testLostRemovalWithAnUndecidedPathStaysRemovableAfterRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (panel, entry, client) = try await Self.manager(.denied, error: .interrupted(.outcomeUnknown), directory: root)
+        defer { client.finishInspection() }
+        let window = Self.window()
+        defer { window.close() }
+        let scopes = try XCTUnwrap(entry.controller.facts).scopes
+        let history = try WireConsentScope(scope: "codex.local_history", tool: "codex", route: .localLog,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let unchanged = try WireConsentFacts(consentTextVersion: 17, scopes: scopes + [history])
+        entry.acceptedFacts(unchanged)
+        let removal = try XCTUnwrap(entry.controller.requestRemoval(forTool: "codex"))
+        await panel.confirm(removal.id, rowID: "0000000000000011", window: window)
+        entry.acceptedFacts(unchanged)
+        XCTAssertEqual(try Self.row(panel)["notice"] as? String, "Subscription was not removed. Try again.")
+        let (restarted, next, _) = try await Self.manager(.denied, directory: root)
+        next.acceptedFacts(unchanged)
+        for manager in [panel, restarted] {
+            let row = try Self.row(manager)
+            XCTAssertEqual(row["attached"] as? Bool, true)
+            XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("remove"))
+        }
     }
 
     @MainActor func testStoppedRemovalCanRetryOnlyAfterKnownFailure() async throws {

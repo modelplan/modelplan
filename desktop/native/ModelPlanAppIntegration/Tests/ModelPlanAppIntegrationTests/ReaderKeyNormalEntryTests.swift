@@ -396,7 +396,7 @@ private actor KeyEngine: EngineClient {
             XCTAssertEqual(rows.first?["attached"] as? Bool, true)
             let (restarted, _, _) = try await TEManagedSubscriptionsTests.manager(state, directory: root)
             XCTAssertEqual(try TEManagedSubscriptionsTests.row(restarted)["attached"] as? Bool, true)
-            XCTAssertEqual(restarted.editor.snapshot?.preferences.te.removedSubscriptions, action == "remove" ? ["codex"] : nil)
+            XCTAssertNil(restarted.editor.snapshot?.preferences.te.removedSubscriptions)
             XCTAssertEqual(entry.controller.isReading("codex.runtime_usage"), state == .allowed)
             let calls = await client.grantCount()
             XCTAssertEqual(calls, 1)
