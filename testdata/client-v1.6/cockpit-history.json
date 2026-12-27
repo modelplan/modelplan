@@ -687,6 +687,15 @@
   "recent7d": {
    "bindings": [
     {
+     "slots": [
+      0,
+      0,
+      0,
+      0,
+      1160000,
+      0,
+      0
+     ],
      "source": "claude-code",
      "subscriptionRef": "fedcba9876543210",
      "state": "bound",
@@ -703,6 +712,15 @@
      "pricedTokens": 1160000
     },
     {
+     "slots": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      110000,
+      3101000
+     ],
      "source": "codex",
      "subscriptionRef": "0123456789abcdef",
      "state": "bound",
@@ -966,6 +984,13 @@
   "recent30d": {
    "bindings": [
     {
+     "slots": [
+      0,
+      0,
+      0,
+      0,
+      1160000
+     ],
      "source": "claude-code",
      "subscriptionRef": "fedcba9876543210",
      "state": "bound",
@@ -982,6 +1007,13 @@
      "pricedTokens": 1160000
     },
     {
+     "slots": [
+      0,
+      0,
+      0,
+      0,
+      3211000
+     ],
      "source": "codex",
      "subscriptionRef": "0123456789abcdef",
      "state": "bound",

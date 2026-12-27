@@ -138,6 +138,16 @@ class TypesTests(Repo):
         self.edit(f"{TESTS}/Support.swift", "func makeHelper() {}", "func makeHelper() { }")
         self.assertEqual(self.pick(), "WidgetTests,WindowTests")
 
+    def test_a_changed_headless_helper_picks_its_gui_users_after_changed_classes(self):
+        self.edit(f"{TESTS}/BetaTests.swift", "Beta()", "FastTests.make()")
+        self.edit(f"{TESTS}/GammaTests.swift", "Gamma()", "FastTests.make()")
+        self.edit(f"{TESTS}/FastTests.swift", "func testA", "static func make() {}\n  func testA")
+        self.base = self.commit()
+        self.edit(f"{TESTS}/FastTests.swift", "make() {}", "make() { _ = Quick() }")
+        self.assertEqual(self.pick(), "BetaTests,GammaTests")
+        self.edit(f"{TESTS}/GammaTests.swift", "testG", "testChanged")
+        self.assertEqual(self.pick(), "GammaTests,BetaTests")
+
     def test_a_change_without_a_type_or_a_gui_class_picks_none(self):
         self.write("docs/a.md", "b\n")
         self.write(".github/workflows/ci.yml", "a: 1\n")
@@ -590,6 +600,20 @@ class JobStepTests(Repo):
         self.change_alpha_and_beta()
         status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
         self.assertEqual(status, 0, out)
+        self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; 1 did not fit into the time cap and stay in the train: BetaTests; passed in \d+ s$")
+        self.assertLess(int(line.split()[-2]), 14)
+        self.assertIn("::warning title=GUI classes held for the main train::did not fit into the time cap: BetaTests", out)
+
+    def test_a_gui_user_of_a_headless_helper_outside_the_cap_is_named(self):
+        self.edit(f"{TESTS}/BetaTests.swift", "Beta()", "FastTests.make()")
+        self.edit(f"{TESTS}/FastTests.swift", "func testA", "static func make() {}\n  func testA")
+        self.base = self.commit()
+        self.edit(f"{TESTS}/FastTests.swift", "make() {}", "make() { _ = Quick() }")
+        self.edit(f"{TESTS}/AlphaTests.swift", "Alpha()", "Alpha(); _ = 1")
+        status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
+        self.assertEqual(status, 0, out)
+        self.assertIn("GUI selection, the closest first: AlphaTests,BetaTests", out)
+        self.assertNotIn("FastTests", self.calls[1])
         self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; 1 did not fit into the time cap and stay in the train: BetaTests; passed in \d+ s$")
         self.assertLess(int(line.split()[-2]), 14)
         self.assertIn("::warning title=GUI classes held for the main train::did not fit into the time cap: BetaTests", out)

@@ -1109,11 +1109,23 @@ class WorkflowShape(unittest.TestCase):
         for the owner test package too (gear lamp, D625); the feed job still never runs for it."""
         import subprocess
         bodies = []
+        excluded = []
+        validation_steps = [
+            ('build', 'name: Check the version, channel and release notes'),
+            ('sign', 'name: Require the accepted train proof to be the newest still'),
+        ]
         for job in ('build', 'sign'):
             for head, _, chunk in self.steps(job):
-                # The version check (#1393) reads OWNER_TEST only to skip the feed's notes; it runs no package command.
-                if 'OWNER_TEST: ' in chunk and 'run: |' in chunk and 'Check the version' not in head:
-                    bodies.append((head, chunk.split('run: |\n', 1)[1]))
+                if 'OWNER_TEST: ' not in chunk or 'run: |' not in chunk:
+                    continue
+                body = chunk.split('run: |\n', 1)[1]
+                # These checks use OWNER_TEST for release notes and walkthrough proof, respectively.
+                if (job, head) in validation_steps:
+                    self.assertNotRegex(body, r'package-neutral\.sh|distribution/|developer_id\.py', head)
+                    excluded.append((job, head))
+                    continue
+                bodies.append((head, body))
+        self.assertEqual(excluded, validation_steps)
         self.assertEqual(len(bodies), 4, [b[0] for b in bodies])
         for owner, updater, channel in [(o, u, c) for o in ('true', 'false') for u in ('true', 'false') for c in ('beta', 'stable')]:
             for head, body in bodies:

@@ -15,7 +15,8 @@
 import { parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { recentTrain } from "./cadence.mjs";
-import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, POLICY, readGreen } from "./train.mjs";
+import { trainRuns } from "./requeue.mjs";
+import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, matchesRequestedSha, POLICY, readGreen } from "./train.mjs";
 
 const GUI_LABEL = "modelplan-mac-gui";
 export const LABEL = "train-owner-deferred";
@@ -41,11 +42,12 @@ const TOLD_RE = /<!-- train-report-failed run=(\d+) attempt=(\d+) -->/;
 
 // #3250: the newest failed measurement among the last finished trains is told in one issue, opened or updated in place. A
 // failure is told once: a closed issue stays closed until a newer one.
-export async function tellReports({ gh, order, runs, judge, repo, dryRun = false, say = () => {} }) {
+export async function tellReports({ gh, order, trains, judge, repo, dryRun = false, say = () => {} }) {
   let judged = 0, found = null;
-  for (const sha of order) {
-    const run = runs.get(sha);
-    if (run?.status !== "completed") continue;
+  const window = new Set(order);
+  for (const run of trainRuns(trains)) {
+    const sha = run.head_sha;
+    if (run.status !== "completed" || !window.has(sha) || !matchesRequestedSha(run)) continue;
     const reports = (await judge(sha, run)).train.reports ?? [];
     if (reports.length) { found = { sha, run: run.id, attempt: Math.max(...reports.map((r) => r.attempt)), reports }; break; }
     if (++judged >= REPORT_RUNS) break;
@@ -63,7 +65,10 @@ export async function tellReports({ gh, order, runs, judge, repo, dryRun = false
     "- commit: [" + found.sha.slice(0, 12) + "](https://github.com/" + repo + "/commit/" + found.sha + "), train run " + found.run,
     ...found.reports.map((r) => "- " + r.key + ": " + r.conclusion + " on " + r.runner + ", attempt " + r.attempt + (r.url ? ", [job](" + r.url + ")" : "")),
     "",
-    "A later failure updates this issue. Close it once the failure is understood.",
+    "A later failure updates this issue.",
+    "",
+    "## Done when",
+    "The cause of the measurement failure is understood.",
     "<!-- train-report-failed run=" + found.run + " attempt=" + found.attempt + " -->",
   ].join("\n");
   const open = issues.find((i) => i.state === "open");
@@ -122,7 +127,10 @@ export function render({ latest, since, candidates, state = "unknown" }, repo) {
       + ". While this commit is the head of main, reserve it with `gh workflow run train-ok.yml --ref main -f candidate_sha=" + sha
       + "`. The reservation requests owner hardware for a new train subject to the three-hour window."),
     "",
-    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence. This issue closes when a later full train passes and no release candidate owes owner evidence.",
+    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence.",
+    "",
+    "## Done when",
+    "A later full train passes and no release candidate owes owner evidence.",
     `<!-- train-owner-deferred since=${since} -->`,
   ].join("\n");
 }
@@ -208,7 +216,7 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
     await gh.post(TRAINS + "/dispatches", { ref: "main", inputs: { expected_sha: head, owner_gui: "true" } }, { retry: false });
   }
   // Last: a failure to write this issue hides none of the duties above.
-  const report = await tellReports({ gh, order, runs, judge, repo, dryRun, say });
+  const report = await tellReports({ gh, order, trains, judge, repo, dryRun, say });
   return { found, candidates, dispatched: next.dispatch && !dryRun, report };
 }
 

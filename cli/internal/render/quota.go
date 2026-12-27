@@ -363,8 +363,8 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				used = fmt.Sprintf("%.0f%%", *x.UsedPercent)
 				frac = *x.UsedPercent / 100
 			}
-			if x.RemainingPercent != nil {
-				left = fmt.Sprintf("%s %.0f%%", q.Remaining, *x.RemainingPercent)
+			if remaining := x.RemainingForDisplay(); remaining != nil {
+				left = fmt.Sprintf("%s %.0f%%", q.Remaining, *remaining)
 			}
 			if x.ResetsInMinutes != nil {
 				reset = fmt.Sprintf("↻ %s", q.Dur(*x.ResetsInMinutes))
@@ -421,10 +421,16 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 		}
 		if c := a.Credits; c != nil {
 			bal := q.Unlimited
-			if c.Balance != nil {
+			label := q.Credits + " "
+			if c.Unit == "money" {
+				label = ""
+				if c.Balance != nil {
+					bal = rows.Money(rows.Credits{Balance: c.Balance, Currency: c.Currency}, false)
+				}
+			} else if c.Balance != nil {
 				bal = Thousands(*c.Balance)
 			}
-			line := fmt.Sprintf("  %s %s %s", s.c(gold, "◇"), q.Credits, s.c(hi, bal))
+			line := fmt.Sprintf("  %s %s%s", s.c(gold, "◇"), label, s.c(hi, bal))
 			if c.AgeMinutes != nil && *c.AgeMinutes >= int(quota.CreditsFresh/time.Minute) {
 				line += s.c(dim, " · "+fmt.Sprintf(q.ReadAgo, q.Dur(*c.AgeMinutes)))
 			}
@@ -520,8 +526,8 @@ func (s Style) QuotaSegment(a *quota.Account, hint string) string {
 			continue
 		}
 		left := math.Max(0, 100-*x.UsedPercent)
-		if x.RemainingPercent != nil {
-			left = *x.RemainingPercent
+		if remaining := x.RemainingForDisplay(); remaining != nil {
+			left = *remaining
 		}
 		fresh := !a.Stale && !x.Stale
 		forecast := x.RunOutForecast()

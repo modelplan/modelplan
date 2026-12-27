@@ -476,9 +476,11 @@ jobs:
           node scripts/swift-texts.mjs "$event"
 
       # #3094: a mark `repair: "#<n>"` naming this change has to go with it, or main goes red once both have landed. On a
-      # pull request the current metadata is read (the body names the issues it closes); a merge group has its ref only.
+      # pull request the current metadata is read. In a merge group read the bodies of all its pull requests.
       - name: "repair marks: none names this pull request (#3094)"
         if: ${{ !cancelled() && (steps.metadata.outputs.current == 'true' || github.event_name == 'merge_group') }}
+        env:
+          GITHUB_TOKEN: ${{ github.event_name == 'merge_group' && github.token || '' }}
         run: |
           event="$GITHUB_EVENT_PATH"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then event="$RUNNER_TEMP/pr-event.json"; fi

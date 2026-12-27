@@ -41,6 +41,8 @@ import ModelPlanTEWindowLayout
     private var english: Bool
     /// Opens subscription management; wired by the host (the Quota Bar order row leaves ordering there).
     var onManageSubscriptions: ((String?) -> Void)?
+    /// The Diagnostics page came on screen; the host asks for its session counts again.
+    var onDiagnosticsShown: (() -> Void)?
 
     private static let sections = ["section-general": "general", "section-appearance": "appearance", "section-widget": "dock",
                                    "section-notify": "notifications", "section-subs": "subscriptions", "section-models": "models",
@@ -186,7 +188,8 @@ import ModelPlanTEWindowLayout
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
         case "section-diag":
-            page = TEDiagnosticsSection(editor: editor, finish: frame.finish)
+            page = TEDiagnosticsSection(editor: editor, finish: frame.finish,
+                                        onShown: { [weak self] in self?.onDiagnosticsShown?() })
         case "section-about":
             page = TEAboutSection(editor: editor, finish: frame.finish)
         case "section-privacy":
@@ -208,6 +211,8 @@ import ModelPlanTEWindowLayout
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page
         view.layoutSubtreeIfNeeded()
+        // Chosen in a window on screen; `show` tells a window that comes on screen.
+        if id == "section-diag", window.isVisible { page.shown() }
     }
 
     private func showStatus() { frame.setStatus(status.text(for: editor)) }

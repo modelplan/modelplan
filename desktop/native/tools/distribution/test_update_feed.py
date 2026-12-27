@@ -94,6 +94,27 @@ class UpdateFeedTests(unittest.TestCase):
             add(data, '10')
         self.assertEqual(versions(add(data, '12'))[0], ('12', None))
 
+    def test_3832_legacy_feed_remembers_the_numeric_maximum_after_withdrawal(self):
+        root = ET.fromstring(add(add(None, '9'), '30'))
+        channel = root.find('channel')
+        channel.remove(channel.find('modelplanHighestBuild'))
+        data = feed_module.withdraw(ET.tostring(root), feed=FEED, version='30')
+        self.assertEqual(versions(data), [('9', None)])
+        self.assertEqual(ET.fromstring(data).findtext('channel/modelplanHighestBuild'), '30')
+        with self.assertRaisesRegex(ValueError, 'increase'):
+            add(data, '30')
+        self.assertEqual(ET.fromstring(add(data, '31')).findtext('channel/modelplanHighestBuild'), '31')
+
+    def test_3832_invalid_highest_build_is_refused(self):
+        data = add(None, '30')
+        for value in ('', 'bad', '29'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                feed_module.parse_feed(data.replace(b'>30</modelplanHighestBuild>',
+                                                    f'>{value}</modelplanHighestBuild>'.encode()), FEED)
+        duplicate = data.replace(b'</channel>', b'<modelplanHighestBuild>31</modelplanHighestBuild></channel>')
+        with self.assertRaises(ValueError):
+            feed_module.parse_feed(duplicate, FEED)
+
     def test_display_version_shape(self):
         for good in ('1.0.0', '1.2.3-beta.1', '1.2.3-rc.2'):
             add(None, '1', display_version=good)
