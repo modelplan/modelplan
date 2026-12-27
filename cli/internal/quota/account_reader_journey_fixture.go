@@ -65,7 +65,7 @@ func init() {
 		writeAccountJourneyFile(filepath.Join(home, ".grok", "auth.json"),
 			fmt.Sprintf(`{"https://auth.x.ai::%s":{"auth_mode":"oidc","oidc_issuer":"https://auth.x.ai","user_id":%q,"key":%q,"expires_at":"2099-01-01T00:00:00Z"}}`, grokDefaultClient, j.account, j.key))
 	case "kimi-saved-login":
-		os.Unsetenv("KIMI_CODE_API_KEY")
+		os.Unsetenv(kimiReader.KeyEnv)
 		root := filepath.Join(home, ".kimi-code")
 		os.Setenv("KIMI_CODE_HOME", root)
 		writeAccountJourneyFile(filepath.Join(root, "device_id"), "journey-device")
@@ -74,7 +74,7 @@ func init() {
 			fmt.Sprintf(`{"access_token":%q,"expires_at":%d}`, j.key, journeyExpiry))
 	case "kimi-api-key":
 		testenv.WriteJourneyScript(toolid.Kimi, "exit 0")
-		os.Setenv("KIMI_CODE_API_KEY", j.key)
+		os.Setenv(kimiReader.KeyEnv, j.key)
 	case "cursor-saved-login":
 		testenv.WriteJourneyScript(toolid.Cursor, "exit 0")
 		j.key = j.token()
@@ -250,6 +250,8 @@ func (j accountJourney) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "kimi-saved-login", "kimi-api-key":
 		if j.route == "kimi-saved-login" {
 			auth = auth && r.Header.Get("X-Msh-Device-Id") == "journey-device"
+		} else {
+			auth = auth && r.Header.Get("X-Msh-Device-Id") == ""
 		}
 		body = fmt.Sprintf(`{"limits":[{"window":{"duration":5,"timeUnit":"TIME_UNIT_HOUR"},"detail":{"used":%d,"limit":100,"resetTime":%q}}]}`, j.used, reset)
 	case "cursor-saved-login":

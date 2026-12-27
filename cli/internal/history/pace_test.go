@@ -162,7 +162,14 @@ func TestPaceSeparatesAccountsAtNearlyEqualResets(t *testing.T) {
 		at := now.Add(time.Duration(i) * time.Minute)
 		report := fiveHour("codex", "high", float64(10+80*i), at, reset.Add(time.Duration(i)*time.Second))
 		report.Accounts[0].Subscription = &quota.Binding{Ref: ref, Status: "verified"}
-		Observe(cache, report, at)
+		if err := Observe(cache, report, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cycles := Load(cache).Cycles
+	if len(cycles) != 2 || cycles[0].FirstUsed != 10 || cycles[1].FirstUsed != 90 ||
+		len(cycles[0].Spent) != 0 || len(cycles[1].Spent) != 0 {
+		t.Fatalf("mixed history cycles: %+v", cycles)
 	}
 	ledger := mustPace(t, cache)
 	if len(ledger.Cycles) != 2 || ledger.Cycles[0].Points != 0 || ledger.Cycles[1].Points != 0 {

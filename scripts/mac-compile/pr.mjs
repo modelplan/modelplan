@@ -111,8 +111,10 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   if (pr.base.ref === "main") return git("merge-base", "origin/main", sha).trim();
 
   const membership = await readStackMembership({ gh, repo, pr });
-  const [parent, upper] = membership.stack?.members ?? [];
-  if (membership.state !== "success" || upper?.number !== Number(number) || parent.sha !== pr.base.sha) {
+  const members = membership.stack?.members ?? [];
+  const index = members.findIndex(m => m.number === Number(number));
+  const parent = members[index - 1];
+  if (membership.state !== "success" || !parent || parent.sha !== pr.base.sha) {
     throw new Error(`PR #${number}: ${membership.why ?? "base is not main: retarget it to main, then re-run this run"}`);
   }
 

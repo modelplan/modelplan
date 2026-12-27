@@ -87,6 +87,7 @@ test('AUD-07: a complete run publishes its own report and advances the marker', 
   assert.ok(existsSync(f.state));
   assert.match(f.published(), /GAPS: 3 \(new\)/);
   assert.match(f.published(), /Comparison: complete\./);
+  assert.match(f.published(), /Prototype evidence for pages without a state table/);
   assert.ok(!f.published().includes('an older commit'));
 });
 
@@ -96,6 +97,7 @@ test('#2640: a planned difference does not fail and is listed with its issue, ap
   assert.equal(r.status, 0, r.stderr);
   assert.ok(existsSync(planned.state), 'a planned difference is not a failure');
   assert.match(planned.published(), /### New differences \(0\)/);
+  assert.match(planned.published(), /\| prototype \| build \|/);
   assert.match(planned.published(), /### Planned differences \(1\)\n\n.*\n.*\n\| #2600 \| right-click/);
 
   const fresh = fixture(HEAVY, { fidelity: report([ROW, { ...ROW, skin: 'off -> blinking' }]) });

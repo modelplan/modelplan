@@ -18,7 +18,7 @@ function nodeTestId(line) {
   return `node.${stem}.${hash}`;
 }
 
-export function failedTestIds(output, { structuredOnly = false } = {}) {
+export function failedTestIds(output, { structuredOnly = false, subtests } = {}) {
   const ids = [];
   for (const line of output.split("\n")) {
     const swift = /Test Case '-\[(?:[\w.]+\.)?(\w+) (\w+)\]' failed\b/.exec(line);
@@ -26,7 +26,8 @@ export function failedTestIds(output, { structuredOnly = false } = {}) {
     const python = /^(?:FAIL|ERROR): \w+ \(([\w.]+)\)/.exec(line);
     // Node and TAP titles are arbitrary prose, even when they look like IDs.
     // Never derive public incident identifiers from those descriptions.
-    // A Go subtest name is free text as well; the test function before it is not.
+    // Keep free-form subtest paths only for the in-memory comparison of attempts.
+    if (structuredOnly && go?.[1].includes("/")) subtests?.add(go[1]);
     const goId = structuredOnly ? go?.[1].split("/")[0] : go?.[1];
     const id = swift ? `${swift[1]}.${swift[2]}` : goId ?? python?.[1] ?? (structuredOnly ? null : nodeTestId(line));
     if (ID.test(id ?? "")) ids.push(id);

@@ -17,8 +17,9 @@ type Env struct {
 	AntigravityCLIPathSet                      bool
 	// OpenCode Go evidence (D230): XDG_DATA_HOME, OPENCODE_DB, and whether OPENCODE_API_KEY is set
 	// (its value is never kept).
-	DataHome, OpenCodeDB string
-	OpenCodeKeySet       bool
+	DataHome, OpenCodeDB   string
+	OpenCodeKeySet         bool
+	OpenCodeStoreFilesOnly bool // diagnostics may stat the store but may not open it
 	// DeepSeekKeySet: whether DEEPSEEK_API_KEY is set (D543); its value is never kept.
 	DeepSeekKeySet  bool
 	BundlePresent   func(string) string
