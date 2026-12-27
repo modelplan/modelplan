@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/advicestate"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
@@ -514,6 +515,16 @@ func waitForCleanupLocks(wait time.Duration, locks ...func() (func(), bool)) (fu
 	}
 }
 
+func forgetAdvice(p Paths, tool string) error {
+	if tool != toolid.Codex && tool != toolid.Claude {
+		return nil
+	}
+	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	return advicestate.Forget(p.Cache, tool, cleanupLockWait)
+}
+
 func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope string) error {
 	admission, err := consent.ReaderLockWait()
 	if err != nil {
@@ -539,7 +550,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		if tool == "codex" {
 			forgetCodexRollouts()
 		}
-		return nil
+		return forgetAdvice(p, tool)
 	}
 	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock"}
 	if tool == "codex" {
@@ -706,7 +717,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	return nil
+	return forgetAdvice(p, tool)
 }
 
 // Caller holds the reader and native locks. Preserve the other Z.ai scope and the
