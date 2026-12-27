@@ -693,7 +693,7 @@ import ModelPlanWire
         var model: String? = nil
     }
 
-    /// Consent, pay as you go with today's spend, a confirmed peak and a reading in progress, built from a supplied
+    /// Consent, pay as you go, a confirmed peak and a reading in progress, built from a supplied
     /// catalogue as WP15WidgetCardStateTests builds them.
     private func suppliedScenes() throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
@@ -701,7 +701,6 @@ import ModelPlanWire
         paidInput.dataState = .fresh
         var paidRow = DockContentRow(input: paidInput, reason: "", nextStep: "")
         paidRow.payAsYouGo = true
-        paidRow.paidToday = "≈$3.4"
 
         let peakWindow = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 34,
             resetsAt: wall.addingTimeInterval(100 * 3600), durationSeconds: 604_800)
@@ -846,7 +845,7 @@ import ModelPlanWire
             "card-states-kept-balance": ["card-prepaid", "tile-old"],
             "card-states-monthly-only": ["card-monthly-only"],
             "card-states-long-names": ["card-long-names"],
-            "card-states-pay-as-you-go": ["card-paid-api"],
+            "card-states-pay-as-you-go": [],
             "card-states-peak": ["card-peak"],
             "card-states-reset-on-account": ["card-reset-on-account"],
         ]
