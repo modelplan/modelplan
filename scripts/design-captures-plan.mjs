@@ -2,7 +2,7 @@
 // Turns the "Design-captures:" line of a PR body into the list of registered capture scenarios to run.
 // The trusted parser checks the head's registry. Main's registry is used only to diagnose a missing scene.
 import fs from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -17,12 +17,16 @@ const SURFACES = [
 ];
 const plainPath = (p) => typeof p === "string" && !p.startsWith("/") && p.split("/").every((s) => s && s !== "." && s !== "..");
 
-export function readCaptures(root = fileURLToPath(new URL("../" + SCENE_DIR, import.meta.url))) {
+export function readCaptures(input = fileURLToPath(new URL("../" + SCENE_DIR, import.meta.url))) {
+  // Remove the single-file fallback once no open PR head uses the old registry.
+  const fromFile = input.endsWith(".json");
+  const root = fromFile ? join(dirname(input), basename(SCENE_DIR)) : input;
+  const legacy = fromFile ? input : join(dirname(input), "design-capture-registry.json");
+  const files = fs.existsSync(root) ? fs.readdirSync(root).filter(file => file.endsWith(".json")) : [];
   const scenarios = Object.create(null);
   const surfaces = SURFACES.map(path => ({ path, scenarios: [] }));
   let primary;
-  for (const file of fs.readdirSync(root).sort()) {
-    if (!file.endsWith(".json")) continue;
+  for (const file of files.sort()) {
     const { id, surfaces: paths, default: isDefault = false, ...scene } = JSON.parse(fs.readFileSync(join(root, file), "utf8"));
     if (typeof id !== "string" || !ID.test(id)) throw new Error(`${file}: invalid scene id`);
     if (Object.hasOwn(scenarios, id)) throw new Error(`${file}: duplicate scene ${id}`);
@@ -38,7 +42,8 @@ export function readCaptures(root = fileURLToPath(new URL("../" + SCENE_DIR, imp
     }
     scenarios[id] = scene;
   }
-  const registry = { default: primary, scenarios, surfaces: surfaces.filter(s => s.scenarios.length) };
+  const registry = files.length ? { default: primary, scenarios, surfaces: surfaces.filter(s => s.scenarios.length) }
+    : JSON.parse(fs.readFileSync(legacy, "utf8"));
   const problems = registryProblems(registry);
   if (problems.length) throw new Error(problems.join("; "));
   return registry;
