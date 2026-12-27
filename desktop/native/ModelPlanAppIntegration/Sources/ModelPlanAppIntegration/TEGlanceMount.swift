@@ -9,6 +9,8 @@ import ModelPlanWire
     private(set) var outline: NSPanel?
     private var held: TEDeckArrival?
     private var wait: Task<Void, Never>?
+    /// The subscription the waiting Deck will show. A tile can change it before the window exists.
+    var pendingScope: TEDeckScope?
     private var ticket = 0
     var waiting: Bool { wait != nil }
     var pressed: TEDeckArrival? { held }
@@ -40,21 +42,27 @@ import ModelPlanWire
         ticket += 1
         wait?.cancel()
         wait = nil
+        pendingScope = nil
         held = nil
         outline?.orderOut(nil)
         outline = nil
     }
 
     func release(open: @escaping @MainActor (TEDeckArrival?) -> Void) {
+        release(scope: nil) { arrival, _ in open(arrival) }
+    }
+
+    func release(scope: TEDeckScope?, open: @escaping @MainActor (TEDeckArrival?, TEDeckScope?) -> Void) {
         wait?.cancel()
         wait = nil
         var arrival = held
         held = nil
         guard let delay = arrival?.delay, delay > .zero else {
             cancel()
-            open(arrival)
+            open(arrival, scope)
             return
         }
+        pendingScope = scope
         let current = ticket
         arrival?.finished = { [weak self] in
             if self?.ticket == current { self?.cancel() }
@@ -64,7 +72,9 @@ import ModelPlanWire
             guard let self, !Task.isCancelled else { return }
             self.wait = nil
             if arrival?.keepsOutline != true { self.outline?.orderOut(nil); self.outline = nil }
-            open(arrival)
+            let selected = self.pendingScope
+            self.pendingScope = nil
+            open(arrival, selected)
         }
     }
 }

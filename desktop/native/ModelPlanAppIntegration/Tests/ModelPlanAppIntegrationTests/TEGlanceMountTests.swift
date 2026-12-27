@@ -380,6 +380,27 @@ import ModelPlanWire
             return app.teWidgetEntry(subscriptionID: nil, at: CGPoint(x: widget.midX, y: widget.midY))
         }
         let deckOnA = CGRect(x: left + 600, y: 400, width: 580, height: 528)
+        // #2636: the widget mark schedules the open. Two tiles arrive in the same main-actor turn
+        // before its delay can expire. Only the last selection belongs to that one open.
+        var selections: [TEDeckScope] = []
+        app.selectTEDeckScope = { selections.append($0) }
+        let landing = CockpitDeckPlacement.Result(frame: deckOnA, source: .record, display: a.frame)
+        let point = CGPoint(x: left + 260, y: 360)
+        app.placeCue.press(TEDeckArrival(landing: landing, point: point, glance: nil, reduced: false))
+        XCTAssertTrue(press(on: a))
+        XCTAssertTrue(app.placeCue.waiting)
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "first", at: point))
+        XCTAssertTrue(app.teWidgetEntry(subscriptionID: "second", at: point))
+        XCTAssertTrue(app.placeCue.waiting)
+        XCTAssertEqual(console.shows, 0)
+        for _ in 0..<100 where !console.isShowing { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(console.shows, 1)
+        XCTAssertEqual(openedOn, [a.frame])
+        XCTAssertEqual(selections, [.subscription("second")])
+        app.selectTEDeckScope = nil
+        console.requestClose()
+        openedOn.removeAll()
+
         for detached in [false, true] {
             for closing in [false, true] {
                 let state = "\(closing ? "closing" : "closed") on A, detached \(detached)"

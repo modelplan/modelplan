@@ -156,8 +156,9 @@ public struct CockpitShellLayout: Equatable, Sendable {
             .deckPlace(fromGlance: frame)
     }
 
-    public func landing(at point: CGPoint, glance: CGRect?, size: CockpitSize, anchor: CGRect?) -> CockpitDeckPlacement.Result? {
-        layout(at: point, size: size, anchor: anchor, screens: { CockpitScreenSelection.system() })
+    public func landing(at point: CGPoint, glance: CGRect?, size: CockpitSize, anchor: CGRect?,
+                        screens: @escaping @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }) -> CockpitDeckPlacement.Result? {
+        layout(at: point, size: size, anchor: anchor, screens: screens)
             .openPlacement(glance.map(CockpitDeckPlacement.Entry.glanceExpand) ?? .open)?.1
     }
 
@@ -165,7 +166,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
                         screens: @escaping @MainActor () -> [CockpitScreen]) -> CockpitWindowLayout {
         CockpitWindowLayout(
             shellSession: self, screens: screens, anchor: { anchor },
-            statusScreen: { nil }, openPoint: { point },
+            statusScreen: { CockpitScreenSelection.openScreen(point: point, anchor: anchor, screens: screens())?.frame },
+            openPoint: { point },
             size: { size }, usesTE: { true }, currentLayout: { nil }, windowFrame: { nil },
             placementOverride: { nil })
     }

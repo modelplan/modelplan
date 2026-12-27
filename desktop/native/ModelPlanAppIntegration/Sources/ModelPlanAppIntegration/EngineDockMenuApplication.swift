@@ -2025,7 +2025,7 @@ struct StatusNoticePresentation {
                 ?? (self.teGlance as? TEGlanceWindow)?.placement.map { CockpitDeckPlacement.Entry.glanceExpand($0.frame) }
             if arrival?.far == true { self.teGlance?.close() }
             else { self.teGlance?.handOffToDeck() }
-            self.placeCue.release { [weak self] arrival in
+            self.placeCue.release(scope: scope) { [weak self] arrival, scope in
                 guard let self else { return }
                 self.setDeckArrival?(arrival)
                 self.pendingGlance = source
@@ -2038,7 +2038,7 @@ struct StatusNoticePresentation {
             // D881: an entry with a display and no press point is a menu's (its help entry too): it acts on that
             // display, a detached Deck included. A press opens where it was made; the shortcut names neither.
             guard let self else { return }
-            self.placeCue.release { [weak self] arrival in
+            self.placeCue.release(scope: scope) { [weak self] arrival, scope in
                 self?.setDeckArrival?(arrival)
                 if point == nil, let display { self?.showConsole(menuDisplay: display) }
                 else { self?.showConsole(openPoint: point) }
@@ -2049,7 +2049,7 @@ struct StatusNoticePresentation {
             guard let self else { return }
             // Pulled down here while the Deck stands on another display: it comes to where Glance was let go.
             let source = self.releasedGlance
-            self.placeCue.release { [weak self] arrival in
+            self.placeCue.release(scope: scope) { [weak self] arrival, scope in
                 guard let self else { return }
                 self.pendingGlance = source
                 defer { self.pendingGlance = nil }
@@ -2060,7 +2060,15 @@ struct StatusNoticePresentation {
         }
         // Minimised: restored; on another Space or behind a full-screen app: onto this one; never to another display.
         performers.raiseDeck = { [weak self] scope in self?.placeCue.cancel(); self?.showConsole(); select(scope) }
-        performers.selectInDeck = { [weak self] scope in self?.placeCue.cancel(); select(scope) }
+        performers.selectInDeck = { [weak self] scope in
+            guard let self else { return }
+            if self.placeCue.waiting {
+                self.placeCue.pendingScope = scope
+                return
+            }
+            self.placeCue.cancel()
+            select(scope)
+        }
         performers.closeDeck = { [weak self] in
             self?.placeCue.cancel()
             self?.setDeckArrival?(nil)
@@ -2071,7 +2079,7 @@ struct StatusNoticePresentation {
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
             guard let self else { return .closed }
             if self.placeCue.waiting {
-                return .init(showing: true, visibleToUser: false, display: nil)
+                return .init(showing: true, visibleToUser: false, display: nil, content: self.placeCue.pendingScope ?? .all)
             }
             guard let console = self.console, console.isShowing else { return .closed }
             // An open asked for while the closed page is still being cleared: the Deck is on its way, not covered.
