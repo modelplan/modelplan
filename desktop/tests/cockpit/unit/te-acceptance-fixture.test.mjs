@@ -136,3 +136,24 @@ test('the #2487 edge scenarios keep their own readings beside the shared scenari
     assert.ok(teEdgeFixture(scenario).history.usage.today, scenario);
   }
 });
+
+test('the after-remove capture scene holds nothing of the removed tool, and its totals are the parts left (#3621)', () => {
+  const before = teEdgeFixture('deck');
+  const data = teEdgeFixture('after-remove');
+  const [kept, removed] = before.projection.rows;
+  assert.deepEqual(data.projection.rows.map(row => [row.id, row.state, row.accounts.length]),
+    [[kept.id, kept.state, 1], [removed.id, 'needs_consent', 0]]);
+  const published = JSON.stringify([data.history, data.subscriptions, data.details]);
+  assert.ok(!published.includes(`"${removed.id}"`) && !published.includes(removed.accounts[0].subscriptionRef));
+  const { today, recent7d, recent30d } = data.history.usage;
+  assert.ok(recent7d === today && recent30d === today);
+  const sum = (list, read) => list.reduce((total, item) => total + read(item), 0);
+  const total = sum(today.sessions, session => session.tokens.total);
+  assert.equal(total, 12_000);
+  assert.deepEqual([today.tokens.total, sum(today.projects, project => project.tokens.total)], [total, total]);
+  assert.equal(today.sessionCount, today.sessions.length);
+  for (const list of [data.history.cost.hourly, data.history.cost.daily, ...Object.values(data.history.cost.models)])
+    assert.equal(sum(list, entry => entry.pricedTokens), total);
+  for (const usage of Object.values(data.history.subscriptions[0].usage)) assert.equal(usage.tokens, total);
+  assert.equal(sum(data.details.recentSessions, session => session.totalTokens), total);
+});

@@ -245,6 +245,7 @@ type ConsentScope struct {
 	Keychain       *string `json:"keychain"`     // null when the scope needs no Keychain
 	CleanupPending bool    `json:"cleanupPending"`
 	Disabled       *string `json:"disabledReason,omitempty"` // e.g. "policy_pending" for a POST read awaiting approval
+	HistoryKept    bool    `json:"historyKept,omitempty"`    // a stopped local_history path whose saved usage is still here
 }
 
 type ConsentFacts struct {
@@ -258,6 +259,7 @@ type ConsentGrantParams struct {
 	TextVersion      int               `json:"consentTextVersion"`
 	Allow            []string          `json:"allow"`              // scope ids; subject to admission
 	Deny             []string          `json:"deny"`               // revoke; always accepted for known or retired scopes
+	StopHistory      []string          `json:"stopHistory,omitempty"` // stop reading local_history, retaining saved usage
 	Forget           []string          `json:"forget,omitempty"`   // revoke, and erase history and identity records
 	Keychain         map[string]string `json:"keychain,omitempty"` // scope -> "allow" | "deny"
 	Partial          bool              `json:"partial,omitempty"`  // requires partialGrantV1; see "Partial grants"

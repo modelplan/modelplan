@@ -154,10 +154,10 @@ test('#3239: a production quota scenario owes its figure on Quota', () => {
     for (const text of wrong) assert.deepEqual(judged(scenario, quota, { figures: [text] }), ['Quota figure'], text);
     assert.deepEqual(judged(scenario, quota, {}), ['Quota figure']);
   }
-  // A windowed plan owes its figure on the selected page too; a pay-as-you-go balance is judged on All.
+  // A windowed plan and a pay-as-you-go balance owe their figure on the selected page too.
   const selected = { kind: 'deck', page: 0, range: 'today', scope: 0 };
   assert.deepEqual(judged('provider-kimi-production-quota-only', selected, {}), ['Quota figure']);
-  assert.deepEqual(judged('provider-deepseek-production-quota-only', selected, {}), []);
+  assert.deepEqual(judged('provider-deepseek-production-quota-only', selected, {}), ['Quota figure']);
 });
 
 test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {

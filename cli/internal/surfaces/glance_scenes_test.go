@@ -54,6 +54,10 @@ func tableScenes() []scene {
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
 	two := []sub{lasting("codex"), lasting("claude")}
+	// kept: a row whose 5-hour cell says more than a countdown, under the longest cause of the table.
+	kept := func(short rows.WindowInput) []sub {
+		return []sub{failed(sub{tool: "codex", windows: []rows.WindowInput{short, judged(week(71, 4*day))}}, rows.CodeKeychainDenied, read0920), lasting("claude")}
+	}
 
 	return []scene{
 		{Name: "friday_risk", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(34, 4*day), friday1530)}}, lasting("claude")}},
@@ -78,6 +82,17 @@ func tableScenes() []scene {
 		{Name: "some_judged_six", input: six(sub{tool: "zai", windows: []rows.WindowInput{week(71, 4*day)}})},
 		{Name: "dense_old", input: append([]sub{aged(lasting("codex"), read0920)}, six(lasting("zai"))[1:]...)},
 		{Name: "failed_kept", input: []sub{failed(lasting("codex"), rows.CodeTimeout, read0920), lasting("claude")}},
+		// Sign-ins that expired on earlier days, in seven rows: behind a dense name there is room for the date alone (#3320).
+		{Name: "dense_earlier_day", input: []sub{lasting("codex"),
+			failed(sub{tool: "claude", plan: "max", windows: []rows.WindowInput{week(71, 4*day)}}, rows.CodeLoginExpired, 11*hour),
+			lasting("gemini"), lasting("kimi"), lasting("antigravity"), lasting("zai"),
+			failed(sub{tool: "cursor", plan: "pro", windows: []rows.WindowInput{month(40, 12*day)}}, rows.CodeLoginExpired, 10*day)}},
+		// The longest cause of the table beside kept numbers, where the row has a second line.
+		{Name: "kept_keychain", input: []sub{failed(lasting("codex"), rows.CodeKeychainDenied, read0920), lasting("claude")}},
+		// The same cause where the 5-hour cell holds a return time, paid use, or a window of another length (#3320).
+		{Name: "kept_keychain_used_up", input: kept(five(0, 2*hour))},
+		{Name: "kept_keychain_overage", input: kept(paid)},
+		{Name: "kept_keychain_day_window", input: kept(window("daily", day, 40, 5*hour))},
 		{Name: "all_kept", input: []sub{failed(lasting("codex"), rows.CodeNetwork, read0920), failed(lasting("claude"), rows.CodeNetwork, read0920)}},
 		{Name: "sign_in_lost", input: []sub{lost("codex", rows.CodeLoginExpired), lasting("claude")}},
 		// Each account was last read on its own day, which its "?" row names (#2990). The one the network fails has no row.
