@@ -1295,6 +1295,292 @@
         }
       },
       {
+        "at": "2026-12-15T03:29:00.001Z",
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · All",
+            "zh": "额度 · 全部"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "5h",
+              "zh": "5时"
+            },
+            "long": {
+              "en": "Week",
+              "zh": "周"
+            }
+          },
+          "sentence": {
+            "en": "Readings are out of date",
+            "zh": "读数已过期"
+          },
+          "note": {
+            "en": "Updates after the next successful read.",
+            "zh": "下次成功读取后更新"
+          },
+          "rows": [
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": false,
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "plan": {
+                "en": "last 02:29",
+                "zh": "上次 02:29"
+              },
+              "label": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "62",
+                "zh": "62"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "in 1h 11m",
+                "zh": "1时11分后"
+              },
+              "mark": "none",
+              "emphasis": "none",
+              "bar": {
+                "lit": 8,
+                "needle": 0.2367
+              },
+              "short": {
+                "value": {
+                  "en": "62",
+                  "zh": "62"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 1h 11m",
+                  "zh": "1时11分后"
+                },
+                "detailShort": {
+                  "en": "2h",
+                  "zh": "2时"
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 8,
+                  "needle": 0.2367
+                }
+              },
+              "long": {
+                "value": {
+                  "en": "71",
+                  "zh": "71"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d 1h",
+                  "zh": "4天1时后"
+                },
+                "detailShort": {
+                  "en": "5d",
+                  "zh": "5天"
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 9,
+                  "needle": 0.5774
+                }
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Claude Code, 5-hour quota 62% left, resets in 1h 11m. last read 02:29, Return opens the Deck on it",
+                "zh": "Claude Code，5时额度剩 62%，1时11分后重置。上次成功 02:29，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
+              },
+              "tooltip": {
+                "en": "Claude Code · last ok 02:29",
+                "zh": "Claude Code · 上次成功 02:29"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "markDimmed": false,
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "—",
+                "zh": "—"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "none",
+              "peak": false,
+              "spoken": {
+                "en": "Codex, reading is out of date, Return opens the Deck on it",
+                "zh": "Codex，读数已过期，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": []
+              },
+              "tooltip": {
+                "en": "Codex · last ok 02:29",
+                "zh": "Codex · 上次成功 02:29"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T12:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T12:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T12:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T12:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T12:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T12:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "lanes": [
+            {
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T04:30:00Z"
+                ]
+              }
+            },
+            {
+              "memberId": "0000000000000001",
+              "rowId": "codex",
+              "vendorKey": "openai",
+              "name": {
+                "en": "Codex",
+                "zh": "Codex"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": []
+              }
+            }
+          ]
+        }
+      },
+      {
         "at": "2026-12-15T04:40:00Z",
         "glance": {
           "state": "ready",

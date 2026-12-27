@@ -693,6 +693,39 @@ func TestGlanceExpiryWhileWaitingForAnAnswer(t *testing.T) {
 	}
 }
 
+func TestGlanceExpiryWithdrawsUsabilityOfARetainedReading(t *testing.T) {
+	kept := sub{tool: "codex", age: 30 * time.Minute, windows: []rows.WindowInput{five(42, 2*hour)}}
+	reply := BuildQuery(Input{Projection: project(kept, claudeOK), Now: now, Zone: time.UTC, Params: params()})
+	strip := func(g wire.Surface) string {
+		t.Helper()
+		if g.Lanes == nil {
+			t.Fatal("missing Glance strip")
+		}
+		lanes := *g.Lanes
+		i := slices.IndexFunc(lanes, func(l wire.SurfaceStripLane) bool { return l.RowID == kept.tool })
+		if i < 0 {
+			t.Fatal("missing retained reading on the strip")
+		}
+		return drawn(&lanes[i].Lane)
+	}
+	if got := strip(reply.Glance); got != "+" {
+		t.Fatalf("the retained reading should still be usable: %q", got)
+	}
+	// The reading is usable through the hour, inclusive.
+	deadline := now.Add(rows.RetainedAvailability - kept.age + time.Millisecond)
+	i := slices.IndexFunc(reply.GlanceExpiries, func(e wire.SurfaceGlanceExpiry) bool { return e.At.Equal(deadline) })
+	if i < 0 {
+		t.Fatalf("missing Glance expiry at the end of retained availability: %v", deadline)
+	}
+	after := reply.GlanceExpiries[i].Glance
+	if got := strip(after); got != "-" {
+		t.Errorf("retained reading still usable on the strip: %q", got)
+	}
+	if after.Sentence.EN != "Codex reading is out of date" {
+		t.Errorf("conclusion at withdrawal: %q", after.Sentence.EN)
+	}
+}
+
 func TestGlanceExpiryBehindRestUpdatesConclusionAndStrip(t *testing.T) {
 	expiring := sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}
 	p := project(claudeOK, gravity, kimi, gemini, expiring)
