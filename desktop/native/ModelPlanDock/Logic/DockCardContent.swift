@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 
+/// A failed read can have a date for the card even when it supplies no quota observation.
+public struct DockCardFailure: Sendable {
+    public let lastSuccessfulReadAt: Date?
+    public let expiredSignInTool: String?
+
+    public init(lastSuccessfulReadAt: Date?, expiredSignInTool: String?) {
+        self.lastSuccessfulReadAt = lastSuccessfulReadAt
+        self.expiredSignInTool = expiredSignInTool
+    }
+}
+
 public struct DockCardRow:Equatable,Sendable {
     /// `event`: a plain sentence under the readout (prototype card.js .cd-events), such as D65's used-up line.
     /// `footnote`: D233 informational cause that needs no action; a small grey line at the bottom of the card.

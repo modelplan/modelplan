@@ -289,12 +289,19 @@ import ModelPlanWire
             check("card-failed-must-act-kept", language,
                   try contains(text(try card(expired, 0)), "card-failed-must-act-kept", language))
 
-            let gone = try await launch([healthy, Sub(name: "Gemini", windows: [.init(.week)], state: "failed",
-                                                      value: "none", failure: "login_expired")], language: language,
-                                        readBefore: [healthy, Sub(name: "Gemini", windows: healthy.windows)])
+            let failed = Sub(name: "Gemini", windows: [.init(.week)], state: "failed",
+                             value: "none", failure: "login_expired")
+            let gone = try await launch([healthy, failed], language: language,
+                                        readBefore: [healthy, Sub(name: "Gemini", windows: healthy.windows, age: 5 * 86400)])
             XCTAssertNotNil(try gone.app.composition.dock.cardContent(for: ref(0), at: now))
-            let missing = try gone.app.composition.dock.cardContent(for: ref(1), at: now)
-            check("card-failed-must-act-no-reading", language, missing != nil)
+            let lost = try card(gone, 1)
+            check("card-failed-must-act-no-reading", language,
+                  try contains(text(lost), "card-failed-must-act-no-reading", language))
+            XCTAssertNil(gone.app.composition.presentedContent.snapshot.presentationRows[ref(1)]?.originalObservedAt)
+            XCTAssertNil(try reading(gone, 1).remainingPercent)
+
+            let first = try await launch([healthy, failed], language: language)
+            XCTAssertNil(try first.app.composition.dock.cardContent(for: ref(1), at: now))
         }
     }
 

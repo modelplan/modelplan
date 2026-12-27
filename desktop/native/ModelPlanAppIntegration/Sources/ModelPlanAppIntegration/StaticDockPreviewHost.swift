@@ -3110,8 +3110,11 @@ struct DockHelpInteraction: Equatable {
         } else if loading {
             conclusion = WidgetCardText.reading.value(preferences.language)
             reason = ""
+        } else if failed, let failure = row.cardFailure {
+            (conclusion, reason) = TEWidgetCardWords.failedRead(failure, reason: row.reason, nextStep: row.nextStep,
+                                                               now: now, chinese: !english)
         } else if failed {
-            let observed = row.cardReadingState == .errorLastGood && (live.remainingPercent != nil || headline != nil)
+            let observed = row.cardReadingState == .errorLastGood
                 ? row.cardObservedAt(selectedWindowID: spokenWindowID) : nil
             conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
             reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")

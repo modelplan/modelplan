@@ -81,6 +81,14 @@ import ModelPlanSettings
     }
 
     /// The words the widget state table gives for the bar's legend and a failed read.
+    func testFirstFailedReadHasNoDateInEitherLanguage() {
+        let failure = DockCardFailure(lastSuccessfulReadAt: nil, expiredSignInTool: "Gemini")
+        let english = TEWidgetCardWords.failedRead(failure, reason: "", nextStep: "", now: now, chinese: false)
+        let chinese = TEWidgetCardWords.failedRead(failure, reason: "", nextStep: "", now: now, chinese: true)
+        XCTAssertEqual(english.conclusion, "? Sign-in expired")
+        XCTAssertEqual(chinese.conclusion, "? 登录过期")
+    }
+
     func testWordsFromTheWidgetStateTable() {
         XCTAssertEqual(TEWidgetCardWords.quotaLeftAndTimeLeft(remainingPercent: 34, timeLeft: 0.61, chinese: true),
                        "额度剩 34%，本周期时间剩 61%")
