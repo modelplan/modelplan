@@ -124,6 +124,16 @@ import ModelPlanWire
                     shots.append(Shot(file: name, take: { out in
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
                             let host = app.composition.dock
+                            if scene.name == "reset-on-account" {
+                                let card = try XCTUnwrap(host.cardContent(for: Self.ref(0)))
+                                let row = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("reset-event:") })
+                                let table = try XCTUnwrap(self.json("desktop/tests/shared/states/widget.json") as? [[String: Any]])
+                                let state = try XCTUnwrap(table.first { $0["id"] as? String == "card-reset-on-account" })
+                                let english = language == .english
+                                let words = try XCTUnwrap(state[english ? "en" : "zh"] as? String)
+                                let time = EngineResetEventWording(english: english).time(self.wall.addingTimeInterval(-600), now: self.wall)
+                                XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: time))
+                            }
                             try presentSyntheticHostCard(host, id: Self.ref(0))
                             try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
                         }
@@ -180,6 +190,7 @@ import ModelPlanWire
         /// The engine says of every window that it lasts to its reset.
         var lasting = false
         var reserve = false
+        var resetArrived = false
         /// A prepaid API account’s wallet.
         var balance: Double? = nil
         var currency = "CNY"
@@ -296,6 +307,7 @@ import ModelPlanWire
             ("monthly-only", [Sub(provider: "codex", windows: [month(60, 288)])]),
             ("long-names", [Sub(provider: "copilot", plan: "Enterprise Business Unlimited", windows: [week(34)],
                                 state: "stale", value: "retained", age: 1_500)]),
+            ("reset-on-account", [Sub(provider: "codex", windows: [week(80)], resetArrived: true)]),
         ]
         return cards.map { WidgetScene(name: $0.0, rows: .subs($0.1)) }
     }
@@ -446,10 +458,10 @@ import ModelPlanWire
     }
 
     private func decoded(_ root: [String: Any], _ projection: [String: Any], rows: [[String: Any]],
-                         forecasts: [[String: Any]] = []) throws -> WireRowsSnapshot {
+                         forecasts: [[String: Any]] = [], resetEvents: [[String: Any]] = []) throws -> WireRowsSnapshot {
         var root = root, projection = projection
         projection["rows"] = rows; projection["forecasts"] = forecasts
-        projection["resetEvents"] = []; projection["unread"] = ["records": [[String: Any]]()]
+        projection["resetEvents"] = resetEvents; projection["unread"] = ["records": [[String: Any]]()]
         root["projection"] = projection
         let result = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         // The decoder puts a placeholder for a row it refuses and drops forecasts it cannot read; neither may pass.
@@ -604,7 +616,16 @@ import ModelPlanWire
                 for window in sub.windows { forecast(window, runsOutAt: NSNull(), pace: "on_track", basis: "none") }
             }
         }
-        let result = try decoded(root, projection, rows: rows, forecasts: forecasts)
+        // The reset reached this account ten minutes ago, within the announced window.
+        let events: [[String: Any]] = subs.indices.filter { subs[$0].resetArrived }.map { index in
+            ["version": 1, "id": "synthetic-reset-1", "provider": "openai", "rowId": "codex", "planIds": ["pro"],
+             "status": "announced", "publishedAt": stamp(-3_600), "expiresAt": stamp(86_400),
+             "source": ["kind": "publication", "publicationId": "0123456789abcdef01234567", "url": "https://example.test/reset"],
+             "schedule": ["precision": "window", "from": stamp(-3_600), "through": stamp(3_600)],
+             "arrivals": [["subscriptionRef": Self.ref(index), "state": "arrived", "arrivedAt": stamp(-600)]]]
+        }
+        let result = try decoded(root, projection, rows: rows, forecasts: forecasts, resetEvents: events)
+        XCTAssertEqual(result.projection.resetEvents?.count, events.count, "the synthetic reset was dropped")
         // The decoder also drops a wallet or a failure it cannot read, which would picture another state.
         for (sub, row) in zip(subs, result.projection.rows) {
             let account = row.accounts.first
@@ -819,6 +840,7 @@ import ModelPlanWire
             "card-states-long-names": ["card-long-names"],
             "card-states-pay-as-you-go": ["card-paid-api"],
             "card-states-peak": ["card-peak"],
+            "card-states-reset-on-account": ["card-reset-on-account"],
         ]
         let table = try XCTUnwrap(json("desktop/tests/shared/states/widget.json") as? [[String: Any]])
         let result = try scenes.mapValues { ids -> [[String: String]] in

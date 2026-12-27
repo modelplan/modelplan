@@ -6,6 +6,7 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { quotaRowsHTML, value, windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 const { quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
@@ -21,15 +22,21 @@ function win(kind, remainingPercent, reset, extra = {}) {
   return { id: kind, role, durationSeconds, limitKey, poolKey: 'main', label: { en, zh }, resetMode: 'fixed', remainingPercent,
     resetsAt: reset === null ? null : at(reset), current: true, observedAt: at(-60_000), validUntil: at(HOUR), ...extra };
 }
-function member(id, windows, runsOut = {}) {
+function member(id, windows, runsOut = {}, reading = {}) {
   const forecasts = Object.entries(runsOut).map(([windowId, ms]) => ({ windowId, basis: 'recent-rate', runsOutAt: at(ms) }));
   const account = { subscriptionRef: id, kind: 'subscription', valueState: 'current', observedAt: at(-60_000), freshUntil: at(HOUR),
-    plan: { id: 'pro', name: { en: 'Pro', zh: 'Pro' } }, windows };
+    plan: { id: 'pro', name: { en: 'Pro', zh: 'Pro' } }, windows, ...reading };
   const row = { id, state: 'fresh', consent: 'allowed', reason: { code: 'ok' }, name: { en: id, zh: id }, surfaces: ['dock'] };
   return { ...row, accounts: [{ ...account, quotaDisplay: quotaTimeline(row, account, forecasts, now) }] };
 }
 const rowsOf = (...members) => quotaRows({ projection: { rows: members }, subscriptions: [] }, now);
 const surface = rows => ({ rows, model: { data: { details: {}, projection: { rows: [] } }, now } });
+const clock = at => new Date(at).toISOString().slice(11, 16);
+/** The Deck page's own context, as far as these renderers read it. */
+const deck = (rows, locale) => ({
+  ...surface(rows), appearance: { locale }, local: text => locale === 'en' ? text.en : text.zh, text: key => key, since: String,
+  tapeOffset: 0, page: 0, shortTime: clock,
+});
 test('a monthly quota and the MCP call count are told apart by role and limitKey', () => {
   assert.equal(monthlyQuota(win('monthly', 50, DAY)), true);
   assert.equal(monthlyQuota(win('mcp', 50, DAY)), false);
@@ -115,4 +122,99 @@ test('a one-time grant does not take the column of a used-up month that runs ove
   const [row] = rowsOf(kiro);
   assert.equal(quotaCells(row).fields[1].wire.id, 'monthly');
   assert.equal(longColumn([row]), 'month');
+});
+
+test('the Deck shows the MCP calls left in both languages and keeps the percentage for old readings', () => {
+  for (const [locale, wording] of [['en', 'MCP: 3 left'], ['zh-CN', 'MCP 剩 3 次']]) {
+    const render = extra => {
+      const rows = rowsOf(member('zai', [win('mcp', 30, DAY, extra)]));
+      return windowRow(deck(rows, locale), rows[0].windows[0], rows[0], now);
+    };
+    assert.ok(render({ mcpRemaining: 3 }).includes(wording));
+    assert.ok(render({ mcpRemaining: 0 }).includes(wording.replace('3', '0')));
+    const old = render({});
+    assert.match(old, /30<sup>%<\/sup>/);
+    assert.doesNotMatch(old, /MCP:|MCP 剩/);
+  }
+});
+
+/** The Deck's window row of an MCP count with 30% and 3 calls left, as the page holds it. */
+function mcpRow(locale, { extra = {}, reading = {}, runsOut, ahead = 0 } = {}) {
+  // The five hours are tighter than the count, so an old count's window does not make the whole subscription old.
+  const windows = [win('session', 10, 3 * HOUR), win('mcp', 30, DAY, { mcpRemaining: 3, ...extra })];
+  const rows = rowsOf(member('zai', windows, runsOut, reading));
+  const c = { ...deck(rows, locale), tapeOffset: ahead, tapeReadingAt: ahead ? now + ahead : null };
+  return windowRow(c, rows[0].windows[1], rows[0], now);
+}
+
+test('an old or kept MCP count is greyed like its percentage, a fresh one is not (#3028)', () => {
+  const earlier = at(-12 * 60_000);
+  for (const [locale, wording] of [['en', 'MCP: 3 left'], ['zh-CN', 'MCP 剩 3 次']]) {
+    assert.ok(mcpRow(locale).includes(`<b>${wording}</b>`), locale);
+    for (const [state, options] of Object.entries({
+      'only the MCP window is old': { extra: { observedAt: earlier, current: false } },
+      'the reading is old': { extra: { observedAt: earlier }, reading: { observedAt: earlier, freshUntil: at(-60_000) } },
+      'kept after a failed read': { reading: { valueState: 'retained', lastFailure: { code: 'network', at: at(-30_000) } } },
+    })) assert.ok(mcpRow(locale, options).includes(`<b><span class="te-muted">${wording}</span></b>`), `${locale}: ${state}`);
+  }
+});
+
+test('a kept MCP count says when it was read, by the time today and by the date before (#3028)', () => {
+  const line = html => html.match(/<small class="te-kept-line">(.*?)<\/small>/)?.[1];
+  for (const [locale, today, before] of [
+    ['en', 'No current reading · read 11:48', 'No current reading · read 11/3'],
+    ['zh-CN', '没有当前读数 · 11:48 读到', '没有当前读数 · 11/3 读到'],
+  ]) {
+    for (const [ago, words] of [[12 * 60_000, today], [26 * HOUR, before]]) {
+      assert.equal(line(mcpRow(locale, { extra: { observedAt: at(-ago), current: false } })), words);
+    }
+    // Without a count the row has no old figure in its name, and the line stays as it was.
+    assert.equal(line(mcpRow(locale, { extra: { observedAt: at(-12 * 60_000), current: false, mcpRemaining: undefined } })),
+      today.split(' · ')[0]);
+  }
+});
+
+test('a labelled value cell keeps the plain MCP name (#3028)', () => {
+  const rows = rowsOf(member('zai', [win('mcp', 30, DAY, { mcpRemaining: 3 })]));
+  for (const locale of ['en', 'zh-CN']) {
+    const cell = value(deck(rows, locale), rows[0].windows[0], rows[0], now, true, false, '', true);
+    assert.match(cell, /MCP/);
+    assert.doesNotMatch(cell, /left|剩/, locale);
+  }
+});
+
+test('the All view writes no MCP count, with one subscription or several, also without token readings (#3028)', () => {
+  const tokens = left => [win('session', left, HOUR), win('weekly', left, 3 * DAY)];
+  const count = win('mcp', 30, 9 * DAY, { mcpRemaining: 3 });
+  const others = ['codex', 'claude', 'cursor', 'gemini'].map(id => member(id, tokens(60)));
+  for (const [shape, windows] of [['with token readings', [...tokens(80), count]], ['token windows without a value', [...tokens(null), count]],
+    ['the count alone', [count]]]) {
+    const zcode = member('zai', windows);
+    // One subscription, two, and more than the screen holds at once.
+    for (const members of [[zcode], [zcode, others[0]], [zcode, ...others]]) {
+      const rows = rowsOf(...members);
+      for (const locale of ['en', 'zh-CN']) {
+        const c = { ...deck(rows, locale), model: undefined, range: '7d' };
+        const html = quotaRowsHTML(c, undefined, rows.slice(0, 4), now, true);
+        const where = `${shape}, ${members.length} subscriptions, ${locale}`;
+        assert.match(html, /zai/, where);
+        assert.doesNotMatch(html, /MCP: \d|MCP 剩|left|剩/, where);
+      }
+    }
+  }
+});
+
+test('a preview that projects another allowance leaves the MCP count out (#3028)', () => {
+  for (const [locale, wording] of [['en', 'MCP: 3 left'], ['zh-CN', 'MCP 剩 3 次']]) {
+    // Without a forecast the preview shows the observed 30%, so the count still belongs to it.
+    const same = mcpRow(locale, { ahead: 2 * HOUR });
+    assert.match(same, /30<sup>%<\/sup>/);
+    assert.ok(same.includes(wording), locale);
+    // Halfway to the run-out, at it and past it: 3 calls left would contradict each of these readings.
+    for (const ahead of [HOUR / 2, HOUR, 2 * HOUR]) {
+      const projected = mcpRow(locale, { runsOut: { mcp: HOUR }, ahead });
+      assert.doesNotMatch(projected, /30<sup>%<\/sup>/);
+      assert.ok(projected.includes('<b>MCP</b>'), `${locale} ${ahead}`);
+    }
+  }
 });
