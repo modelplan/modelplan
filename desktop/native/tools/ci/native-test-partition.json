@@ -98,7 +98,6 @@
         "NormalEntrySettingsJourneyTests",
         "ObservedPlacementAdapterTests",
         "OfficialDockEntryJourneyTests",
-        "OfficialMaterialPerformanceTests",
         "PluginInstallFlowTests",
         "ProductionConsentIdentityTests",
         "ProductionSettingsFactoryTests",

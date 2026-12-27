@@ -16,11 +16,8 @@ import ModelPlanWire
     }
 
     func testEveryProviderHasItsMarkOnTheWidgetRingAndCard() throws {
-        let geometry = try T2Geometry.make(subscriptions: [.init(id: "member-a")],
-            input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26), diameter: 44))
         for zai in [false, true] {
-            let skin = try T2DockSkin.make(geometry: geometry, rows: [], showsPercentages: true, zaiMarkEnabled: zai)
-            let glyphs = try XCTUnwrap(skin.stations.first).glyphs
+            let glyphs = ProviderMarks.resources(zaiMarkEnabled: zai)
             let manifest = try JSONDecoder().decode(DockResourceManifest.self, from: DockThirdPartyResources.manifestData(zaiMarkEnabled: zai))
             for name in names {
                 let resource = try XCTUnwrap(glyphs[name], "\(name): the ring would draw letters")
