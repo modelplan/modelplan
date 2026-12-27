@@ -182,6 +182,34 @@ import ModelPlanCommunityHost
         XCTAssertEqual(surface.shows, 1); XCTAssertEqual(hostRequests, 0)
         flow.dispose()
     }
+    /// #2976: the page's own "shown" record, or any other save, may still be open when the user asks for the page.
+    /// Opening it writes nothing, so that save does not refuse it; an action that leaves the app still waits.
+    func testFirstRunOpensWhileASaveIsStillOpen() async throws {
+        let application = try application(), surface = ConnectionSurfaceFake()
+        await application.reload()
+        let flow = try CommunityConnectionFlow(application: application, canPresent: { true }, showSettings: { _ in XCTFail("unexpected") },
+            makeFirstRun: { _ in surface })
+        let held = expectation(description: "save held open")
+        var release: CheckedContinuation<Void, Never>?
+        let observer = application.editor.observeCommittedEdits { _ in
+            await withCheckedContinuation { release = $0; held.fulfill() }
+        }
+        let save = Task { try await application.editor.commit(SettingsB20Edit.theme(.night)) }
+        await fulfillment(of: [held], timeout: 2)
+        XCTAssertTrue(application.editor.isSaving)
+        XCTAssertThrowsError(try application.editor.request(.openLink(.website))) {
+            XCTAssertEqual($0 as? SettingsEditorError, .editInProgress)
+        }
+        try application.editor.request(.previewFirstRun)
+        for _ in 0..<100 where surface.shows == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(surface.shows, 1)
+        XCTAssertTrue(application.editor.isSaving, "The page opened before the save ended")
+        // Removing the observer settles the delivery, so the save ends; the held call is resumed after it.
+        application.editor.removeCommitObserver(observer)
+        release?.resume()
+        _ = try await save.value
+        flow.dispose()
+    }
     func testLifecycleLossDuringPreparationDoesNotShowOrActivate() async throws {
         let application = try application(), surface = ConnectionSurfaceFake(); var active = true, activations = 0
         var flow: CommunityConnectionFlow?

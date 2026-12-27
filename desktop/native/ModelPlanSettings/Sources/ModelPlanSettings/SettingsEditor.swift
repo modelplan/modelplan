@@ -377,11 +377,13 @@ extension SettingsEditor {
     }
     /// User actions without a preferences mutation. Host requests are never commit receipts.
     public func request(_ action: SettingsB22Action) throws {
-        guard !isSaving else { throw SettingsEditorError.editInProgress }
         guard let snapshot else { throw SettingsEditorError.notLoaded }
+        // #2976: opening the first-run page writes nothing, so an open save (the page's own "shown" record too) does
+        // not refuse it. The flow behind it copes with a save in progress, as for the menu bar icon.
         if case .previewFirstRun = action, context.capabilities.firstRunPreviewAvailable, let presentation = firstRunPresentation {
             presentation.action(); return
         }
+        guard !isSaving else { throw SettingsEditorError.editInProgress }
         guard let onHostRequest else { throw SettingsEditorError.actionUnavailable }
         let intent: SettingsHostIntent
         switch action {
