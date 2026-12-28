@@ -819,23 +819,52 @@ struct StatusNoticePresentation {
     }
 
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
-    private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
+    private var pendingDesktopNotice: (WireDesktopNoticeForm, String, String?)?
 
-    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
-        pendingDesktopNotice = (form, subscription)
+    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String, locator: String? = nil) {
+        pendingDesktopNotice = (form, subscription, locator)
         revealDesktopNoticeIfReady()
     }
 
+    private func noticeScope(subscription: String, locator: String?) -> TEDeckScope {
+        guard let member = composition.accountMembers.members.first(where: { $0.id == subscription }),
+              member.isStable, member.subscriptionRef != nil || locator != nil,
+              locator == nil || (member.account.accountLocator ?? "") == locator,
+              member.account.lastFailure?.code != .notSignedIn,
+              !composition.isHidden(member.id), !composition.isHidden(member.rowID),
+              !member.row.invalid, member.row.state != .needsConsent, member.row.state != .needsKeychain,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired
+        else { return .all }
+        return .subscription(member.id)
+    }
+
     private func revealDesktopNoticeIfReady() {
-        guard let (form, subscription) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
-              lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
-        if form == .deck, composition.store.snapshot.rows == nil { return }
+        guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
+              let lifecycle = lifecycleState, settingsAvailable else { return }
+        if lifecyclePaused, form != .diagnostics {
+            // Only an overview can open without readings. Keep a named click until the
+            // current delivery arrives or the engine reports that it cannot read.
+            guard form == .deck, cockpitEntryEnabled, !onboardingUnresolved else { return }
+            switch lifecycle.presentation {
+            case .unavailable: break
+            case .recovering where subscription.isEmpty: break
+            default: return
+            }
+            pendingDesktopNotice = nil
+            presentConsole(rackEntrance: false, openPoint: nil, acted: actedNow(openPoint: nil), fromMenu: false)
+            selectTEDeckScope?(.all)
+            return
+        }
+        if form == .deck, !subscription.isEmpty {
+            let snapshot = composition.store.snapshot
+            guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
+                  composition.client.isCurrent(delivery) else { return }
+        }
         pendingDesktopNotice = nil
         switch form {
         case .deck:
-            guard let member = composition.accountMembers.members.first(where: { $0.subscriptionRef == subscription }),
-                  composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(member.id) != true else { return }
-            teEntry.handle(.widgetTile(member.id), display: teStatusDisplay)
+            let scope = subscription.isEmpty ? TEDeckScope.all : noticeScope(subscription: subscription, locator: locator)
+            teEntry.handle(.noticeDeck(scope), display: teStatusDisplay)
         case .glance:
             teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
         case .diagnostics:
@@ -1073,10 +1102,14 @@ struct StatusNoticePresentation {
         let acted = kept ?? actedNow(openPoint: openPoint)
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
+        presentConsole(rackEntrance: rackEntrance, openPoint: openPoint, acted: acted, fromMenu: kept != nil)
+    }
+
+    private func presentConsole(rackEntrance: Bool, openPoint: CGPoint?, acted: StatusItemAnchor.Acted, fromMenu: Bool) {
         cockpitOpenPoint = openPoint
         // A Deck whose close still runs is closed, as the entry rule counts it: this open aims at its own display.
         let showing = console?.isShowing == true && console?.isClosing != true
-        if console?.isDetached == true, !usesTEMenuBar, kept == nil || showing {
+        if console?.isDetached == true, !usesTEMenuBar, !fromMenu || showing {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
             // opened it. The TE Deck has a place on every display, so it opens on the display of the press (#2624).
             cockpitActed = nil
@@ -1457,6 +1490,11 @@ struct StatusNoticePresentation {
             allowDockPresentation()
             renderMenu()
             if setupActive || firstRunFlow?.interrupted == true { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
+        }
+        if case .unavailable = current.presentation, previous.presentation != current.presentation {
+            revealDesktopNoticeIfReady()
+        } else if current.presentation == .recovering, previous.presentation != .recovering {
+            revealDesktopNoticeIfReady()
         }
     }
 
