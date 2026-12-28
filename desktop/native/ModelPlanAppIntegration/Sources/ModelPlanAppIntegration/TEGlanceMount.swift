@@ -2,10 +2,17 @@
 import AppKit
 import ModelPlanCockpitWeb
 import ModelPlanEngineClient
+import ModelPlanTEShell
 import ModelPlanWire
 
 /// A press owns the outline until cancellation or the Deck's arrival. The panel never takes focus or input.
 @MainActor final class TEPlaceCue {
+    // Both finishes use the same Deck geometry. Read its plate once, before the first outline is drawn.
+    private static let radiusPerPoint: CGFloat = {
+        guard let scene = try? TEShellScene.bundled("silver"),
+              let radius = scene.uniforms["uPlateR"]?.first, let width = scene.size.first, width > 0 else { return 0 }
+        return CGFloat(radius / width)
+    }()
     private(set) var outline: NSPanel?
     private var held: TEDeckArrival?
     private var wait: Task<Void, Never>?
@@ -30,9 +37,15 @@ import ModelPlanWire
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
         panel.contentView?.wantsLayer = true
         if let layer = panel.contentView?.layer {
-            layer.cornerRadius = TEGlanceGeometry.cornerRadius
-            layer.borderWidth = 2
-            layer.borderColor = NSColor.labelColor.cgColor
+            layer.cornerRadius = Self.radiusPerPoint * arrival.target.width
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.black.cgColor
+            let inner = CALayer()
+            inner.frame = layer.bounds.insetBy(dx: 1, dy: 1)
+            inner.cornerRadius = max(0, layer.cornerRadius - 1)
+            inner.borderWidth = 1
+            inner.borderColor = NSColor.white.cgColor
+            layer.addSublayer(inner)
         }
         outline = panel
         panel.orderFrontRegardless()

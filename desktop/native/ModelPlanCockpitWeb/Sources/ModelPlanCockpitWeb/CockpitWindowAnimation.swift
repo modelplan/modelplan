@@ -15,6 +15,12 @@ import QuartzCore
   private var timer: Timer?
   var isMoving: Bool { motion != nil }
 
+  #if MODELPLAN_TEST_ONLY_SPI
+  var verificationMotionTiming: (start: TimeInterval, duration: TimeInterval)? {
+    motion.map { ($0.start, $0.duration) }
+  }
+  #endif
+
   func beginMotion(at now: TimeInterval, duration: TimeInterval,
                    step: @escaping @MainActor (CGFloat) -> Void, done: @escaping @MainActor () -> Void) {
     motion = Motion(start: now, duration: max(0.001, duration), step: step, done: done)
@@ -84,7 +90,12 @@ import QuartzCore
   }
 
   func stopMotion() {
-    if arriving { animation.completeMotion() }
+    if let activeArrival, activeArrival.closing {
+      self.activeArrival = nil
+      activeArrival.plan.finished?()
+    } else if arriving {
+      animation.completeMotion()
+    }
     animation.cancelMotion()
     animation.stopTimer()
     returningHome = false

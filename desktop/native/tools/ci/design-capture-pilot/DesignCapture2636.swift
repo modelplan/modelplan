@@ -40,6 +40,7 @@ extension G1SettingsJourneys {
     private var source: CGImage?
     private var sourceFrame = CGRect.zero
     private var glanceWindow: TEGlanceWindow?
+    private var glanceSample: CGFloat?
     private var outline: CGImage?
     private var pictures: [String: CGImage] = [:]
 
@@ -83,10 +84,12 @@ extension G1SettingsJourneys {
         bitmap.translateBy(x: -desktop.minX, y: -desktop.minY)
         bitmap.setFillColor(CGColor(gray: 0.52, alpha: 1))
         bitmap.fill(desktop)
-        if let source, glanceWindow?.phase != .hidden {
+        if let source, glanceSample != nil || glanceWindow?.phase != .hidden {
             var frame = sourceFrame
             if let glanceWindow {
-                let progress = glanceWindow.currentProgress()
+                // A closing Glance may have cleared its face by the time the bitmap is composed.
+                let progress = glanceSample ?? glanceWindow.currentProgress()
+                glanceSample = nil
                 let state = TEGlanceMotion.frame(progress: progress, reduceMotion: glanceWindow.environment.reduceMotion())
                 let grow = try XCTUnwrap(glanceWindow.placement).grow
                 frame.origin.x += grow.x * (1 - state.scale)
@@ -247,9 +250,14 @@ extension G1SettingsJourneys {
             let value = plan(point: .zero, glance: sourceFrame, reduced: reduced)
             XCTAssertEqual(value.far, state != "edge")
             content.panelPress = { [weak self] held in self?.cue.press(held ? value : nil) }
+            var returnFace: Result<CGImage, Error>?
             content.route = { [weak self, weak glance] entry in
                 guard entry == .glanceToDeck else { return }
-                if value.far { glance?.close() } else { glance?.handOffToDeck() }
+                if value.far {
+                    // The key has lifted. Save the face before close can clear its rows.
+                    returnFace = Result { try renderer.draw(view, scale: 1) }
+                    glance?.close()
+                } else { glance?.handOffToDeck() }
                 self?.release()
             }
             if state == "far" {
@@ -274,9 +282,9 @@ extension G1SettingsJourneys {
             content.up(at: inside)
             if state == "far" {
                 XCTAssertTrue(cue.waiting)
-                source = try renderer.draw(view, scale: 1)
+                source = try XCTUnwrap(returnFace).get()
                 try picture("glance-far-release")
-                try await g1Wait("Glance returning") { glance.currentProgress() < 0.85 && glance.currentProgress() > 0.15 }
+                try await sampleGlance(glance, "Glance returning", in: 0.15..<0.85)
                 try picture("glance-return")
             } else if reduced {
                 source = try renderer.draw(view, scale: 1)
@@ -286,17 +294,27 @@ extension G1SettingsJourneys {
         }
     }
 
+    /// Keep the exact presentation value that satisfied the wait, even if the next tick hides the window.
+    private func sampleGlance(_ glance: TEGlanceWindow, _ name: String, in range: Range<CGFloat>) async throws {
+        try await g1Wait(name) {
+            let progress = glance.currentProgress()
+            guard range.contains(progress) else { return false }
+            self.glanceSample = progress
+            return true
+        }
+    }
+
     private func reversal(_ glance: TEGlanceWindow, view: NSView, renderer: DesignCaptureWidget) async throws {
         glance.show(origin: .mark, offersDeck: false, display: nil)
         try await g1Wait("Glance open for reversal") { glance.phase == .open }
         source = try renderer.draw(view, scale: 1)
         glance.close()
-        try await g1Wait("Glance halfway back") { glance.currentProgress() < 0.65 && glance.currentProgress() > 0.35 }
-        let before = glance.currentProgress()
+        try await sampleGlance(glance, "Glance halfway back", in: 0.35..<0.65)
+        let before = try XCTUnwrap(glanceSample)
         try picture("glance-reversal-before")
         glance.show(origin: .mark, offersDeck: false, display: nil)
         XCTAssertEqual(glance.currentProgress(), before, accuracy: 0.15)
-        try await g1Wait("Glance growing again") { glance.currentProgress() > before + 0.1 && glance.currentProgress() < 0.95 }
+        try await sampleGlance(glance, "Glance growing again", in: (before + 0.1)..<0.95)
         try picture("glance-reversal-after")
     }
 }
