@@ -181,8 +181,38 @@ class Session:
     def __enter__(self) -> "Session":
         return self
 
-    def __exit__(self, *_) -> None:
-        self.stop()
+    def __exit__(self, _, error, _traceback) -> None:
+        try:
+            if isinstance(error, walk.WalkthroughError):
+                self.save_ui_evidence()
+        finally:
+            self.stop()
+
+    def save_ui_evidence(self) -> None:
+        """Capture the live app before teardown. A failed capture must preserve the original UI error."""
+        out = self.rig.out
+        window = None
+        try:
+            tree = self.ui.tree()
+            out.with_suffix(".tree.json").write_text(json.dumps(tree, indent=2) + "\n", encoding="utf-8")
+            window = walk.resolve(tree, "settings-window") or walk.resolve(tree, "first-run-window")
+        except Exception as error:
+            print(f"Could not save element tree: {type(error).__name__}", flush=True)
+        try:
+            picture = out.with_suffix(".window.png")
+            shot = self.ui.window_holding(window["frame"], match_frame=True) if window else None
+            if shot:
+                self.ui.host.capture_window(picture, shot["id"])
+            else:
+                # A missing or truncated window tree can itself explain the timeout.
+                self.ui.host.capture(out.with_suffix(".screen.png"))
+        except Exception as error:
+            print(f"Could not save picture: {type(error).__name__}", flush=True)
+        try:
+            states = [match[1] for match in map(READER.search, self.log.lines()) if match]
+            print("Codex row on this launch: " + ("; ".join(states[-3:]) or "no state logged"), flush=True)
+        except OSError as error:
+            print(f"Could not read Codex row log: {type(error).__name__}", flush=True)
 
     def require_running(self) -> None:
         if self.process.poll() is not None:
@@ -248,7 +278,8 @@ class Session:
 
 
 class Rig:
-    def __init__(self, app: Path, helper: Path, codex_fixture: Path, work: Path):
+    def __init__(self, app: Path, helper: Path, codex_fixture: Path, work: Path, out: Path):
+        self.out = out
         self.app, self.work, self.codex_fixture = app.resolve(), work.resolve(), codex_fixture.resolve()
         self.executable = self.app / "Contents/MacOS" / walk.read_bundle(self.app)["CFBundleExecutable"]
         self.cli = self.app / "Contents/Helpers/modelplan"
@@ -441,16 +472,16 @@ def main() -> int:
     if args.request_seconds != REQUEST_SECONDS or args.idle_seconds != IDLE_SECONDS:
         print("Shortened windows: these values are not comparable with the budgets", flush=True)
     result = new_result(args.sha)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     try:
         result["environment"] = {
             "macOS": platform.mac_ver()[0], "architecture": platform.machine(),
             "appSHA256": hashlib.sha256((args.app / "Contents/MacOS" / walk.read_bundle(args.app)["CFBundleExecutable"])
                                         .read_bytes()).hexdigest(),
             "engineSHA256": hashlib.sha256((args.app / "Contents/Helpers/modelplan").read_bytes()).hexdigest()}
-        measure(Rig(args.app, args.helper, args.codex_fixture, args.work), result,
+        measure(Rig(args.app, args.helper, args.codex_fixture, args.work, args.out), result,
                 args.settle_seconds, args.idle_seconds, args.request_seconds)
     finally:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     for key in failed_keys(result):
         print(f"Not measured: {key}: {result['notMeasured'][key]}", file=sys.stderr)

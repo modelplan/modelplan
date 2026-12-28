@@ -44,6 +44,55 @@ class SamplingTests(unittest.TestCase):
             {"within": "settings-window", "match": "ax^:subscriptions.fix.codex"}, 45)
         self.assertEqual(button, "subscriptions.fix.codex.account")
 
+    def test_retry_timeout_keeps_tree_and_settings_picture_beside_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "after.json"
+            frame = [10, 20, 600, 400]
+            pane = {"id": "section-subs", "frame": [20, 30, 80, 20]}
+            tree = {"windows": [{"role": "AXWindow", "title": "Settings", "frame": frame, "children": [pane]}],
+                    "extras": {"children": [{"frame": [1, 2, 3, 4]}]}}
+            host = Mock()
+            host.now.side_effect = [0, 0, 1, 1, 2, 47]
+            host.helper.side_effect = lambda op, *_: {
+                "tree": tree, "windows": [{"id": 7, "onScreen": True, "bounds": frame}], "press": {"pressed": True}
+            }.get(op)
+            host.capture_window.side_effect = lambda path, _: path.write_bytes(b"picture")
+            session = perf.Session.__new__(perf.Session)
+            session.rig = SimpleNamespace(out=out)
+            session.ui = perf.walk.Walkthrough(host, "ModelPlan.app", directory, [], {}, (1280, 800))
+            session.log = SimpleNamespace(lines=lambda: ["reader tool=codex state=failed cause=rpc_error"])
+            session.stop = Mock()
+            log = io.StringIO()
+            with patch("packaged_perf.time.sleep"), redirect_stdout(log), self.assertRaisesRegex(
+                    perf.walk.WalkthroughError, "timed out waiting for .*subscriptions.fix.codex"):
+                with session:
+                    session.open_retry()
+            self.assertIn("Codex row on this launch: state=failed cause=rpc_error", log.getvalue())
+            self.assertEqual(json.loads(out.with_suffix(".tree.json").read_text()), tree)
+            picture = out.with_suffix(".window.png")
+            host.capture_window.assert_called_once_with(picture, 7)
+            self.assertEqual(picture.read_bytes(), b"picture")
+            session.stop.assert_called_once()
+
+    def test_missing_window_keeps_truncated_tree_and_screen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "before.json"
+            session = perf.Session.__new__(perf.Session)
+            session.rig = SimpleNamespace(out=out)
+            session.ui = Mock()
+            session.ui.tree.return_value = {"windows": [], "truncated": True}
+            session.ui.host.capture.side_effect = lambda path: path.write_bytes(b"screen")
+            session.log = SimpleNamespace(lines=lambda: [])
+            session.stop = Mock()
+            with redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                    perf.walk.WalkthroughError, "timed out waiting for settings-window"):
+                with session:
+                    raise perf.walk.WalkthroughError("timed out waiting for settings-window")
+            self.assertEqual(json.loads(out.with_suffix(".tree.json").read_text()), session.ui.tree.return_value)
+            self.assertEqual(out.with_suffix(".screen.png").read_bytes(), b"screen")
+            session.ui.host.capture_window.assert_not_called()
+            session.stop.assert_called_once()
+
     def test_tree_holds_app_engine_and_new_webkit_only(self):
         found = perf.app_processes(perf.parse_processes(PS), 100, {201, 300}, STAND_INS)
         self.assertEqual(sorted(found), [100, 101, 200])
