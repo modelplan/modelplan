@@ -68,7 +68,7 @@ import ModelPlanSettings
         let flow = try CommunityConnectionFlow(application: application, backend: backend,
             canPresent: canPresent, showSettings: { [weak base] pane in
                 await base?.windowHost.present(paneID: pane)
-            }, makeFirstRun: makeFirstRun)
+            }, makeFirstRun: makeFirstRun ?? { [windowHost = base.windowHost] _ in FirstRunWindowSurface(host: windowHost) })
         if let canonical = backend as? CommunityConnectionBackend { try canonical.bindPresentation(to: application.editor) }
         if let placementSource { CommunityPlacementBinding.install(on: placementSource, application: application) }
         let entry = try CommunityConnectionIntegration(base: base, flow: flow)

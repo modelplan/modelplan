@@ -237,10 +237,13 @@ public struct EngineMenuRefreshResult {
     func isHidden(_ memberID: String) -> Bool { latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(memberID) ?? false }
     public var settingsDidChange: ((SettingsApplication) -> Void)?
     public func applySettings(_ value: SettingsApplication) {
-        latestSettings = value
-        updateReadExclusions(value.snapshot.preferences.subscriptions.hiddenIDs)
-        setLanguage(value.snapshot.preferences.language.rawValue)
         let preferences = value.snapshot.preferences
+        // An unrelated save (such as recording the first run) must not replace a newer list already in flight.
+        if latestSettings?.snapshot.preferences.subscriptions.hiddenIDs != preferences.subscriptions.hiddenIDs {
+            updateReadExclusions(preferences.subscriptions.hiddenIDs)
+        }
+        latestSettings = value
+        setLanguage(preferences.language.rawValue)
         teSurfaces.configure(preferences)
         teSurfaces.setWidget(wanted: preferences.showDock)
         dock.apply(value)
