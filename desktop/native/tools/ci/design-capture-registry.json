@@ -22,6 +22,7 @@
         "3593-te-kiro-format",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
+        "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "te-quota-payg-spend",
@@ -39,6 +40,7 @@
         "3593-te-kiro-format",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
+        "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "te-quota-payg-spend",
@@ -59,6 +61,7 @@
         "3593-te-kiro-format",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
+        "3229-te-deck-counted-used",
         "3576-te-quota-status",
         "3582-te-quota-rows",
         "te-quota-payg-spend",
@@ -2003,6 +2006,41 @@
         "first-run-consent-black-zh-CN.png",
         "first-run-none-black-zh-CN.png",
         "first-run-failed-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3229-te-deck-counted-used": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3229",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceFaceTests.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI",
+        "-DMODELPLAN_COUNTED_USED_GLANCE"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "quota-counted-used-all-silver-en-US.png",
+        "quota-counted-used-all-silver-zh-CN.png",
+        "quota-counted-used-all-black-en-US.png",
+        "quota-counted-used-all-black-zh-CN.png",
+        "quota-counted-used-single-silver-en-US.png",
+        "quota-counted-used-single-silver-zh-CN.png",
+        "quota-counted-used-single-black-en-US.png",
+        "quota-counted-used-single-black-zh-CN.png",
+        "quota-counted-used-glance-four-silver-en-US.png",
+        "quota-counted-used-glance-four-silver-zh-CN.png",
+        "quota-counted-used-glance-four-black-en-US.png",
+        "quota-counted-used-glance-four-black-zh-CN.png",
+        "quota-counted-used-glance-eight-silver-en-US.png",
+        "quota-counted-used-glance-eight-silver-zh-CN.png",
+        "quota-counted-used-glance-eight-black-en-US.png",
+        "quota-counted-used-glance-eight-black-zh-CN.png"
       ],
       "verifier": null
     },
