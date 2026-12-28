@@ -94,6 +94,7 @@
           "DockExtraWindowLabelTests",
           "DockWidgetStripJourneyTests",
           "HostVerifiedWindowAdapterTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
