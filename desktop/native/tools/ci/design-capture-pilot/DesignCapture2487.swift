@@ -84,6 +84,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
 
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
+    func testHostedDesignCapture3229() async throws { try await edgeCaptures("quota-counted-used") }
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
@@ -140,6 +141,21 @@ extension G1SettingsJourneys {
                     images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                    #if MODELPLAN_COUNTED_USED_GLANCE
+                    if area == "quota-counted-used" {
+                        for size in ["four", "eight"] {
+                            let name = "quota-counted-used-glance-\(size)-\(suffix)"
+                            let png = try TEGlanceFaceTests.countedUsedPNG(size, chinese: locale == "zh-CN", dark: dark)
+                            let file = name + ".png"
+                            try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
+                            images.append([
+                                "scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
+                                "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
+                                "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
+                            ])
+                        }
+                    }
+                    #endif
                 }
                 // #3293: each state of records that match no account has its own app, so that the Deck's keys match its rows.
                 let unconfirmed = ["usage": ["usage-unconfirmed-mixed", "usage-unconfirmed-only", "usage-unconfirmed-all"],
@@ -313,10 +329,11 @@ extension G1SettingsJourneys {
         }
         return data;
       }
+      const countedUsed = scene === 'quota-counted-used';
       const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
-      rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : scene === 'quota-all-spare-resets' ? 3 : 4;
-      if (noUsage) rows.length = 2;
+      rows.length = single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
+        countedUsed || scene === 'quota-all-spare-resets' ? 3 : 4;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
       const reserve = single || scene === 'quota-all-spare-resets';
       data.details.subscriptions = [];
@@ -335,7 +352,7 @@ extension G1SettingsJourneys {
         account.credits = null;
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
-        const kept = failed || scene === 'rows-old';
+        const kept = failed || scene === 'rows-old' || countedUsed && index === 2;
         const age = scene === 'quota-all-failed' ? [20, 1440, 4320, 1][index] : kept ? 80 : 1;
         const observed = at(-age);
         const code = index === 2 ? 'login_expired' : 'network';
@@ -346,7 +363,7 @@ extension G1SettingsJourneys {
           row.reason = { code: failed ? code : 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
         }
         const windows = account.windows.slice(0, 2);
-        if (single || scene === 'quota-all-named-countdown') {
+        if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
           const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
@@ -362,6 +379,12 @@ extension G1SettingsJourneys {
             observedAt: observed, current: !kept, resetsAt: reset, validUntil: reset, displayUntil: reset });
           delete window.expiresAt;
         }
+        if (countedUsed) {
+          // The first subscription has a full bar, an empty extra bar and 80% left in five hours.
+          const remaining = [[80, 100, 0], [62, 48], [75, 60]][index];
+          windows.forEach((window, position) => { window.remainingPercent = remaining[position]; });
+          windows[0].resetsAt = windows[0].validUntil = windows[0].displayUntil = at(60);
+        }
         account.windows = windows;
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
@@ -370,6 +393,14 @@ extension G1SettingsJourneys {
             [0, 1].map(position => windows[position] ? { windowId: windows[position].id } : {}),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
+        if (countedUsed && kept) Object.assign(display, { available: false, readingUsable: false });
+        if (countedUsed && index === 1) {
+          const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: limiting,
+            observedAt: observed, runsOutAt: at(180), pace: 'tight', basis: 'recent-rate' };
+          data.details.forecasts = data.projection.forecasts = [forecast];
+          display.state = 'runs_out';
+          Object.assign(display.windows[1], { state: 'runs_out', runsOutAt: forecast.runsOutAt });
+        }
         if (reserve) {
           const expiry = at(7 * 1440);
           const cards = { state: 'complete', count: 1, earliestExpiresAt: expiry, truncated: false,
@@ -553,7 +584,7 @@ extension G1SettingsJourneys {
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
-            || area == "no-usage-source"
+            || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
@@ -567,7 +598,8 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver,
+                                 profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
+                                 size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -638,6 +670,13 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
+        case "quota-counted-used":
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
+            try await waitDOM("!!document.querySelector('.te-home-usage-value .te-used-percent') && !!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")
+            images.append(try await image("quota-counted-used-all"))
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelectorAll('.te-home-window-row .te-used-percent').length === 3")
+            images.append(try await image("quota-counted-used-single"))
         case "no-usage-source":
             let prefix = "deck-no-usage-source-"
             try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage] .te-home-line-two').length === 2")

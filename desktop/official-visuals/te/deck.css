@@ -360,6 +360,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-value b { font-size:19px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums }
 .te-deck .te-value b span { display:inline-block }
 .te-deck .te-value sup { font-size:11px; font-weight:500; vertical-align:baseline }
+.te-deck .te-used-percent { font:500 11px/1 var(--te-font); color:var(--te-muted); white-space:nowrap }
 .te-deck .te-value small { font:500 11px/1 var(--te-font) }
 .te-deck .te-payg-value { align-content:center; gap:2px; white-space:nowrap }
 .te-deck .te-payg-copy b { font:500 11px/1.1 var(--te-font) }
