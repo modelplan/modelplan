@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 func Test3427RemovedKeyBeforeDispatch(t *testing.T) {
@@ -135,6 +137,125 @@ func openCodeChangeFixture(t *testing.T, route string) (Paths, *keyServer) {
 	old := readOpenCodeGoStoredKey
 	t.Cleanup(func() { readOpenCodeGoStoredKey = old })
 	return p, ks
+}
+
+func Test3835OpenCodeLinkedDatabaseBlocksLegacyKey(t *testing.T) {
+	p, ks := openCodeChangeFixture(t, openCodeGoFromStore)
+	dir := openCodeGoDataDir()
+	db := filepath.Join(dir, "opencode.db")
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"opencode-go":{"type":"api","key":"`+fakeGoKey+`"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := RefreshNative(context.Background(), p, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(ks.seen()) != 1 || !hasOpenCodeGoAccount(ReadPermitted(p, now)) {
+		t.Fatal("missing initial reading")
+	}
+	if err := os.Rename(db, db+".target"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(db+".target", db); err != nil {
+		t.Fatal(err)
+	}
+	if hasOpenCodeGoAccount(ReadPermitted(p, now)) {
+		t.Error("matched the cached reading against the legacy key behind a link")
+	}
+	if openCodeGoStoredKey() != "" {
+		t.Error("resolved the legacy key behind a link")
+	}
+	// A blocked selection can leave no native provider to refresh.
+	_ = RefreshNative(context.Background(), p, now.Add(time.Hour))
+	if len(ks.seen()) != 1 {
+		t.Fatal("sent a request behind a linked database")
+	}
+}
+
+func Test3835OpenCodeHiddenSnapshots(t *testing.T) {
+	for _, tc := range []struct{ file, identity string }{
+		{"opencode.db", "on"},
+		{"auth.json", "on"},
+		{"auth.json", "off"},
+	} {
+		t.Run(tc.file+"/"+tc.identity, func(t *testing.T) {
+			p, _ := openCodeChangeFixture(t, openCodeGoFromStore)
+			t.Setenv("MODELPLAN_IDENTITY", tc.identity)
+			file := tc.file
+			dir := openCodeGoDataDir()
+			if file == "auth.json" {
+				if err := os.Remove(filepath.Join(dir, "opencode.db")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(`{"opencode-go":{"type":"api","key":"`+fakeGoKey+`"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now()
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			ref := nativeEntry(t, p.Cache, "opencodego").SubscriptionRef
+			if tc.identity == "off" {
+				ref = toolid.OpenCodeGo + "#" + string(rows.RouteAPIKeyAPI)
+			}
+			if ref == "" || !hasOpenCodeGoAccount(ReadPermitted(p, now)) {
+				t.Fatal("missing initial account")
+			}
+			hidden := true
+			p.ProjectionHidden = func(id string) bool { return hidden && id == ref }
+			reads := 0
+			readOpenCodeGoStoredKey = func() string {
+				reads++
+				return openCodeGoStoredKey()
+			}
+			t.Log("hidden snapshots")
+			for i := 0; i < 3; i++ {
+				if !hasOpenCodeGoAccount(ReadPermitted(p, now)) {
+					t.Fatal("lost the hidden account")
+				}
+				OpenCodeGoRouteDiagnostics(p)
+				if !p.DetectionEnv().OpenCodeGoStorePresent() {
+					t.Fatal("lost the hidden store evidence")
+				}
+			}
+			if reads != 0 {
+				t.Errorf("hidden snapshots read the key %d times", reads)
+			}
+			path := filepath.Join(dir, file)
+			if err := os.Rename(path, path+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			if !hasOpenCodeGoAccount(ReadPermitted(p, now)) {
+				t.Error("hidden projection probed store presence")
+			}
+			if got := OpenCodeGoRouteDiagnostics(p)[1].Presence; got != "present" {
+				t.Errorf("hidden diagnostics changed store presence to %s", got)
+			}
+			if !p.DetectionEnv().OpenCodeGoStorePresent() {
+				t.Fatal("hidden detection probed the store")
+			}
+			t.Log("shown again")
+			hidden = false
+			if p.DetectionEnv().OpenCodeGoStorePresent() {
+				t.Fatal("detection did not resume when shown")
+			}
+			if file == "opencode.db" {
+				if err := os.Rename(path+".saved", path); err != nil {
+					t.Fatal(err)
+				}
+				replaceOpenCodeStoreKey(t)
+			} else if err := os.WriteFile(path, []byte(`{"opencode-go":{"type":"api","key":"`+fakeOtherKey+`"}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if hasOpenCodeGoAccount(ReadPermitted(p, now)) {
+				t.Error("showing the account kept the previous key's reading")
+			}
+			if reads != 1 {
+				t.Errorf("key reads after showing the account = %d, want 1", reads)
+			}
+		})
+	}
 }
 
 func Test3427OpenCodeHiddenKeyChangesBetweenReads(t *testing.T) {
@@ -308,6 +429,60 @@ func Test3597OpenCodeKeyChangedWithIdentityOff(t *testing.T) {
 			}
 			if snapshot := loadNative(p.Cache); snapshot != nil && snapshot.OpenCodeKeyCheck != nil {
 				t.Fatal("key check survived erasure of the reading")
+			}
+		})
+	}
+}
+
+func Test3836EnvironmentKeyChangedWithIdentityOff(t *testing.T) {
+	for _, tc := range []struct {
+		provider, env, region string
+	}{
+		{"kimi", "KIMI_CODE_API_KEY", "china"},
+		{"zai", "Z_AI_API_KEY", ""},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_IDENTITY", "off")
+			t.Setenv(tc.env, "test-key")
+			p := nativePaths(t)
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: tc.provider, Backend: BackendNative, Enabled: true, Region: tc.region}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			if tc.provider == "kimi" {
+				now = kimiNow
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Write(kimiFixture(t, "ratios"))
+				}))
+				t.Cleanup(srv.Close)
+				useClient(t, srv, "api.kimi.com")
+			} else {
+				_, done := zaiServer(t)
+				t.Cleanup(done)
+			}
+			if err := RefreshNative(context.Background(), p, now); err != nil {
+				t.Fatal(err)
+			}
+			restarted := Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
+			var original Report
+			applyNative(&original, restarted, now)
+			if len(original.Accounts) != 1 || len(original.Accounts[0].Windows) == 0 {
+				t.Fatal("missing original quota")
+			}
+			if !IdentityOff() || original.Accounts[0].Subscription != nil {
+				t.Fatal("expected a reading without an identity")
+			}
+			t.Setenv(tc.env, "replacement-key")
+			var offline Report
+			applyNative(&offline, restarted, now.Add(time.Minute))
+			if len(offline.Accounts) != 0 {
+				t.Error("showed quota for the previous key after restart")
+			}
+			for _, source := range offline.Sources {
+				if source.Source == "native:"+tc.provider && source.Status == "ok" {
+					t.Error("reported the previous quota as current")
+				}
 			}
 		})
 	}

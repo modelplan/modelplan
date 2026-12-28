@@ -27,7 +27,11 @@ func (b *builder) shape(glance *wire.Surface, list []member) {
 		windows = windows[:min(len(windows), 3)]
 		single := &wire.SurfaceSingle{MemberID: m.id, Plan: planName(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
 		if m.old() {
-			single.Plan, _ = b.readAt(m)
+			plan, spoken := b.readAt(m)
+			single.Plan = plan
+			if b.fixedReadTimes {
+				single.SpokenRead = &spoken
+			}
 		}
 		for _, w := range windows {
 			single.Windows = append(single.Windows, b.windowRow(m, w))
