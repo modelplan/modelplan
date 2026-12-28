@@ -71,6 +71,7 @@ switch (state) {
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
+    func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
@@ -807,6 +808,13 @@ extension G1SettingsJourneys {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
             images.append(try await image("deck-" + name))
+        case "where-unassigned":
+            try await press("key-page-where")
+            let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
+            try await waitDOM("\(rows).length === 4 && \(rows)[0].querySelector('.te-vendor') !== null")
+            try await waitDOM("[...\(rows)].slice(1).every(row => !row.querySelector('.te-vendor'))")
+            try await waitDOM("\(rows)[2].querySelector('b')?.textContent.length > 30")
+            images.append(try await image("where-unassigned"))
         case "where":
             try await press("key-page-where")
             try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1')")
@@ -1225,7 +1233,6 @@ extension G1SettingsJourneys {
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
         let layout = try TELayout.decode(Data(contentsOf: url))
         let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
-        SettingsFramePreview.configureTypography()
         let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
         defer { panel.close() }
         let editor = app.settingsHost.application.editor

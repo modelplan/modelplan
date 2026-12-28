@@ -149,16 +149,7 @@ func registerReaderAdapter(adapter readerAdapter) {
 }
 
 // nativeReaders: the registry. A provider without one stays on CodexBar.
-var nativeReaders = map[string]*nativeReader{
-	"grok":       grokReader,
-	"gemini":     geminiReader,
-	"kimi":       kimiReader,
-	"cursor":     cursorReader,
-	"minimax":    minimaxReader,
-	"deepseek":   deepseekReader,
-	"opencodego": opencodegoReader,
-	"kiro":       kiroReader,
-}
+var nativeReaders = map[string]*nativeReader{}
 
 // NativeReader: the provider has a native reader, with its regions and default key variable.
 func NativeReader(provider string) (regions []string, keyEnv string, ok bool) {

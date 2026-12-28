@@ -142,7 +142,7 @@
       "tool": "claude",
       "savedResets": {
         "status": "missing",
-        "issue": 3533,
+        "issue": 3616,
         "reason": "Real-account confirmation of a saved reset is pending.",
         "evidence": [
           "quota/claudeaccount_test.go"

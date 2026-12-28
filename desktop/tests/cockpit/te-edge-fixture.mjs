@@ -248,6 +248,22 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.resetEvents = [];
     data.details.alerts = [];
     withoutLedger(data);
+  } else if (scenario === 'where-unassigned') {
+    const sources = ['codex', 'claude', 'copilot', 'local-cli'];
+    today.sessions = sources.map((source, index) => ({
+      ...makeSession(index, index === 0 ? ref : null), source, running: false, lastObservedAt: at(-10 - index),
+    }));
+    today.sessions[2].title = 'Review the workshop notes and update the release checklist';
+    today.sessionCount = today.sessions.length;
+    today.tokens = tokens(today.sessions.reduce((sum, session) => sum + session.tokens.total, 0));
+    for (const session of today.sessions) session.share = session.tokens.total / today.tokens.total;
+    today.bindings = today.sessions.map(({ source, subscriptionRef, tokens }) => ({
+      source, subscriptionRef, tokens, sessions: 1, pricedTokens: 0, costUsd: null,
+      ...(subscriptionRef ? { state: 'bound' } : { state: 'unbound', reason: 'signed_out_at_read' }),
+    }));
+    today.projects = [{ ...today.projects[0], sources, subscriptionRefs: [ref], tokens: today.tokens,
+      sessions: today.sessionCount, running: false, firstObservedAt: at(-53), lastObservedAt: at(-10) }];
+    data.history.sources = sources;
   } else if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
     const notices = scenario === 'where-notices';
     const capped = scenario === 'where-other-sessions';
