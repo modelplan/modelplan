@@ -69,8 +69,8 @@ for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) for (cons
     const { list, receive } = await openTE(page, teData([23, LONG]), locale, theme);
     await expect(rows(list)).toHaveCount(2);
     const [soon, long] = [rows(list).nth(0), rows(list).nth(1)];
-    await expect(soon.locator('span')).toHaveText(TE[locale].soon);
-    await expect(long.locator('span')).toHaveText(TE[locale].long);
+    await expect(soon.locator(':scope > span')).toHaveText(TE[locale].soon);
+    await expect(long.locator(':scope > span')).toHaveText(TE[locale].long);
     await expect(long).toHaveAttribute('data-level', 'grey');
     await expect(long).toHaveAttribute('data-unread', 'false');
     await expect(long).toHaveAttribute('data-forecast', 'false');
@@ -78,16 +78,16 @@ for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) for (cons
     expect(await look(long)).toEqual(await look(soon));
     expect((await look(long)).mark).toBe('none');
     await expect(page.locator('[data-role=te-alert]')).toHaveAttribute('data-unread', '0');
-    expect(await long.locator('span').evaluate(node => node.getClientRects().length && node.offsetHeight < 2 * parseFloat(getComputedStyle(node).lineHeight))).toBe(true);
+    expect(await long.locator(':scope > span').evaluate(node => node.getClientRects().length && node.offsetHeight < 2 * parseFloat(getComputedStyle(node).lineHeight))).toBe(true);
     await page.screenshot({ path: info.outputPath(`te-${finish}-${locale}.png`) });
 
     // Alone it is still listed; two are counted on one row, dated by the soonest.
     expect(await receive('display', { data: teData([20 * 24, LONG]) })).toBe(true);
     await expect(rows(list)).toHaveCount(1);
-    await expect(rows(list).locator('span')).toHaveText(TE[locale].many);
+    await expect(rows(list).locator(':scope > span')).toHaveText(TE[locale].many);
     // An incomplete list claims no count.
     expect(await receive('display', { data: teData([LONG], 'partial') })).toBe(true);
-    await expect(rows(list).locator('span')).toHaveText(TE[locale].some);
+    await expect(rows(list).locator(':scope > span')).toHaveText(TE[locale].some);
     // An expired one is not listed.
     expect(await receive('display', { data: teData([-1]) })).toBe(true);
     await expect(rows(list)).toHaveCount(0);

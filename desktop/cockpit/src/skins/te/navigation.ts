@@ -9,6 +9,39 @@ const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session;
 const rows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session]')]
   .filter(row => !row.closest('.te-ghost') && getComputedStyle(row).visibility === 'visible');
 
+/** Where the way back leads, from the saved origin: "Back to Quota · All". Empty when there is none. */
+export function backLabel(c: TE) {
+  const saved = c.navigation?.back;
+  if (!saved) return '';
+  const member = c.rows.find(row => row.id === saved.scope);
+  const place = saved.alerts ? c.text('alerts') :
+    tePageNames[c.appearance.locale][saved.screenPage] + ' · ' + (member ? c.local(member.row.name) : c.text('all'));
+  return c.text('back').replace('{place}', () => place);
+}
+
+const picks = (c: TE) => c.more && !c.alerts ? [...c.lower.querySelectorAll<HTMLButtonElement>('button[data-act^="extra:"]')] : [];
+
+function focusPick(c: TE, list: HTMLButtonElement[], next: HTMLButtonElement) {
+  for (const item of list) item.tabIndex = item === next ? 0 : -1;
+  c.root.dataset.kbdNav = '';
+  next.focus();
+  next.scrollIntoView({ block: 'nearest' });
+}
+
+/** Inside the native shell Tab steps between the chart and the open "More models" list before it leaves the glass. */
+export function pickerTab(c: TE, target: Element | null, reverse: boolean) {
+  const list = picks(c);
+  const inside = list.some(item => item === target);
+  if (!list.length || inside !== reverse) return false;
+  if (!reverse) focusPick(c, list, list.find(item => item.tabIndex === 0) ?? list[0]);
+  else {
+    const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"]');
+    if (!point) return false;
+    point.focus();
+  }
+  return true;
+}
+
 export function clearNavigation(c: TE) {
   if (!c.navigation) return;
   c.navigation = undefined;
@@ -64,6 +97,14 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     return true;
   }
   if (target.closest('[data-role=te-dial],[data-role=te-detent-key], [data-role=te-model-point]')) return false;
+  const models = picks(c), at = models.findIndex(item => item === target);
+  if (at >= 0 || models.length && target === c.screen) {
+    const move: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -Infinity, End: Infinity };
+    if (move[event.key]) {
+      focusPick(c, models, models[Math.max(0, Math.min(models.length - 1, at + move[event.key]))]);
+      return true;
+    }
+  }
   if (target === c.screen && !c.alerts && c.screenPage === 3 && ['ArrowDown', 'Home'].includes(event.key)) {
     const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"]');
     if (point) {
@@ -141,7 +182,9 @@ function nameActions(c: TE) {
     name.setAttribute('role', 'link');
     name.tabIndex = -1;
     name.dataset.leadAction = '';
-    name.setAttribute('aria-label', name.textContent!.trim() + ' · ' + pages[page]);
+    // A shortened model name keeps its full name for assistive technology.
+    const full = name.querySelector('[aria-label]')?.getAttribute('aria-label') ?? name.textContent!.trim();
+    name.setAttribute('aria-label', full + ' · ' + pages[page]);
   }
   for (const row of c.screen.querySelectorAll<HTMLElement>(':is([role=row], .te-reminders li, .te-quota-conclusion):not([data-lead])')) {
     if (!row.querySelector('button, [data-act]')) row.setAttribute('aria-label', row.textContent!.trim() + ' · ' + c.text('readOnly'));
@@ -152,10 +195,12 @@ function nameActions(c: TE) {
 export function paintNavigation(c: TE, focused: boolean) {
   nameActions(c);
   const chart = !c.alerts && c.top.querySelector('[data-role=te-model-point][tabindex="0"]');
-  c.screen.tabIndex = chart ? -1 : 0;
+  const list = picks(c), pick = list.find(item => item === document.activeElement) ?? list[0];
+  c.screen.tabIndex = chart || pick ? -1 : 0;
   for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) {
     if (control !== chart) control.setAttribute('tabindex', '-1');
   }
+  if (pick) pick.tabIndex = 0;
   if (!focused) return;
   const row = rows(c).find(item => rowID(item) === c.navigation?.row);
   (row ?? c.screen).focus({ preventScroll: true });

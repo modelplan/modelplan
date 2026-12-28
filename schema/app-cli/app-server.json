@@ -8212,7 +8212,8 @@
             "reading",
             "rest",
             "front",
-            "add"
+            "add",
+            "subscriptions"
           ],
           "type": "string"
         },

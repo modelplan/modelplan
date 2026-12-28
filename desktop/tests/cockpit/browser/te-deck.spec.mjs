@@ -959,7 +959,7 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
-for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '返回']]) {
+for (const [theme, locale, back] of [['day', 'en', 'Back to Quota · All'], ['night', 'zh-CN', '返回 额度 · 全部']]) {
   test(`#3295 Quota row, cancellation, keyboard and return in ${locale}`, async ({ page }, info) => {
     const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
     expect(await receive('display', { data: readings() })).toBe(true);
@@ -1002,6 +1002,14 @@ for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '
     await page.keyboard.press('Enter');
     await expect(title).toContainText('Claude Code');
     await expect(button).toHaveText('‹');
+    await expect(button).toHaveAttribute('title', back);
+    // The sign is drawn as tall and as bright as the title, in a target of 24 by 24 points or more beside it.
+    const sign = await button.boundingBox(), words = await title.boundingBox();
+    expect(sign.width).toBeGreaterThanOrEqual(24);
+    expect(sign.height).toBeGreaterThanOrEqual(24);
+    expect(sign.x + sign.width).toBeLessThanOrEqual(words.x + 1);
+    const colour = node => getComputedStyle(node).color;
+    expect(await button.evaluate(colour)).toBe(await title.evaluate(colour));
     await capture('back');
     await button.click();
     await expect(title).toHaveText(overview);

@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$PLUGIN_ROOT/hooks/modelplan-quota-hints.sh\"",
+            "command": "sh \"$PLUGIN_ROOT/hooks/modelplan-quota-hints.sh\" --fetch-pinned-cli",
             "statusMessage": "ModelPlan: quota hints and task-start brief",
             "timeout": 5
           }

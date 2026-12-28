@@ -168,6 +168,22 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
 });
 
+test("Where captures unassigned rows in both finishes and languages", () => {
+  const p = plan("Design-captures: te-where-unassigned", registry);
+  assert.equal(p.error, undefined);
+  const [s] = p.scenarios;
+  assert.equal(s.filter, "G1SettingsJourneys/testHostedDesignCaptureWhereUnassigned");
+  const harness = s.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, /func testHostedDesignCaptureWhereUnassigned\(\).*edgeCaptures\("where-unassigned"\)/);
+  const body = harness.split('case "where-unassigned":')[1].split(/\n        (?:case|default)/)[0];
+  assert.match(body, /press\("key-page-where"\)/);
+  assert.match(body, /waitDOM\(.*length === 4/);
+  assert.match(body, /image\("where-unassigned"\)/);
+  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html",
+    "where-unassigned-silver-en-US.png", "where-unassigned-silver-zh-CN.png",
+    "where-unassigned-black-en-US.png", "where-unassigned-black-zh-CN.png"]);
+});
+
 test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both finishes and languages", () => {
   const p = plan("Design-captures: 2400-te-quota-counts, 2400-te-local-counts", registry);
   assert.equal(p.error, undefined);
@@ -599,7 +615,7 @@ for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 112);
+    assert.equal(pictures.length, 124);
     const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
       for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
       touch empty.png

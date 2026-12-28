@@ -12,6 +12,11 @@ import (
 // A verdict can change for other reasons, including a forecast or the end of a hold.
 // A retained reading can lose usability while its verdict and windows are already stale.
 func expires(before, after rows.QuotaDisplay) bool {
+	// A kept wallet has no windows. Its last amount can disappear after
+	// the reading has already lost usability and become stale.
+	if before.State == rows.QuotaStateStale && after.State == rows.QuotaStateNone {
+		return true
+	}
 	if before.ReadingUsable && !after.ReadingUsable {
 		return true
 	}

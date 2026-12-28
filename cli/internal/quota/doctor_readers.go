@@ -340,7 +340,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		}
 	}
 	rows := []ReaderDiagnostic{}
-	for id, n := range nativeReaders {
+	for id, n := range sharedReaders {
 		x := selected[id]
 		g, _ := p.ReaderAccessGrant(id)
 		_, managed := readerAllowed(p, id)

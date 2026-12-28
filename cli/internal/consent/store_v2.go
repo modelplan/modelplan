@@ -106,6 +106,20 @@ func loadLocked(file string) (State, error) {
 	return s, nil
 }
 
+// PrepareFirstRun decides under the grant lock. Keep the epoch, receipts and
+// cleanup obligations, including those of a refusal with no allowed tools.
+func PrepareFirstRun(file string) error {
+	return Transaction(file, func(s *State) error {
+		// Reader overrides restrict this process only. The gate must survive relaunch.
+		if s.RequireConsent || s.Privacy != Automatic ||
+			len(s.Tools) != 0 || len(s.Scopes) != 0 || len(s.Revoked) != 0 || len(s.Requests) != 0 {
+			return ErrUnchanged
+		}
+		s.RequireConsent = true
+		return nil
+	}, nil)
+}
+
 // Reset is an explicit confirmed recovery action. Load errors never invoke it.
 // It leaves the damaged store available for diagnosis and creates a fresh epoch;
 // no receipt, grant or generation from the old epoch becomes authoritative.

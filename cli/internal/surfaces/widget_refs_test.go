@@ -56,6 +56,37 @@ func readWidgetTable(t *testing.T) []widgetTableRow {
 
 type widgetFact = sceneFact
 
+func TestNoWidgetRowPromisesAnAmountWithoutASource(t *testing.T) {
+	for _, row := range readWidgetTable(t) {
+		if row.ID == "tile-paid-api" || row.ID == "card-paid-api" {
+			t.Errorf("%s promises spend without a ledger", row.ID)
+		}
+	}
+	// The shared scene supplies spend for Glance. Even then the widget needs a balance.
+	for _, scene := range scenes() {
+		if scene.Name != "spent_today" {
+			continue
+		}
+		list := scene.Surfaces.Widget.Rows
+		i := slices.IndexFunc(list, func(r wire.SurfaceRow) bool { return r.MemberID == "0000000000000001" })
+		if i < 0 {
+			t.Fatal("missing account without a balance")
+		}
+		row := list[i]
+		if row.Tile != wire.SurfaceTileNothing || row.Value != same("—") || row.Detail != (rows.Text{}) {
+			t.Errorf("widget without a balance: %+v", row)
+		}
+		if row.Card == nil || row.Card.Today != (rows.Text{}) || row.Card.SevenDays != (rows.Text{}) {
+			t.Errorf("card without a balance: %+v", row.Card)
+		}
+		if row.Speech == nil || row.Speech.Value != (rows.Text{}) {
+			t.Errorf("speech without a balance: %+v", row.Speech)
+		}
+		return
+	}
+	t.Fatal("missing spent_today scene")
+}
+
 // The native capture substitutes the arrival time. Check the approved templates
 // independently of the Mac capture, including the position of the placeholder.
 func TestAccountResetCardWording(t *testing.T) {
@@ -312,7 +343,7 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 			}),
 			speech("paid use", func(s wire.SurfaceSpeech) bool {
 				// In spent_today, tag 1 has no balance. The wallet (tag 2) says the same words.
-				return s.Tag == same("1") && s.State == text("按量付费", "pay as you go")
+				return s.Tag == same("1") && s.State == text("按量付费", "pay as you go") && s.Value == (rows.Text{})
 			})},
 		"a11y-key-and-add": {tile("the add action", func(r wire.SurfaceRow) bool {
 			return r.Kind == wire.SurfaceRowAdd && r.Spoken == text("接入订阅", "Add a subscription")

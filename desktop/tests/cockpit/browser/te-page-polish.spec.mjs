@@ -69,7 +69,7 @@ test('#2032: Usage shows Claude Code and GitHub Copilot in full and truncates a 
         fixture.data.projection.rows[3].name = { en: longName, zh: longName };
         await openDeck(page, fixture, theme, locale);
         await page.locator('[data-act=page1]').click();
-        const name = full => page.locator('[data-role=te-usage-rows] .te-usage-name > b').filter({ hasText: full });
+        const name = full => page.locator('[data-role=te-usage-rows] .te-usage-name b').filter({ hasText: full });
         const measure = node => ({ column: node.parentElement.offsetWidth, content: node.scrollWidth, available: node.clientWidth });
         for (const whole of ['Claude Code', 'GitHub Copilot']) {
           await expect(name(whole)).toBeVisible();

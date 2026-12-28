@@ -9,7 +9,7 @@ export const teKeyboardCommands = [
   ['1–4', 'Select a subscription', '选择订阅'],
   ['⌘1–4', 'Switch pages', '切换页面'],
   ['T', 'Change time range', '切换时间范围'],
-  ['L', 'Reminders', '提醒'],
+  ['L', 'Alerts', '提醒'],
   ['↑ / ↓', 'Move between rows', '上下选择行'],
   ['PgUp / PgDn', 'Move four rows', '上下跳四行'],
   ['Home / End', 'First or last row', '首行或末行'],

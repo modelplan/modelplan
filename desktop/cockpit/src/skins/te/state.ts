@@ -88,6 +88,8 @@ export interface TE extends TapeState {
   modelID: string;
   /** #2119: the model the user pressed, kept while it is listed and over a close of the Deck; '' while the choice is automatic. */
   pickedModelID: string;
+  /** An explicit return to the whole 3D chart suppresses automatic selection until the next choice. */
+  allModels3D: boolean;
   /** #2119: until this performance.now() instant, arriving readings still decide an automatic choice: the Deck was just
    *  opened, and the host shows the reply it kept before it reads afresh. The user's first action ends it. */
   entryUntil: number;
@@ -165,7 +167,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions): TE {
     selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], detectedIdle: false, detectedReading: false, managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
     active: false, page: 0, scope: 'all', alerts: false, openedAlertIDs: null, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
-    modelID: '', pickedModelID: '', entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
+    modelID: '', pickedModelID: '', allModels3D: false, entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
     rows: [], models: [], chartModels: [],
     screen: undefined as unknown as HTMLElement, top: undefined as unknown as HTMLElement, lower: undefined as unknown as HTMLElement,

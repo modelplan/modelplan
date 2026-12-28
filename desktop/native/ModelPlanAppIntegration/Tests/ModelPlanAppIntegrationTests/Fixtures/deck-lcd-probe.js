@@ -24,6 +24,18 @@
   /** A point the pointer reaches: the middle if it is free, otherwise the first free point of a grid. */
   const point = element => {
     const box = element.getBoundingClientRect();
+    // The 3D chart's empty corner is outside every model's enlarged target.
+    if (element.dataset.act === 'chart-all') {
+      const x = box.left + 5, y = box.top + 5;
+      if (owner(document.elementFromPoint(x, y)) === element) return { x, y };
+    }
+    if (element.closest('[data-view=wireframe]') && element.dataset.role === 'te-model-point') {
+      for (const mark of element.querySelectorAll('.model-name, circle')) {
+        const bounds = mark.getBoundingClientRect();
+        const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2;
+        if (owner(document.elementFromPoint(x, y)) === element) return { x, y };
+      }
+    }
     const cells = [5, 4, 6, 3, 7, 2, 8, 1, 9];
     for (const row of cells) for (const column of cells) {
       const x = box.left + box.width * column / 10, y = box.top + box.height * row / 10;

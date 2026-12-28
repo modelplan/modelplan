@@ -523,9 +523,7 @@ extension TEGlanceContent {
 }
 
 extension TEGlancePlate {
-    /// The key colour of the approved material of #2981, `uCol[2]` of each scene.
     static func keyFace(_ finish: TEGlanceFinish) -> NSColor {
-        finish == .black ? NSColor(srgbRed: 67 / 255, green: 68 / 255, blue: 72 / 255, alpha: 1)
-            : NSColor(srgbRed: 87 / 255, green: 88 / 255, blue: 89 / 255, alpha: 1)
+        TEAluminium.finish(dark: finish == .black).grey
     }
 }
