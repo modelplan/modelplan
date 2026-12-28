@@ -12,6 +12,7 @@ import ModelPlanWire
         let metered: Bool, quotaConsent: String?
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
+        let savedInKeychain: Bool?
         let notice: String?
         /// A held press alone keeps this row: nothing is known of the tool yet, so the panel shows its name and note.
         let keptForPress: Bool
@@ -32,6 +33,7 @@ import ModelPlanWire
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             if keyRefused { result["keyRefused"] = true }
+            if let savedInKeychain { result["savedInKeychain"] = savedInKeychain }
             if let quotaConsent { result["quotaConsent"] = quotaConsent }
             if let notice { result["notice"] = notice }
             if notSaved { result["notSaved"] = true }
@@ -338,6 +340,7 @@ import ModelPlanWire
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
+                           savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
                            notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID))
             }
         }.enumerated().sorted {
@@ -409,6 +412,7 @@ import ModelPlanWire
     func snapshot() -> [String: Any] {
         let entries = rows()
         var result: [String: Any] = ["subscriptionTools": entries.map(\.wire)]
+        if let keys = entry.readerKeys { result["savesInKeychain"] = keys.savesInKeychain }
         if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) {
             result["subscriptionFocus"] = row.panelID
             if firstRun { result["subscriptionFocusRequest"] = focusRequest }
