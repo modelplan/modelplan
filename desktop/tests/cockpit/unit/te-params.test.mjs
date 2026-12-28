@@ -121,13 +121,13 @@ test('#4036: light is local to the window, with one lamp for the cuts, surfaces 
 });
 
 test('#4036: system windows leave no separate Settings metal behind', () => {
-  // #4040 removes the hosted faces. A conflict resolution must not bring back
-  // their material, its renderer binding or its generated palette on its own.
-  const hosted = existsSync(resolve(SHELL, 'TEWindowHostedFaces.swift'));
-  assert.equal(existsSync(resolve(SHELL, 'TEWindowMaterial.swift')), hosted);
-  assert.equal(/\bTEWindowMaterial\b/.test(readFileSync(resolve(SHELL, 'TEShellRenderer.swift'), 'utf8')), hosted);
+  for (const file of ['TEWindowHostedFaces.swift', 'TEWindowMaterial.swift']) {
+    assert.equal(existsSync(resolve(SHELL, file)), false, file);
+  }
+  assert.doesNotMatch(readFileSync(resolve(SHELL, 'TEShellRenderer.swift'), 'utf8'), /TEWindowMaterial/);
+  assert.doesNotMatch(shaderText(), /TEWindowInk/);
   const frame = table().windowFrame;
-  for (const field of ['plate', 'silver', 'black']) assert.equal(Object.hasOwn(frame, field), hosted, field);
+  for (const field of ['plate', 'silver', 'black']) assert.ok(!Object.hasOwn(frame, field), field);
 });
 
 test('#4036: the floating rim follows the same light and transition as the cut', () => {
@@ -159,7 +159,7 @@ test('#4036: the compact plates, card, strip and CPU fallback share the approved
     .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
   for (const theme of ['silver', 'black']) {
     const scene = JSON.parse(out[theme + 'Scene']), u = scene.uniforms;
-    assert.deepEqual(scene.surfaces, { window: { 'fall.across': 0, 'fall.depth': 0 } });
+    assert.ok(!('surfaces' in scene) && !('compact' in scene));
     const dark = theme === 'black';
     assert.deepEqual(u.uMiddle, dark ? [48, 49, 52] : [213, 215, 217]);
     assert.equal(scene.params['fall.depth'], dark ? 6 : 0);

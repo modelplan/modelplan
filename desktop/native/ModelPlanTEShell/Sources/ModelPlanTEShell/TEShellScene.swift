@@ -37,16 +37,6 @@ public struct TEShellScene: Codable, Sendable {
   public let uniforms: [String: [Double]]
   /// Material parameters (D833): every light, shadow and finish constant of the shader, by name.
   public let params: [String: Double]
-  /// Only the separate window frame uses overrides.
-  public var surfaces: [String: [String: Double]]?
-
-  /// Overlay the window frame values on the scene.
-  func params(of surface: String) throws -> [String: Double] {
-    guard let values = surfaces?[surface], !values.isEmpty else {
-      throw TEShellError.encode("scene \(theme) lacks the values of the \(surface)")
-    }
-    return params.merging(values) { _, own in own }
-  }
 
   /// Canvas size in CSS px (uCanvas).
   public var canvasPoints: (width: Double, height: Double) {

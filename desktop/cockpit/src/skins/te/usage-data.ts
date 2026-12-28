@@ -56,8 +56,17 @@ export function localCountWindows(data: WireCockpitData | undefined, rows: reado
   const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
   const key = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const sources = data?.history?.coverage === 'local-history' ? data.history.localCounts : undefined;
+  // The selected list has already been narrowed. Check the original tool
+  // row, including hidden accounts, before showing a machine-wide count.
+  const tool = selected?.row?.id;
+  const accounts = data?.projection?.rows.filter(row => row.id === tool).flatMap(row => row.accounts);
+  const soleTool = selected?.account && !selected.consent && (accounts ?? selected.row?.accounts)?.length === 1 &&
+    !data?.subscriptions.some(sub => sub.subscriptionRef !== selected.account?.subscriptionRef &&
+      sub.accounts?.some(account => account.tool === tool));
+  const toolSources: readonly string[] = soleTool ?
+    providerCatalogue.providers.find(provider => provider.id === tool)?.countSources ?? [] : [];
   return (sources ?? []).filter(source => source.availability === 'ok' || source.availability === 'partial')
-    .filter(source => source.subscriptionRef === null ? !selected :
+    .filter(source => source.subscriptionRef === null ? !selected || toolSources.includes(source.source) :
       refs.has(source.subscriptionRef) && verified.has(source.subscriptionRef) && (!selected || selected.id === source.subscriptionRef))
     .map(source => ({ source, window: source[key] }))
     .filter(({ window }) => window.tokens !== null &&

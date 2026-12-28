@@ -73,6 +73,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var layout: CockpitShellLayout?
   var scope = "all"
   var scopeRevision: Int?
+  var glanceOffset: Int?
   /// CKP-SHELL-50: the app's range; not private data, so a privacy clear keeps it.
   var range: CockpitRange = .initial
   let input = CockpitWindowInput()
@@ -394,8 +395,5 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       #endif
     })
 
-  /// D641: the tour's cockpit targets on screen, keyed shutter / expand / cap. The page's DOM answers asynchronously, so
-  /// this keeps the last answer; `refreshTourAnchors()` asks again. Empty while the cockpit is not settled on screen.
-  public internal(set) var tourAnchorFrames: [String: CGRect] = [:]
   var returningHome = false
 }

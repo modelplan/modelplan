@@ -34,14 +34,13 @@ import ModelPlanWire
         "tile-failed-must-act-no-reading", "tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show",
         "tile-no-consent", "tile-overage", "tile-prepaid", "tile-monthly-only", "widget-one", "widget-many",
         "widget-overflow", "widget-twins", "widget-none", "widget-reading", "card-current", "card-all-windows",
-        "tile-paid-api", "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
+        "widget-all-hidden", "card-reserve", "card-run-out", "card-used-up", "card-used-up-unknown", "card-old",
         "card-failed-no-action-kept", "card-failed-must-act-kept", "card-failed-must-act-no-reading", "card-overage",
         "card-monthly-only", "card-prepaid", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
         "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-label", "a11y-cell", "a11y-cell-states",
     ]
 
     private static let leftOut: [String: String] = [
-        "card-paid-api": "no wire field brings today's spend to the native widget",
         "tile-peak": "pixels only; the table gives no words",
         "tile-announced-reset": "the row asks for no words",
         "tile-refill": "motion only",
@@ -120,8 +119,6 @@ import ModelPlanWire
                 }
                 check(id, language, holds)
             }
-            let spent = try painted(scene("tile-paid-api"), language).joined(separator: "\n")
-            check("tile-paid-api", language, try contains(spent, "tile-paid-api", language))
         }
     }
 

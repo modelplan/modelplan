@@ -11,8 +11,8 @@ import ModelPlanShell
 @testable import ModelPlanAppIntegration
 
 /// Simulates the accepted consent event the real client emits at bootstrap.
-func publishLifecycleConsent(_ store: EngineStore, for delivery: EngineDeliveryContext) async throws {
-    let facts = try WireConsentFacts(consentTextVersion: 1, scopes: [])
+func publishLifecycleConsent(_ store: EngineStore, for delivery: EngineDeliveryContext, scopes: [WireConsentScope] = []) async throws {
+    let facts = try WireConsentFacts(consentTextVersion: 1, scopes: scopes)
     let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
                                     consentGeneration: delivery.floor.generation, data: facts)
     await store.consume(.consentChanged(.init(envelope: envelope, delivery: delivery)))
@@ -115,7 +115,11 @@ private actor LifecycleEngine: EngineClient {
         if let consentError { throw consentError }
         return .init(requestID: .string("synthetic-consent"))
     }
-    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    private(set) var grants: [WireConsentGrantParams] = []
+    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
+        grants.append(request)
+        return .init(requestID: .string(request.requestId))
+    }
     /// #3344: every refresh is counted and starts a read. One can be held in flight; its reader is gone when it returns.
     private var refreshCount = 0, holdRefresh = false
     private var refreshGate: CheckedContinuation<Void, Never>?
@@ -155,16 +159,15 @@ private actor LifecycleEngine: EngineClient {
 @MainActor private final class ActivationCounter { var value = 0 }
 
 @MainActor final class EngineLifecycleNormalEntryTests: XCTestCase {
-    func testFirstRunWaitsForFreshRowsAndWithdrawsOnPause() async throws {
+    func testFirstRunNeedsAnOpenGateAndComesBackAfterSleep() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-gate-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
-        var client: LifecycleEngine?
         let activations = ActivationCounter()
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = LifecycleEngine(store: store, rows: fixture); client = value; return value }, activateSettings: { activations.value += 1 })
-        let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurfaceWithConsent = { _, _ in surface }
-        await app.prepare(); let engine = try XCTUnwrap(client)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in LifecycleEngine(store: store, rows: fixture) }, activateSettings: { activations.value += 1 })
+        let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurface = { _ in surface }
+        await app.prepare()
         app.setActivityPaused(true)
         let workspace = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -172,15 +175,13 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(surface.shows, 0, "A blocked gate must not present first run")
         app.setActivityPaused(false)
         for _ in 0..<1000 { if surface.shows > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(surface.shows, 1, "First run resumes only after current rows")
+        XCTAssertEqual(surface.shows, 1, "First run shows once the gate is open")
         XCTAssertEqual(activations.value, 1, "G3-37: the launch's first presentation brings the app to the front through the real entry")
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         XCTAssertTrue(app.lifecyclePaused); XCTAssertGreaterThan(surface.hides, 0, "Pause withdraws an already visible first run")
         await app.restoreFirstRunIfNeeded(); XCTAssertEqual(surface.shows, 1)
         workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
-        for _ in 0..<1000 { if await engine.counts().0 >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(surface.shows, 1, "Wake without fresh rows must not present first run")
-        try await engine.publishFresh()
+        // #2976: sleep took an open page away, so the wake brings it back; it needs no rows.
         for _ in 0..<1000 { if surface.shows >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 2)
         XCTAssertEqual(activations.value, 1, "A re-show after wake takes no focus")
@@ -268,6 +269,37 @@ private actor LifecycleEngine: EngineClient {
         let controller = app.scopeConsentEntry.controller
         for _ in 0..<300 where controller.retryNotice(tool: "codex")?.text.english != "Reading…" { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(controller.retryNotice(tool: "codex")?.text, .init("Reading…", "正在读取…"))
+    }
+
+    func testFirstRunRetryAcrossRestartBeforeFirstReadingDoesNotReplayConsent() async throws {
+        let (app, engine) = try await retryApp(rows: false)
+        let delivery = try XCTUnwrap(app.lifecycleState?.delivery)
+        let entry = app.scopeConsentEntry, editor = app.settingsHost.application.editor
+        let page = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil, firstRun: true)
+        func runtime(_ state: WireConsentState) throws -> WireConsentScope {
+            try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+                                 detected: true, retired: false, state: state, defaultCheck: false, cleanupPending: false)
+        }
+        try await publishLifecycleConsent(app.composition.store, for: delivery, scopes: [runtime(.unset)])
+        let sent = await entry.controller.allowQuota(forTool: "codex")
+        XCTAssertEqual(sent, .sent)
+        try await publishLifecycleConsent(app.composition.store, for: delivery, scopes: [runtime(.allowed)])
+
+        // A failed subscription is still listed while the reader owes its first rows.
+        var context = editor.context
+        context.subscriptions = [.init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
+                                       source: .unavailable, causeCode: "rpc_error", tool: "codex")]
+        editor.update(context: context)
+        page.perform(tool: "codex", action: "retry", window: NSWindow())
+        XCTAssertEqual(entry.controller.retryNotice(tool: "codex"), .waiting(.readings))
+        let before = await engine.refreshRequests()
+        XCTAssertEqual(before, 0)
+        try await engine.supervisorRestart()
+        let refreshed = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(refreshed, 1)
+        let grants = await engine.grants
+        XCTAssertEqual(grants.map(\.allow), [["codex.runtime_usage"]])
+        XCTAssertFalse(entry.controller.isQuotaAllowed("codex"), "the new reader supplied no grant")
     }
 
     func testAHeldRetryGoesOutOnceAfterTheReaderIsReplaced() async throws {
@@ -473,6 +505,97 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(startupRequests, 0, "the lifecycle never dispatches its own startup reads")
     }
 
+    private func assertRecoveryMenu(_ menu: NSMenu, message: String, refresh: String, enabled: Bool,
+                                    ordinary: [String], file: StaticString = #filePath, line: UInt = #line) throws {
+        let items = menu.items
+        XCTAssertEqual(items.map { $0.isSeparatorItem ? "—" : $0.title }, [message, refresh, "—"] + ordinary,
+                       file: file, line: line)
+        let status = try XCTUnwrap(menu.item(withTitle: message), file: file, line: line)
+        XCTAssertFalse(status.isEnabled, file: file, line: line)
+        XCTAssertNil(status.action, file: file, line: line)
+        let commands = items.filter { $0.title == refresh }
+        XCTAssertEqual(commands.count, 1, file: file, line: line)
+        XCTAssertEqual(commands.first?.isEnabled, enabled, file: file, line: line)
+    }
+
+    private func hiddenQuotaBarMenuApp() async throws -> (EngineDockMenuApplication, LifecycleEngine) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        app.usesPackagedTEDeck = true
+        _ = try await completedOnboarding(app.foundationStore)
+        try await app.foundationStore.update { $0.showDock = false }
+        await app.settingsCoordinatorForChecks.reload()
+        return (app, engine)
+    }
+
+    func testTEStatusMenuRetriesAfterUnlockWithQuotaBarHidden() async throws {
+        let (app, engine) = try await hiddenQuotaBarMenuApp()
+        let locks = NotificationCenter()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: locks,
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { false })
+        await until({ !app.lifecyclePaused }, "initial rows available")
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let ordinary = menu.items.map(\.title)
+        let ordinaryOrder = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
+        XCTAssertEqual(menu.item(withTitle: "Show Quota Bar")?.state, .off)
+        XCTAssertNil(menu.item(withTitle: "Refresh"))
+
+        locks.post(name: SystemEvents.screenLockedNotification, object: nil)
+        await until({ app.lifecycleState?.osGateOpen == false }, "locked")
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Refresh")).isEnabled)
+        try assertRecoveryMenu(menu, message: EngineRowsText.paused.value(.english), refresh: "Refresh",
+                               enabled: false, ordinary: ordinaryOrder)
+        locks.post(name: SystemEvents.screenUnlockedNotification, object: nil)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "unlocked, waiting for new rows")
+        XCTAssertNotNil(menu.item(withTitle: EngineRowsText.waitingForFresh.value(.english)))
+        try assertRecoveryMenu(menu, message: EngineRowsText.waitingForFresh.value(.english), refresh: "Refresh",
+                               enabled: true, ordinary: ordinaryOrder)
+        let refresh = try XCTUnwrap(menu.item(withTitle: "Refresh"))
+        XCTAssertTrue(refresh.isEnabled)
+        menu.performActionForItem(at: menu.index(of: refresh))
+
+        await until({ app.lifecycleState?.delivery?.sessionID == "synthetic-3" }, "Refresh started the next attempt")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "recovered")
+        XCTAssertEqual(menu.items.map(\.title), ordinary)
+    }
+
+    func testTEStatusMenuReportsFailedStartupAndRetriesInBothLanguages() async throws {
+        let (app, engine) = try await hiddenQuotaBarMenuApp()
+        await engine.failNextStart(.interrupted(.connectionLost))
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { false })
+        await until({ app.lifecycleState?.reason == .engineUnavailable }, "the engine failed to start")
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let english = [
+            "Open Deck", "Open Glance", "Close", "—", "Show Quota Bar", "Reset Position", "—",
+            "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
+        ]
+        let chinese = [
+            "打开完整面板", "打开速览", "收起", "—", "显示额度条", "重置位置", "—",
+            "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "—", "退出 ModelPlan",
+        ]
+        try assertRecoveryMenu(menu, message: EngineRowsText.suspended(.engineUnavailable).value(.english),
+                               refresh: "Refresh", enabled: true, ordinary: english)
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Settings…")).isEnabled)
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Quit ModelPlan")).isEnabled)
+
+        _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
+        try assertRecoveryMenu(menu, message: EngineRowsText.suspended(.engineUnavailable).value(.chinese),
+                               refresh: "刷新", enabled: true, ordinary: chinese)
+        await engine.deferInitialRows()
+        let refresh = try XCTUnwrap(menu.item(withTitle: "刷新"))
+        menu.performActionForItem(at: menu.index(of: refresh))
+        await until({ self.isWaitingForRows(app, session: "synthetic-1") }, "the first successful start is waiting for rows")
+        try assertRecoveryMenu(menu, message: EngineRowsText.waitingForFresh.value(.chinese),
+                               refresh: "刷新", enabled: true, ordinary: chinese)
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "recovered")
+        XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, chinese)
+    }
+
     func testAcceptedConsentStillWaitsForRows() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -574,6 +697,7 @@ private actor LifecycleEngine: EngineClient {
             allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
         let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings,
             createsNativePanels: false, activateSettings: {})
+        app.firstRunConsentGate = nil // the stand-in engine keeps no permission store that could be prepared
         let release = root.appendingPathComponent("rows-release")
         addTeardownBlock { @MainActor in
             try? Data().write(to: release)
@@ -975,24 +1099,17 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertNotNil(app.composition.dock.edgePresentation?.paintedFrame)
     }
 
-    /// G3-17 (c) / D-01: first run with every optional reader declined still shows the widget,
-    /// before and after Done, and leaves the switch on.
-    func testG317FirstRunWithAllReadersDeclinedShowsTheWidget() async throws {
+    /// G3-17 (c) / D-01: a first run in which no reader was allowed still shows the widget and leaves the switch on.
+    func testG317FirstRunWithNoReaderAllowedShowsTheWidget() async throws {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         let topology = Topology(), surface = LifecycleFirstRunProbe()
         let app = try await make(profile(), topology: topology, rows: fixture,
-                                 beforePrepare: { $0.makeFirstRunSurfaceWithConsent = { _, _ in surface } })
+                                 beforePrepare: { $0.makeFirstRunSurface = { _ in surface } })
         _ = start(app)
         try await wait({ surface.shows > 0 }, seconds: 5)
-        try await wait { app.composition.dock.edgePresentation?.state == .expanded }
         let editor = app.settingsHost.application.editor
-        let before = try XCTUnwrap(editor.snapshot)
-        XCTAssertFalse(before.preferences.onboarding.completed)
-        var declined = OnboardingOptions(preferences: before.preferences)
-        declined.readerConsent = ReaderConsent()
-        _ = try await editor.completeFirstRun(options: declined, action: .done, host: .popup, expectedRevision: before.revision)
         try await waitForSettings(editor) { editor.snapshot?.preferences.onboarding.completed == true && !editor.isSaving }
         try await wait { app.composition.dock.edgePresentation?.state == .expanded }
         XCTAssertEqual(editor.snapshot?.preferences.showDock, true)
@@ -1016,14 +1133,12 @@ private actor LifecycleEngine: EngineClient {
         let topology = Topology(), root = profile(), surface = LifecycleFirstRunProbe()
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "Precondition: no profile at all")
         let app = try await make(root, topology: topology, rows: fixture,
-                                 beforePrepare: { $0.makeFirstRunSurfaceWithConsent = { _, _ in surface } })
+                                 beforePrepare: { $0.makeFirstRunSurface = { _ in surface } })
         _ = start(app)
         try await wait({ surface.shows > 0 }, seconds: 5)
         let editor = app.settingsHost.application.editor
         let fresh = try XCTUnwrap(editor.snapshot)
         XCTAssertTrue(fresh.preferences.showDock)
-        _ = try await editor.completeFirstRun(options: .init(preferences: fresh.preferences), action: .done,
-                                              host: .popup, expectedRevision: fresh.revision)
         try await waitForSettings(editor) { editor.snapshot?.preferences.onboarding.completed == true && !editor.isSaving }
         try await wait { app.composition.dock.edgePresentation?.state == .expanded }
 
@@ -1180,7 +1295,11 @@ private actor LifecycleEngine: EngineClient {
             #if MODELPLAN_DOCK_NATIVE_JOURNEY
             if native { EngineRowsEntry.nativeJourneyProfile = root }
             #endif
-            let app = try await make(root, topology: Topology(), rows: rows, native: native) { $0.motion = .on }
+            // A set-up profile: a first run saves its own mark when the engine is ready, beside the key's edit.
+            let app = try await make(root, topology: Topology(), rows: rows, native: native) {
+                $0.motion = .on
+                for _ in 0..<16 { $0.onboarding.next() }
+            }
             _ = start(app)
             try await wait { !app.lifecyclePaused }
             let view = app.composition.dock.dockView

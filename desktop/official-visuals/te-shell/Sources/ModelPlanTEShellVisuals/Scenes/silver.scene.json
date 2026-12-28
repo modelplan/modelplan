@@ -806,11 +806,5 @@
   "shadow.ring.alpha": 0.1875,
   "shadow.cap.alpha": 0.315,
   "shadow.contact.alpha": 0.225
- },
- "surfaces": {
-  "window": {
-   "fall.across": 0,
-   "fall.depth": 0
-  }
  }
 }

@@ -9,7 +9,7 @@ Foundation and Darwin only: no AppKit, WebKit, child process, file write or netw
   (64-bit byte counters of every interface but loopback; bytes per second since the previous read, none on the first). The memory split follows Stats (Modules/RAM/readers.swift):
   used = app + wired + compressed, cached = purgeable + external. One sample takes well under 2 ms (tested).
 - `ResourceCadence` / `ResourceSchedule`: column shown = its setting (2 / 5 / 10 s, other saved values snap), widget
-  shown = 10 s, neither = 60 s, plugin off = no sampling. The sampler asks `ResourceSchedule.admit` before every read.
+  shown = 10 s, neither shown or plugin off = no sampling. The sampler asks `ResourceSchedule.admit` before every read.
 - `ResourceSampler`: one coalesced one-shot GCD timer on the main queue (leeway 10 % of the interval, at least 0.2 s),
   the ten-minute `ResourceHistory` (memory only; dropped when the plugin is turned off), the widget `ResourceReadout`,
   and `ResourceRedrawGate` (redraw only on a ≥ 1 percentage-point change or a readout change). `ResourceFace.animates`

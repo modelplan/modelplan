@@ -246,7 +246,7 @@ import XCTest
     }
 
     /// The pictures of the design capture scenario `glance-face`
-    /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
+    /// (desktop/native/tools/ci/design-captures.d/glance-face.json), from the scenes the state table names.
     private static let picturesByRow = [
         "one": "rows-1", "four": "current", "six": "rows-5-8", "eight": "prepaid-balance",
         "kept": "failed-reading-user-must-act", "used-up": "used-up", "nine": "rows-9-plus",
@@ -365,6 +365,16 @@ import XCTest
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         let file = folder.appendingPathComponent("glance-face-\(state)-tooltip-\(dark ? "black" : "silver")-\(chinese ? "zh" : "en").png")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
+    }
+
+    /// The Deck review uses the same native face, plate and scale as the Glance captures.
+    static func countedUsedPNG(_ size: String, chinese: Bool, dark: Bool) throws -> Data {
+        let (surface, now) = try glance("glance_used_" + size)
+        let place = try deckPlace()
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size) {
+            $0.deckPlace = place
+        }
+        return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
     }
 
     /// Every word the display object holds for the Glance, in one language.
@@ -487,6 +497,44 @@ import XCTest
             guard surface.single == nil else { continue }
             XCTAssertEqual(face.elements.filter { !$0.target.isKey }.map(\.spoken),
                            surface.rows.map(\.spoken.en) + [surface.subject?.spoken.en].compactMap { $0 }, scene.name)
+        }
+    }
+
+    func testCountedUsedGlanceKeepsTheNumbersAndWarningsInsideTheirCells() throws {
+        for (size, count) in [("four", 4), ("eight", 8)] {
+            let (surface, now) = try Self.glance("glance_used_" + size)
+            XCTAssertEqual(surface.rows.count, count)
+            let pitch: CGFloat = count == 4 ? 48 : 24
+            let barTop: CGFloat = count == 4 ? 25 : 18
+            for chinese in [false, true] {
+                for dark in [false, true] {
+                    let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size)
+                    for (index, row) in surface.rows.enumerated() {
+                        let top = 40 + CGFloat(index) * pitch
+                        for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
+                            guard let cell else { continue }
+                            let lines = drawn.lines.filter {
+                                $0.frame.minX >= x && $0.frame.minX < x + 80 && $0.frame.midY >= top && $0.frame.midY < top + pitch
+                            }
+                            let value = chinese ? cell.value.zh : cell.value.en
+                            XCTAssertEqual(lines.prefix(2).map(\.text), [value, "%"])
+                            XCTAssertEqual(lines.first?.white, cell.emphasis == .value)
+                            XCTAssertEqual(lines.contains { $0.text == "!" }, cell.mark == .warning)
+                            XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 80 }, row.name.en)
+                            if !cell.detail.en.isEmpty {
+                                let details = [cell.detail, cell.detailShort].map { chinese ? $0.zh : $0.en }
+                                XCTAssertTrue(lines.contains { details.contains($0.text) }, row.name.en)
+                            }
+                            let bar = try XCTUnwrap(cell.bar)
+                            // Sample the left edge of each segment, clear of the time needle.
+                            for segment in 0..<12 {
+                                let pixel = red(drawn, x + 1 + CGFloat(segment) * 6.8, top + barTop + 2)
+                                XCTAssertEqual(pixel > 90, segment < bar.lit, row.name.en)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1103,7 +1151,7 @@ import XCTest
         }
         let normal = try Self.shows("current").0
         XCTAssertEqual(try actions("current"), normal.rows.map { .route(.glanceOpenMember($0.memberId)) })
-        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceToDeck), "the others are on the Deck")
+        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceMore(7)), "the others are on the Deck")
         XCTAssertEqual(try actions("no-tool"), [.addSubscription])
         XCTAssertEqual(try actions("consent-first-run"), try Self.shows("consent-first-run").0.rows.map { .reviewConsent(tool: $0.rowId) })
         XCTAssertEqual(try actions("reading"), [])

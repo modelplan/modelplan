@@ -3,6 +3,7 @@
 The Deck draws the silver and black finishes in Metal. Glance, the edge widget and its cards use the same shader
 through `TECompactPlate`. The strip and CPU fallbacks use generated AppKit colours. `TEOuterShadowPanel` draws
 the contact and ambient shadows around each floating body.
+Settings and first run use system windows.
 
 - The [official material](../../official-visuals/te-shell/README.md) contains the shader, scenes and generated
   `TEAluminium` values. This MIT package supplies the renderer and the controls.

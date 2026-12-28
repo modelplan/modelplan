@@ -292,18 +292,6 @@
     ]
    }
   },
-  "pressedOverlay": { "face": 0.38, "lip": 0.35, "depth": 4 },
-  "surfaces": {
-   "window": {
-    "silver": {
-     "fall.across": 0,
-     "fall.depth": 0
-    },
-    "black": {
-     "fall.across": 0,
-     "fall.depth": 0
-    }
-   }
-  }
+  "pressedOverlay": { "face": 0.38, "lip": 0.35, "depth": 4 }
  }
 }

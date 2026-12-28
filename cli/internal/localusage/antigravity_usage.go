@@ -1849,6 +1849,13 @@ type agCache struct {
 	FilesSkipped  int                   `json:"filesSkipped"`
 }
 
+func loadAntigravityCache(path string) (agCache, bool) {
+	var s agCache
+	ok := historyLoad(path, &s, 8<<20) && s.SchemaVersion == 1 &&
+		len(s.Rows) <= 20000 && len(s.Sessions) <= agMaxSessions
+	return s, ok
+}
+
 // ReadAntigravityCache opens only ModelPlan's sanitised cache: no Antigravity file is
 // touched, no key is created and no gate is advanced.
 func ReadAntigravityCache(cache string, a HistoryAccess, now time.Time) AntigravityResult {
@@ -1862,8 +1869,10 @@ func readAntigravityCacheInLocation(cache string, a HistoryAccess, now time.Time
 	r := agBlank("stale")
 	r.Timezone = loc.String()
 	labels := agLoadPublishedLabels(cache)
-	var s agCache
-	if cache != "" && historyLoad(historyPath(cache, antigravityTool, a), &s, 8<<20) && s.SchemaVersion == 1 && len(s.Rows) <= 20000 && len(s.Sessions) <= agMaxSessions && historyCaptureAllowed(antigravityTool, a, s.Admission) {
+	if cache == "" {
+		return r
+	}
+	if s, ok := loadAntigravityCache(historyPath(cache, antigravityTool, a)); ok && historyCaptureAllowed(antigravityTool, a, s.Admission) {
 		cutoff := now.AddDate(0, 0, -35).Format("2006-01-02")
 		rows := s.Rows
 		if loc != time.UTC && agLocalZone(now, loc) != agLocalZone(now, time.UTC) {
