@@ -178,10 +178,8 @@ public struct TEUpdateAlert: Equatable, Sendable {
 public enum CockpitIntent: Equatable, Sendable {
   case historyConsent(String)
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
-  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, openField
+  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack
   case openHistory(String)
-  /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
-  case openFieldAt(String)
   case scopeSelect(String)
   /// CKP-SHELL-50: the page asks the app for this range (big-screen key or T). The app decides and echoes it in the shell.
   case rangeSelect(CockpitRange)
@@ -590,19 +588,6 @@ public final class CockpitBridgeState {
     guard CockpitMemberScopes.isValidKey(shell.scope), scopeMembers.isEmpty || scopeMembers.contains(shell.scope) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("shell", extra: shell.fields)
   }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection, a public model id (the page's identity bound: 1-128
-  /// characters, no control characters) or nil when it was cleared there. No receipt: the page only shows it.
-  public func setSelection(_ model: String?) throws -> String {
-    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
-    guard model.map(Self.isPublicModelID) ?? true else { throw CockpitBridgeError.invalidMessage }
-    return try envelope("select", extra: ["model": model.map { $0 as Any } ?? NSNull()])
-  }
-  /// Owner 11-19 (#1062): the enlarged field closed (any close path); the page ignores the porthole click that bounces
-  /// off it. No receipt.
-  public func fieldClosed() throws -> String {
-    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
-    return try envelope("fieldClosed")
-  }
   static func isPublicModelID(_ id: String) -> Bool {
     !id.isEmpty && id.utf16.count <= 128 && !id.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
   }
@@ -999,9 +984,8 @@ public final class CockpitBridgeState {
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
       let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "historyConsent" || action == "deckTape" || action == "teAcknowledgeUpdate", website = action == "openWebsite", ack = action == "cautionAck" || action == "unreadAck" || action == "pinnedModels"
-      let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
@@ -1115,12 +1099,6 @@ public final class CockpitBridgeState {
       case "close": intent = .close
       case "detach": intent = .detach
       case "putBack": intent = .putBack
-      case "openField":
-        if focusedField {
-          guard let key = m["key"] as? String, (1...64).contains(key.count),
-            !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CockpitBridgeError.invalidMessage }
-          intent = .openFieldAt(key)
-        } else { intent = .openField }
       case "openHistory":
         guard let tool = m["tool"] as? String, historyTools.contains(tool),
           earlyDisplay.map({ pending[$0.requestID]?.tools.contains(tool) == true }) ?? true else {
