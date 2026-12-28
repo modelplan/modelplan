@@ -208,10 +208,10 @@ func TestCompletedCapturesRequireFreshReadAfterRegrantOrReset(t *testing.T) {
 					if len(in.Accounts) != 0 {
 						t.Fatal("rows adapter requalified old capture", in.Accounts)
 					}
-					old := nativeReaders[provider].Managed
-					t.Cleanup(func() { nativeReaders[provider].Managed = old })
+					old := nativeFor(provider).Managed
+					t.Cleanup(func() { nativeFor(provider).Managed = old })
 					calls := 0
-					nativeReaders[provider].Managed = func(_ context.Context, _ *http.Client, r readerContext) readerOutcome {
+					nativeFor(provider).Managed = func(_ context.Context, _ *http.Client, r readerContext) readerOutcome {
 						calls++
 						return readerOutcome{Entry: readerEntry{Status: "ok", Account: &Account{Source: provider, ObservedAt: r.Now, Windows: entry.Windows}}}
 					}

@@ -307,7 +307,7 @@ func TestCredentialSourcesAllPrompt(t *testing.T) {
 	}
 }
 
-// The capture covers every adapter the native readers support (quota.nativeReaders), plus the
+// The capture covers every adapter the native readers support (quota.readerAdapters), plus the
 // local-log tools; tools without a file source say why in their note.
 func TestEveryReaderHasATool(t *testing.T) {
 	names := map[string]bool{}
