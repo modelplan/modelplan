@@ -11,11 +11,14 @@ import (
 )
 
 func detection(st *store.Store) detect.Report {
+	return detectionWithEnv(st, detect.Local())
+}
+
+func detectionWithEnv(st *store.Store, env detect.Env) detect.Report {
 	cat, source := detect.Fallback(), "built-in"
 	if d, _, err := publication.LoadShared(st); err == nil && d.Catalogue != nil { // read only (WP-17)
 		cat, source = d.Catalogue, "publication"
 	}
-	env := detect.Local()
 	// DeepSeek is an API account with nothing to install: a key saved in ModelPlan is what detects it, as the
 	// variable does (#3135). Only whether one is saved; the key is not read here.
 	key := quota.ManualKeyPresence(st.Dir, "deepseek")

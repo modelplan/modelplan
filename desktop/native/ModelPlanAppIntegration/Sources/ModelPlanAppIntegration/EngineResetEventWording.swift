@@ -15,6 +15,13 @@ public struct EngineResetEventWording: Sendable {
         event.isResetCredit ? (english ? "Official extra reset" : "官方额外重置") : (english ? "Official limit reset" : "官方额度重置")
     }
 
+    /// Keep the date and clock together on the wrapping card. Notifications use ordinary spaces.
+    func cardTitle(_ event: EngineResetEvent, arrivedAt: Date?, now: Date) -> String {
+        guard english, let since = arrivedAt else { return title(event, arrivedAt: arrivedAt, now: now) }
+        let at = time(since, now: now).replacingOccurrences(of: " ", with: "\u{00A0}")
+        return "Reset on this account since " + at
+    }
+
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
         // #3494: what this account's own reading shows, with or without a public confirmation, and only about this account.
         if let since = arrivedAt {
@@ -56,7 +63,7 @@ public struct EngineResetEventWording: Sendable {
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.
     public func bankedUnverifiedDetail() -> String {
-        english ? "Confirmed publicly · this Mac has not read the new count yet" : "官方已确认 · 本机尚未读到新增次数"
+        ""
     }
 
     /// b8-owner-73: the card's second line, said once. An announcement counts down to its deadline; a confirmation says what

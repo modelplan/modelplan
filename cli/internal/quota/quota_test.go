@@ -190,6 +190,41 @@ func threadsFixture(t *testing.T) string {
 	return filepath.Join(dir, ".codex")
 }
 
+func TestCodexRolloutServiceTier(t *testing.T) {
+	for _, tc := range []struct {
+		name, lines, want string
+	}{
+		{"turn context", `{"type":"turn_context","payload":{"model":"m","service_tier":"fast"}}`, "fast"},
+		{"thread settings", `{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}}
+{"type":"turn_context","payload":{"model":"m","effort":"high"}}
+{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"m"}}}`, "priority"},
+		{"switch off", `{"type":"turn_context","payload":{"model":"m","service_tier":"fast"}}
+{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"default"}}}`, "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rollout.jsonl")
+			lines := strings.Split(tc.lines, "\n")
+			for i, line := range lines {
+				lines[i] = `{"timestamp":"2026-10-14T09:00:00Z",` + line[1:]
+			}
+			if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600); err != nil {
+				t.Fatal(err)
+			}
+			scan, ok := readRolloutEvents(path)
+			if !ok {
+				t.Fatal("rollout unreadable")
+			}
+			r := buildRollout(path, scan)
+			if r == nil || r.harness == nil {
+				t.Fatal("missing harness")
+			}
+			if r.harness.ServiceTier != tc.want {
+				t.Fatalf("want tier %q, got %+v", tc.want, r.harness)
+			}
+		})
+	}
+}
+
 func TestCodexThreadsKeepTheirOwnModel(t *testing.T) {
 	isolateHome(t)
 	home := threadsFixture(t)

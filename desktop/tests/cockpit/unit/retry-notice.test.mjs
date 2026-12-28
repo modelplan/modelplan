@@ -24,6 +24,19 @@ test('a signed-out row keeps the sign-in line and shows the answer under it', ()
   assert.doesNotMatch(body({ ...tool, notice: 'Retries at 14:06' }), /Sign in from Terminal first/);
 });
 
+test('an admitted retry keeps the last read time beside the cause and the retry key', () => {
+  for (const [locale, notice, last] of [['en', 'Reading…', 'Last read'], ['zh-CN', '正在读取…', '上次读到']]) {
+    const row = { ...tool, notice, last: '09:20' };
+    const html = subscriptionPanel(() => {}).render({ subscriptionTools: [row] }, locale).body;
+    const status = html.split('class="te-sub-status"')[1].split('class="te-sub-row-action"')[0];
+    assert.ok(status.includes(last + ' 09:20'));
+    assert.ok(status.includes('<small role="status">' + notice + '</small>'));
+    assert.match(html, /data-sub-action="retry" data-sub-id="kiro"/);
+    const hidden = subscriptionPanel(() => {}).render({ subscriptionTools: [{ ...row, dismissed: true }] }, locale).body;
+    assert.doesNotMatch(hidden, /09:20|role="status"/);
+  }
+});
+
 test('a hidden row and a malformed answer show nothing', () => {
   assert.doesNotMatch(body({ ...tool, dismissed: true, notice: 'Retries' }), /role="status"/);
   for (const notice of [7, 'x'.repeat(181)]) assert.equal(validSubscriptions({ subscriptionTools: [{ ...tool, notice }] }), false);

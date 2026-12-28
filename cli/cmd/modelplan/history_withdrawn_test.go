@@ -21,6 +21,48 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
+func TestHistoryCountsContinuedCycleOnce(t *testing.T) {
+	consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	st, err := store.Locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().UTC().Add(-time.Hour)
+	observe := func(at time.Time, used float64, binding *quota.Binding) {
+		t.Helper()
+		account := quota.Account{Source: "codex", Plan: "pro", Subscription: binding, Windows: []quota.Window{{
+			Kind: "five_hour", WindowMinutes: 300, UsedPercent: &used, ResetsAt: &reset, ObservedAt: at,
+		}}}
+		if err := history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{account}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe(reset.Add(-2*time.Hour), 5, nil)
+	observe(reset.Add(-time.Hour), 15, &quota.Binding{Ref: "account-a", Status: "verified"})
+	output := func(flags ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := run(append([]string{"history", "--offline"}, flags...), nil, &out, &stderr); code != 0 {
+			t.Fatalf("history exited %d: %s", code, &stderr)
+		}
+		if strings.Contains(out.String(), "account-a") || strings.Contains(out.String(), "subscriptionRef") {
+			t.Fatalf("account exposed: %s", &out)
+		}
+		return out.String()
+	}
+	if text := output("--lang", "en"); strings.Count(text, "1 cycles · used 15% on average") != 1 {
+		t.Fatalf("completed cycle summary: %s", text)
+	}
+	var doc history.Ledger
+	if err := json.Unmarshal([]byte(output("--json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Cycles) != 1 || doc.Cycles[0].FirstUsed != 5 || doc.Cycles[0].LastUsed != 15 || !doc.Cycles[0].Done(time.Now()) {
+		t.Fatalf("completed cycles: %+v", doc.Cycles)
+	}
+}
+
 func TestHistoryJSONCodexScopeForget(t *testing.T) {
 	binary := buildAppBinary(t)
 	for _, tc := range []struct{ scope, gone string }{

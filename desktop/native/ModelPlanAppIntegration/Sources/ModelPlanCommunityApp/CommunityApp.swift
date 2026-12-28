@@ -107,13 +107,12 @@ import ModelPlanWire
                     let integration = delegate.settingsIntegration as? CommunityConnectionIntegration
                     await integration?.restorePreferences()
                     let application = integration?.flow.application
-                    let firstRun = application.map { SettingsFirstRunController(editor: $0.editor) }
-                    await firstRun?.prepare()
+                    let connectionsView = application.map { SettingsConnectionsView(editor: $0.editor) }
                     let connections = application?.editor.connections, preferences = application?.editor.snapshot?.preferences
                     let bound = connections?.isBound(to: backend) == true
                     let capability: SettingsConnectionAvailability? = bound ? backend.settingsConnectionAvailability : nil
                     let actualDock = delegate.companionSurface as? StaticDockPreviewHost
-                    let section = (firstRun?.window?.contentView).flatMap { views($0).first { $0.accessibilityIdentifier() == "settings.connections" } }
+                    let section = connectionsView.flatMap { views($0).first { $0.accessibilityIdentifier() == "settings.connections" } }
                     let status = section?.subviews.compactMap { $0 as? NSTextField }.dropFirst().first?.stringValue
                     let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"), process = Process(), pipe = Pipe()
                     process.executableURL = helper; process.arguments = ["--help"]; process.standardInput = FileHandle.nullDevice
