@@ -1164,6 +1164,14 @@ import ModelPlanWire
         try captureRows(subscriptions, notices: ["kiro": answer.text, "cursor": RetryNotice.unanswered.text,
                                                  reading.subscription.id: reading.notice.text], name: "subscriptions-retry",
                         to: out, surface: surface, device: device, panes: panes)
+        // #3344: the six notes of a press the app still holds, one on a row each.
+        let tools = [("kiro", "Kiro"), ("cursor", "Cursor"), ("copilot", "GitHub Copilot"), ("codex", "Codex"), ("claude", "Claude"),
+                     ("antigravity", "Antigravity")]
+        XCTAssertEqual(tools.count, RetryNotice.Wait.allCases.count)
+        let waits = zip(tools, RetryNotice.Wait.allCases).map { ($0.0.0, RetryNotice.waiting($0.1).text) }
+        try captureRows(tools.map { item in
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
+        }, notices: Dictionary(uniqueKeysWithValues: waits), name: "subscriptions-retry-held", to: out, surface: surface, device: device, panes: panes)
     }
 
     /// The rows at the new window's one column width, in both finishes and both languages, with the app's maker marks.
@@ -1216,6 +1224,22 @@ import ModelPlanWire
                     let field = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + item.id } as? NSTextField)
                     XCTAssertEqual(field.stringValue, notice.value(language))
                     XCTAssertNotNil(all(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + item.id })
+                }
+            }
+            // #3344: a note shows whole, inside its row and clear of the row's buttons and switch.
+            for (id, note) in notices {
+                let field = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + id } as? NSTextField, id)
+                let row = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.row." + id }, id)
+                let cell = try XCTUnwrap(field.cell)
+                XCTAssertEqual(field.stringValue, note.value(language))
+                let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000))
+                XCTAssertLessThanOrEqual(needed.height, field.bounds.height + 1, "cut off: \(field.stringValue)")
+                let box = view.convert(field.alignmentRect(forFrame: field.frame), from: field.superview)
+                let bounds = view.convert(row.alignmentRect(forFrame: row.frame), from: row.superview)
+                XCTAssertTrue(bounds.insetBy(dx: -0.5, dy: -0.5).contains(box), "outside its row: \(field.stringValue)")
+                for control in all(row) where control is NSControl && !(control is NSTextField) && !control.isHiddenOrHasHiddenAncestor {
+                    let other = view.convert(control.alignmentRect(forFrame: control.frame), from: control.superview)
+                    XCTAssertFalse(box.insetBy(dx: 0.5, dy: 0.5).intersects(other), "covers a control: \(field.stringValue)")
                 }
             }
             let chrome = try XCTUnwrap(window.contentView?.superview)
