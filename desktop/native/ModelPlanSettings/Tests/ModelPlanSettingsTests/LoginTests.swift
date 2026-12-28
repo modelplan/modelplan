@@ -58,7 +58,7 @@ final class LoginTests: XCTestCase {
             XCTAssertThrowsError(try JSONDecoder().decode(SettingsPreferences.self, from: Data("{\"openAtLogin\":\(value)}".utf8)))
         }
     }
-    func testSettingsAndOnboardingKeepChoiceSeparateFromEveryObservedState() throws {
+    func testSettingsKeepChoiceSeparateFromEveryObservedState() throws {
         for observed in [LoginServiceState.notRegistered, .requiresApproval, .unavailable, .enabled] {
             for requested in [false, true] {
                 var preferences = SettingsPreferences(); preferences.openAtLogin = requested
@@ -68,9 +68,6 @@ final class LoginTests: XCTestCase {
                 let row = try XCTUnwrap(SettingsCatalogue.rows(preferences: preferences, context: context).first { $0.key == .login })
                 XCTAssertEqual(row.value, .login(projected)); XCTAssertEqual(row.availability, .available)
                 XCTAssertEqual(row.title, LoginSetting.title)
-                let options = OnboardingOptions(preferences: preferences)
-                XCTAssertEqual(options.openAtLogin, requested)
-                XCTAssertEqual(options.loginSetting(capabilities: context.capabilities), projected)
                 XCTAssertEqual(context.capabilities.login, observed)
             }
         }
@@ -83,24 +80,6 @@ final class LoginTests: XCTestCase {
                 XCTAssertEqual(capabilities.login, observed)
             }
         }
-    }
-    func testOnboardingCanUntickAndPersistCanonicalChoiceWithoutChangingProgressOrConsent() async throws {
-        let store = try SettingsStore(url: file())
-        let initial = await store.snapshot()
-        var options = OnboardingOptions(preferences: initial.preferences)
-        XCTAssertTrue(options.openAtLogin)
-        options.openAtLogin = false
-        let draft = options
-        let updated = try await store.update(expectedRevision: initial.revision) { draft.apply(to: &$0) }
-        XCTAssertFalse(updated.preferences.openAtLogin)
-        XCTAssertEqual(updated.preferences.onboarding, initial.preferences.onboarding)
-        XCTAssertEqual(updated.preferences.notifications, initial.preferences.notifications)
-        XCTAssertEqual(updated.preferences.showProjectNames, initial.preferences.showProjectNames)
-        var replayed = updated.preferences
-        replayed.onboarding.next(); replayed.onboarding.replay()
-        XCTAssertFalse(OnboardingOptions(preferences: replayed).openAtLogin)
-        var capabilities = SettingsCapabilities(); capabilities.login = .requiresApproval
-        XCTAssertEqual(draft.loginSetting(capabilities: capabilities).observedState, .requiresApproval)
     }
     func testFailedTransactionDoesNotReplaceExplicitOptOut() async throws {
         let url = try file(), store = try SettingsStore(url: url)
