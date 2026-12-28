@@ -53,7 +53,7 @@ import XCTest
             XCTAssertEqual(pending.added.first?.status.value(language), expected)
             let view = SubscriptionRowsView(.init(model: built, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
                 lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
-                notices: [:], handlers: .init(), highlightedID: nil, mayRead: { _ in true }))
+                notInstalledExpanded: false, notices: [:], handlers: .init(), highlightedID: nil, mayRead: { _ in true }))
             let status = try XCTUnwrap(find(view, "subscriptions.status.kiro") as? NSTextField)
             XCTAssertEqual(status.stringValue, expected)
             XCTAssertEqual(try button(view, "subscriptions.fix.kiro").title, language == .english ? "Try again" : "再试一次")
