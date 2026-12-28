@@ -358,8 +358,7 @@ import AppKit
     func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
         guard let capability = row.capability else { return [] }
         return capability.cells.map { cell in
-            let value = configuration.look == nil ? cell.word : cell.tableWord
-            let word = NSTextField(labelWithString: text(value))
+            let word = NSTextField(labelWithString: text(cell.tableWord))
             word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
             word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
             word.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -377,7 +376,7 @@ import AppKit
             stack.translatesAutoresizingMaskIntoConstraints = false
             stack.widthAnchor.constraint(equalToConstant: capabilityWidth(cell.capability)).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
-            stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(value))
+            stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.tableWord))
             stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
             if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
             return stack

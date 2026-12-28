@@ -35,12 +35,13 @@ import ModelPlanShell
         var context = editor.context
         let tools = Array(GeneratedProviders.catalogue.providers.prefix(4))
         XCTAssertEqual(tools.count, 4)
-        let healthy = tools[0].id, failed = tools[1].id, paused = tools[2].id, available = tools[3]
+        let healthy = tools[0].id, failed = tools[1].id, paused = "kiro", available = tools[3]
         context.subscriptions = [
             .init(id: healthy, name: SettingsScopeConsentView.toolName(healthy), plan: "Pro", source: .fresh, tool: healthy),
             .init(id: failed, name: SettingsScopeConsentView.toolName(failed), plan: "Pro", source: .unavailable,
                   causeCode: "timeout", tool: failed),
-            .init(id: paused, name: SettingsScopeConsentView.toolName(paused), plan: "Pro", source: .readerDisabled, tool: paused),
+            .init(id: paused, name: SettingsScopeConsentView.toolName(paused), plan: "Pro", source: .unavailable,
+                  causeCode: "never_read", tool: paused, lastCauseCode: "not_signed_in"),
         ]
         editor.update(context: context)
         // Use the ready test seam so the detected tool has a real, enabled Add action.
@@ -79,6 +80,7 @@ import ModelPlanShell
         XCTAssertTrue(try button(retry).isEnabled)
         XCTAssertTrue(try button(add).isEnabled)
         XCTAssertTrue(ids.contains(stopped))
+        XCTAssertTrue(try button("subscriptions.causeFix." + paused).isEnabled, "the paused row offers its own step while it is closed")
         let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
         for case let control as NSButton in views(frame.bodyView) where !control.isHiddenOrHasHiddenAncestor {
             let size = control.fittingSize
