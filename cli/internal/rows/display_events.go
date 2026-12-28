@@ -105,7 +105,7 @@ func displayEvents(tool string, account Account, display QuotaDisplay, notices [
 	var back *time.Time
 	blocked, overage := false, true
 	for _, w := range account.Windows {
-		if !PlanWide(w) || mcpCount(w) || w.RemainingPercent == nil {
+		if !PlanWide(w) || (w.Role == RoleMonthly && w.LimitKey == "mcp") || w.RemainingPercent == nil {
 			continue
 		}
 		index := slices.IndexFunc(display.Windows, func(shown QuotaWindowDisplay) bool { return shown.ID == w.ID })
@@ -130,7 +130,9 @@ func displayEvents(tool string, account Account, display QuotaDisplay, notices [
 		}
 	}
 	var restore *time.Time
-	if blocked {
+	if blocked && !slices.ContainsFunc(windows, func(w eventWindow) bool {
+		return !w.Full && *w.RemainingPercent == 0 && (w.ResetsAt == nil || !w.ResetsAt.After(now))
+	}) {
 		restore = restoreTime(windows, now)
 		add(EventRestore, restore, "", nil, false)
 	}

@@ -84,11 +84,12 @@ test('Q2: the overview keeps two cells, the short one first',()=>{
  assert.equal(tightest.wire.role,'session');
 });
 
-test('Q2: without a verdict the overview invents no cells',()=>{
+test('Q2: the legacy overview keeps its cells without inferring a quota verdict',()=>{
  const c=table.cases.find(x=>x.name==='the cells hold the short and the long window');
  const row=rowOf({...c,display:undefined});
  const {fields,tightest}=quotaCells(row);
- assert.deepEqual(fields,[undefined,undefined]);
+ assert.deepEqual(fields.map(w=>w?.wire.role),['session','weekly']);
+ assert.deepEqual(fields.map(w=>w?.remaining),[60,70]);
  assert.equal(tightest,undefined);
  assert.equal(displayedWindow(row),undefined);
  assert.equal(row.display.readingUsable,false);
@@ -166,9 +167,9 @@ test('Q2: the available list follows the engine order, billed per use last',()=>
  assertChartOrder(list,names.slice(1).reverse(),'available subscriptions');
 });
 
-test('Q2: without the object no values or conclusions are drawn',()=>{
+test('Q2: without the object (an older engine) values stay and no conclusion is drawn',()=>{
  const c=table.cases.find(x=>x.name==='runs_out over runs_out'),row=rowOf({...c,display:undefined});
- assert.deepEqual(row.windows.map(w=>[w.remaining,w.runOut]),[[null,null],[null,null]]);
+ assert.deepEqual(row.windows.map(w=>[w.remaining,w.runOut]),[[60,null],[70,null]]);
  assert.equal(row.display.available,false);
  assert.equal(displayedWindow(row),undefined);
 });

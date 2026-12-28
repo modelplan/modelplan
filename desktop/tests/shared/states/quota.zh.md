@@ -15,13 +15,13 @@
 
 ## 2. current-one
 
-- 中文字样：额度 · {名称}；每 5 小时 / 每 7 天；比匀速用得慢 / 比匀速用得快
-- 英文字样：Quota · {name}; every 5h / every 7d; under pace / over pace
+- 中文字样：额度 · {名称}；每 5 小时 / 每 7 天；比匀速用得慢 / 比匀速用得快；今天的主力模型旁显示当前推理强度（如已知），7 天的主力模型只显示名称
+- 英文字样：Quota · {name}; every 5h / every 7d; under pace / over pace; Today shows the top model and its current effort when known. 7 days shows only the top model name
 - 情形：One subscription; fresh reading
-- 要看到：Name, plan; each window, remaining, reset, pace note; reserve; today and 7-day usage; time strip
+- 要看到：Name, plan; each window, remaining, reset, pace note; reserve; today and 7-day usage; each row names the model with the most tokens in its range when known. Today also shows its current effort when known. The 7-day row shows only the model name; time strip
 - 操作：Window row shows the gap; usage row opens Usage
 - 不能出现：other subscriptions
-- 出处：design v5
+- 出处：design v5; #3815
 - 代码与设计不同处：Code differs: it writes "Below/Above even pace" in English and writes nothing within 5 points of even pace. Chinese writes "用得比时间慢" / "用得比时间快" for the two pace notes.
 
 ## 3. conclusion-calm
@@ -313,7 +313,6 @@
 - 操作：Point at each band
 - 不能出现：Included use before the reset
 - 出处：#3829
-- 代码与设计不同处：With paid extra use, main shows one included band across all 30 days, including the five days before the reset.
 
 ## 31. announced-reset
 

@@ -81,10 +81,11 @@ func TestAgentQuotaBlockedOutputAllowsWithdrawal(t *testing.T) {
 	if err != nil || !s.ScopeDenied(consent.ScopeCodexLocalHistory) {
 		t.Fatalf("withdrawal not stored: %v", err)
 	}
-	if !json.Valid(out.Bytes()) {
-		t.Fatal("expected the stalled JSON body to finish")
+	if json.Valid(out.Bytes()) {
+		t.Fatal("agent-quota delivered a complete JSON document after withdrawal")
 	}
-	if code == 0 || bytes.HasSuffix(out.Bytes(), []byte("\n")) {
+	// The indented body already ends in a newline before the closing brace.
+	if code == 0 || bytes.HasSuffix(out.Bytes(), []byte("}\n")) {
 		t.Fatal("agent-quota completed the old response after withdrawal")
 	}
 }
