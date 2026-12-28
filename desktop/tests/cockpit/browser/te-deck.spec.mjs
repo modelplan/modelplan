@@ -1572,6 +1572,82 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
     .toEqual([]);
 });
 
+for (const [theme, locale, finish] of [['day', 'en', 'silver'], ['night', 'zh-CN', 'black']]) {
+  for (const count of [4, 5, 8]) {
+    test(`#3296 ${count} subscriptions on Quota, Usage and Where in ${locale}`, async ({ page }, info) => {
+      const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: false } });
+      const data = quotaHomeDesignFixture();
+      for (const id of ['kimi', 'antigravity', 'copilot', 'zai'].slice(0, count - 4)) {
+        const row = structuredClone(data.projection.rows[0]);
+        const subscriptionRef = '000000000000001' + data.projection.rows.length;
+        Object.assign(row, { id, vendorKey: id, name: { en: id, zh: id } });
+        Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
+        data.projection.rows.push(row);
+        data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+      }
+      expect(await receive('display', { data })).toBe(true);
+      const top = page.locator('.te-screen > .te-top');
+      const position = top.locator('.te-screen-title [data-role=te-subscription-position]');
+      const rail = top.locator('[data-role=te-subscription-rail]');
+      const next = page.locator('[data-role=te-next]');
+      const settle = () => page.locator('.te-screen').evaluate(screen =>
+        Promise.all(screen.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {}))));
+      for (const [index, view] of ['quota', 'usage', 'where'].entries()) {
+        await page.keyboard.press('Meta+' + (index + 1));
+        await settle();
+        if (count === 4) {
+          await expect(position).toHaveCount(0);
+          await expect(rail).toHaveCount(0);
+          continue;
+        }
+        await expect(position).toHaveText(`1–4 / ${count}`);
+        await expect(rail.locator('i')).toHaveCount(count);
+        await expect(rail.locator('i[data-visible]')).toHaveCount(4);
+        await expect(rail).toHaveCSS('width', '3px');
+        expect(await rail.evaluate(node => node.getBoundingClientRect().right -
+          node.parentElement.getBoundingClientRect().right)).toBeCloseTo(0);
+        const header = await top.locator('.te-screen-title').boundingBox();
+        await page.evaluate(() => {
+          const animate = Element.prototype.animate;
+          window.turns = [];
+          Element.prototype.animate = function (frames, options) {
+            if (this.parentElement?.matches('.te-top')) window.turns.push([this.className, options.duration]);
+            return animate.call(this, frames, options);
+          };
+        });
+        await next.click();
+        const turns = await page.evaluate(() => window.turns);
+        expect(turns.some(([, duration]) => duration === 120)).toBe(true);
+        expect(turns.some(([name]) => name.includes('title') || name.includes('rail'))).toBe(false);
+        await expect(position).toHaveText(`5–${count} / ${count}`);
+        await expect(rail.locator('i[data-visible]')).toHaveCount(count - 4);
+        await settle();
+        const firstColumn = top.locator('.te-column-labels, .te-usage-labels, .te-where-labels').locator('small').first();
+        const rangeBox = await position.boundingBox();
+        expect(rangeBox.x + rangeBox.width).toBeLessThan((await firstColumn.boundingBox()).x);
+        expect(await top.locator('.te-screen-title').boundingBox()).toEqual(header);
+        await rail.hover();
+        await expect(rail).toHaveCSS('width', '5px');
+        if (count === 8) {
+          const state = `3296-${view}-${finish}-second`;
+          const path = info.outputPath(state + '.png');
+          await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
+          await info.attach(state, { path, contentType: 'image/png' });
+        }
+        await next.click();
+        await expect(position).toHaveText(`1–4 / ${count}`);
+        await settle();
+        await top.hover();
+        await page.mouse.wheel(0, 2000);
+        await expect(position).toHaveText(`5–${count} / ${count}`);
+        await page.mouse.wheel(0, -2000);
+        await expect(position).toHaveText(`1–4 / ${count}`);
+        await settle();
+      }
+    });
+  }
+}
+
 test('TE Quota names the full six subscriptions while its rows and tape are paged', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = readings();

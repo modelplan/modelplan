@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { keepWhereScroll, updateWhereIndicator } from './where.js';
+import { keepWhereScroll } from './where.js';
 import { paintNavigation } from './navigation.js';
 import { teParams } from '../../../generated/te-params.js';
 import { hasConnected, hiddenState } from '../../members.js';
@@ -26,6 +26,54 @@ import { teHardwareWords } from '../../strings/te/hardware.js';
 import { follow } from './tape-push.js';
 import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
+
+const rowTurn = 120;
+
+function rail(role: string, total: number, start = 0, end = 0) {
+  const segments = Array.from({ length: total }, (_, index) =>
+    index >= start && index < end ? '<i data-visible></i>' : '<i></i>');
+  return `<span class="te-row-rail" data-role="${role}" aria-hidden="true">${segments.join('')}</span>`;
+}
+
+/** Count the rendered rows, including usage and reserve, but excluding Where's group heading. */
+function bindRowRange(top: HTMLElement, list: HTMLElement, prefix: string) {
+  const rows = [...list.querySelectorAll<HTMLElement>(':scope > [role=row]')];
+  // A divider can add a pixel to scrollHeight. Count slots, including the unconfirmed heading.
+  if (rows.length + Number(!!list.querySelector('.te-where-unconfirmed')) <= PAGE_SIZE) return;
+  const title = top.querySelector('.te-screen-title')!;
+  const position = document.createElement('small');
+  position.dataset.role = prefix + '-position';
+  position.className = 'te-row-position';
+  title.append(position);
+  top.insertAdjacentHTML('beforeend', rail(prefix + '-rail', rows.length));
+  const segments = top.lastElementChild!.children;
+  let previous = list.scrollTop;
+  const update = () => {
+    const box = list.getBoundingClientRect();
+    const shown = rows.flatMap((row, index) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      const visible = top >= box.top - 1 && bottom <= box.bottom + 1;
+      segments[index].toggleAttribute('data-visible', visible);
+      return visible ? [index + 1] : [];
+    });
+    if (shown.length) position.textContent = `${shown[0]}–${shown.at(-1)} / ${rows.length}`;
+    if (previous !== list.scrollTop && !top.closest('[data-reduce-motion=true]')) {
+      list.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: rowTurn, easing: 'ease-out' });
+    }
+    previous = list.scrollTop;
+  };
+  // Move in whole slots even for a wheel event smaller than one row. Large deltas still reach the end.
+  list.addEventListener('wheel', event => {
+    if (!event.deltaY || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    event.preventDefault();
+    const height = rows[0].offsetHeight;
+    const distance = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? PAGE_SIZE :
+      Math.max(1, Math.round(Math.abs(event.deltaY) / height));
+    list.scrollTop += Math.sign(event.deltaY) * distance * height;
+  }, { passive: false });
+  list.addEventListener('scroll', update);
+  update();
+}
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
@@ -155,9 +203,15 @@ export function refresh(c: TE, deliveredAt: number) {
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
   const back = c.navigation?.back ? `<button type="button" data-back aria-label="${c.text('back')}">‹</button>` : '';
-  const topHTML = `<header class="te-screen-title">${back}${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+  const paged = !selected && !firstRun && !focusedTool && !offersHistory && c.scope === 'all' &&
+    pageId !== 'models' && c.rows.length > PAGE_SIZE;
+  const start = c.page * PAGE_SIZE;
+  const end = start + visible.length;
+  const position = paged ? `<small class="te-row-position" data-role="te-subscription-position">${start + 1}–${end} / ${c.rows.length}</small>` : '';
+  const topHTML = `<header class="te-screen-title">${back}${nameHTML(heading, 'b')}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
-      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;
+      ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}
+      ${paged ? rail('te-subscription-rail', c.rows.length, start, end) : ''}`;
   // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
   const buttonKey = ({ dataset }: HTMLButtonElement) =>
     JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
@@ -187,12 +241,14 @@ export function refresh(c: TE, deliveredAt: number) {
     const restoreWhereScroll = keepWhereScroll(c.top);
     c.top.innerHTML = topHTML;
     restoreWhereScroll();
-    updateWhereIndicator(c.top);
+    const sessions = c.top.querySelector<HTMLElement>('.te-where-sessions');
+    if (sessions) bindRowRange(c.top, sessions, 'te-where');
     const nextWindowScroll = c.top.querySelector<HTMLElement>('[data-role=quota-home-window-scroll]');
     if (nextWindowScroll && nextWindowScroll.dataset.scope === scrollScope) {
       nextWindowScroll.scrollTop = scrollTop;
       if (scrollFocused) nextWindowScroll.focus({ preventScroll: true });
     }
+    if (nextWindowScroll) bindRowRange(c.top, nextWindowScroll, 'quota-home');
     c.top.dataset.html = topHTML;
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
@@ -269,6 +325,16 @@ function cut(line: Element) {
 }
 
 function fitQuotaLines(top: HTMLElement) {
+  // The first column starts at x 150. Keep the range inside the title's 120 points, even after fonts load.
+  const position = top.querySelector<HTMLElement>('[data-role=te-subscription-position]');
+  if (position) {
+    const title = position.parentElement!;
+    title.classList.remove('te-stacked-range');
+    const label = top.querySelector('.te-column-labels, .te-usage-labels, .te-where-labels');
+    if (label && position.getBoundingClientRect().right + 4 > label.children[1].getBoundingClientRect().left) {
+      title.classList.add('te-stacked-range');
+    }
+  }
   // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
   for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
     const name = time.previousElementSibling!;
@@ -377,14 +443,16 @@ export function snapshotGlass(c: TE, keepTitle = false): HTMLElement[] {
   const snapshot = [c.top, c.lower].map(part => part.cloneNode(true) as HTMLElement);
   if (keepTitle) snapshot[0].querySelector<HTMLElement>('.te-screen-title')?.style.setProperty('visibility', 'hidden');
   // A clone starts at the top of its list; wipePage puts it back where the reader had scrolled (#2044).
-  const offset = c.top.querySelector?.('.te-where-sessions')?.scrollTop;
-  if (offset) snapshot[0].querySelector<HTMLElement>('.te-where-sessions')!.dataset.whereOffset = String(offset);
+  const list = '.te-where-sessions, .te-home-window-scroll';
+  const offset = c.top.querySelector?.(list)?.scrollTop;
+  if (offset) snapshot[0].querySelector<HTMLElement>(list)!.dataset.listOffset = String(offset);
   return snapshot;
 }
 
 export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
   c.screenMotion?.cancel();
   const fixedTitle = keepTitle ? c.top.querySelector('.te-screen-title') : null;
+  const turningRows = keepTitle && !!c.top.querySelector('[data-role=te-subscription-rail]');
   const fade0 = c.root.dataset.reduceMotion === 'true';
   const ghosts = fade0 ? [] : [c.top, c.lower].flatMap((part, index) => {
     const old = before[index];
@@ -421,8 +489,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
     part.style.background = 'transparent';
     c.screen.style.isolation = 'isolate';
     c.screen.append(wrapper);
-    const scrolled = old.querySelector<HTMLElement>('[data-where-offset]');
-    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.whereOffset);
+    const scrolled = old.querySelector<HTMLElement>('[data-list-offset]');
+    if (scrolled) scrolled.scrollTop = Number(scrolled.dataset.listOffset);
     return [{ part, wrapper, old }];
   });
   const clear = () => {
@@ -442,7 +510,8 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
   };
   const animations = [...c.top.children, ...c.lower.children].flatMap(element => {
     const box = element.getBoundingClientRect();
-    if (!box.height || element === fixedTitle) return [];
+    if (!box.height || element === fixedTitle || turningRows && element.matches('.te-row-rail, .te-column-labels, .te-usage-labels, .te-where-labels')) return [];
+    if (turningRows) return [element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: rowTurn, easing: 'ease-out' })];
     // Each piece uncovers while the wipe line crosses it, so together they read as one sweep over the screen.
     const { from, to, first, last } = crossing(box);
     return [element.animate(fade ? [{ opacity: 0 }, { opacity: 1 }] : [
@@ -454,6 +523,11 @@ export function wipePage(c: TE, before: HTMLElement[] = [], keepTitle = false) {
   });
   // The glass is clear during the wipe, so the old page must leave above the same line: the two pages never show at one place.
   for (const { old } of ghosts) {
+    if (turningRows) {
+      old.querySelectorAll('.te-row-rail, .te-column-labels, .te-snapshot-usage-labels, .te-where-labels').forEach(node => node.remove());
+      animations.push(old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: rowTurn, easing: 'ease-out', fill: 'forwards' }));
+      continue;
+    }
     const { from, to, first, last } = crossing(old.getBoundingClientRect());
     animations.push(old.animate([[0, first], [from, first], [to, last], [1, last]].map(([offset, gone]) =>
       ({ clipPath: `inset(${gone}% -30px 0 -30px)`, offset })),

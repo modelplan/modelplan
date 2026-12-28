@@ -59,26 +59,6 @@ export function scrollWhere(top: HTMLElement, key: string, target: Element) {
   return true;
 }
 
-/** Bind the rendered list to its title indicator, including after a repaint. */
-export function updateWhereIndicator(top: HTMLElement) {
-  const list = top.querySelector<HTMLElement>(listSelector);
-  const indicator = top.querySelector<HTMLElement>('[data-role=te-where-position]');
-  if (!list || !indicator) return;
-  const update = () => {
-    const rows = [...list.querySelectorAll<HTMLElement>('.te-where-session')];
-    // The session rows really in view: the unconfirmed group's heading takes a row's place and counts for none.
-    const box = list.getBoundingClientRect();
-    const shown = rows.flatMap((row, index) => {
-      const { top, bottom } = row.getBoundingClientRect();
-      const middle = (top + bottom) / 2;
-      return middle > box.top && middle < box.bottom ? [index + 1] : [];
-    });
-    if (shown.length) indicator.textContent = `${shown[0]}–${shown.at(-1)} / ${rows.length}`;
-  };
-  list.addEventListener('scroll', update);
-  update();
-}
-
 export function whereHTML(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, range: CockpitRange, appearance: Appearance, now: number,
   deliveredAt: number, brand: (row: QuotaRow) => string, detected: Parameters<typeof historyWaiting>[3] = [],
@@ -320,8 +300,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const full = drawnRows >= rowsInView;
   const fixedNotice = full ? (group ? sessionNotice : listClause) : '';
   const listNotice = full ? '' : sessionNotice;
-  // At the top of the list the group's heading may hold one of the row places.
-  const shownAtTop = Math.min(listed, group && listedRows.length < rowsInView ? rowsInView - 1 : rowsInView);
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
@@ -335,7 +313,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
   ].join('');
   return {
-    header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${shownAtTop} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
       ${listNotice || (!sessions && !group) ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(

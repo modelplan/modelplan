@@ -862,17 +862,24 @@ async function expectInList(list, row) {
 }
 
 for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]) {
-  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }) => {
+  test(`#2044: ${count} Where sessions in ${locale} keep the header, show the visible range and reach every row`, async ({ page }, info) => {
     const { receive, sessions } = await openWhere(page, manySessions(count));
-    expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    const theme = locale === 'en' ? 'day' : 'night';
+    expect(await receive('appearance', { ...appearance, locale, theme })).toBe(true);
     // The Deck's opening scale must be over before anything is measured.
     await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
     const rows = sessions.getByRole('row');
     const header = page.locator('.te-where-labels'), more = page.locator('[data-role=te-where-position]');
+    const rail = page.locator('[data-role=te-where-rail]');
     for (const range of ['today', '7d', '30d']) {
       expect(await receive('shell', { ...shell, range })).toBe(true);
       await expect(rows).toHaveCount(count);
       await expect(more).toHaveText(`1–4 / ${count}`);
+      await expect(rail.locator('i')).toHaveCount(count);
+      await expect(rail.locator('i[data-visible]')).toHaveCount(4);
+      await expect(rail).toHaveCSS('width', '3px');
+      await rail.hover();
+      await expect(rail).toHaveCSS('width', '5px');
       await expect(more).toBeInViewport();
       expect(await scrolled(sessions)).toBe(0);
       const top = await box(page.locator('[data-role=te-screen] .te-top'));
@@ -888,6 +895,14 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
       expect(await box(header)).toEqual(headerBox);
       expect(await page.locator('[data-role=te-screen] .te-top').evaluate(node => node.scrollTop)).toBe(0);
       await expect(more).toHaveText(`${count - 3}–${count} / ${count}`);
+      await expect(rail.locator('i').first()).not.toHaveAttribute('data-visible');
+      await expect(rail.locator('i').last()).toHaveAttribute('data-visible');
+      if (count === 8 && range === 'today') {
+        const state = locale === 'en' ? '3296-sessions-silver-end' : '3296-sessions-black-end';
+        const path = info.outputPath(state + '.png');
+        await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
+        await info.attach(state, { path, contentType: 'image/png' });
+      }
       await page.mouse.wheel(0, -2000);
       await expectInList(sessions, rows.first());
 
@@ -965,6 +980,7 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   await expect(sessions.getByRole('row')).toHaveCount(4);
   await expect(more).toHaveCount(0);
   await expect(page.locator('[data-role=te-where-position]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-where-rail]')).toHaveCount(0);
   await expect(sessions).not.toHaveAttribute('tabindex', '0');
   const today = data.history.usage.today;
   today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
