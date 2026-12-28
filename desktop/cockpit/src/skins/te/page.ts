@@ -5,7 +5,6 @@ import type { CockpitRange } from '../../range.js';
 import { tePageNames } from '../../strings/te/common.js';
 import { providerMarkFile } from '../../provider-marks.js';
 import { brand } from './brand.js';
-import type { TEForm } from './index.js';
 import { lastReadFailed, type ModelKey, type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 
@@ -16,7 +15,6 @@ export interface PageContext {
   readonly model: DeckModel | null;
   readonly now: number;
   readonly appearance: Appearance;
-  readonly form: TEForm;
   readonly range: CockpitRange;
   readonly rows: readonly QuotaRow[];
   readonly visible: readonly QuotaRow[];

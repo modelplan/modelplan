@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -225,5 +226,94 @@ func TestDiscardedZaiConfigReadKeepsRetryAfter(t *testing.T) {
 		if got := requests.Load(); got != check.want {
 			t.Fatalf("%d requests at +%v, want %d", got, check.at, check.want)
 		}
+	}
+}
+
+// The first request is already in the runtime. Release its answer only after
+// the withdrawal commits, and record every subsequent write and launch.
+func TestWithdrawalDuringRuntimeRead(t *testing.T) {
+	for _, name := range []string{"copilot", "kiro", "kiro retry", "kiro blocked", "codex", "helper"} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			t.Setenv("MODELPLAN_READERS", "")
+			provider := strings.Fields(name)[0]
+			dir := t.TempDir()
+			bin, log, release := filepath.Join(dir, "runtime"), filepath.Join(dir, "calls"), filepath.Join(dir, "release")
+			script := "#!/bin/sh\n"
+			if name == "helper" {
+				provider = "cursor"
+				script += fakeConfigMetadata(t)
+			} else if name == "copilot" {
+				script += `read -r header || exit 1
+read -r blank || exit 1
+length=$(printf '%s' "$header" | tr -cd '0-9')
+dd bs=1 count="$length" of=/dev/null 2>/dev/null
+`
+			} else {
+				script += "read -r first || exit 1\n"
+			}
+			script += "echo started >> '" + log + "'\n"
+			if name == "helper" || name == "kiro blocked" {
+				script += "(sleep 2; echo child >> '" + log + "') &\nwait\necho finished >> '" + log + "'\n"
+			} else {
+				script += "while [ ! -f '" + release + "' ]; do sleep 0.01; done\n"
+				switch name {
+				case "copilot":
+					script += "printf '" + copilotFrame(`{"id":1,"result":{"protocolVersion":3}}`) + "'\n"
+				case "kiro retry":
+					script += "exit 2\n"
+				default:
+					script += "echo '{\"id\":1,\"result\":{}}'\n"
+				}
+				script += "if read -r next; then echo request >> '" + log + "'; fi\n"
+			}
+			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			productionConsent(t, provider, true)
+			p := nativePaths(t)
+			if name == "codex" {
+				grantCodexRuntime(t)
+			} else if name != "helper" {
+				t.Setenv("MODELPLAN_"+strings.ToUpper(provider), bin)
+				if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: provider, Backend: BackendNative, Enabled: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				switch name {
+				case "codex":
+					_ = RefreshCodexAccount(ctx, p.Cache, bin, acctNow)
+				case "helper":
+					_, _ = runCodexBar(ctx, bin, provider, "browser-session")
+				default:
+					_ = RefreshNativeProviders(ctx, p, time.Now(), []string{provider})
+				}
+			}()
+			for {
+				if _, err := os.Stat(log); err == nil {
+					break
+				}
+				select {
+				case <-done:
+					t.Fatal("runtime ended before the first request")
+				case <-ctx.Done():
+					t.Fatal("runtime did not start")
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			productionConsent(t, provider, false)
+			if err := os.WriteFile(release, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if got, err := os.ReadFile(log); err != nil || string(got) != "started\n" {
+				t.Fatalf("after withdrawal: %q (%v)", got, err)
+			}
+		})
 	}
 }

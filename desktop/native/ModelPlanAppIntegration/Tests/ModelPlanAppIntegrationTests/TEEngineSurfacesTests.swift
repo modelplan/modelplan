@@ -23,6 +23,7 @@ private actor FeedEngine: EngineClient {
     private(set) var queries: [WireSurfacesQueryParams] = []
     private var holds = false, trailing = false
     private var failure: EngineClientError?
+    private var previewFailure: EngineClientError?
     private var nextChangeAt: String?
     private var scene: String?
     private var gates: [Int: CheckedContinuation<Void, Never>] = [:]
@@ -31,6 +32,7 @@ private actor FeedEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { authority.isCurrent(context) }
 
     func hold(_ value: Bool) { holds = value }
+    func failPreview(_ error: EngineClientError?) { previewFailure = error }
     func fail(_ error: EngineClientError?) { failure = error }
     /// Another accepted reply follows each page before its request completes.
     func trail(_ value: Bool) { trailing = value }
@@ -47,6 +49,7 @@ private actor FeedEngine: EngineClient {
         defer { finished.insert(number) }
         guard let delivery = await store.snapshot.delivery else { throw EngineClientError.notReady }
         if let failure { throw failure }
+        if query.at != nil, let previewFailure { throw previewFailure }
         if holds { await withCheckedContinuation { gates[number] = $0 } }
         let id = WireRequestID.string("page-\(number)")
         let page = try TEEngineSurfacesTests.page("page \(number)", nextChangeAt: stamp, scene: scene)
@@ -73,10 +76,11 @@ private actor FeedEngine: EngineClient {
 /// The feed's timer under the test's control: it records each wait and ends it on `fire`.
 private actor FeedTimer {
     private(set) var waits: [Duration] = []
-    private var pending: CheckedContinuation<Void, Never>?
-    func wait(_ duration: Duration) async { waits.append(duration); await withCheckedContinuation { pending = $0 } }
-    func isArmed() -> Bool { pending != nil }
-    func fire() { pending?.resume(); pending = nil }
+    private var pending: [CheckedContinuation<Void, Never>] = []
+    func wait(_ duration: Duration) async { waits.append(duration); await withCheckedContinuation { pending.append($0) } }
+    func isArmed() -> Bool { !pending.isEmpty }
+    func fire() { if !pending.isEmpty { pending.removeFirst().resume() } }
+    func finish() { while !pending.isEmpty { fire() } }
 }
 
 /// #2969 (slice M1): the native Glance and widget rows are current, consented and dropped in time.
@@ -91,10 +95,13 @@ private actor FeedTimer {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/" + (scene == nil ? "captures/WireSurfaces.json" : "surfaces/scenes.json")).standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        if let scene {
+        if scene == "glanceExpiry" {
+            root = try XCTUnwrap(root["glanceExpiry"] as? [String: Any])
+        } else if let scene {
             let scenes = try XCTUnwrap(root["scenes"] as? [[String: Any]])
             root = try XCTUnwrap(scenes.first { $0["name"] as? String == scene }?["surfaces"] as? [String: Any])
         }
+        if scene == nil { root.removeValue(forKey: "glanceExpiries") }
         var glance = try XCTUnwrap(root["glance"] as? [String: Any])
         glance["title"] = ["en": title, "zh": title]
         root["glance"] = glance
@@ -111,12 +118,12 @@ private actor FeedTimer {
     @MainActor private final class Fixture {
         let store: EngineStore, engine: FeedEngine, timer: FeedTimer, feed: TEEngineSurfaces
         var changes = 0
-        init() {
+        init(now: @escaping @MainActor () -> Date = { TEEngineSurfacesTests.clock }) {
             let store = EngineStore(), engine = FeedEngine(store: store), timer = FeedTimer()
             self.store = store
             self.engine = engine
             self.timer = timer
-            feed = TEEngineSurfaces(store: store, client: engine, seen: { ["seen"] }, now: { TEEngineSurfacesTests.clock },
+            feed = TEEngineSurfaces(store: store, client: engine, seen: { ["seen"] }, now: now,
                                     sleep: { await timer.wait($0) })
             feed.onChange = { [weak self] in self?.changes += 1 }
         }
@@ -205,6 +212,21 @@ private actor FeedTimer {
         try await settle()
         asked = await count(f)
         XCTAssertEqual(asked, 1)
+    }
+
+    func testOpeningGlanceOverTheWidgetReportsOnlyTheOpening() async throws {
+        let (f, first) = try await shown()
+        f.feed.setWidget(wanted: true)
+        f.feed.setGlance(on: nil)
+        try await rows(f, first, sequence: 1)
+        try await until("the widget updates") { f.title == "page 2" }
+
+        f.feed.setGlance(on: Self.display)
+        try await until("Glance opens with the same slots") { f.title == "page 3" }
+        try await rows(f, first, sequence: 2)
+        try await until("the open Glance updates") { f.title == "page 4" }
+        let openings = await f.engine.queries.map(\.glanceOpened)
+        XCTAssertEqual(openings, [true, nil, true, nil])
     }
 
     func testSlotsFollowTheDisplayOfTheGlance() async throws {
@@ -490,6 +512,137 @@ private actor FeedTimer {
     }
 
     // MARK: nextChangeAt
+
+    /// #3596: the strip stays at the same instant through the current rows' clock deadline.
+    private func heldPreview() async throws -> Fixture {
+        let f = Fixture(), first = delivery(1)
+        await f.engine.change(at: "2026-12-24T12:10:00Z")
+        f.feed.configure(SettingsPreferences())
+        f.feed.setWidget(wanted: true)
+        await open(f, first)
+        try await consent(f, first)
+        try await until("the current rows have a deadline") { await f.timer.isArmed() }
+        let waits = await f.timer.waits
+        XCTAssertEqual(waits, [.seconds(600)])
+        await f.engine.change(at: nil)
+        f.feed.preview(at: Self.clock.addingTimeInterval(3600))
+        try await until("the preview is shown") { f.feed.widget.title.en == "page 2" }
+        return f
+    }
+
+    func testAHeldPreviewIsAskedAgainAtTheClockDeadline() async throws {
+        let f = try await heldPreview()
+        await f.timer.fire()
+        try await until("both instants are asked again") { await self.count(f) == 4 }
+        let queries = await f.engine.queries
+        let previews = queries.compactMap { $0.at?.rawValue }
+        XCTAssertEqual(previews, ["2026-12-24T13:00:00Z", "2026-12-24T13:00:00Z"])
+        let page = "page \((queries.lastIndex { $0.at != nil } ?? 0) + 1)"
+        try await until("the refreshed preview is shown") { f.feed.widget.title.en == page }
+    }
+
+    func testAHeldPreviewThatCannotBeRefreshedIsDropped() async throws {
+        let f = try await heldPreview()
+        let instant = Self.clock.addingTimeInterval(3600)
+        var returned: [Date] = []
+        f.feed.onPreviewFailure = { returned.append($0) }
+        await f.engine.failPreview(.unsupportedCapability)
+        await f.timer.fire()
+        try await until("both instants are asked again") { await self.count(f) == 4 }
+        try await until("the strip returns to now") { returned == [instant] }
+        try await until("the failed preview gives way to the new current rows") {
+            if let current = f.title, current != "page 1" { return f.feed.widget.title.en == current }
+            return false
+        }
+        let queries = await f.engine.queries
+        XCTAssertEqual(queries.compactMap { $0.at?.rawValue }, ["2026-12-24T13:00:00Z", "2026-12-24T13:00:00Z"])
+        await f.engine.failPreview(nil)
+        f.feed.preview(at: instant)
+        try await until("pressing the same minute asks again") { f.feed.widget.title.en == "page 5" }
+        let repeated = await f.engine.queries.last
+        XCTAssertEqual(repeated?.at?.rawValue, "2026-12-24T13:00:00Z")
+    }
+
+    func testGlanceExpiresWhileBusyOrAlreadyAsking() async throws {
+        for pending in [false, true] {
+            var now = ISO8601DateFormatter().date(from: "2026-12-15T02:30:00Z")!
+            let f = Fixture(now: { now }), first = delivery(1)
+            await f.engine.show(scene: "glanceExpiry")
+            await f.engine.change(at: "2026-12-15T02:31:00Z")
+            f.feed.configure(SettingsPreferences())
+            f.feed.setGlance(on: Self.display)
+            await open(f, first)
+            try await consent(f, first)
+            try await until("the first answer has a deadline") { await f.timer.isArmed() }
+            let before = f.feed.display.surfaces.glance
+            XCTAssertEqual(before.rows[1].short?.value.en, "42")
+            XCTAssertTrue(before.rows[1].spoken.en.contains("42%"))
+            now.addTimeInterval(59)
+            if pending {
+                await f.engine.hold(true)
+                try await rows(f, first, sequence: 1)
+                try await until("the request is running") { await f.engine.isHeld(2) }
+            } else {
+                await f.engine.fail(.localBusy)
+            }
+            XCTAssertEqual(f.feed.display.surfaces.glance.rows[1].short?.value.en, "42")
+            let changes = f.changes
+            now.addTimeInterval(1)
+            await f.timer.fire()
+            try await until("the deadline redraws Glance") { f.changes > changes }
+            if !pending {
+                try await until("the busy engine will be asked again") { await f.timer.waits.contains(.seconds(5)) }
+            }
+            let after = f.feed.display.surfaces.glance
+            XCTAssertNil(after.rows[1].short)
+            XCTAssertTrue(after.rows[1].spoken.en.contains("out of date"))
+            XCTAssertFalse(after.rows[1].spoken.en.contains("42%"))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            XCTAssertEqual(try encoder.encode(after.rows[0]), try encoder.encode(before.rows[0]))
+            let asked = await count(f)
+            XCTAssertEqual(asked, 2)
+            now.addTimeInterval(1)
+            XCTAssertNil(f.feed.display.surfaces.glance.rows[1].short)
+            f.feed.stop()
+            await f.engine.release(2)
+            await f.timer.finish()
+        }
+    }
+
+    func testNewRowsDuringTheDeadlineQueryStillDropTheFailedPreview() async throws {
+        let f = try await heldPreview()
+        let instant = Self.clock.addingTimeInterval(3600)
+        var returned: [Date] = []
+        f.feed.onPreviewFailure = { returned.append($0) }
+        await f.engine.hold(true)
+        await f.timer.fire()
+        try await until("both deadline queries are running") {
+            guard await f.engine.isHeld(3) else { return false }
+            return await f.engine.isHeld(4)
+        }
+        let deadline = await f.engine.queries
+        XCTAssertEqual(deadline.compactMap { $0.at?.rawValue }, ["2026-12-24T13:00:00Z", "2026-12-24T13:00:00Z"])
+        await f.engine.hold(false)
+        await f.engine.failPreview(.unsupportedCapability)
+        try await rows(f, delivery(1), sequence: 1)
+        try await until("the replacement failed and the new current rows arrived") {
+            let finished = await f.engine.isFinished(6)
+            return finished && f.title != "page 1"
+        }
+        let queries = await f.engine.queries
+        XCTAssertEqual(queries.compactMap { $0.at?.rawValue }, Array(repeating: "2026-12-24T13:00:00Z", count: 3))
+        try await until("the strip returns to now") { returned == [instant] }
+        await f.engine.release(3)
+        await f.engine.release(4)
+        try await until("the superseded answers arrived") {
+            guard await f.engine.isFinished(3) else { return false }
+            return await f.engine.isFinished(4)
+        }
+        try await settle()
+        XCTAssertEqual(returned, [instant])
+        XCTAssertEqual(f.feed.widget.title.en, f.title)
+    }
 
     func testNextChangeAtAsksAgain() async throws {
         let f = Fixture(), first = delivery(1)

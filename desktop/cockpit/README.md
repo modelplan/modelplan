@@ -65,7 +65,7 @@ All browser work goes through `/home/dev/.local/bin/heavy --exclusive` (D811/D81
 
 - boxes and computed styles (colour, border, shadow, radius, font, opacity, outline) of every part in `tools/te-proto-diff-parts.json`, matched by selector on each side, without the fill, border, corner and shadow of the keys, the knob and the screen, which the reference draws on a canvas (the prototype has no stable ids, so each part names its prototype selector and its `data-role` on the build side);
 - the same styles under hover, press, focus (keys, knob, time slider) and for the selected key of each state;
-- a pixel diff per state and per interaction crop, with a diff image. Fixtures differ between the two sides (vendors, numbers), so pixel shares are context; the box and style tables are the contract;
+- a pixel diff per state and per interaction crop, with a diff image. Fixtures differ between the two sides (vendors, numbers), so pixel shares give context for the box and style differences;
 - a verdict: `ZERO-DIFF`, `EXPLAINED` (every difference has a reason in `tools/te-proto-diff-explained.json`: a decision row or audit item) or `DIFFERENT`.
 
 ```
@@ -82,7 +82,7 @@ Lanes: it is an opt-in preflight step, `node scripts/preflight.mjs --te-proto-di
 
 Renders the real TE web LCD in every state and asserts rules, instead of looking: `desktop/tests/cockpit/audit/`. Method: the prototype audit that found 22 defects (finish x language x scenario x view, then invariants per state). It reuses the D766 scenes and the D815 fixtures; there is no second fixture system.
 
-- Matrix: silver/black x zh/en x scenarios (normal, pending consent, mixed consent, read failed, stale, exhausted with known and with unknown reset, no subscription, API key, ZCode peak) x views (the four pages x Today/7d/30d x All and selected subscriptions, and Glance). The native widget (S/M/L, hover card) is not a web surface; its leg comes after P2-23 mounts the skin natively.
+- Matrix: silver/black x zh/en x scenarios (normal, pending consent, mixed consent, read failed, stale, exhausted with known and with unknown reset, no subscription, API key, ZCode peak) x views (the four pages x Today/7d/30d x All and selected subscriptions; the Glance is native, not a web view). The native widget (S/M/L, hover card) is not a web surface; its leg comes after P2-23 mounts the skin natively.
 - Invariants: `audit/invariants.mjs` (`INVARIANTS`). `snapshot()` reads the page, `judge()` is pure and unit-tested (`unit/te-audit-invariants.test.mjs`).
 - Known bugs: `audit/known-bugs.json` marks a violation as expected, with a reference. The suite stays green; when a bug is fixed its entry must be deleted (a full run fails on an entry that no longer reproduces).
 - Per PR: `browser/te-audit-fast.spec.mjs` (silver, zh, eight scenarios) runs inside the WebKit shard with the rest of `browser/`. A new violation fails it.
@@ -210,7 +210,7 @@ page. The page has no timers; the host samples. Messages, all with the common he
 - host → page `{"type":"plugins","plugins":{"version":1,"entries":[{"id","enabled","pinned"}],"settings":{id:{key:int}}}}`:
   the saved choices (Settings, `CockpitPluginPreferences.swift`). Sending it also tells the page the host accepts the
   two actions below; without it the page posts neither and keeps page edits to itself. A page without plugin columns
-  (the TE Deck and Glance) takes the message and does nothing with it. A state of the wrong shape is refused as
+  (the TE Deck) takes the message and does nothing with it. A state of the wrong shape is refused as
   `plugins.fields.<field>`, naming the first field that failed (`entries.pinned`, `settings.value`, …).
 - host → page `{"type":"pluginData","id":…,"data":…}`: a reading for a running plugin; refused otherwise.
 - host → page `{"type":"pluginScreen","id":…}`: open that enabled plugin's big screen (a native action such as the

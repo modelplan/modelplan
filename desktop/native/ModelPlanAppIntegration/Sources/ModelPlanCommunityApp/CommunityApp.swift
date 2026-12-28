@@ -107,13 +107,12 @@ import ModelPlanWire
                     let integration = delegate.settingsIntegration as? CommunityConnectionIntegration
                     await integration?.restorePreferences()
                     let application = integration?.flow.application
-                    let firstRun = application.map { SettingsFirstRunController(editor: $0.editor) }
-                    await firstRun?.prepare()
+                    let connectionsView = application.map { SettingsConnectionsView(editor: $0.editor) }
                     let connections = application?.editor.connections, preferences = application?.editor.snapshot?.preferences
                     let bound = connections?.isBound(to: backend) == true
                     let capability: SettingsConnectionAvailability? = bound ? backend.settingsConnectionAvailability : nil
                     let actualDock = delegate.companionSurface as? StaticDockPreviewHost
-                    let section = (firstRun?.window?.contentView).flatMap { views($0).first { $0.accessibilityIdentifier() == "settings.connections" } }
+                    let section = connectionsView.flatMap { views($0).first { $0.accessibilityIdentifier() == "settings.connections" } }
                     let status = section?.subviews.compactMap { $0 as? NSTextField }.dropFirst().first?.stringValue
                     let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"), process = Process(), pipe = Pipe()
                     process.executableURL = helper; process.arguments = ["--help"]; process.standardInput = FileHandle.nullDevice
@@ -162,8 +161,7 @@ import ModelPlanWire
             applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",
             allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
             minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
-            // D324: the installed app is the one that samples this Mac (resource plugin, default on).
-            installsResourcePlugin: true,
+            // The packaged widget and Deck have no resource surface. Keep the saved choice without sampling.
             // P2-54: only the installed app on the real profile has the Keychain; there is one item set per Mac user.
             readerKeyVault: profile.isFresh ? nil : ReaderKeyVault.installed(),
             credentialReader: SecurityItemReader())

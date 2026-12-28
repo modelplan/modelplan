@@ -79,7 +79,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 			tool = "codex"
 		}
 		if !declaredOnly && !managed[tool] {
-			in.Sources = append(in.Sources, rows.SourceState{ToolID: tool, Source: source.Source, Status: source.Status, ErrorCode: source.ErrorCode})
+			in.Sources = append(in.Sources, rows.SourceState{ToolID: tool, Source: source.Source, Status: source.Status, ErrorCode: source.ErrorCode, KiroExit: source.kiroExit})
 		}
 	}
 	accounts := report.Accounts
@@ -146,7 +146,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 					source = rows.WindowSourceAPIKey
 				}
 			}
-			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window), ResetMode: window.ResetMode, OneTime: window.OneTime(), ExpiresAt: window.ExpiresAt, RemainingPercent: window.RemainingPercent, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
+			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window), ResetMode: window.ResetMode, OneTime: window.OneTime(), ExpiresAt: window.ExpiresAt, RemainingPercent: window.RemainingForDisplay(), MCPRemaining: window.MCPRemaining, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
 			if window.WindowMinutes > 0 && !window.DurationUnreported {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration
@@ -192,6 +192,8 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 // schedule, so every withdrawal, Forget and reset erases both.
 type readBefore struct {
 	SubscriptionRefs []string `json:"subscriptionRefs"`
+	// ProfileRefs maps a local profile locator to its last verified subscription.
+	ProfileRefs map[string]string `json:"profileRefs,omitempty"`
 	// ReadAt is keyed by the reference; "" is a subscription without one.
 	ReadAt map[string]time.Time `json:"readAt,omitempty"`
 }
@@ -214,41 +216,91 @@ func eraseReadBefore(cache, tool string) error {
 	return nil
 }
 
-func loadReadBefore(cache, tool string) (rows.Established, bool) {
+func loadReadBefore(cache, tool string) (readBefore, bool) {
 	if cache == "" || !consent.ValidTool(tool) {
-		return rows.Established{}, false
+		return readBefore{}, false
 	}
 	b, status := readBounded(readBeforePath(cache, tool), 4<<10)
 	if status != "" {
-		return rows.Established{}, false
+		return readBefore{}, false
 	}
 	var record readBefore
 	if json.Unmarshal(b, &record) != nil {
-		return rows.Established{}, false
+		return readBefore{}, false
 	}
 	refs := slices.DeleteFunc(record.SubscriptionRefs, func(ref string) bool { return !readBeforeRef.MatchString(ref) })
-	return rows.Established{SubscriptionRefs: refs[:min(len(refs), readBeforeMaxRefs)], ReadAt: record.ReadAt}, true
+	record.SubscriptionRefs = refs[:min(len(refs), readBeforeMaxRefs)]
+	maps.DeleteFunc(record.ProfileRefs, func(locator, ref string) bool {
+		return !readBeforeRef.MatchString(locator) || !slices.Contains(record.SubscriptionRefs, ref)
+	})
+	return record, true
 }
 
-// forgetReadBeforeAccounts keeps the fact that the tool was read and drops whose readings they were: after a change of
-// login or grant they may be another account's. A reader stores that when it sees the change, because its next read no
-// longer does.
-func forgetReadBeforeAccounts(cache, tool string) error {
-	if _, ok := loadReadBefore(cache, tool); !ok {
+// A grant covers the whole tool. For a login change keep only subscriptions
+// still bound to another profile, including a subscription shared by both.
+func (record *readBefore) forgetProfile(cache, tool, locator string) {
+	if locator == "" {
+		*record = readBefore{SubscriptionRefs: []string{}}
+		return
+	}
+	// Older records have only a list of references. Recover ownership from
+	// verified readings while the previous reader state is still available.
+	if len(record.ProfileRefs) == 0 && len(record.SubscriptionRefs) > 1 {
+		if state, err := loadReaderState(cache, tool); err == nil {
+			record.ProfileRefs = map[string]string{}
+			for _, entry := range state.Entries {
+				if entry.Account == nil {
+					continue
+				}
+				ref := existingReaderSubscription(cache, tool, entry.Account.Subscription)
+				if key := readerProfileLocator(cache, tool, entry.ProfileKey); key != "" && slices.Contains(record.SubscriptionRefs, ref) {
+					record.ProfileRefs[key] = ref
+				}
+			}
+		}
+	}
+	delete(record.ProfileRefs, locator)
+	kept := map[string]bool{}
+	for _, ref := range record.ProfileRefs {
+		kept[ref] = true
+	}
+	record.SubscriptionRefs = slices.DeleteFunc(record.SubscriptionRefs, func(ref string) bool { return !kept[ref] })
+	maps.DeleteFunc(record.ReadAt, func(ref string, _ time.Time) bool { return !kept[ref] })
+}
+
+func forgetReadBeforeAccounts(cache, tool, locator string) error {
+	record, ok := loadReadBefore(cache, tool)
+	if !ok {
 		return nil
 	}
-	return writeReadBefore(readBeforePath(cache, tool), readBefore{SubscriptionRefs: []string{}})
+	record.forgetProfile(cache, tool, locator)
+	return writeReadBefore(readBeforePath(cache, tool), record)
 }
 
 // AddReadBefore adds the recorded tools to in.Established. An entry the report proved itself stands: it
-// knows more about the account. The references are left out once the login or the grant changed, because
-// they may then be another account's.
+// knows more about the account. Apply changes seen by a read-only view here too.
 func AddReadBefore(in *rows.Input, cache string) {
 	for _, record := range in.Consents {
 		tool := rows.CanonicalTool(record.ToolID)
 		e, ok := loadReadBefore(cache, tool)
 		if !ok {
 			continue
+		}
+		for _, p := range in.Profiles {
+			if p.DeclaredPlanID != "" || rows.CanonicalTool(p.ToolID) != tool {
+				continue
+			}
+			if p.GenerationChanged {
+				e.forgetProfile(cache, tool, "")
+				break
+			}
+			if p.LoginChanged {
+				locator := ""
+				if p.AccountLocator != nil {
+					locator = *p.AccountLocator
+				}
+				e.forgetProfile(cache, tool, locator)
+			}
 		}
 		if proven, ok := in.Established[tool]; ok {
 			proven.ReadAt = e.ReadAt
@@ -258,15 +310,10 @@ func AddReadBefore(in *rows.Input, cache string) {
 			in.Established[tool] = proven
 			continue
 		}
-		if slices.ContainsFunc(in.Profiles, func(p rows.ProfileState) bool {
-			return p.DeclaredPlanID == "" && rows.CanonicalTool(p.ToolID) == tool && (p.LoginChanged || p.GenerationChanged)
-		}) {
-			e = rows.Established{}
-		}
 		if in.Established == nil {
 			in.Established = map[string]rows.Established{}
 		}
-		in.Established[tool] = e
+		in.Established[tool] = rows.Established{SubscriptionRefs: e.SubscriptionRefs, ReadAt: e.ReadAt}
 	}
 }
 
@@ -283,6 +330,7 @@ func RememberReadBefore(cache string, projection rows.Projection, fence consent.
 		}
 		known, exists := loadReadBefore(cache, row.ID)
 		refs, reading, readAt := []string{}, false, map[string]time.Time{}
+		profileRefs := map[string]string{}
 		for _, a := range row.Accounts {
 			valued := a.ValueState != rows.ValueStateNone
 			reading = reading || valued
@@ -296,17 +344,31 @@ func RememberReadBefore(cache string, projection rows.Projection, fence consent.
 			if valued && a.ObservedAt != nil && a.ObservedAt.After(readAt[ref]) {
 				readAt[ref] = a.ObservedAt.UTC()
 			}
-			if a.SubscriptionRef != nil && !slices.Contains(refs, *a.SubscriptionRef) &&
-				(valued || slices.Contains(known.SubscriptionRefs, *a.SubscriptionRef)) {
-				refs = append(refs, *a.SubscriptionRef)
+			if a.SubscriptionRef == nil || !valued && !slices.Contains(known.SubscriptionRefs, ref) {
+				continue
+			}
+			if !slices.Contains(refs, ref) {
+				refs = append(refs, ref)
+			}
+			if a.AccountLocator != nil && readBeforeRef.MatchString(*a.AccountLocator) {
+				profileRefs[*a.AccountLocator] = ref
 			}
 		}
 		slices.Sort(refs)
 		refs = refs[:min(len(refs), readBeforeMaxRefs)]
 		maps.DeleteFunc(readAt, func(ref string, _ time.Time) bool { return ref != "" && !slices.Contains(refs, ref) })
+		// A failed placeholder has a subscription but no locator.
+		for locator, ref := range known.ProfileRefs {
+			if _, seen := profileRefs[locator]; !seen && slices.Contains(refs, ref) {
+				profileRefs[locator] = ref
+			}
+		}
+		maps.DeleteFunc(profileRefs, func(_, ref string) bool { return !slices.Contains(refs, ref) })
 		// A reading without a place (a free plan, D322) is no place to keep.
 		placed := slices.Contains(row.Surfaces, rows.SurfaceDock)
-		if !reading || placed && exists && slices.Equal(refs, known.SubscriptionRefs) && maps.EqualFunc(readAt, known.ReadAt, time.Time.Equal) || !placed && !exists {
+		unchanged := slices.Equal(refs, known.SubscriptionRefs) && maps.EqualFunc(readAt, known.ReadAt, time.Time.Equal) &&
+			maps.Equal(profileRefs, known.ProfileRefs)
+		if !reading || placed && exists && unchanged || !placed && !exists {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -314,7 +376,7 @@ func RememberReadBefore(cache string, projection rows.Projection, fence consent.
 			if !placed {
 				return eraseReadBefore(cache, row.ID)
 			}
-			return writeReadBefore(readBeforePath(cache, row.ID), readBefore{SubscriptionRefs: refs, ReadAt: readAt})
+			return writeReadBefore(readBeforePath(cache, row.ID), readBefore{SubscriptionRefs: refs, ReadAt: readAt, ProfileRefs: profileRefs})
 		})
 		cancel()
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localday"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 )
@@ -16,8 +17,8 @@ import (
 // after perf.json has let its older days go. It is a roll-up of perf.json and nothing else: it is
 // written right after perf.json, under the same lock, and counts nothing perf.json did not count.
 // It holds days, sources, model names and two sums; no prompts, replies, paths, sessions or ids.
-// A day's figures in perf.json only grow (until the day is pruned), so a roll-up keeps the larger
-// of the stored and the rolled-up figures: writing it again never counts a request twice, and
+// Except for proven removals, a roll-up keeps the larger of the stored and the rolled-up figures:
+// writing it again never counts a request twice, and
 // perf.json letting a day go never shrinks it here. MODELPLAN_HISTORY=off stops it with perf.json;
 // deleting the file clears it.
 
@@ -71,7 +72,7 @@ func LoadLong(cache string) (l LongLedger, ok bool) {
 
 // observeLong rolls perf.json's rows (roll, taken before perf.json pruned them) into the ledger.
 // The caller holds perf.flock and has just written perf.json, whose since is perfSince.
-func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
+func observeLong(cache string, now, perfSince time.Time, roll []Daily, removed ...Daily) error {
 	l, ok := LoadLong(cache)
 	if !ok {
 		return nil // not ours to overwrite
@@ -84,12 +85,41 @@ func observeLong(cache string, now, perfSince time.Time, roll []Daily) error {
 			l.Since = start
 		}
 	}
-	changed := l.merge(roll)
+	changed := l.subtractRemoved(removed)
+	if l.merge(roll) {
+		changed = true
+	}
 	b, dropped := l.prune(now)
 	if !created && !changed && !dropped && !l.zsplit {
 		return nil
 	}
 	return write(LongPath(cache), b)
+}
+
+// Apply only requests taken out of perf.json in this write, before merging the new roll-up.
+// A day can also contain requests whose detail rows have already been pruned.
+func (l *LongLedger) subtractRemoved(removed []Daily) bool {
+	changed := false
+	for _, r := range removed {
+		i := slices.IndexFunc(l.Rows, func(d Daily) bool {
+			return d.Day == r.Day && d.Source == r.Source && d.Model == r.Model
+		})
+		if i < 0 {
+			continue
+		}
+		d := &l.Rows[i]
+		if d.ObservedRequests < 1 || d.ObservedOutputTokens < r.ObservedOutputTokens {
+			continue
+		}
+		d.ObservedRequests--
+		d.ObservedOutputTokens -= r.ObservedOutputTokens
+		d.TokenKinds.sub(r.TokenKinds)
+		if d.ObservedRequests == 0 && d.ObservedOutputTokens == 0 {
+			l.Rows = slices.Delete(l.Rows, i, i+1)
+		}
+		changed = true
+	}
+	return changed
 }
 
 // from: the first local day the ledger covers, before the LongDays window is applied.

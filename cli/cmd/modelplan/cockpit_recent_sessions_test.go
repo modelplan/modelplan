@@ -19,7 +19,7 @@ import (
 )
 
 // D63: the 7-day time view's sessions come from the recorded ledger, bounded to seven days and 200 rows, newest
-// first, with only a last sighting, the last day's model and effort, a project label while labels are on and a
+// first, with only a last sighting, the last day's model and dated effort, a project label while labels are on and a
 // verified subscription.
 func TestCockpitRecentSessionsKeepsSevenBoundedDaysOfLastSightings(t *testing.T) {
 	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
@@ -27,7 +27,8 @@ func TestCockpitRecentSessionsKeepsSevenBoundedDaysOfLastSightings(t *testing.T)
 		return []speed.SessionDay{{Day: "2026-11-01", Model: "other", Effort: "low", EffortStatus: "reported"}, {Day: "2026-11-02", Model: model, Effort: effort, EffortStatus: status}}
 	}
 	sessions := []speed.PerfSession{
-		{Ref: "1111111111111111", Source: "codex", ProjectRef: "p1", ProjectLabel: "Synthetic project", SubscriptionRef: "aaaaaaaaaaaaaaaa", LastAt: now.Add(-2 * time.Hour), Days: day("synthetic-alias", "high", "reported")},
+		{Ref: "1111111111111111", Source: "codex", ProjectRef: "p1", ProjectLabel: "Synthetic project", SubscriptionRef: "aaaaaaaaaaaaaaaa", LastAt: now.Add(-2 * time.Hour), Days: day("synthetic-alias", "high", "reported"),
+			LastRequests: []speed.SessionRequest{{Model: "synthetic-alias", Effort: "high", At: time.Date(2026, 11, 2, 12, 0, 0, 0, time.Local), Exact: true}}},
 		{Ref: "2222222222222222", Source: "codex", SubscriptionRef: "bbbbbbbbbbbbbbbb", LastAt: now.Add(-6 * 24 * time.Hour), Days: day("unknown-secret", "secret", "reported")},
 		{Ref: "3333333333333333", Source: "codex", LastAt: now.Add(-8 * 24 * time.Hour), Days: day("synthetic-alias", "high", "reported")},
 		{Ref: "4444444444444444", Source: "claude-code", LastAt: now.Add(-time.Hour), Days: day("synthetic-alias", "high", "reported")},
@@ -77,16 +78,78 @@ func TestCockpitRecentSessionsKeepsSevenBoundedDaysOfLastSightings(t *testing.T)
 	}
 }
 
-// glm-737-1: the model and effort come from the newest day by date even when the days were read out of order.
+// glm-737-1: the newest day by date wins even when the days were read out of order.
 func TestCockpitRecentSessionsTakeTheNewestDayByDate(t *testing.T) {
 	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	sessions := []speed.PerfSession{{Ref: "1111111111111111", Source: "codex", LastAt: now.Add(-time.Hour), Days: []speed.SessionDay{
 		{Day: "2026-11-05", Model: "synthetic-alias", Effort: "high", EffortStatus: "reported"},
-		{Day: "2026-11-02", Model: "other", Effort: "low", EffortStatus: "reported"}}}}
+		{Day: "2026-11-02", Model: "other", Effort: "low", EffortStatus: "reported"}},
+		LastRequests: []speed.SessionRequest{
+			{Model: "synthetic-alias", Effort: "high", At: time.Date(2026, 11, 5, 12, 0, 0, 0, time.Local), Exact: true},
+			{Model: "other", Effort: "low", At: time.Date(2026, 11, 2, 12, 0, 0, 0, time.Local), Exact: true},
+		}}}
 	models := []digest.Model{{ID: "public-model", HarnessIDs: map[string][]string{"codex": {"synthetic-alias"}}}}
 	got := cockpitRecentSessions(sessions, map[string]bool{consent.ScopeCodexLocalHistory: true}, map[string]string{"codex": consent.ScopeCodexLocalHistory}, nil, true, models, now)
 	if len(got) != 1 || got[0].Model != "public-model" || got[0].Effort == nil || *got[0].Effort != "high" {
 		t.Fatalf("newest day by date: %+v", got)
+	}
+}
+
+func TestCockpitRecentSessionsLastRequestEffort(t *testing.T) {
+	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.Local)
+	day := now.Format(time.DateOnly)
+	ref := "aaaaaaaaaaaaaaaa"
+	models := []digest.Model{{ID: "public-model", Recommended: "low", HarnessIDs: map[string][]string{"codex": {"synthetic-alias"}}}}
+	// Low, high, low produces two groups. Only the last request dates the return to low.
+	session := speed.PerfSession{
+		Ref: "1111111111111111", Source: "codex", SubscriptionRef: ref, LastAt: now,
+		Days: []speed.SessionDay{
+			{Day: day, Model: "synthetic-alias", Effort: "low", EffortStatus: "reported", ObservedRequests: 2},
+			{Day: day, Model: "synthetic-alias", Effort: "high", EffortStatus: "reported", ObservedRequests: 1},
+		},
+	}
+	low := speed.SessionRequest{Model: "synthetic-alias", Effort: "low", At: now, Exact: true}
+	for _, tc := range []struct {
+		name     string
+		requests []speed.SessionRequest
+		want     string
+	}{
+		{"returned to low", []speed.SessionRequest{low}, "low"},
+		{"old ledger", nil, ""},
+		{"missing time", []speed.SessionRequest{{Model: low.Model, Effort: "high"}}, ""},
+		{"older day", []speed.SessionRequest{{Model: low.Model, Effort: "high", At: now.Add(-24 * time.Hour)}}, ""},
+		{"unreported", []speed.SessionRequest{{Model: low.Model, At: now, Exact: true}}, ""},
+		{"newer than rounded minute", []speed.SessionRequest{low, {Model: low.Model, Effort: "high", At: now.Add(-time.Minute)}}, "low"},
+		{"overlapping minute", []speed.SessionRequest{low, {Model: low.Model, Effort: "high", At: now}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session.LastRequests = tc.requests
+			verified := map[string]*wire.CockpitSubscriptionDetails{ref: {}}
+			got := cockpitRecentSessions([]speed.PerfSession{session}, map[string]bool{consent.ScopeCodexLocalHistory: true},
+				map[string]string{"codex": consent.ScopeCodexLocalHistory}, verified, false, models, now)
+			if len(got) != 1 || got[0].Model != models[0].ID {
+				t.Fatalf("recent sessions: %+v", got)
+			}
+			tokens := int64(100)
+			got[0].TotalTokens = &tokens
+			cockpitMainModels(got, verified, models)
+			main := verified[ref].MainModel
+			if main == nil || main.Model != models[0].ID {
+				t.Fatalf("main model: %+v", main)
+			}
+			if main.Recommended != (tc.want == models[0].Recommended) {
+				t.Errorf("main model: %+v", main)
+			}
+			for name, effort := range map[string]*string{"session": got[0].Effort, "main model": main.Effort} {
+				if effort == nil {
+					if tc.want != "" {
+						t.Errorf("%s effort missing, want %q", name, tc.want)
+					}
+				} else if tc.want == "" || *effort != tc.want {
+					t.Errorf("%s effort = %q, want %q", name, *effort, tc.want)
+				}
+			}
+		})
 	}
 }
 

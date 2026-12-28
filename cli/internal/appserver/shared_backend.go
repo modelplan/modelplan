@@ -81,6 +81,7 @@ func (b *SharedBackend) now() time.Time {
 }
 
 type SharedBackend struct {
+	scheduler     atomic.Pointer[RefreshScheduler]
 	quotaHolds    rows.QuotaWindowHolds
 	widgetRefills widgetRefills
 	activityMu    sync.Mutex
@@ -156,7 +157,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 func (b *SharedBackend) Capabilities() []string {
 	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1}
 	if b.config.ResetPublication != nil {
-		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1)
+		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1, CapabilityResetArrivalsV1)
 	}
 	if b.config.ResetFallback != nil {
 		caps = append(caps, CapabilityResetEventFallbackV1)
@@ -321,6 +322,9 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	}
 	var report quota.Report
 	if !changed && admission.Mode() != consent.Off {
+		if scheduler := b.scheduler.Load(); scheduler != nil {
+			p.ProjectionHidden = scheduler.HiddenMember
+		}
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
 		in.Established = report.Established
@@ -422,6 +426,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		quota.RememberReadBefore(p.Cache, projection, admission.Fence())
 	}
 	var resetEvents *[]rows.ResetEvent
+	var resetRecords []json.RawMessage
 	var publicModels []digest.Model
 	var publicCheckedAt time.Time
 	var publicSpeedTiers []digest.SpeedTier
@@ -450,6 +455,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			publicCheckedAt = d.CheckedAt
 			publicSpeedTiers = d.Speed
 			publicMultipliers = d.Multipliers
+			resetRecords = d.Resets
 			events, dropped := resetevents.ProjectWithMemo(d, projection, in.Now, b.resetMemo)
 			droppedResetConfirmations = dropped
 			resetEvents = &events
@@ -467,13 +473,17 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			}
 			return false
 		}); len(records) > 0 {
-			var published []rows.ResetEvent
+			own := resetevents.Reports{Records: resetRecords}
 			if resetEvents != nil {
-				published = *resetEvents
+				own.Events = *resetEvents
 			}
-			merged := resetevents.MergeFallback(published, resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), publicationAt)
-			resetEvents = &merged
+			feed := resetevents.Reports{Events: resetevents.ProjectFallback(records, projection, in.Now, b.fallbackMemo), Records: records}
+			merged := resetevents.MergeFallback(own, feed, publicationAt)
+			resetEvents, resetRecords = &merged.Events, merged.Records
 		}
+	}
+	if resetEvents != nil {
+		resetevents.AttachArrivals(*resetEvents, resetRecords, projection, report, in.Now)
 	}
 	facts := wire.ConsentFacts{TextVersion: consent.TextVersion, Scopes: []wire.ConsentScope{}}
 	if !changed && detected["opencodego"] {
@@ -502,7 +512,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			fact.Disabled = &reason
 		}
 		route := wireRoute(fact.Route)
-		scope := wire.ConsentScope{Scope: fact.Scope, Tool: fact.Tool, Route: route, Detected: fact.Detected, Retired: fact.Retired, State: wire.ConsentState(fact.State), DefaultCheck: fact.DefaultCheck, CleanupPending: fact.CleanupPending}
+		scope := wire.ConsentScope{Scope: fact.Scope, Tool: fact.Tool, Route: route, Detected: fact.Detected, Retired: fact.Retired, State: wire.ConsentState(fact.State), DefaultCheck: fact.DefaultCheck, CleanupPending: fact.CleanupPending, HistoryKept: fact.HistoryKept}
 		if fact.Keychain != nil {
 			choice := wire.KeychainUnset
 			switch *fact.Keychain {
@@ -619,7 +629,7 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			tools[tool.ProviderID] = tool
 		}
 	}
-	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, Keychain: keychain, Partial: p.Partial}
+	grant := consent.Grant{RequestID: p.RequestID, ExpectStoreEpoch: p.ExpectStoreEpoch, ExpectGeneration: p.ExpectGeneration, ConsentTextVersion: p.TextVersion, Allow: p.Allow, Deny: p.Deny, Forget: p.Forget, StopHistory: p.StopHistory, Keychain: keychain, Partial: p.Partial}
 	receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{Admit: func(definition consent.ScopeDefinition) (consent.Record, error) {
 		tool, ok := tools[definition.Tool]
 		if !ok {
@@ -636,6 +646,9 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			_, record.KeyEnv, _ = quota.NativeReader(definition.Tool)
 			if record.KeyEnv == "" {
 				return consent.Record{}, errors.New("reader_unavailable")
+			}
+			if definition.ID == consent.ScopeKimiAccountUsageAPIKey {
+				record.KeyEnv = quota.KimiKeyEnv()
 			}
 			// D90: saving a manual GLM key allows this scope too. Where ZCode's own provider file is the detected
 			// source, the record must not name an environment key: that would count as a chosen source and switch ZCode's

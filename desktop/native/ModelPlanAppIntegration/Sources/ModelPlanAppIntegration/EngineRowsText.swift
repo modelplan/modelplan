@@ -50,7 +50,7 @@ enum EngineRowsText {
     static let about = SettingsText("About ModelPlan", "关于 ModelPlan")
     /// G3-22: macOS hides status items behind the notch when the menu bar is full.
     static let statusItemHidden = SettingsText("The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Bar, the Launch button, or the shortcut below.",
-                                               "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度条、启动键，或下面的快捷键。")
+                                               "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度条、启动图标，或下面的快捷键。")
     /// The same notice for a build whose cockpit entry is off: neither the ignition key nor the shortcut can open anything there.
     static let statusItemHiddenWithoutCockpit = SettingsText("The menu bar icon is hidden — the menu bar may be full or the camera notch may cover it. You can still use the Quota Bar.",
                                                              "菜单栏图标被遮住了。可能是菜单栏已满，或被屏幕刘海挡住，拖动也不一定有用。仍可用：额度条。")
@@ -85,10 +85,10 @@ enum EngineRowsText {
     /// #2587: a widget the lifecycle holds states why, in its menu and on the empty ring's card.
     static func suspended(_ reason: AppLifecycleState.Reason) -> SettingsText {
         switch reason {
-        case .preparing, .engineStarting: return .init("Starting the reading service", "正在启动读取服务")
+        case .preparing, .engineStarting: return .init("Starting", "正在启动")
         case .awaitingRows: return .init("Waiting for current readings", "等待读数更新")
         case .awaitingConsent: return .init("Checking reading permissions", "正在确认读取权限")
-        case .engineUnavailable: return .init("Reading service unavailable", "读取服务不可用")
+        case .engineUnavailable: return .init("Reading is not running", "后台读取没有运行")
         case .consentUnavailable: return .init("Could not check reading permissions", "无法确认读取权限")
         case .rowsUnavailable: return .init("Could not load readings", "无法载入读数")
         case .ready, .paused, .terminating: return paused
@@ -103,7 +103,7 @@ extension EngineRowsText {
     static let sizeSmall = SettingsText("Small", "小")
     static let sizeMedium = SettingsText("Medium", "中")
     static let sizeLarge = SettingsText("Large", "大")
-    static let help = SettingsText("Help…", "说明…")
+    static let help = SettingsText("Help…", "帮助…")
     static let closeWindow = SettingsText("Close Window", "关闭窗口")
     /// D510/D473: ⌘M hides the cockpit; there is no minimize. Same strings as the ignition tooltip.
     static let closeCockpit = SettingsText("Close Deck", "收起完整面板")

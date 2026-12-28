@@ -15,7 +15,7 @@ import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
 
 // Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
 const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
-const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"]];
+const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"], ["macos-updater-compile.yml", "compile"]];
 
 function evaluate(source, context) {
   const js = source.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")
@@ -60,6 +60,18 @@ test("#3032: each last digit of a pull request number has its lane in native-hea
     }
   }
   assert.deepEqual([...keys].sort(), ["mac-pr-lane-0-3", "mac-pr-lane-2-3", "mac-pr-lane-4-6", "mac-pr-lane-7-9"]);
+});
+
+test("#3737: the updater compile of a pull request has the lane of its last digit; P0 and a hand start have none", () => {
+  const updater = laneBlock("macos-updater-compile.yml", "compile");
+  const labelled = (number, ...names) => ({ github: { event_name: "pull_request", run_id: 90, event: { pull_request: { number, labels: names.map((name) => ({ name })) } } } });
+  for (let digit = 0; digit <= 9; digit++) {
+    for (const number of [digit || 10, 3030 + digit]) {
+      assert.equal(evaluate(updater, labelled(number, "priority:P1")), LANES[digit], `#${number}`);
+      assert.equal(evaluate(updater, labelled(number, "priority:P0")), "mac-outside-lanes-updater-90", `P0 #${number}`);
+    }
+  }
+  assert.equal(evaluate(updater, dispatch({})), "mac-outside-lanes-updater-90");
 });
 
 test("#3032: merge groups, pushes, schedules, the train, main dispatches and the owner pool stay outside the lanes", () => {
@@ -170,40 +182,152 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
   assert.match(why, /timeout/i);
 });
 
-// The plan itself, run as the workflow runs it, against an invented GitHub and a repository of one native change.
-async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift" }) {
+// The plan itself, run as the workflow runs it, against an invented GitHub and a temporary repository.
+async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack }) {
   const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
   const asked = [];
+  let upper, parent, membership, previous;
   const server = createServer((req, res) => {
     const send = (status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const lane = /^\/repos\/o\/r\/actions\/concurrency_groups\/(.+)$/.exec(req.url)?.[1];
     if (lane) { asked.push(lane); const count = lanes[MAC_PR_LANES.indexOf(lane)]; return count === null ? send(500, {}) : count ? send(200, group(count)) : send(404, {}); }
-    if (req.url === "/repos/o/r/pulls/3037") return send(200, { state: "open", head: { sha, repo: { full_name: "o/r" } }, base: { ref: "main" }, draft: false, body: "", labels: labels.map((name) => ({ name })), changed_files: 1 });
-    if (req.url.startsWith("/repos/o/r/actions/workflows/")) return send(200, { workflow_runs: [] });
+    if (req.url === "/repos/o/r/pulls/3037") return send(200, upper);
+    if (req.url === "/repos/o/r/stacks?pull_request=3037&per_page=100")
+      return stack.unreadable ? send(403, {}) : send(200, stack.undeclared ? [] : [membership]);
+    if (req.url === "/repos/o/r/pulls?state=open&per_page=100") return send(200, membership?.pull_requests ?? [parent, upper]);
+    if (req.url.startsWith("/repos/o/r/actions/workflows/")) return send(200, { workflow_runs: previous ? [previous] : [] });
+    if (req.url === "/repos/o/r/actions/runs/10/jobs?filter=all&per_page=100") return send(200, { jobs: [{
+      name: "mac / build", status: "completed", conclusion: "success",
+      steps: [{ name: `Mac comparison base ${previous.base}`, conclusion: "success" }],
+    }] });
     send(404, {});
   });
   const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
   const put = (name, text) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); git("add", name); };
-  let sha;
   try {
     git("init", "-q");
     put("desktop/native/tools/ci/design-capture-registry.json", readFileSync(new URL("../../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
     git("commit", "-qm", "base");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
-    put(file, "// head\n");
+    const repo = { full_name: "o/r" };
+    const main = { ref: "main", sha: git("rev-parse", "HEAD"), repo };
+    const pull = (number, ref, base) => ({
+      number, state: "open", merged_at: null, draft: false, body: "", labels: [], changed_files: 1,
+      head: { ref, sha: git("rev-parse", "HEAD"), repo }, base,
+    });
+    if (stack) {
+      if (stack.rewind) {
+        put("docs/below.md", "earlier parent");
+        git("commit", "-qm", "earlier parent");
+      }
+      if (stack.frozen) {
+        put("desktop/native/ModelPlanAppIntegration/Package.swift", "");
+        put("desktop/tests/cockpit/rocket-frozen.json", JSON.stringify({ nativeGuiCases: { [stack.frozen]: "parent only" } }));
+      }
+      put("desktop/native/ModelPlanSettings/Package.swift", "");
+      put("desktop/native/ModelPlanSettings/Tests/Parent.swift", "final class TEOuterShadowPanelTests: XCTestCase {}");
+      git("commit", "-qm", "parent");
+      parent = pull(3036, "parent", main);
+      if (stack.diverged) git("checkout", "-q", "--detach", main.sha);
+    }
+    put(file, stack?.frozen ? "final class DockAccessibilityFrameTests: XCTestCase { func testHitTestAtAPaintedRowAnswersThatRow() {} }" : "// head\n");
     git("commit", "-qm", "head");
-    sha = git("rev-parse", "HEAD");
+    upper = pull(3037, "upper", parent?.head ?? main);
+    upper.labels = labels.map((name) => ({ name }));
+    const sha = upper.head.sha;
+    if (stack && !stack.undeclared) {
+      parent.stack = upper.stack = { number: 1 };
+      membership = { id: 10, number: 1, open: true, base: main, pull_requests: [parent, upper] };
+      if (stack.missing) {
+        parent.head.sha = "f".repeat(40);
+      }
+      if (stack.deep) {
+        const bottom = { ...parent, number: 3035, head: { ref: "bottom", sha: main.sha, repo } };
+        parent.base = bottom.head;
+        membership.pull_requests.unshift(bottom);
+      }
+      if (stack.stale) upper.base = { ...parent.head, sha: main.sha };
+      if (stack.outside) parent.base = membership.base = { ...main, ref: "other" };
+    }
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const output = path.join(dir, "output"), summary = path.join(dir, "summary");
     const env = { PATH: process.env.PATH, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "t",
       PR: "3037", SHA: sha, EVENT: "pull_request", RUN_ID: "90", RUN_ATTEMPT: "1", RUN_SHA: sha, GITHUB_RUN_NUMBER: "7", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
-    await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
-    return { output: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8"), asked };
+    const plan = async () => {
+      writeFileSync(output, "");
+      await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
+      return readFileSync(output, "utf8");
+    };
+    const initial = await plan();
+    if (stack?.retarget || stack?.rewind) {
+      previous = { id: 10, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha,
+        head_repository: repo, display_title: `mac pr #3037 @ ${sha}`, base: `parent:${parent.head.sha}` };
+      if (stack.retarget) {
+        parent.state = "closed";
+        delete upper.stack;
+        upper.base = main;
+      } else {
+        parent.head.sha = git("rev-parse", "HEAD~2");
+      }
+      env.RUN_ID = "91";
+      return { initial, output: await plan(), base: upper.base.sha };
+    }
+    return { output: initial, summary: readFileSync(summary, "utf8"), asked };
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("#3393: only the upper layer's changes decide whether the plan asks for a Mac", async () => {
+  const options = { stack: {}, lanes: [0, 0, 0, 0] };
+  const docs = await runPlan({ ...options, file: "docs/a.md" });
+  assert.match(docs.output, /^mac=false$/m);
+  assert.deepEqual(docs.asked, []);
+  const native = await runPlan(options);
+  assert.match(native.output, /^mac=true$/m);
+});
+
+for (const change of ["retarget", "rewind"]) {
+  test(`#3393: a ${change} at the same head requires the wider plan after a successful stack build`, async () => {
+    const { initial, output, base } = await runPlan({ stack: { [change]: true }, file: "desktop/native/Package.swift", lanes: [0, 0, 0, 0] });
+    assert.match(initial, /^mac=true$/m);
+    assert.doesNotMatch(initial, /TEOuterShadowPanelTests/);
+    assert.match(output, /^mac=true$/m);
+    assert.ok(output.includes(`base=${change === "retarget" ? "main" : "parent"}:${base}\n`));
+    assert.match(output, /TEOuterShadowPanelTests/);
+  });
+}
+
+test("#3393: a parent cannot exclude a changed test before its exclusion lands on main", async () => {
+  const frozen = "app-integration:DockAccessibilityFrameTests/testHitTestAtAPaintedRowAnswersThatRow";
+  const file = "desktop/native/ModelPlanAppIntegration/Tests/DockAccessibilityFrameTests.swift";
+  const { output } = await runPlan({ stack: { frozen }, file, lanes: [0, 0, 0, 0] });
+  assert.match(output, /filter\tDockAccessibilityFrameTests\t/);
+  assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
+});
+
+test("#3949: a third layer compares against its direct parent", async () => {
+  const { output } = await runPlan({ file: "docs/a.md", stack: { deep: true } });
+  assert.match(output, /^base=parent:[a-f0-9]{40}$/m);
+  assert.match(output, /^mac=false$/m);
+});
+
+test("#3393: an unproven base stops the plan even for documentation", async () => {
+  for (const [reason, expected] of [
+    ["undeclared", /base is open PR #3036/],
+    ["unreadable", /stack membership could not be established/],
+    ["stale", /immediate base disagrees/],
+    ["outside", /native stack must target main/],
+    ["missing", /cannot prove this head contains current parent #3036/],
+    ["diverged", /cannot prove this head contains current parent #3036/],
+  ]) {
+    await assert.rejects(runPlan({ file: "docs/a.md", stack: { [reason]: true } }), (error) => {
+      assert.match(error.stdout, expected, reason);
+      return true;
+    });
+  }
+});
 
 test("#3163: the plan gives out the lane it read, and does not fail when it cannot read one", async () => {
   const free = await runPlan({ lanes: [1, 1, 0, 2] });
@@ -224,7 +348,7 @@ test("#3163: the plan reads no lane for a priority:P0 pull request or without a 
   }
 });
 
-test("#3032: only those two jobs use a lane", () => {
+test("#3032, #3737: only those three jobs use a lane", () => {
   const dir = new URL("../../.github/workflows/", import.meta.url);
   const users = readdirSync(dir).filter((f) => read(".github/workflows/" + f).includes("mac-pr-lane-")).sort();
   assert.deepEqual(users, JOBS.map(([w]) => w).sort());
@@ -249,6 +373,8 @@ test("#3032: a lane cancels nothing; the workflow groups decide which waiting ru
   assert.deepEqual(mac(dispatch({ pr: "3032" })), own, "a hand start joins the pull request's group");
   assert.deepEqual(mac(at("synchronize", pictures)), own, "a draft with pictures");
   assert.deepEqual(mac(at("labeled", pictures, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "hold")), none);
   // A run that will start no job must not replace the waiting real one.
   assert.deepEqual(mac(at("labeled", {}, "hold")), none);
   assert.deepEqual(mac(at("synchronize", { draft: true })), none);

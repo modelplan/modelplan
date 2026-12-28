@@ -11,7 +11,7 @@ import Foundation
 /// Deviation from Pulse: the ring is drawn in ModelPlan's remaining direction (D130), so this returns the
 /// remaining fraction (balance / basis) where Pulse returns the used one (1 - balance / basis).
 public enum APIBalanceBasis: String, CaseIterable, Sendable {
-    /// Pulse `.sinceTopUp`: the watched peak since the last top-up ("观测基准").
+    /// Pulse `.sinceTopUp`: the watched peak since the last top-up ("起始余额").
     case observedBaseline
     /// Pulse `.budget`: a figure the user considers a full tank ("我的预算").
     case budget
@@ -37,22 +37,22 @@ public enum APIBalanceRing {
         return min(max(balance / denominator, 0), 1)
     }
 
-    /// The card's basis line ("观测基准 ¥60.00 · 剩余 60%"), or nil when the basis gives no denominator.
+    /// The card's basis line ("起始余额 ¥60.00 · 剩余 60%"), or nil when the basis gives no denominator.
     public static func basisLine(basis: APIBalanceBasis, denominatorText: String, remainingFraction: Double, english: Bool) -> String {
         let percent = Int((remainingFraction * 100).rounded())
         let name: String
         switch basis {
-        case .observedBaseline: name = english ? "Observed baseline" : "观测基准"
+        case .observedBaseline: name = english ? "Observed baseline" : "起始余额"
         case .budget: name = english ? "My budget" : "我的预算"
         case .balanceOnly: name = ""
         }
         return name + " " + denominatorText + " · " + (english ? "\(percent)% left" : "剩余 \(percent)%")
     }
 
-    /// The ring's sub-heading under the account name ("余额占观测基准"), in place of a window name.
+    /// The ring's sub-heading under the account name ("余额占起始余额"), in place of a window name.
     public static func ringLabel(basis: APIBalanceBasis, english: Bool) -> String {
         switch basis {
-        case .observedBaseline: return english ? "Balance of observed baseline" : "余额占观测基准"
+        case .observedBaseline: return english ? "Balance of observed baseline" : "余额占起始余额"
         case .budget: return english ? "Balance of my budget" : "余额占我的预算"
         case .balanceOnly: return english ? "Balance" : "余额"
         }

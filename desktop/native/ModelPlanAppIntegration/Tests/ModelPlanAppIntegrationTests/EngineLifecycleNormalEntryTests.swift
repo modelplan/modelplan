@@ -11,8 +11,8 @@ import ModelPlanShell
 @testable import ModelPlanAppIntegration
 
 /// Simulates the accepted consent event the real client emits at bootstrap.
-func publishLifecycleConsent(_ store: EngineStore, for delivery: EngineDeliveryContext) async throws {
-    let facts = try WireConsentFacts(consentTextVersion: 1, scopes: [])
+func publishLifecycleConsent(_ store: EngineStore, for delivery: EngineDeliveryContext, scopes: [WireConsentScope] = []) async throws {
+    let facts = try WireConsentFacts(consentTextVersion: 1, scopes: scopes)
     let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
                                     consentGeneration: delivery.floor.generation, data: facts)
     await store.consume(.consentChanged(.init(envelope: envelope, delivery: delivery)))
@@ -30,6 +30,21 @@ private actor LifecycleEngine: EngineClient {
     private var startupRPCs = 0
     private var retiredSessions: [String] = []
     func failNextConsent(_ error: EngineClientError) { consentError = error }
+    /// #3344: the next start delivers no permissions until `releaseConsent`.
+    private var deferConsent = false
+    func deferNextConsent() { deferConsent = true }
+    /// #3344: the next do-not-read list can be held on its way out, ahead of the refresh that follows it.
+    private var holdExclude = false
+    private var excludeGate: CheckedContinuation<Void, Never>?
+    func holdNextExclude() { holdExclude = true }
+    func releaseExclude() { holdExclude = false; excludeGate?.resume(); excludeGate = nil }
+    func isExcludeHeld() -> Bool { excludeGate != nil }
+    private var excluded: [[String]] = []
+    func hasExcluded(_ members: [String]) -> Bool { excluded.contains(members) }
+    func exclude(_ members: [String], revision: UInt64) async {
+        excluded.append(members)
+        if holdExclude { holdExclude = false; await withCheckedContinuation { excludeGate = $0 } }
+    }
     func deferInitialRows() { deferRows = true }
     func startupRequestCount() -> Int { startupRPCs }
     func retired() -> [String] { retiredSessions }
@@ -71,6 +86,7 @@ private actor LifecycleEngine: EngineClient {
         await store.consume(.connection(.ready(value))); await store.consume(.context(value))
         if starts == 1, !deferRows { try await publish(value) }
         if let consentError { await store.consume(.featureFailure(.consent, consentError)) }
+        else if deferConsent { deferConsent = false }
         else { try await publishLifecycleConsent(store, for: value) }
         return value
     }
@@ -99,8 +115,32 @@ private actor LifecycleEngine: EngineClient {
         if let consentError { throw consentError }
         return .init(requestID: .string("synthetic-consent"))
     }
-    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    private(set) var grants: [WireConsentGrantParams] = []
+    func grant(_ request: WireConsentGrantParams, userAction: EngineUserAction?, timeout: Duration?) async throws -> EngineRequestCompletion {
+        grants.append(request)
+        return .init(requestID: .string(request.requestId))
+    }
+    /// #3344: every refresh is counted and starts a read. One can be held in flight; its reader is gone when it returns.
+    private var refreshCount = 0, holdRefresh = false
+    private var refreshGate: CheckedContinuation<Void, Never>?
+    func refreshRequests() -> Int { refreshCount }
+    func holdNextRefresh() { holdRefresh = true }
+    func releaseRefresh() { holdRefresh = false; refreshGate?.resume(); refreshGate = nil }
+    func refresh(_ request: WireRefreshRequestParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        refreshCount += 1
+        let id = WireRequestID.string("synthetic-refresh-\(refreshCount)")
+        if holdRefresh {
+            holdRefresh = false
+            await withCheckedContinuation { refreshGate = $0 }
+            throw EngineClientError.notReady
+        }
+        guard let current else { throw EngineClientError.notReady }
+        let scheduled = [try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-25T17:55:31Z"))]
+        let envelope = try WireEnvelope(sessionId: current.sessionID, storeEpoch: current.floor.storeEpoch,
+                                        consentGeneration: current.floor.generation, data: scheduled)
+        await store.consume(.response(requestID: id, .refresh(.init(envelope: envelope, delivery: current))))
+        return .init(requestID: id)
+    }
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -119,16 +159,15 @@ private actor LifecycleEngine: EngineClient {
 @MainActor private final class ActivationCounter { var value = 0 }
 
 @MainActor final class EngineLifecycleNormalEntryTests: XCTestCase {
-    func testFirstRunWaitsForFreshRowsAndWithdrawsOnPause() async throws {
+    func testFirstRunNeedsAnOpenGateAndComesBackAfterSleep() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-gate-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
-        var client: LifecycleEngine?
         let activations = ActivationCounter()
-        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = LifecycleEngine(store: store, rows: fixture); client = value; return value }, activateSettings: { activations.value += 1 })
-        let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurfaceWithConsent = { _, _ in surface }
-        await app.prepare(); let engine = try XCTUnwrap(client)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in LifecycleEngine(store: store, rows: fixture) }, activateSettings: { activations.value += 1 })
+        let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurface = { _ in surface }
+        await app.prepare()
         app.setActivityPaused(true)
         let workspace = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -136,15 +175,13 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(surface.shows, 0, "A blocked gate must not present first run")
         app.setActivityPaused(false)
         for _ in 0..<1000 { if surface.shows > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(surface.shows, 1, "First run resumes only after current rows")
+        XCTAssertEqual(surface.shows, 1, "First run shows once the gate is open")
         XCTAssertEqual(activations.value, 1, "G3-37: the launch's first presentation brings the app to the front through the real entry")
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         XCTAssertTrue(app.lifecyclePaused); XCTAssertGreaterThan(surface.hides, 0, "Pause withdraws an already visible first run")
         await app.restoreFirstRunIfNeeded(); XCTAssertEqual(surface.shows, 1)
         workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
-        for _ in 0..<1000 { if await engine.counts().0 >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(surface.shows, 1, "Wake without fresh rows must not present first run")
-        try await engine.publishFresh()
+        // #2976: sleep took an open page away, so the wake brings it back; it needs no rows.
         for _ in 0..<1000 { if surface.shows >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 2)
         XCTAssertEqual(activations.value, 1, "A re-show after wake takes no focus")
@@ -199,6 +236,219 @@ private actor LifecycleEngine: EngineClient {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         return try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
     }
+    /// #3344: a started app whose "Retry" the tests press. `rows` false keeps it recovering, with no readings yet.
+    private func retryApp(rows: Bool) async throws -> (EngineDockMenuApplication, LifecycleEngine) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("retry-held-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in
+            await engine.releaseStop(); await engine.releaseRefresh(); await engine.releaseExclude(); await app.stopLifecycle()
+        }
+        if !rows { await engine.deferInitialRows() }
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
+        let started: AppLifecycleState.Reason = rows ? .ready : .awaitingRows
+        await until({ app.lifecycleState?.reason == started }, "the app starts")
+        return (app, engine)
+    }
+
+    /// The refreshes the engine got once there were `count` of them, after a moment in which one more would show.
+    private func refreshRequests(_ engine: LifecycleEngine, reach count: Int) async throws -> Int {
+        for _ in 0..<300 { if await engine.refreshRequests() >= count { break }; try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100))
+        return await engine.refreshRequests()
+    }
+
+    /// The reader `session` has delivered its permissions and no readings yet.
+    private func isWaitingForRows(_ app: EngineDockMenuApplication, session: String) -> Bool {
+        guard let state = app.lifecycleState, state.delivery?.sessionID == session, case .accepted = state.consentReadiness else { return false }
+        return state.reason == .awaitingRows
+    }
+
+    private func untilReading(_ app: EngineDockMenuApplication) async throws {
+        let controller = app.scopeConsentEntry.controller
+        for _ in 0..<300 where controller.retryNotice(tool: "codex")?.text.english != "Reading…" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(controller.retryNotice(tool: "codex")?.text, .init("Reading…", "正在读取…"))
+    }
+
+    func testFirstRunRetryAcrossRestartBeforeFirstReadingDoesNotReplayConsent() async throws {
+        let (app, engine) = try await retryApp(rows: false)
+        let delivery = try XCTUnwrap(app.lifecycleState?.delivery)
+        let entry = app.scopeConsentEntry, editor = app.settingsHost.application.editor
+        let page = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil, firstRun: true)
+        func runtime(_ state: WireConsentState) throws -> WireConsentScope {
+            try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+                                 detected: true, retired: false, state: state, defaultCheck: false, cleanupPending: false)
+        }
+        try await publishLifecycleConsent(app.composition.store, for: delivery, scopes: [runtime(.unset)])
+        let sent = await entry.controller.allowQuota(forTool: "codex")
+        XCTAssertEqual(sent, .sent)
+        try await publishLifecycleConsent(app.composition.store, for: delivery, scopes: [runtime(.allowed)])
+
+        // A failed subscription is still listed while the reader owes its first rows.
+        var context = editor.context
+        context.subscriptions = [.init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
+                                       source: .unavailable, causeCode: "rpc_error", tool: "codex")]
+        editor.update(context: context)
+        page.perform(tool: "codex", action: "retry", window: NSWindow())
+        XCTAssertEqual(entry.controller.retryNotice(tool: "codex"), .waiting(.readings))
+        let before = await engine.refreshRequests()
+        XCTAssertEqual(before, 0)
+        try await engine.supervisorRestart()
+        let refreshed = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(refreshed, 1)
+        let grants = await engine.grants
+        XCTAssertEqual(grants.map(\.allow), [["codex.runtime_usage"]])
+        XCTAssertFalse(entry.controller.isQuotaAllowed("codex"), "the new reader supplied no grant")
+    }
+
+    func testAHeldRetryGoesOutOnceAfterTheReaderIsReplaced() async throws {
+        let (app, engine) = try await retryApp(rows: false)
+        app.retryReading("codex")
+        XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), RetryNotice.waiting(.readings))
+        try await engine.supervisorRestart()
+        let sent = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(sent, 1)
+        try await untilReading(app)
+    }
+
+    func testAClosedGateDropsAHeldRetryAndItsNote() async throws {
+        let (app, engine) = try await retryApp(rows: false)
+        app.retryReading("codex")
+        app.setActivityPaused(true)
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), "nothing is sent later, so no row says so")
+        app.setActivityPaused(false)
+        // The old reader also counts as "awaiting rows" until the app has stopped it.
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        let sent = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(sent, 0)
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+    }
+
+    func testARetryInFlightWhenTheReaderIsReplacedGoesToTheNewOne() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        await engine.holdNextRefresh()
+        app.retryReading("codex")
+        let first = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(first, 1)
+        try await engine.supervisorRestart()
+        await until({ !app.lifecyclePaused }, "the replacement is ready")
+        await engine.releaseRefresh()
+        let sent = try await refreshRequests(engine, reach: 2)
+        XCTAssertEqual(sent, 2, "exactly one request follows the one the old reader had")
+        try await untilReading(app)
+    }
+
+    func testAClosedGateDropsAPressThatWasNotSentYet() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        app.retryReading("codex")
+        // Closed and open again before the request leaves the app.
+        app.setActivityPaused(true); app.setActivityPaused(false)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        let sent = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(sent, 0)
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+    }
+
+    func testAClosedGateDropsAPressThatWasNotAnsweredYet() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        await engine.holdNextRefresh()
+        app.retryReading("codex")
+        let first = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(first, 1)
+        app.setActivityPaused(true); app.setActivityPaused(false)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        await engine.releaseRefresh()
+        let sent = try await refreshRequests(engine, reach: 2)
+        XCTAssertEqual(sent, 1, "the new reader is not asked for a press from before the closure")
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+    }
+
+    func testAClosedGateDropsAPressHeldBehindTheHiddenList() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        app.composition.updateReadExclusions(["synthetic-hidden"])
+        // The list's own send is through before the next one, the press's, is held.
+        for _ in 0..<300 { if await engine.hasExcluded(["synthetic-hidden"]) { break }; try await Task.sleep(for: .milliseconds(10)) }
+        await engine.holdNextExclude()
+        app.retryReading("codex")
+        for _ in 0..<300 { if await engine.isExcludeHeld() { break }; try await Task.sleep(for: .milliseconds(10)) }
+        let held = await engine.isExcludeHeld()
+        XCTAssertTrue(held, "the press waits for the hidden list to go out")
+        app.setActivityPaused(true); app.setActivityPaused(false)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the reader is back without readings")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "the readings arrive")
+        await engine.releaseExclude()
+        let sent = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(sent, 0)
+        XCTAssertNil(app.scopeConsentEntry.controller.retryNotice(tool: "codex"))
+    }
+
+    /// What Settings draws for Codex: its row, and the words under it.
+    private func drawn(_ view: NSView) -> (row: Bool, note: String?) {
+        func all(_ node: NSView) -> [NSView] { [node] + node.subviews.flatMap(all) }
+        let nodes = all(view)
+        let note = nodes.first { $0.accessibilityIdentifier() == "subscriptions.notice.codex" } as? NSTextField
+        return (nodes.contains { $0.accessibilityIdentifier() == "subscriptions.row.codex" }, note?.stringValue)
+    }
+
+    private func assertDrawn(_ app: EngineDockMenuApplication, waits: RetryNotice.Wait, _ moment: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let shown = drawn(app.scopeConsentEntry.view), words = RetryNotice.waiting(waits).text
+        XCTAssertTrue(shown.row, "no row " + moment, file: file, line: line)
+        XCTAssertTrue(shown.note == words.english || shown.note == words.chinese,
+                      "\(moment): \(shown.note ?? "no note")", file: file, line: line)
+    }
+
+    func testAPressWithTheReaderDownSaysSoAndGoesOutWhenItIsBack() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        // The list as Settings has it with no account for the tool.
+        app.scopeConsentEntry.view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+        await app.composition.store.consume(.connection(.stopped(.crashLimit)))
+        XCTAssertEqual(app.lifecycleState?.reason, .engineUnavailable)
+        await engine.holdNextStop()
+        await engine.deferNextConsent()
+        app.retryReading("codex")
+        XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), RetryNotice.waiting(.reader))
+        assertDrawn(app, waits: .reader, "with the reader down")
+        let before = await engine.refreshRequests()
+        XCTAssertEqual(before, 0, "nothing was asked, so nothing went unanswered")
+        for _ in 0..<300 { if await engine.isStopHeld() { break }; try await Task.sleep(for: .milliseconds(10)) }
+        await engine.releaseStop()
+        await until({
+            guard let state = app.lifecycleState, state.delivery?.sessionID == "synthetic-2", case .awaiting = state.consentReadiness else { return false }
+            return state.reason == .awaitingRows
+        }, "the press restarted the reader")
+        assertDrawn(app, waits: .readings, "after the restart, before the permissions")
+        try await engine.releaseConsent()
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "the permissions arrive")
+        assertDrawn(app, waits: .readings, "after the permissions, before the readings")
+        XCTAssertEqual(app.scopeConsentEntry.controller.retryNotice(tool: "codex"), RetryNotice.waiting(.readings))
+        try await engine.publishFresh()
+        let sent = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(sent, 1)
+        try await untilReading(app)
+    }
+
+    func testARequestThatFailsAsTheReaderGoesDownWaitsForIt() async throws {
+        let (app, engine) = try await retryApp(rows: true)
+        await engine.holdNextRefresh()
+        app.retryReading("codex")
+        let first = try await refreshRequests(engine, reach: 1)
+        XCTAssertEqual(first, 1)
+        await app.composition.store.consume(.connection(.stopped(.crashLimit)))
+        await engine.releaseRefresh()
+        let controller = app.scopeConsentEntry.controller, waiting = RetryNotice.waiting(.reader)
+        for _ in 0..<300 where controller.retryNotice(tool: "codex") != waiting { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(controller.retryNotice(tool: "codex"), waiting)
+    }
+
     func testDoubleSuspendResumeRetiresOnlyOldChild() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -356,6 +606,7 @@ private actor LifecycleEngine: EngineClient {
             allowedEnvironment: ["HOME": root.path, "TMPDIR": root.path, "PATH": "/usr/bin:/bin"])
         let app = EngineRowsEntry.make(configuration: configuration, settingsStore: settings,
             createsNativePanels: false, activateSettings: {})
+        app.firstRunConsentGate = nil // the stand-in engine keeps no permission store that could be prepared
         let release = root.appendingPathComponent("rows-release")
         addTeardownBlock { @MainActor in
             try? Data().write(to: release)
@@ -757,24 +1008,17 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertNotNil(app.composition.dock.edgePresentation?.paintedFrame)
     }
 
-    /// G3-17 (c) / D-01: first run with every optional reader declined still shows the widget,
-    /// before and after Done, and leaves the switch on.
-    func testG317FirstRunWithAllReadersDeclinedShowsTheWidget() async throws {
+    /// G3-17 (c) / D-01: a first run in which no reader was allowed still shows the widget and leaves the switch on.
+    func testG317FirstRunWithNoReaderAllowedShowsTheWidget() async throws {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         let topology = Topology(), surface = LifecycleFirstRunProbe()
         let app = try await make(profile(), topology: topology, rows: fixture,
-                                 beforePrepare: { $0.makeFirstRunSurfaceWithConsent = { _, _ in surface } })
+                                 beforePrepare: { $0.makeFirstRunSurface = { _ in surface } })
         _ = start(app)
         try await wait({ surface.shows > 0 }, seconds: 5)
-        try await wait { app.composition.dock.edgePresentation?.state == .expanded }
         let editor = app.settingsHost.application.editor
-        let before = try XCTUnwrap(editor.snapshot)
-        XCTAssertFalse(before.preferences.onboarding.completed)
-        var declined = OnboardingOptions(preferences: before.preferences)
-        declined.readerConsent = ReaderConsent()
-        _ = try await editor.completeFirstRun(options: declined, action: .done, host: .popup, expectedRevision: before.revision)
         try await waitForSettings(editor) { editor.snapshot?.preferences.onboarding.completed == true && !editor.isSaving }
         try await wait { app.composition.dock.edgePresentation?.state == .expanded }
         XCTAssertEqual(editor.snapshot?.preferences.showDock, true)
@@ -798,14 +1042,12 @@ private actor LifecycleEngine: EngineClient {
         let topology = Topology(), root = profile(), surface = LifecycleFirstRunProbe()
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "Precondition: no profile at all")
         let app = try await make(root, topology: topology, rows: fixture,
-                                 beforePrepare: { $0.makeFirstRunSurfaceWithConsent = { _, _ in surface } })
+                                 beforePrepare: { $0.makeFirstRunSurface = { _ in surface } })
         _ = start(app)
         try await wait({ surface.shows > 0 }, seconds: 5)
         let editor = app.settingsHost.application.editor
         let fresh = try XCTUnwrap(editor.snapshot)
         XCTAssertTrue(fresh.preferences.showDock)
-        _ = try await editor.completeFirstRun(options: .init(preferences: fresh.preferences), action: .done,
-                                              host: .popup, expectedRevision: fresh.revision)
         try await waitForSettings(editor) { editor.snapshot?.preferences.onboarding.completed == true && !editor.isSaving }
         try await wait { app.composition.dock.edgePresentation?.state == .expanded }
 
@@ -962,7 +1204,11 @@ private actor LifecycleEngine: EngineClient {
             #if MODELPLAN_DOCK_NATIVE_JOURNEY
             if native { EngineRowsEntry.nativeJourneyProfile = root }
             #endif
-            let app = try await make(root, topology: Topology(), rows: rows, native: native) { $0.motion = .on }
+            // A set-up profile: a first run saves its own mark when the engine is ready, beside the key's edit.
+            let app = try await make(root, topology: Topology(), rows: rows, native: native) {
+                $0.motion = .on
+                for _ in 0..<16 { $0.onboarding.next() }
+            }
             _ = start(app)
             try await wait { !app.lifecyclePaused }
             let view = app.composition.dock.dockView
@@ -1228,9 +1474,9 @@ private actor LifecycleEngine: EngineClient {
             let usable = CGRect(x: 0, y: dock, width: width, height: height - bar - dock)
             let anchor = CGRect(x: width - iconFromRight, y: height - bar, width: 28, height: bar)
             let widget = CGRect(x: usable.maxX - size.width, y: usable.midY - size.height / 2, width: size.width, height: size.height)
-            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: anchor, shutterClosed: false))
+            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: usable, anchor: anchor))
             let overlap = fit.frame.intersection(widget)
-            print("D49-GEOMETRY \(name) macDock=\(dock) iconFromRight=\(iconFromRight) widget=\(widget) cockpit=\(fit.frame) profile=\(fit.profile) overlap=\(overlap.isNull ? "none" : "\(overlap.width)x\(overlap.height)")")
+            print("D49-GEOMETRY \(name) macDock=\(dock) iconFromRight=\(iconFromRight) widget=\(widget) cockpit=\(fit.frame) overlap=\(overlap.isNull ? "none" : "\(overlap.width)x\(overlap.height)")")
         }}}
     }
 

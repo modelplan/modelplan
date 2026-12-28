@@ -36,6 +36,20 @@ not. A header that is not the first line names no parent. Equal responses that t
 A fork whose header has a `history_base` object, and a rotated rollout
 (`rollout-<time>-<thread>_<rollout>.jsonl`), copy no usage and are not filtered.
 
+Codex automatic reviews can open with an earlier sibling's `token_count`.
+Following Tokei@505b5e7 (`usage.30s.py`, `_codex_review_head` and `_codex_review_replays`),
+the accountant checks the opening notification against identified responses in other threads
+with the same parent and grant. The earlier response must match both cumulative and last
+counters. If a second count follows, it must identify a response and extend the opening
+counters by exactly its own usage. A lone count whose cumulative and last counters agree
+can be an independent request and stays. A request or output before the opening count
+also rules out a replay.
+
+The ledger keeps the records and matches them when it builds daily and session totals.
+The live observer rereads stored Codex forks once to learn the review counters, even when
+size and modification time agree. Import-only logs gain the evidence on reimport.
+When the original logs are unavailable, the stored totals retain the earlier accounting.
+
 Two costs are accepted. In a fork without thread markers, an own response whose counters equal the
 parent's first (or last) usage is taken for its copy. Copies whose parent log is not stored (never read,
 cleared, or outside the retention or import range) count on the fork, because ModelPlan matches against

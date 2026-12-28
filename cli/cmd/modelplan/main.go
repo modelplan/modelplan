@@ -245,21 +245,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
-	if len(args) == 0 || (args[0] != "doctor" && args[0] != "history") {
-		detect.RemoveStaleOpenCodeDBCopies(time.Now())
-	}
-	if len(args) > 0 && args[0] == "app-server" {
-		return appServerCmd(args[1:], stdin, stdout, stderr)
-	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
 	cmd, rest := args[0], args[1:]
-	if cmd == "diagnostics" {
+	switch cmd {
+	case "app-server":
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+		return appServerCmd(rest, stdin, stdout, stderr)
+	case "diagnostics":
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		return diagnosticsCmd(rest, stdout, stderr)
-	}
-	if cmd == "reset" { // before any store is opened: opening one would create it again
+	case "reset": // before any store is opened: opening one would create it again
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		return resetCmd(rest, stdin, stdout, stderr)
 	}
 	var c common
@@ -313,6 +313,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		printStaticFlagUsage(stderr, fs)
 		return exitUsage
+	}
+	if c.offline {
+		var action string
+		switch {
+		case cmd == "quota" && *refreshAccount:
+			action = "quota --refresh-account"
+		case cmd == "sync" && *background:
+			action = "sync --background"
+		case cmd == "sync":
+			action = "sync"
+		case cmd == "codexbar" && fs.Arg(0) == "fetch":
+			action = "codexbar fetch"
+		}
+		if action != "" {
+			fmt.Fprintf(stderr, "%s cannot be used with --offline.\n", action)
+			return exitUsage
+		}
+	}
+	if cmd != "doctor" && cmd != "history" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	if cmd == "lineup" || cmd == "plan" {
 		if fs.NArg() > 1 || fs.NArg() == 1 && *dev != "" && !strings.EqualFold(*dev, fs.Arg(0)) {
@@ -550,10 +570,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		now := time.Now()
 		type advice struct {
 			state  *advise.State
+			fence  consent.Fence
+			json   map[string]any
 			events []advise.Event
 		}
 		claimed := map[string]bool{}
-		view := stableOutput(func(admission consent.Admission, final bool) advice {
+		view := stableOutputBeforeCheck(func(admission consent.Admission, final bool) advice {
 			state := advise.Load(st.Dir) // again on every run: a discarded one leaves no mark
 			report := quota.ReadPermitted(quota.ProductionPathsWithAdmission(st.Dir, version, admission), now)
 			if !final {
@@ -565,16 +587,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if !c.json {
 				es = claimPaceWarningsOnce(st.Dir, es, now, claimed)
 			}
-			return advice{state, es}
-		})
-		state, es := view.state, view.events
-		if c.json {
-			saveAdviceState(state, st.Dir, now)
-			for i := range es {
-				es[i].Text = map[string]string{"zh": render.Style{T: render.ZH}.AdviceLine(es[i]), "en": render.Style{T: render.EN}.AdviceLine(es[i])}
+			view := advice{state: state, events: es, fence: admission.Fence()}
+			if c.json {
+				for i := range es {
+					es[i].Text = map[string]string{"zh": render.Style{T: render.ZH}.AdviceLine(es[i]), "en": render.Style{T: render.EN}.AdviceLine(es[i])}
+				}
+				view.json = map[string]any{"schemaVersion": 1, "evaluatedAt": now.UTC(), "events": nonNil(es)}
 			}
-			return printJSON(stdout, map[string]any{"schemaVersion": 1, "evaluatedAt": now.UTC(), "events": nonNil(es)})
+			return view
+		}, func(view advice) {
+			if c.json {
+				// A withdrawal during contention must discard this output too.
+				_ = view.state.WaitForSave(st.Dir)
+			}
+		})
+		if c.json {
+			code := printJSON(stdout, view.json)
+			saveJSONAdviceState(view.state, st.Dir, now, view.fence)
+			return code
 		}
+		state, es := view.state, view.events
 		style.Advice(stdout, es)
 		for _, e := range es {
 			if advise.IsPaceWarning(e.Type) {
@@ -1032,7 +1064,7 @@ func defaultEffortHint(style render.Style, st *store.Store, d *digest.Digest, re
 				}
 			}
 			current := history.Share{Model: a.Harness.Model, Effort: a.Harness.Effort,
-				Fast: (a.Harness.FastMode != nil && *a.Harness.FastMode) || a.Harness.ServiceTier == "fast"}
+				Fast: a.Harness.IsFast()}
 			v := history.SuggestDefaultEffort(cycles, current, d, now)
 			if v = history.ClaimEffortSuggestion(st.Dir, v, now); v != nil {
 				return style.EffortSuggestionShort(v)
@@ -1703,7 +1735,8 @@ func observeCodexHome(st *store.Store, home string, now time.Time, x observeInde
 				return errNoConfinedLogs
 			}
 			beforeObserveOpen("codex")
-			in := speed.Ingest{Labels: labels, Subscription: quota.CodexSubscription(st.Dir, now)}
+			ref, since := quota.CodexSessionBinding(st.Dir, now)
+			in := speed.Ingest{Labels: labels, Subscription: ref, SubscriptionSince: since}
 			return speed.ObserveCodex(st.Dir, confined, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }, in, now)
 		}))
 	})

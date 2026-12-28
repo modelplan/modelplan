@@ -1,0 +1,30 @@
+{
+  "run": {
+    "id": 99001,
+    "name": "main train",
+    "head_sha": "ea0f8b47aa6c68fa43e4e43b6dfcac04f6e34f1e",
+    "run_attempt": 2
+  },
+  "job": {
+    "id": 99002,
+    "name": "hosted-mac-checks-v2",
+    "labels": [
+      "macos-15"
+    ],
+    "runner_assigned": true,
+    "conclusion": "failure",
+    "steps": [
+      {
+        "number": 4,
+        "name": "cockpit-spi-tests",
+        "status": "completed",
+        "conclusion": "failure"
+      }
+    ]
+  },
+  "synthetic": true,
+  "annotations": [
+    {"annotation_level": "failure", "title": "main train test failure", "message": "cockpit-spi-tests | ExampleTests.test_mount"},
+    {"annotation_level": "failure", "title": "main train test failure", "message": "cockpit-spi-tests | ExampleTests.test_load"}
+  ]
+}

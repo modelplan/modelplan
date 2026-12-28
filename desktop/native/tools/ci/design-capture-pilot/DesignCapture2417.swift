@@ -10,6 +10,7 @@ import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
 import ModelPlanSettings
+import ModelPlanTEShell
 
 @MainActor
 private final class CaptureUpdater: AppUpdateServing {
@@ -77,10 +78,14 @@ extension G1SettingsJourneys {
         return last
     }
 
-    /// The TE Settings window, as the TE build presents it (`SettingsStructure.te`).
+    /// The shared Settings window follows the saved finish in both editions.
     private func teSettings(_ app: EngineDockMenuApplication, pane: String, _ variant: CaptureVariant) async throws -> NSWindow {
-        app.settingsHost.makeTEWindow = { nil }
+        app.settingsHost.opensNewWindow = true
+        try await app.settingsHost.application.editor.commit(TESurfaceEdit.appearance(variant.dark ? .night : .day))
         let window = try await settings(app, pane: pane)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(frame.finish, variant.dark ? .black : .silver)
+        XCTAssertEqual(frame.selectedSection, pane == "about" ? "section-about" : "section-diag")
         window.appearance = NSAppearance(named: variant.appearanceName)
         window.center()
         return window
@@ -92,14 +97,14 @@ extension G1SettingsJourneys {
     }
 
     private func captureSettingsPages(_ capture: HostedDesignCapture, _ variant: CaptureVariant) async throws -> [[String: Any]] {
-        let check = variant.words("Check for updates", "检查更新")
+        let check = variant.words("Check for Updates", "检查更新")
         let about: [(id: String, state: SettingsUpdateState, automatic: Bool, subtitle: String, button: String, enabled: Bool)] = [
-            ("current", .current, true, variant.words("Up to date", "已是最新版本"), check, true),
-            ("checking", .checking, true, variant.words("Checking for updates…", "正在检查更新…"), check, false),
-            ("available", .available, true, variant.words("Available: 9.8.7", "可用版本：9.8.7"),
-             variant.words("Install update", "安装更新"), true),
-            ("automatic-off", .notChecked, false, variant.words("Automatic checks off", "自动检查已关闭"), check, true),
-            ("updater-unavailable", .unavailable, false, variant.words("Cannot check for updates", "暂时无法检查更新"), check, false)
+            ("current", .current, true, variant.words("Up to date", "已是最新"), check, true),
+            ("checking", .checking, true, variant.words("Checking…", "正在检查…"), check, false),
+            ("available", .available, true, variant.words("Version 9.8.7 is available", "新版本 9.8.7 可安装"),
+             variant.words("Install…", "安装…"), true),
+            ("automatic-off", .notChecked, false, variant.words("Automatic checks are off", "自动检查已关"), check, true),
+            ("updater-unavailable", .unavailable, false, variant.words("This build cannot update itself", "此版本不能自动更新"), check, false)
         ]
         var images: [[String: Any]] = []
         for item in about {
@@ -110,7 +115,7 @@ extension G1SettingsJourneys {
             defer { window.orderOut(nil) }
             let views = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
             let button = try XCTUnwrap(views.compactMap { $0 as? NSButton }.first {
-                $0.accessibilityIdentifier() == "settings.updateStatus"
+                $0.action == NSSelectorFromString("checkForUpdates")
             })
             XCTAssertEqual(button.title, item.button)
             XCTAssertEqual(button.isEnabled, item.enabled)
@@ -133,8 +138,9 @@ extension G1SettingsJourneys {
         let window = try await teSettings(app, pane: "diagnostics", variant)
         defer { window.orderOut(nil) }
         let labels = try visibleText(window)
-        XCTAssertTrue(labels.contains(variant.words("Recent refreshes", "最近刷新")))
-        XCTAssertTrue(labels.contains { $0.contains(variant.words("Refresh started: 1", "开始刷新 1 项")) })
+        XCTAssertTrue(labels.contains(variant.words("RECENT REFRESHES", "最近刷新")))
+        let rows = flatten(try XCTUnwrap(window.contentView)).compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(rows.contains { $0.contains(variant.words("Refresh started: 1", "开始刷新 1 项")) })
         images.append(try await captureSettled(capture, window, scenario: "diagnostics-\(variant.suffix)", locale: variant.locale))
         return images
     }
@@ -205,7 +211,6 @@ extension G1SettingsJourneys {
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
-        owner.systemIsDark = { variant.dark }
         owner.appearance = .init(theme: variant.dark ? .night : .day, locale: variant.chinese ? .zhCN : .en, profile: .full,
                                  reduceMotion: true, skin: variant.dark ? .teBlack : .teSilver)
         owner.hasSubscriptions = { true }
@@ -219,7 +224,6 @@ extension G1SettingsJourneys {
             return page
         }
         owner.coordinator = coordinator
-        owner.bindGlance(coordinator)
         app.onTEReminderChange = { [weak owner] in owner?.publishTEUpdateReminder() }
         coordinator.onTEUpdateAcknowledged = { [weak app] id in app?.acknowledgeTEUpdate(id) }
         coordinator.updateAppearance(owner.appearance)
@@ -263,50 +267,24 @@ extension G1SettingsJourneys {
 
         let mount = try XCTUnwrap(deckWindow.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
         let deckKey = try XCTUnwrap(mount.input.parts["key-alert"])
-        var images = try await captureJourney(capture, app: app, web: deckWeb, window: deckWindow,
-                                              surface: "deck", variant) {
+        var images = try await captureJourney(capture, app: app, web: deckWeb, window: deckWindow, variant) {
             try await g1Wait("the native Deck Alerts key to accept input") { mount.input.canUse(deckKey) && !deck.engineBusy }
             XCTAssertTrue(deckKey.accessibilityPerformPress(), "The native Deck Alerts key accepted the press")
         }
         // The About update row is still there after the reminder was read.
         let about = try await teSettings(app, pane: "about", variant)
-        XCTAssertTrue(try visibleText(about).contains(variant.words("Available: 9.8.7", "可用版本：9.8.7")))
+        XCTAssertTrue(try visibleText(about).contains(variant.words("Version 9.8.7 is available", "新版本 9.8.7 可安装")))
         images.append(try await captureSettled(capture, about, scenario: "about-after-read-\(variant.suffix)", locale: variant.locale))
         about.orderOut(nil)
         coordinator.close()
         try await g1Wait("the Deck to close") { !deckWindow.isVisible }
-
-        // A new build of the same display version is a new, unread offer.
-        updater.onStateChange?(.available, .init(buildVersion: "981", displayVersion: "9.8.7"))
-        var environment = TEGlanceWindow.Environment()
-        environment.finish = { variant.dark ? .black : .silver }
-        environment.reduceMotion = { true }
-        environment.visibleFrame = { _ in NSScreen.main?.visibleFrame }
-        let glance = TEGlanceWindow(environment: environment)
-        let content = TEGlancePageContent(owner: owner, coordinator: coordinator)
-        glance.content = content
-        content.enabled = true
-        defer { glance.handOffToDeck(); content.enabled = false }
-        glance.show(origin: .mark, offersDeck: true, display: nil)
-        try await g1Wait("the Glance panel to open", seconds: 20) { glance.phase == .open }
-        let panel = try XCTUnwrap(glance.panel)
-        let glanceWeb = try XCTUnwrap(content.view as? WKWebView)
-        images += try await captureJourney(capture, app: app, web: glanceWeb, window: panel,
-                                           surface: "glance", variant) {
-            // L is the production Alerts shortcut, including while the report owns keyboard input.
-            panel.makeFirstResponder(glanceWeb)
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
-                characters: "l", charactersIgnoringModifiers: "l", isARepeat: false, keyCode: 37))
-            glanceWeb.keyDown(with: event)
-        }
         return images
     }
 
-    /// Closed with one unread update, overlay open, closed after reading, overlay open with the read row. The Deck
+    /// Closed with one unread update, overlay open, closed after reading, overlay open with the read row. It
     /// also records the menu-bar item on both closed states.
     private func captureJourney(_ capture: HostedDesignCapture, app: EngineDockMenuApplication, web: WKWebView,
-                                window: NSWindow, surface: String, _ variant: CaptureVariant,
+                                window: NSWindow, _ variant: CaptureVariant,
                                 toggle: () async throws -> Void) async throws -> [[String: Any]] {
         let key = "document.querySelector('[data-role=te-alert]')"
         let list = "document.querySelector('[data-role=te-reminder-list]')"
@@ -314,7 +292,7 @@ extension G1SettingsJourneys {
         let label = variant.words("App update available", "有可用的应用更新")
         let allRead = variant.words("All read", "全部已读")
         func frame(_ state: String) async throws -> [String: Any] {
-            var image = try await captureSettled(capture, window, scenario: "te-\(surface)-\(state)-\(variant.suffix)",
+            var image = try await captureSettled(capture, window, scenario: "te-deck-\(state)-\(variant.suffix)",
                                                  locale: variant.locale)
             let finish = try await web.evaluateJavaScript("\(root).dataset.finish") as? String
             image["teFinish"] = try XCTUnwrap(finish)
@@ -322,33 +300,29 @@ extension G1SettingsJourneys {
         }
         var images: [[String: Any]] = []
         _ = try XCTUnwrap(app.teUpdateReminder)
-        try await waitForAlertDOM(web, surface: surface, "\(key)?.dataset.unread === '1' && !\(list) && \(root)?.dataset.finish === '\(variant.finish)' && \(root)?.dataset.active === 'true'")
+        try await waitForAlertDOM(web, "\(key)?.dataset.unread === '1' && !\(list) && \(root)?.dataset.finish === '\(variant.finish)' && \(root)?.dataset.active === 'true'")
         images.append(try await frame("closed-unread"))
-        if surface == "deck" {
-            images.append(try captureMenuBar(capture, app, scenario: "menubar-unread-\(variant.suffix)", variant))
-        }
+        images.append(try captureMenuBar(capture, app, scenario: "menubar-unread-\(variant.suffix)", variant))
         try await toggle()
-        try await waitForAlertDOM(web, surface: surface, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.textContent.includes('\(label)')")
+        try await waitForAlertDOM(web, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.textContent.includes('\(label)')")
         images.append(try await frame("alerts-unread"))
 
         try await toggle()
-        try await g1Wait("the \(surface) to acknowledge the offer") { app.teUpdateReminder == nil }
-        try await waitForAlertDOM(web, surface: surface, "\(key)?.dataset.unread === '0' && !\(list)")
+        try await g1Wait("the Deck to acknowledge the offer") { app.teUpdateReminder == nil }
+        try await waitForAlertDOM(web, "\(key)?.dataset.unread === '0' && !\(list)")
         images.append(try await frame("closed-read"))
-        if surface == "deck" {
-            images.append(try captureMenuBar(capture, app, scenario: "menubar-read-\(variant.suffix)", variant))
-        }
+        images.append(try captureMenuBar(capture, app, scenario: "menubar-read-\(variant.suffix)", variant))
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "9.8.7")
         try await toggle()
-        try await waitForAlertDOM(web, surface: surface, "\(list)?.querySelector('li[data-unread=false]')?.textContent.includes('\(label)') && \(list)?.querySelector('h2 .te-unread-count')?.textContent === '\(allRead)'")
+        try await waitForAlertDOM(web, "\(list)?.querySelector('li[data-unread=false]')?.textContent.includes('\(label)') && \(list)?.querySelector('h2 .te-unread-count')?.textContent === '\(allRead)'")
         images.append(try await frame("alerts-read"))
         try await toggle()
-        try await waitForAlertDOM(web, surface: surface, "!\(list)")
+        try await waitForAlertDOM(web, "!\(list)")
         return images
     }
 
-    private func waitForAlertDOM(_ web: WKWebView, surface: String, _ expression: String) async throws {
-        try await g1Wait("\(surface): \(expression)", seconds: 20) {
+    private func waitForAlertDOM(_ web: WKWebView, _ expression: String) async throws {
+        try await g1Wait("Deck: \(expression)", seconds: 20) {
             (try? await web.callAsyncJavaScript("return Boolean(" + expression + ")", arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
         }
     }

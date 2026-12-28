@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -318,5 +319,70 @@ func TestAntigravityStalledCandidatesDoNotStarveResponder(t *testing.T) {
 	e := fetchAntigravity(ctx, nil, "", "", now)
 	if e.Status != "ok" || len(e.Windows) != 2 || time.Since(start) > 2*time.Second {
 		t.Fatalf("%v %+v", time.Since(start), e)
+	}
+}
+
+func TestAntigravityLanguageServerTriesListeningPorts(t *testing.T) {
+	isolateHome(t)
+	first, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Codeium-Csrf-Token") != first.CSRF || !strings.HasSuffix(r.URL.Path, "/GetUserStatus") {
+			http.Error(w, "wrong request", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(antigravityFixture))
+	}))
+	t.Cleanup(tlsServer.Close)
+	port := tlsServer.Listener.Addr().(*net.TCPAddr).Port
+	antigravityVerify = verifyAntigravityServer
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	antigravityCommand = func(_ context.Context, bin string, args ...string) ([]byte, error) {
+		if bin == "/bin/ps" {
+			return []byte(fmt.Sprintf("%d %d language_server language_server --app_data_dir antigravity --csrf_token %s --extension_server_port %d\n", first.PID, os.Getuid(), first.CSRF, first.Port)), nil
+		}
+		return []byte(fmt.Sprintf("p%d\nu%d\nn127.0.0.1:%d\nn127.0.0.1:%d\n", first.PID, os.Getuid(), first.Port, port)), nil
+	}
+	got := fetchAntigravity(context.Background(), nil, "", "", now)
+	if got.Status != "ok" || len(got.Windows) != 2 {
+		t.Fatalf("expected per-model windows from the HTTPS listener, got %+v", got)
+	}
+}
+
+func TestAntigravityLanguageServerPrefersHTTPS(t *testing.T) {
+	isolateHome(t)
+	desc, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(antigravityFixture))
+	})
+	old := antigravityCommand
+	t.Cleanup(func() { antigravityCommand = old })
+	antigravityCommand = func(_ context.Context, bin string, args ...string) ([]byte, error) {
+		if bin == "/bin/ps" {
+			return []byte(fmt.Sprintf("%d %d language_server language_server --app_data_dir antigravity --csrf_token %s\n", desc.PID, os.Getuid(), desc.CSRF)), nil
+		}
+		return []byte(fmt.Sprintf("p%d\nu%d\nn127.0.0.1:%d\n", desc.PID, os.Getuid(), desc.Port)), nil
+	}
+	var schemes []bool
+	antigravityVerify = func(ctx context.Context, s AntigravityServer) error {
+		schemes = append(schemes, s.TLS)
+		return verifyAntigravityServer(ctx, s)
+	}
+	got := fetchAntigravity(context.Background(), nil, "", "", now)
+	if got.Status != "ok" || !slices.Equal(schemes, []bool{true, true, false, false}) {
+		t.Fatalf("status %s, TLS at listener and socket checks: %v", got.Status, schemes)
+	}
+}
+
+func TestAntigravityLoopbackPorts(t *testing.T) {
+	listeners := fmt.Sprintf("p42\nu%d\nn127.0.0.1:8000\nn*:9000\nn127.0.0.1:7000\nn127.0.0.1:8000\nn127.0.0.1:65536\n", os.Getuid())
+	if got := antigravityLoopbackPorts([]byte(listeners), 42); !slices.Equal(got, []int{7000, 8000}) {
+		t.Fatalf("listeners: %v", got)
+	}
+	for _, extra := range []string{"p43\n", fmt.Sprintf("u%d\n", os.Getuid()+1)} {
+		if got := antigravityLoopbackPorts([]byte(listeners+extra), 42); len(got) != 0 {
+			t.Fatalf("mixed owners: %v", got)
+		}
 	}
 }

@@ -138,6 +138,11 @@ func Generate(root string) ([]byte, error) {
 	source := overlay.Defs["ProposedResetSource"].(map[string]any)
 	source["properties"].(map[string]any)["kind"] = object{"type": "string", "enum": []string{"publication", "aihot-fallback"}}
 	source["properties"].(map[string]any)["links"].(map[string]any)["description"] = "Present only when the client declares resetEventLinksV1; admitted links come from verified publication URL fields."
+	// The proposal predates the negotiated local evidence. Take its shape
+	// from the Go DTO alongside the public event overlay.
+	arrivals := b.defs["ResetEvent"].(object)["properties"].(object)["arrivals"]
+	proposed["properties"].(object)["arrivals"] = arrivals
+	b.defs["ResetArrival"].(object)["properties"].(object)["state"] = object{"type": "string", "enum": []string{"arrived", "not_arrived", "cannot_tell"}}
 	b.defs["ResetEvent"] = proposed
 	link := overlay.Defs["ProposedResetLink"].(map[string]any)
 	link["properties"].(map[string]any)["type"].(map[string]any)["type"] = "string"

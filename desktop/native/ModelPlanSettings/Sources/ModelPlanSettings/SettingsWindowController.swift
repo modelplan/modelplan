@@ -18,8 +18,6 @@ enum SettingsWords {
         case "S": pair = ("Small", "小")
         case "M": pair = ("Medium", "中")
         case "L": pair = ("Large", "大")
-        case "graphite": pair = ("Deep graphite", "深石墨")
-        case "grey": pair = ("Original grey", "原侧框灰")
         case "teSystem": pair = ("TE · Follow system", "机械面板 · 跟随系统")
         case "teSilver": pair = ("TE · Silver", "机械面板 · 银")
         case "teBlack": pair = ("TE · Black", "机械面板 · 黑")
@@ -706,7 +704,7 @@ enum SettingsWords {
             windowVisible:window?.isVisible ?? false,windowKey:window?.isKeyWindow ?? false,
             focus:settingsAcceptanceFocus(window:window,controls:controls),
             settings:.init(selectedPane:selectedPaneID,searchLength:searchField.stringValue.count,visibleKeys:displayedKeys.map(\.rawValue)+(aliasServedInline && !displayedKeys.contains(.alias) ? [SettingKey.alias.rawValue] : []),editingAliases:editing,unsavedAliases:unsaved,popups:popups),
-            firstRun:nil,loginStateFromContext:editor.context.capabilities.login.rawValue)
+            loginStateFromContext:editor.context.capabilities.login.rawValue)
     }
     func choice(key: SettingKey, subscriptionID: String = "") -> SettingsChoiceControl? { rows[key]?.choices[subscriptionID] }
     func diagram(key: SettingKey) -> SettingsDiagramView? { rows[key]?.diagram }

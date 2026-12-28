@@ -856,7 +856,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       data.history.usage.today = { ...today, sessions: [], sessionCount: 0, projects: [], projectCount: 0 };
       expect(await receive('display', { data })).toBe(true);
       await page.locator('[data-act=page2]').click();
-      await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'Sessions can’t be linked to an account' : '会话无法归到账号');
+      await expect(page.locator('.te-where-empty')).toHaveText(locale === 'en' ? 'No session details recorded' : '没有会话明细');
       await capture('where-unlinked');
 
       // #2044: more rows than the four in view, then the longest notice over three linked and three unassigned rows.
@@ -1511,8 +1511,8 @@ test.describe('B5-KNOB localized comparison', () => {
         const marks = page.locator('[data-role=comparison-now]');
         const base = known ? 'H' : '★M';
         const restBadge = known ? (zh ? '当前 H' : 'Now H') : '★M';
-        const mark = known ? restBadge : (zh ? '推荐 ★M' : 'Recommended ★M');
-        const captions = (zh ? ['编程任务得分', '每任务 API 价', '按每任务用时'] : ['coding score', 'API $/task', 'by time/task'])
+        const mark = known ? (zh ? '当前 H' : 'now H') : (zh ? '推荐 ★M' : 'Recommended ★M');
+        const captions = (zh ? ['编程任务得分', '每任务 API 价', '每个任务耗时'] : ['coding score', 'API $/task', 'by time/task'])
           .map(caption => (zh ? '比 ' : 'vs ') + base + ' · ' + caption);
 
         await expect(page.locator('[data-role=te-verdict]')).toBeVisible();
@@ -1652,6 +1652,21 @@ test('B5-KNOB: both finishes and languages align every detent and reset to the c
         await releaseKnown();
         await dial.press('ArrowRight');
         await expect(badge).toHaveText(preview + 'XH');
+        // #3875: the current H marker must clear its caption in every preview column.
+        const columns = deck.locator('.te-comparison > div');
+        await expect(columns.locator('em')).toHaveText(Array(3).fill(zh ? '当前 H' : 'now H'));
+        const rows = await columns.evaluateAll(nodes => nodes.map(column => {
+          const marker = column.querySelector('em').getBoundingClientRect();
+          const caption = column.querySelector('small').getBoundingClientRect();
+          return {
+            gap: caption.top - marker.bottom,
+            remaining: column.getBoundingClientRect().bottom - caption.bottom,
+          };
+        }));
+        for (const row of rows) {
+          expect(row.gap, 'space below the marker').toBeGreaterThan(0);
+          expect(row.remaining, 'space below the caption').toBeGreaterThanOrEqual(0);
+        }
         await dial.click();
         await expect(badge).toHaveCount(0);
         await expectDetent('H');
@@ -1707,7 +1722,7 @@ test('macrevd-1896-4: each metric keys its reference to the current tier', async
         expect.soft((await barCells(page)).map(bar => bar.frame), context).toEqual(expectedFrames);
         const labels = await columns.evaluateAll(nodes => nodes.map(node =>
           node.querySelector('[data-role=comparison-now]')?.textContent ?? null));
-        expect.soft(labels, context).toEqual(expectedFrames.map(frame => frame < 0 ? null : 'Now H'));
+        expect.soft(labels, context).toEqual(expectedFrames.map(frame => frame < 0 ? null : 'now H'));
         if (missing === 'current' || (missing === 'preview' && state === 'preview')) {
           await expect(columns.nth(index).locator('[data-role=comparison-value]')).toHaveText('—');
         }
@@ -1811,7 +1826,7 @@ test('#2051: at MAX the English comparison note starts in lower case and fits wi
   const note = page.locator('.te-compare-head small');
   const marks = page.locator('[data-role=comparison-now]');
   await expect(note).toHaveText('compare only, nothing changes');
-  await expect(marks).toHaveText(['Now H', 'Now H', 'Now H']);
+  await expect(marks).toHaveText(['now H', 'now H', 'now H']);
   await page.evaluate(() => document.fonts.ready);
   expect(await note.evaluate(node => {
     const line = node.closest('h2').getBoundingClientRect(), own = node.getBoundingClientRect();
@@ -1821,6 +1836,24 @@ test('#2051: at MAX the English comparison note starts in lower case and fits wi
     const column = node.parentElement.getBoundingClientRect(), own = node.getBoundingClientRect();
     return node.scrollWidth <= node.clientWidth + 1 && own.left >= column.left - 1 && own.right <= column.right + 1;
   }))).toBe(true);
+});
+
+test('English preview markers follow the current tier', async ({ page }) => {
+  const { data, models } = ownerModels();
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
+  const dial = page.getByRole('button', { name: 'Effort preview' });
+  const badge = page.locator('.te-compare-head .te-badge');
+  const marks = page.locator('[data-role=comparison-now]');
+  await dial.press('ArrowLeft');
+  await expect(badge).toHaveText('Preview M');
+  await expect(marks).toHaveText(Array(3).fill('now H'));
+
+  models[0].recommended = 'high';
+  for (const level of models[0].efforts) level.star = level.effort === 'high';
+  expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+  await expect(badge).toHaveText('Preview M');
+  await expect(marks).toHaveText(Array(3).fill('now ★H'));
 });
 
 test('ruling-1216-A7-A8: English says Best value and Now, a single model has no frontier, the third page key says Where', async ({ page }) => {
@@ -1833,8 +1866,8 @@ test('ruling-1216-A7-A8: English says Best value and Now, a single model has no 
   const release = await holdCurrentLevel(page);
   await expect(page.locator('[data-role=te-frontier-label]')).toHaveText('Best value');
   await expect(page.locator('.te-compare-head .te-badge')).toHaveText('Now H');
-  await expect(page.locator('[data-role=comparison-now]')).toHaveText(['Now H', 'Now H', 'Now H']);
-  await expect(page.locator('.te-comparison')).not.toContainText(/now H/);
+  await expect(page.locator('[data-role=comparison-now]')).toHaveText(['now H', 'now H', 'now H']);
+  await expect(page.locator('.te-comparison')).not.toContainText(/Now H/);
   await release();
   // One model on the chart: its frontier would be its own line, so neither the line nor its name is drawn.
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
@@ -1888,7 +1921,8 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
     expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 237, 1]);
     near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
     near(m.gap, 10, state + ' plate to name');
-    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 344 };
+    // #3875 moves the caption baseline down 3 px to clear the marker.
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 347 };
     for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
     near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
     near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
@@ -1907,7 +1941,7 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   await check('3d');
 });
 
-test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 344, plate text at 251.5 in a box that does not move', async ({ page }) => {
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 347 (#3875), plate text at 251.5 in a box that does not move', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
@@ -1938,7 +1972,7 @@ test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plat
     for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
     for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
     expect(m.nows.length, state).toBeGreaterThan(0);
-    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 344, state + ' note baseline');
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 347, state + ' note baseline');
   };
   const release = await holdCurrentLevel(page);
   await check('rest');
@@ -2086,6 +2120,81 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const first = deck.locator('[data-role=te-subscription]').first();
       await expect(screen.locator('[data-role=quota-value]').first()).toBeVisible();
       await capture('deck-quota-overview');
+
+      const twins = teEdgeFixture('deck');
+      const [row] = twins.projection.rows;
+      const plans = [{ en: 'Pro', zh: '专业' }, { en: 'Max', zh: '旗舰' }];
+      row.accounts = plans.map((name, index) => ({
+        ...structuredClone(row.accounts[0]), subscriptionRef: 'c' + String(index).padStart(15, '0'),
+        accountLocator: null, plan: { id: name.en.toLowerCase(), name },
+      }));
+      twins.projection.rows = [row];
+      twins.subscriptions = row.accounts.map(account => ({ subscriptionRef: account.subscriptionRef,
+        accounts: [{ tool: row.id, account }] }));
+      expect(await receive('display', { data: twins })).toBe(true);
+      const labels = screen.locator('[data-role=tape-lane] > span');
+      const key = locale === 'en' ? 'en' : 'zh';
+      await expect(labels).toHaveText(plans.map(plan => row.name[key] + ' ' + plan[key]));
+      await capture('deck-quota-twins');
+      for (const [provider, prefix, tags, picture] of [
+        ['ZCode', 'GLM Coding', ['Pro', 'Max'], 'glm'],
+        ['Antigravity', 'Google AI', ['Pro', 'Ultra'], 'google'],
+        [key === 'en' ? 'Example Long Provider Name' : '示例长名称使用服务', 'Example', ['Pro', 'Max']],
+        ['Example Long Provider Name', 'Example', ['Professional', 'Enterprise']],
+      ]) {
+        row.name = { en: provider, zh: provider };
+        for (const [index, account] of row.accounts.entries()) {
+          const name = prefix + ' ' + tags[index];
+          account.plan.name = { en: name, zh: name };
+          twins.subscriptions[index].accounts[0].account = account;
+        }
+        expect(await receive('display', { data: twins })).toBe(true);
+        await expect(labels).toHaveText(tags.map(tag => provider + ' ' + tag));
+        if (picture) await capture('deck-quota-twins-' + picture);
+        for (const label of await labels.all()) {
+          const bounds = await label.evaluate(node => {
+            const [name, tag] = node.children;
+            return {
+              providerWidth: name.clientWidth,
+              providerClipped: name.scrollWidth > name.clientWidth,
+              tagInside: tag.getBoundingClientRect().right <= node.getBoundingClientRect().right,
+              tagClipped: tag.scrollWidth > tag.clientWidth,
+              overflow: getComputedStyle(tag).textOverflow,
+            };
+          });
+          expect(bounds.providerWidth).toBeGreaterThan(0);
+          if (provider !== 'ZCode') expect(bounds.providerClipped).toBe(true);
+          expect(bounds.tagInside).toBe(true);
+          expect(bounds.tagClipped).toBe(tags[0] === 'Professional');
+          expect(bounds.overflow).toBe('ellipsis');
+        }
+      }
+      // A third subscription without a plan name, or with an unrelated one, leaves the long twins apart.
+      row.accounts.push({ ...structuredClone(row.accounts[0]), subscriptionRef: 'c' + '2'.padStart(15, '0') });
+      twins.subscriptions.push({ subscriptionRef: row.accounts[2].subscriptionRef,
+        accounts: [{ tool: row.id, account: row.accounts[2] }] });
+      for (const [provider, names, tags, picture] of [
+        ['ZCode', ['GLM Coding Pro', 'GLM Coding Max', null], ['Pro', 'Max', null], 'glm-unnamed'],
+        ['Antigravity', ['Google AI Pro', 'Google AI Ultra', 'Free'], ['Pro', 'Ultra', 'Free'], 'google-free'],
+      ]) {
+        row.name = { en: provider, zh: provider };
+        for (const [index, account] of row.accounts.entries()) {
+          const name = names[index];
+          account.plan = { id: 'plan-' + index, ...name && { name: { en: name, zh: name } } };
+          twins.subscriptions[index].accounts[0].account = account;
+        }
+        expect(await receive('display', { data: twins })).toBe(true);
+        await expect(labels).toHaveText(tags.map(tag => tag ? provider + ' ' + tag : provider));
+        await capture('deck-quota-twins-' + picture);
+        const drawn = screen.locator('[data-tape-plan] > :last-child');
+        await expect(drawn).toHaveText(tags.filter(Boolean));
+        for (const tag of await drawn.all()) {
+          expect(await tag.evaluate(node => node.scrollWidth <= node.clientWidth &&
+            node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right)).toBe(true);
+        }
+      }
+      expect(await receive('display', { data: teEdgeFixture('deck') })).toBe(true);
+
       await deck.locator('[data-role=te-subscription]').nth(1).click();
       await expect(screen.locator('.te-screen-title')).toContainText(deckTools.second);
       await capture('deck-quota-single');
@@ -2742,7 +2851,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       expect(await receive('display', { data: close })).toBe(true);
       await used.hover({ force: true });
       await advanceComparisonDelay(page, 350);
-      await expect(deck.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
+      await expect(deck.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Similar' : '接近');
       await capture('models-compare-close');
     });
   }
@@ -2862,7 +2971,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(chart.locator('.unused-model')).toHaveCount(3);
       await used.hover();
       await advanceComparisonDelay(page, 350);
-      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Close' : '接近');
+      await expect(page.locator('[data-role=comparison-value]').first()).toHaveText(locale === 'en' ? 'Similar' : '接近');
       expect(await receive('display', { data: teEdgeFixture('models-unlisted') })).toBe(true);
       await page.locator('[data-act=model0]').press('Enter');
       await expect(chart).toHaveAttribute('aria-label', /Experimental Deep Reasoning 6.2/);
@@ -2883,11 +2992,18 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(page.locator('[data-role=comparison-value]').first()).toHaveText('±0%');
       await release();
       expect(await receive('display', { data: teEdgeFixture('models-empty-range') })).toBe(true);
-      await expect(chart).toHaveText(locale === 'en' ? 'No models used in this range' : '范围内没有型号记录');
+      await expect(chart).toHaveText(locale === 'en' ? 'No models used in this range' : '这段时间没有型号记录');
       expect(await receive('display', { data: teEdgeFixture('models-unscored-range') })).toBe(true);
-      await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这个范围内用过的型号没有已发布的档位');
+      await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这段时间用过的型号没有公开的档位数据');
       expect(await receive('display', { data: teEdgeFixture('models-no-chart') })).toBe(true);
       await expect(chart).toHaveText(locale === 'en' ? 'No chart data for these tiers' : '这些档位没有图表数据');
+      expect(await receive('display', { data: teEdgeFixture('models-current-high') })).toBe(true);
+      await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
+      await page.locator('[data-role=te-dial]').press('ArrowRight');
+      await expect(badge).toContainText('XH');
+      await expect(page.locator('.te-comparison em')).toHaveText(Array(3).fill(locale === 'en' ? 'now H' : '当前 H'));
+      const caption = locale === 'en' ? /^vs H · / : /^比 H · /;
+      await expect(page.locator('.te-comparison small')).toHaveText(Array(3).fill(caption));
     });
   }
 }
@@ -2940,33 +3056,38 @@ function entryCases() {
     return withEffortComparisons(data);
   };
   return [
+    { name: 'three-answers', data: () => publishedFive(models => {
+      Object.assign(models[2].efforts[1], { ability: 5, cost: .5 });
+      models[3].efforts[1].time = 15;
+    }), lit: 'Model 1', used: 5, hollow: 3, names: 7, verdict: 'stronger-cost-more',
+      answers: ['comparison-1', 'comparison-2', 'comparison-3'] },
     { name: 'all-subscriptions', data: () => comparisonFixture(5), lit: 'Model 1', used: 5, hollow: 3, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'] },
     { name: 'nine-used', data: () => comparisonFixture(9), lit: 'Model 1', used: 9, hollow: 0, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'], count: 9 },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'], count: 9 },
     { name: 'one-used', data: () => comparisonFixture(1), lit: 'Model 1', used: 1, hollow: 6, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'] },
     { name: 'subscription-own', data: () => offering([0, 2, 4, 6]), pick: '1 · Codex', lit: 'Model 1', used: 2, hollow: 2, names: 4,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-2', 'comparison-2'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2'] },
     { name: 'subscription-two', data: () => offering([0, 2]), pick: '1 · Codex', lit: 'Model 1', used: 2, hollow: 0, names: 2,
       verdict: 'stronger-cost-more', answers: ['comparison-2'] },
     // One model: its levels, the recommended one lit.
     { name: 'subscription-one', data: () => offering([0]), pick: '1 · Codex', lit: '★M', used: 1, hollow: 2, names: 3,
-      verdict: 'stronger-cost-more', answers: ['comparison-0', 'comparison-0', 'comparison-0'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-0', 'comparison-0'], levels: ['H', 'L'] },
     { name: 'nothing-used-recent', data: older, range: 'today', lit: 'Model 2', key: /Model 2/, used: 0, hollow: 8, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-0', 'comparison-0'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-2', 'comparison-0'] },
     { name: 'nothing-used-ever', data: never, lit: 'Model 9', key: /Model 9/, used: 0, hollow: 8, names: 8,
-      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-0'] },
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-0'] },
     // With no local history, "nothing used" is not known: the chart marks the strongest and no model key lights.
     { name: 'quota-only', data: noHistory, lit: 'Model 9', key: null, used: 0, hollow: 8, names: 8,
-      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-7', 'comparison-0'] },
+      verdict: 'no-stronger', answers: ['comparison-7', 'comparison-0'] },
     // The nearest of "nothing stronger" is the strongest of every offered model, so it is drawn too.
     { name: 'nothing-stronger', data: topLit, lit: 'Model 1', used: 5, names: 6, verdict: 'no-stronger',
-      answers: ['comparison-10', 'comparison-1', 'comparison-1'], hollow: 1 },
+      answers: ['comparison-10', 'comparison-1'], hollow: 1 },
     { name: 'answer-not-drawn', data: undrawn, lit: 'Model 1', used: 5, hollow: 3, names: 8,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-10'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-10'] },
     { name: 'show-all', data: () => comparisonFixture(5), showAll: true, lit: 'Model 1', used: 5, hollow: 6, names: 7,
-      verdict: 'stronger-cost-more', answers: ['comparison-1', 'comparison-1', 'comparison-1'] },
+      verdict: 'stronger-cost-more', answers: ['comparison-1'] },
   ];
 }
 
@@ -3028,6 +3149,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           const answers = page.locator('[data-role=te-answer]');
           await expect(page.locator('.te-entry-columns > span')).toHaveText(words.columns);
           expect(await answers.evaluateAll(nodes => nodes.map(node => node.dataset.modelId)), entry.name).toEqual(entry.answers);
+          if (entry.levels) await expect(answers.locator('.te-answer-tier')).toHaveText(entry.levels);
           // Every model the lower half names is on the chart, its point and name white.
           const named = await chart.locator('g.answer circle, g.lit circle').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color));
           expect(named.length, entry.name).toBeGreaterThan(1);
@@ -3230,7 +3352,7 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
       ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
     window.frames = [];
     const root = document.getElementById('cockpit');
-    const skin = createTESkin('deck', { frame: frame => window.frames.push(structuredClone(frame)) });
+    const skin = createTESkin({ frame: frame => window.frames.push(structuredClone(frame)) });
     let bridge;
     const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
     bridge = new CockpitBridge(id, location.origin, () => {}, { ...mounted.view, render: (data, at) => skin.render(deckModel(data, at)) }, () => crypto.randomUUID());
@@ -3282,18 +3404,55 @@ const onGlass = locator => locator.evaluateAll(nodes => nodes.map(node => {
 
 for (const locale of ['en', 'zh-CN']) {
   const zh = locale === 'zh-CN';
+  test(`#3529: Opus lit on Claude alone, with both Sonnet reasons and a qualified answer over nearest (${locale})`, async ({ page }) => {
+    const data = comparisonFixture(3);
+    const { details } = data;
+    const [opus, fable, sonnet] = details.publishedModels;
+    details.publishedModels = details.publication.models = [opus, fable, sonnet];
+    for (const [model, name, ability, cost, time] of [
+      [opus, 'Claude Opus 5.6', 30, 4, 30], [fable, 'Claude Fable 5.2', 35, 6, 45],
+      [sonnet, 'Claude Sonnet 5.6', 25, 2, 15],
+    ]) {
+      model.name = name;
+      Object.assign(model.efforts[1], { ability, cost, time });
+    }
+    const claude = details.subscriptions[1];
+    claude.reportedModels = [opus.id, fable.id, sonnet.id];
+    details.subscriptions = [claude];
+    data.subscriptions = [data.subscriptions[1]];
+    data.history.subscriptions = [data.history.subscriptions[1]];
+    for (const session of details.recentSessions) Object.assign(session, { source: 'claude', subscriptionRef: claude.subscriptionRef });
+    delete details.effortComparisons;
+    await openEntry(page, entryNamed('all-subscriptions'), locale, withEffortComparisons(data));
+    await expect(page.locator('g.lit .model-name')).toContainText('Opus 5.6');
+    const rows = page.locator('.te-entry-row');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAttribute('data-model-id', fable.id);
+    const winner = rows.last();
+    await expect(winner).toHaveAttribute('data-model-id', sonnet.id);
+    await expect(winner.locator('.te-entry-figure')).toHaveText(zh ? ['−17%', '×0.5其中最强', '×2.0最快'] :
+      ['−17%', '×0.5strongest', '×2.0fastest']);
+    for (const why of await winner.locator('[data-role=te-answer-why]').all()) await expect(why).toBeVisible();
+    await expect(winner).toHaveAccessibleName(zh ? /更省里最强 · 最快 · Claude Sonnet 5.6/ : /Strongest cheaper · Fastest · Claude Sonnet 5.6/);
+
+    await openEntry(page, entryNamed('all-subscriptions'), locale);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.locator('[data-role=te-answer-why]')).toHaveText(zh ? '其中最省' : 'cheapest');
+    await expect(rows).toHaveAccessibleName(zh ? /^更强里最便宜 · Model 2/ : /^Cheapest stronger · Model 2/);
+  });
+
   test(`#2855 1: the answers are a table on the Deck's grid, every row with a model and all its figures (${locale})`, async ({ page }) => {
     // Twenty times the cost and 120 % more ability: the longest figures of the table.
     const long = comparisonFixture(5);
     for (const model of long.details.publishedModels) if (model.id !== 'comparison-0') Object.assign(model.efforts[1], { ability: 22, cost: 20 });
-    for (const [entry, data] of [...['all-subscriptions', 'nothing-stronger', 'subscription-one'].map(name => [entryNamed(name)]), [entryNamed('all-subscriptions'), long]]) {
+    for (const [entry, data] of [...['all-subscriptions', 'nothing-stronger', 'subscription-one', 'three-answers'].map(name => [entryNamed(name)]), [entryNamed('all-subscriptions'), long]]) {
       await openEntry(page, entry, locale, data ? withEffortComparisons(data) : entry.data());
       const rows = page.locator('.te-entry-row');
-      await expect(rows).toHaveCount(3);
+      await expect(rows).toHaveCount(entry.answers.length);
       expect((await onGlass(page.locator('.te-entry-columns > span'))).map(at => at.x)).toEqual([150, 246, 342]);
       expect((await onGlass(rows.first().locator('.te-entry-figure'))).map(at => at.x)).toEqual([150, 246, 342]);
       const baselines = (await onGlass(page.locator('.te-entry-figure:nth-of-type(1) strong'))).map(at => at.y);
-      for (const [index, y] of [300, 322, 344].entries()) expect(Math.abs(baselines[index] - y), `row ${index}`).toBeLessThanOrEqual(1);
+      for (const [index, y] of [300, 322, 344].slice(0, entry.answers.length).entries()) expect(Math.abs(baselines[index] - y), `row ${index}`).toBeLessThanOrEqual(1);
       expect(await page.locator('.te-entry-figure, .te-entry-name').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent))).toEqual([]);
       for (const row of await rows.all()) await expect(row.locator('.te-entry-figure strong')).toHaveCount(3);
       await expect(page.locator('[data-role=te-screen]')).not.toContainText('价钱');
@@ -3396,11 +3555,11 @@ test('#2855 second review 1: the verdict and the answers speak of every model in
   await expect(page.locator('[data-role=te-verdict]')).toHaveText('Stronger ones all cost more');
   await expect(rows.first()).toHaveAttribute('data-model-id', 'comparison-9');
   await expect(answerMark(page, 9).locator('text.model-name')).toHaveText('Model 10');
-  // The fastest of all is beaten on price and ability: row 3 names it, not the lit model's "nearest".
+  // The fastest of all is beaten on price and ability and has its own row.
   await openEntry(page, entryNamed('answer-not-drawn'));
-  await expect(rows.nth(2)).toHaveAttribute('data-model-id', 'comparison-10');
-  await expect(rows.nth(2)).toContainText('×6.0');
-  await expect(rows.nth(2)).not.toContainText('nearest');
+  await expect(rows.last()).toHaveAttribute('data-model-id', 'comparison-10');
+  await expect(rows.last()).toContainText('×6.0');
+  await expect(rows.last()).not.toContainText('nearest');
   await expect(answerMark(page, 10).locator('text.model-name')).toHaveText('Model 11');
   // "Show all models" only adds drawings, also of a model no subscription offers.
   const data = comparisonFixture(5);
@@ -3548,7 +3707,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         const chart = page.locator('[data-role=te-effort-map]');
         await expect(chart).toHaveAttribute('data-view', 'wireframe');
         const [word, view3D, legend] = locale === 'en' ?
-          ['no speed', '3D', 'Floor: cost × speed · height: ability'] : ['无速度', '立体', '成本 × 速度 = 地板 · 能力 = 高度'];
+          ['no speed', '3D', 'Floor: cost × speed · height: ability'] : ['无速度', '立体', '底面：成本 × 速度 · 高度：能力'];
         await expect(page.locator('.te-screen > .te-top > .te-screen-title')).toContainText(view3D);
         await expect(page.locator('.te-map-header small')).toHaveText([legend]);
         // The mark's legend stands where "not used" stands on the flat chart.
@@ -3754,7 +3913,7 @@ for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
           header.locator('.te-map-header small').first(), header.locator('[data-role=te-model-count]')];
         const texts = locale === 'en' ?
           ['Models · 3D', '○ no speed', 'Floor: cost × speed · height: ability', `${unscored} not scored`] :
-          ['模型 · 立体', '○ 无速度', '成本 × 速度 = 地板 · 能力 = 高度', `${unscored} 个没评分`];
+          ['模型 · 立体', '○ 无速度', '底面：成本 × 速度 · 高度：能力', `${unscored} 个没评分`];
         for (const [index, part] of parts.entries()) await expect(part).toHaveText(texts[index]);
         await still(page);
         // Each part is whole, and they stand one after another inside the row.
@@ -3783,6 +3942,37 @@ for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
 // Pictures for the second design review: the states one action past rest, and those it had no picture of.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: Models entry combined reasons #3529 ${finish} ${locale}`, async ({ page }) => {
+      const data = publishedFive(models => {
+        Object.assign(models[1].efforts[1], { ability: 20, cost: .5, time: 15 });
+      });
+      const receive = await openEntry(page, entryNamed('all-subscriptions'), locale, data);
+      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+      await still(page);
+      await page.evaluate(() => document.fonts.ready);
+      const row = page.locator('.te-entry-row');
+      await expect(row).toHaveCount(1);
+      await expect(row).toHaveAttribute('data-model-id', 'comparison-1');
+      const cells = row.locator('.te-entry-figure');
+      await expect(cells.locator('strong')).toHaveText(['+100%', '×0.5', '×2.0']);
+      const reasons = locale === 'en' ? ['cheapest', 'strongest', 'fastest'] : ['其中最省', '其中最强', '最快'];
+      await expect(row.locator('[data-role=te-answer-why]')).toHaveCount(reasons.length);
+      for (const [column, reason] of reasons.entries()) {
+        const cell = cells.nth(column);
+        const why = cell.locator('[data-role=te-answer-why]');
+        await expect(why).toHaveText(reason);
+        await expect(why).toBeVisible({ timeout: 1000 });
+        const box = await cell.boundingBox(), label = await why.boundingBox();
+        expect(label.x).toBeGreaterThanOrEqual(box.x);
+        expect(label.x + label.width).toBeLessThanOrEqual(box.x + box.width);
+        expect(label.y).toBeGreaterThanOrEqual(box.y);
+        expect(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
+      }
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      if (out) await page.locator('[data-role=te-deck]').screenshot({
+        path: join(out, `models-entry-combined-reasons-${finish}-${locale}-1x.png`), scale: 'device', animations: 'disabled' });
+    });
+
     test(`TE display visual evidence: Models entry further states ${finish} ${locale}`, async ({ page }) => {
       test.setTimeout(120000);
       const out = process.env.COCKPIT_TE_VISUAL_OUT;
@@ -3975,7 +4165,7 @@ test('#2855 third review R2: the hint offers 3D if and only if a press on Models
 
 test('#2855 third review R3: "cheapest" stays, beside the cost where the ability has no room for it', async ({ page }) => {
   const row = page.locator('[data-role=te-answer][data-answer=cheapestStronger]');
-  const why = row.locator('[data-role=te-answer-why]');
+  const why = row.locator('[data-role=te-answer-why][data-column="0"]');
   const place = () => why.evaluate(node => {
     const cells = [...node.closest('.te-entry-row').querySelectorAll('.te-entry-figure')];
     const at = cells.indexOf(node.parentElement);
@@ -4176,20 +4366,20 @@ for (const locale of ['en', 'zh-CN']) {
     const published = (change = () => {}) => () => named(publishedFive(change));
     const plans = change => () => named(plansUpTo(5, change));
     const words = (en, zh) => locale === 'en' ? en : zh;
-    for (const [state, { entry = 'all-subscriptions', data, showAll = false, lit, note = false, rows = 3 }, said] of [
+    for (const [state, { entry = 'all-subscriptions', data, showAll = false, lit, note = false, rows = 1 }, said] of [
       ['cost more', { data: published() }, words('Stronger ones all cost more', '更强的都更贵')],
       ['costs less', { data: published(models => { models[1].efforts[1].cost = .5; }) },
         words('A stronger one costs less', '有更强的还更便宜')],
       ['costs the same', { data: published(models => { models[1].efforts[1].cost = 1; }) },
         words('A stronger one costs the same', '有更强的，成本一样')],
-      ['nothing stronger', { data: published(models => { models[0].efforts[1].ability = 90; }) }, words('Nothing stronger', '没有更强的')],
-      ['plans, nothing stronger', { data: plans(), showAll: true, lit: 4 },
+      ['nothing stronger', { data: published(models => { models[0].efforts[1].ability = 90; }), rows: 2 }, words('Nothing stronger', '没有更强的')],
+      ['plans, nothing stronger', { data: plans(), showAll: true, lit: 4, rows: 2 },
         words('In your plans: nothing stronger', '订阅内没有更强的')],
       ['plans, cost more, provisional', { data: plans(models => {
         models[5].efforts[1].cost = .5;
         Object.assign(models[10].efforts[1], { ability: 95, provisional: true });
       }), showAll: true, note: true }, words('In your plans: stronger ones all cost more', '订阅内更强的都更贵')],
-      ['levels', { entry: 'subscription-one', data: () => named(entryNamed('subscription-one').data()) },
+      ['levels', { entry: 'subscription-one', data: () => named(entryNamed('subscription-one').data()), rows: 2 },
         words('Stronger levels all cost more', '更强的档位都更贵')],
     ]) {
       const receive = await openEntry(page, entryNamed(entry), locale, data());

@@ -219,7 +219,11 @@ import XCTest
     func testTheCommunityPageNeverAsksForTheDeck() throws {
         let owner = try makeOwner()
         owner.makeDeck = { _, _ in XCTFail("a community page has no TE deck"); throw NativeDeckResources.Failure.layout }
-        try assertWebShell(try built(owner, edition: "community"), "community")
+        let page = try built(owner, edition: "community")
+        XCTAssertNil(page.window, "prewarm must not mount a community page")
+        page.open()
+        XCTAssertNil(page.window, "a Deck request must not fall back to the retired web shell")
+        XCTAssertFalse(page.hasNativeDeck)
         XCTAssertEqual(owner.nativeDeckRefusals, [])
     }
 }

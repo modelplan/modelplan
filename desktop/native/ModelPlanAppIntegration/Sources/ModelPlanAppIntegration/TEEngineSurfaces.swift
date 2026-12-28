@@ -26,6 +26,8 @@ import ModelPlanWire
 
     /// `display` may read differently now.
     var onChange: (() -> Void)?
+    /// Return the Deck and widget to now when a held instant cannot be refreshed.
+    var onPreviewFailure: ((Date) -> Void)?
 
     private let store: EngineStore
     private let client: any EngineClient
@@ -36,6 +38,8 @@ import ModelPlanWire
     private var preferences: SettingsPreferences?
     private var widgetWanted = false
     private var glanceWanted = false
+    /// Keep the opening through a superseded request until the current query answers or Glance closes.
+    private var glanceOpening = false
     private var slots = TEEngineSurfaces.minimumSlots
     private var suspended = false
     private var closed = false
@@ -46,7 +50,10 @@ import ModelPlanWire
     /// Names the one request whose reply still counts.
     private var generation: UInt64 = 0
     private var requestTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    /// The accepted answer owns this timer, even while a replacement is in flight.
     private var wakeTask: Task<Void, Never>?
+    private var appliedExpiries = 0
     /// The replies that arrived while a query of this feed was running.
     private var arrivals: [Arrival] = []
     private var running = 0
@@ -56,6 +63,8 @@ import ModelPlanWire
     /// last previewed ones, stay until the answer for this instant is there.
     private var previewed: Date?
     private var previewedRows: Accepted?
+    /// The held instant needs a fresh answer even if another query supersedes the one started by the clock.
+    private var previewExpired = false
     private var previewTask: Task<Void, Never>?
 
     init(store: EngineStore, client: any EngineClient, seen: @escaping @MainActor () -> [String]?,
@@ -70,13 +79,16 @@ import ModelPlanWire
         attachment = store.attach(self)
     }
 
-    deinit { requestTask?.cancel(); wakeTask?.cancel(); previewTask?.cancel() }
+    deinit { requestTask?.cancel(); retryTask?.cancel(); wakeTask?.cancel(); previewTask?.cancel() }
 
     // MARK: What a face reads
 
     var display: Display {
         if !suspended, let delivery = liveDelivery {
-            if let accepted, accepted.delivery == delivery { return Display(surfaces: shown(accepted), unread: unread) }
+            if let accepted, accepted.delivery == delivery {
+                let glance = accepted.surfaces.glanceExpiries?.prefix(appliedExpiries).last?.glance
+                return Display(surfaces: shown(accepted, glance: glance), unread: unread)
+            }
             return Display(surfaces: failed ? WireOfflineSurfaces.unreadable : WireOfflineSurfaces.loading, unread: unread)
         }
         switch store.snapshot.connection {
@@ -96,17 +108,21 @@ import ModelPlanWire
     /// The rows without a subscription hidden since the answer. The widget keeps its other tiles; the Glance, whose sentence
     /// speaks of all of them, waits for the next answer. "+N" does not name the subscriptions it counts: one hidden since
     /// may be among them, so it goes until the next answer.
-    private func shown(_ answer: Accepted) -> WireSurfaces {
+    private func shown(_ answer: Accepted, glance replacement: WireSurface? = nil) -> WireSurfaces {
         let surfaces = answer.surfaces, loading = WireOfflineSurfaces.loading
+        let glance = replacement ?? surfaces.glance
         let hidden = preferences?.subscriptions.hiddenIDs ?? [], countIsKnown = hidden.isSubset(of: answer.hidden)
         func stays(_ row: WireSurfaceRow) -> Bool { row.kind == .rest ? countIsKnown : !hidden.contains(row.memberId) }
         func isWhole(_ surface: WireSurface) -> Bool { surface.rows.allSatisfy(stays) && surface.restRows.allSatisfy(stays) }
         let old = surfaces.widget, rows = old.rows.filter(stays)
-        if isWhole(surfaces.glance), isWhole(old) { return surfaces }
+        if replacement == nil, isWhole(glance), isWhole(old) { return surfaces }
         // No subscription is left: the next answer says what stands here.
-        let widget = rows.contains { !$0.memberId.isEmpty } ? try? WireSurface(state: old.state, title: old.title, range: old.range,
-            sentence: old.sentence, note: old.note, rows: rows, restRows: old.restRows.filter(stays), days: old.days) : nil
-        return (try? WireSurfaces(glance: isWhole(surfaces.glance) ? surfaces.glance : loading.glance, widget: widget ?? loading.widget,
+        var widget: WireSurface? = old
+        if !isWhole(old) {
+            widget = rows.contains { !$0.memberId.isEmpty } ? try? WireSurface(state: old.state, title: old.title, range: old.range,
+                sentence: old.sentence, note: old.note, rows: rows, restRows: old.restRows.filter(stays), days: old.days) : nil
+        }
+        return (try? WireSurfaces(glance: isWhole(glance) ? glance : loading.glance, widget: widget ?? loading.widget,
                                   nextChangeAt: surfaces.nextChangeAt, at: surfaces.at)) ?? loading
     }
 
@@ -117,6 +133,7 @@ import ModelPlanWire
     /// `visible` is the usable area of the display the Glance opens on; nil once it is closed.
     func setGlance(on visible: CGRect?) {
         demand {
+            if visible == nil || !glanceWanted { glanceOpening = visible != nil }
             glanceWanted = visible != nil
             if let visible { slots = Self.glanceSlots(usableHeight: visible.height) }
         }
@@ -134,9 +151,9 @@ import ModelPlanWire
     private var wanted: Bool { widgetWanted || glanceWanted }
 
     private func demand(_ change: () -> Void) {
-        let before = (wanted, slots)
+        let before = (wanted, slots, glanceOpening)
         change()
-        guard before != (wanted, slots) else { return }
+        guard before != (wanted, slots, glanceOpening) else { return }
         if !wanted { forget() }
         ask()
         if !wanted { onChange?() }
@@ -174,6 +191,7 @@ import ModelPlanWire
         let next = date.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded(.down)) }
         guard next != previewed else { return }
         previewed = next
+        previewExpired = false
         if next == nil { previewedRows = nil }
         askPreview()
     }
@@ -229,20 +247,27 @@ import ModelPlanWire
     // MARK: Requests
 
     private func forget() {
-        accepted = nil
+        clearAnswer()
         failed = false
         previewTask?.cancel()
         previewTask = nil
         previewedRows = nil
     }
 
-    /// Retires the running request and the timer, then asks again when a face may have rows.
+    private func clearAnswer() {
+        wakeTask?.cancel()
+        wakeTask = nil
+        appliedExpiries = 0
+        accepted = nil
+    }
+
+    /// Retires the request and its retry, then asks again when a face may have rows.
     private func ask() {
         generation &+= 1
         requestTask?.cancel()
         requestTask = nil
-        wakeTask?.cancel()
-        wakeTask = nil
+        retryTask?.cancel()
+        retryTask = nil
         guard !closed, !suspended, wanted, preferences != nil, liveDelivery != nil else { return }
         let token = generation
         requestTask = Task { [weak self] in await self?.run(token) }
@@ -252,15 +277,17 @@ import ModelPlanWire
         // Consent can go between the decision to ask and this turn.
         guard token == generation, let delivery = liveDelivery, let preferences else { return }
         do {
-            let reply = try await send(try query(preferences))
+            let reply = try await send(try query(preferences, glanceOpened: glanceOpening ? true : nil))
             guard token == generation else { return }
             requestTask = nil
             // A clear is on its way; it asks again.
             guard reply.delivery == delivery, liveDelivery == delivery else { return }
+            glanceOpening = false
             let surfaces = reply.envelope.data
+            clearAnswer()
             accepted = Accepted(surfaces: surfaces, delivery: delivery, hidden: preferences.subscriptions.hiddenIDs)
             failed = false
-            wake(at: surfaces.nextChangeAt, token: token)
+            wake(at: surfaces.nextChangeAt)
         } catch {
             guard token == generation else { return }
             requestTask = nil
@@ -271,7 +298,7 @@ import ModelPlanWire
             case .unsupportedCapability?: break
             default: askLater(Self.retryDelay, token: token)
             }
-            accepted = nil
+            clearAnswer()
             failed = true
         }
         onChange?()
@@ -293,7 +320,7 @@ import ModelPlanWire
         return reply
     }
 
-    /// Asks for the previewed instant. What is drawn stays until the answer, and also when there is none.
+    /// Asks for the previewed instant. The last preview stays until the answer unless its clock deadline has passed.
     private func askPreview() {
         previewTask?.cancel()
         previewTask = nil
@@ -307,35 +334,66 @@ import ModelPlanWire
                     guard !Task.isCancelled, self.previewed == at, reply.delivery == delivery, self.liveDelivery == delivery else { return }
                     self.previewedRows = Accepted(surfaces: reply.envelope.data, delivery: delivery,
                                                   hidden: preferences.subscriptions.hiddenIDs)
+                    self.previewExpired = false
                     self.onChange?()
                     return
                 } catch EngineClientError.localBusy {
                     // The open Deck's own queries take the same few places; the strip may rest here, so ask again.
                     try? await Task.sleep(for: .milliseconds(200))
-                } catch { return }
+                } catch {
+                    guard !Task.isCancelled, let self, self.previewed == at, self.previewExpired else { return }
+                    self.preview(at: nil)
+                    self.onPreviewFailure?(at)
+                    return
+                }
             }
         }
     }
 
-    private func query(_ preferences: SettingsPreferences, at: WireTimestamp? = nil) throws -> WireSurfacesQueryParams {
+    private func query(_ preferences: SettingsPreferences, glanceOpened: Bool? = nil,
+                       at: WireTimestamp? = nil) throws -> WireSurfacesQueryParams {
         let aliases = try preferences.subscriptionSettings.sorted { $0.key < $1.key }
             .filter { !$0.value.alias.isEmpty }
             .map { try WireSurfaceAlias(memberId: $0.key, alias: $0.value.alias) }
         return try WireSurfacesQueryParams(order: preferences.subscriptions.order,
             hidden: preferences.subscriptions.hiddenIDs.sorted(), seen: seen(), aliases: aliases,
             basis: WireSurfaceBasis(rawValue: preferences.percentageMode.rawValue),
-            timeZone: TimeZone.current.identifier, glanceSlots: slots, at: at)
+            timeZone: TimeZone.current.identifier, glanceSlots: slots, glanceOpened: glanceOpened, at: at)
     }
 
-    /// Asks again at the first instant the rows read differently from the clock alone. At least a second apart, so an
-    /// instant that has already passed cannot turn into a busy loop.
-    private func wake(at stamp: WireTimestamp?, token: UInt64) {
-        guard let next = EngineResetTimestampContract.date(stamp) else { return }
-        askLater(.seconds(max(1, next.timeIntervalSince(now()))), token: token)
+    /// Apply all deadlines already reached, including those passed in transit. Only the query
+    /// is throttled to a second. Later expiries still have to fire while that query is pending.
+    private func wake(at stamp: WireTimestamp?) {
+        let instant = now()
+        var wait = EngineResetTimestampContract.date(stamp).map { max(1, $0.timeIntervalSince(instant)) }
+        let expiries = accepted?.surfaces.glanceExpiries ?? []
+        for expiry in expiries.dropFirst(appliedExpiries) {
+            guard let at = EngineResetTimestampContract.date(expiry.at) else { break }
+            let remaining = at.timeIntervalSince(instant)
+            if remaining > 0 {
+                wait = min(wait ?? remaining, remaining)
+                break
+            }
+            appliedExpiries += 1
+        }
+        guard let wait else { return }
+        wakeTask = Task { [weak self, sleep] in
+            do { try await sleep(.seconds(wait)); try Task.checkCancellation() } catch { return }
+            guard let self else { return }
+            let before = self.appliedExpiries
+            self.wake(at: nil)
+            if self.requestTask == nil, self.retryTask == nil { self.ask() }
+            // The old projection has expired. Show the current rows until the held instant has a fresh answer.
+            let hadPreview = self.previewedRows != nil
+            self.previewedRows = nil
+            self.previewExpired = self.previewed != nil
+            self.askPreview()
+            if hadPreview || self.appliedExpiries != before { self.onChange?() }
+        }
     }
 
     private func askLater(_ wait: Duration, token: UInt64) {
-        wakeTask = Task { [weak self, sleep] in
+        retryTask = Task { [weak self, sleep] in
             do { try await sleep(wait); try Task.checkCancellation() } catch { return }
             guard let self, self.generation == token else { return }
             self.ask()
