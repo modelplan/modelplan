@@ -112,6 +112,71 @@ func total(l ImportLedger, source string) (reqs int, out int64) {
 	return
 }
 
+func TestImportPruningBetweenSourceCommits(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		foreign bool
+		want    int
+	}{
+		{"same import", false, 2},
+		{"intervening import", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			adm := both()
+			f.codexLog("rollout-old.jsonl", -4)
+			f.claudeLog("old.jsonl", -2)
+			f.run(7, adm)
+			l, _ := LoadImported(f.cache)
+			oldest := day(t0.AddDate(0, 0, -4))
+			for len(l.Rows) < maxRows {
+				l.Rows = append(l.Rows, PerfRow{Origin: OriginImport, Source: "claude-code",
+					GrantEpoch: currentEpoch(*adm, "claude-code"), Day: day(t0.AddDate(0, 0, -2)),
+					Model: fmt.Sprint(len(l.Rows)), ObservedRequests: 1})
+			}
+			if err := writeImported(f.cache, l); err != nil {
+				t.Fatal(err)
+			}
+			f.now = f.now.AddDate(0, 0, 2)
+			f.claudeLog("new.jsonl", 3)
+			f.codexLog("rollout-new.jsonl", 2.25, 3)
+			ctx := context.Background()
+			opt := ImportOptions{Days: 7, Now: f.now, Admission: adm, Claude: &ImportRoot{Dir: f.claude}, Codex: &ImportRoot{Dir: f.home}}
+			opt.Guard = func(tool string, commit func() error) error {
+				if tool == "codex" {
+					afterClaude, _ := LoadImported(f.cache)
+					if c := afterClaude.Coverage["codex"]; day(c.From) <= oldest || !c.Through.Equal(t0.AddDate(0, 0, 2)) {
+						t.Fatalf("Claude did not prune the oldest Codex day: %+v", c)
+					}
+					if tc.foreign {
+						// A second importer owns only the first of the two new requests.
+						_, err := Import(ctx, f.cache, ImportOptions{Days: 1, Now: f.now.AddDate(0, 0, -1), Admission: adm, Codex: opt.Codex})
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return commit()
+			}
+			_, err := Import(ctx, f.cache, opt)
+			if tc.foreign {
+				if err == nil || !strings.Contains(err.Error(), "import coverage changed") {
+					t.Fatalf("expected coverage conflict, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			l, ok := LoadImported(f.cache)
+			if !ok || len(l.Rows) != maxRows || !l.Coverage["claude-code"].Through.Equal(f.now) {
+				t.Fatal("Claude's extension was not saved at the row cap")
+			}
+			if n, out := total(l, "codex"); n != tc.want || out != int64(tc.want*300) {
+				t.Fatalf("Codex got %d requests and %d output tokens, want %d requests", n, out, tc.want)
+			}
+		})
+	}
+}
+
 func TestAuditImportCommitRaces(t *testing.T) {
 	if cache := os.Getenv("MODELPLAN_AUDIT_IMPORT_CACHE"); cache != "" {
 		utc(t)

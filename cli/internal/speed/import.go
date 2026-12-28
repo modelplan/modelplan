@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -712,7 +713,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		return j.live != nil && !sameEpoch(currentEpoch(j.live(), j.source), j.epoch)
 	}
 	committed := false
-	for _, j := range active {
+	for i, j := range active {
 		j := j
 		if j.withdrawn || j.unreadable {
 			continue
@@ -726,7 +727,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 				skip(j)
 				return nil
 			}
-			err := commitImport(ctx, cache, j, o.Auto, now, adm, &committed)
+			err := commitImport(ctx, cache, j, o.Auto, now, adm, &committed, active[i+1:]...)
 			if errors.Is(err, errImportCancelled) {
 				res.Cancelled = true
 				return nil
@@ -1263,7 +1264,7 @@ func (b *wholeBuf) put() {
 }
 
 // commitImport merges one source's rows and coverage into imported.json under perf.lock.
-func commitImport(ctx context.Context, cache string, j *importJob, auto bool, now time.Time, adm consent.Admission, committed *bool) error {
+func commitImport(ctx context.Context, cache string, j *importJob, auto bool, now time.Time, adm consent.Admission, committed *bool, following ...*importJob) error {
 	epoch := currentEpoch(adm, j.source) // re-checked inside the consent fence
 	if epoch == nil {
 		j.status = StatusNoConsent
@@ -1417,6 +1418,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		t := now.UTC().Truncate(time.Second)
 		led.AutoRan = &t
 	}
+	beforePrune := maps.Clone(led.Coverage)
 	led.prune(now)
 	*committed = true
 	if len(j.usage) > 0 {
@@ -1431,7 +1433,18 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 			return err
 		}
 	}
-	return writeImported(cache, led)
+	if err := writeImported(cache, led); err != nil {
+		return err
+	}
+	// Pruning can advance or remove another source's span. Carry forward
+	// only this commit's changes, under the same lock as the write. A span
+	// already changed by another importer must still fail the later check.
+	for _, next := range following {
+		if reflect.DeepEqual(beforePrune[next.source], next.baseCoverage) {
+			next.baseCoverage = led.Coverage[next.source]
+		}
+	}
+	return nil
 }
 
 func markAutoRan(cache string, now time.Time, resets int64) error {
