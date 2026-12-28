@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: MIT
+import AppKit
+import WebKit
+import XCTest
+@testable import ModelPlanCockpitWeb
+import ModelPlanEngineClient
+import ModelPlanEngineStore
+import ModelPlanSettings
+import ModelPlanTEShell
+import ModelPlanWire
+@testable import ModelPlanAppIntegration
+
+/// #2976: the one-page first run in its own window: the list, one tool's consent, no tool found and an engine that failed.
+/// The window, the page and its words come from the app's own host over invented facts; nothing on this Mac is read.
+/// With TEFIRSTRUN_WINDOW_OUTPUT the same test also draws every state in silver and black, English and Chinese: the design
+/// capture 2976-te-first-run (design-capture-pilot/DesignCapture2976.swift) sets it.
+@MainActor final class FirstRunWindowTests: XCTestCase {
+    private struct Scene { let name: String, focus: String?, engine: SettingsWindowHost.FirstRunEngine, tools: Bool, shows: String }
+    private static let scenes = [
+        Scene(name: "list", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex]"),
+        Scene(name: "consent", focus: "codex", engine: .ready, tools: true, shows: "[data-first-consent=codex]"),
+        Scene(name: "none", focus: nil, engine: .ready, tools: false, shows: "[data-role=te-no-tool]"),
+        Scene(name: "failed", focus: nil, engine: .failed, tools: false, shows: "[data-role=te-first-failed]"),
+    ]
+
+    private func repository() -> URL {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        return root
+    }
+    private func capture(_ name: String) throws -> Data {
+        try Data(contentsOf: repository().appendingPathComponent("schema/app-cli/captures/" + name))
+    }
+
+    private func facts(tools: Bool) throws -> WireConsentFacts {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: capture("WireConsentFacts.json")) as? [String: Any])
+        let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
+        let paths = [("codex.runtime_usage", "codex", "runtime_rpc", "unset"), ("claude.account_usage.saved_login", "claude", "saved_login_api", "unset"),
+                     ("kiro.runtime_usage", "kiro", "runtime_rpc", "allowed"), ("antigravity.local_history", "antigravity", "local_log", "unset")]
+        object["scopes"] = (tools ? paths : []).map { id, tool, route, state -> [String: Any] in
+            var scope = base
+            scope["scope"] = id; scope["tool"] = tool; scope["route"] = route; scope["state"] = state; scope["detected"] = true
+            scope["retired"] = false; scope["defaultCheck"] = false; scope["cleanupPending"] = false
+            scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
+            return scope
+        }
+        object["readerRoutes"] = [[String: Any]]()
+        return try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    private func webView(in view: NSView) -> WKWebView? {
+        if let web = view as? WKWebView { return web }
+        for child in view.subviews { if let web = webView(in: child) { return web } }
+        return nil
+    }
+
+    private func wait(for selector: String, in web: WKWebView, _ what: String) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        var shown = false
+        while !shown, ContinuousClock.now < deadline {
+            shown = (try? await web.callAsyncJavaScript("await document.fonts.ready; return document.querySelector(selector) !== null",
+                arguments: ["selector": selector], in: nil, contentWorld: .page)) as? Bool ?? false
+            if !shown { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertTrue(shown, "\(what): the page shows \(selector)")
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// The whole window, title bar included, at 2x. The web view draws in another process, so its own picture is laid in.
+    private func picture(_ window: NSWindow, web: WKWebView, file: String, into folder: URL) async throws -> [String: Any] {
+        window.displayIfNeeded()
+        let chrome = try XCTUnwrap(window.contentView?.superview, file)
+        let bounds = chrome.bounds
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
+            pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = bounds.size
+        chrome.cacheDisplay(in: bounds, to: bitmap)
+        let configuration = WKSnapshotConfiguration()
+        configuration.snapshotWidth = NSNumber(value: Double(web.bounds.width) * 2)
+        let page = try await web.takeSnapshot(configuration: configuration)
+        // In window coordinates, because the title bar's own view can be flipped.
+        let place = web.convert(web.bounds, to: nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        page.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+        return ["file": file, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    func testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine() async throws {
+        let folder = ProcessInfo.processInfo.environment["TEFIRSTRUN_WINDOW_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let official = repository().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        let layout = try TELayout.decode(Data(contentsOf: repository().appendingPathComponent("desktop/shared/te/layout/windows.layout.json")))
+        let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: capture("WireRowsSnapshot.json"))
+        let application = NSApplication.shared
+        let appearance = application.appearance
+        defer { application.appearance = appearance }
+        SettingsFramePreview.configureTypography()
+        var images = [[String: Any]]()
+        for finish in folder == nil ? [.silver] : TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for english in folder == nil ? [true] : [true, false] {
+                for scene in Self.scenes {
+                    let file = "first-run-\(scene.name)-\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
+                    let profile = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-capture-" + UUID().uuidString)
+                    addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+                    let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [english ? "en-US" : "zh-CN"])
+                    _ = try await store.update {
+                        $0.te.appearance = finish == .black ? .night : .day
+                        $0.motion = .on
+                    }
+                    let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, makeGrant: { intent in
+                        try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
+                                  allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, keychain: nil)
+                    })
+                    if scene.engine == .ready { entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools)) }
+                    let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
+                    await settings.reload()
+                    let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {}, scopeConsentEntry: entry)
+                    host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: .firstRun) }
+                    host.firstRunEngine = { scene.engine }
+                    await host.prepareFirstRun()
+                    XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
+                    let window = try XCTUnwrap(host.firstRunWindow, file)
+                    let web = try XCTUnwrap(window.contentView.flatMap(webView(in:)), file)
+                    try await wait(for: scene.shows, in: web, file)
+                    if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
+                    host.closeFirstRun()
+                }
+            }
+        }
+        guard let folder else { return }
+        let data = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: folder.appendingPathComponent("manifest.json"))
+    }
+}
