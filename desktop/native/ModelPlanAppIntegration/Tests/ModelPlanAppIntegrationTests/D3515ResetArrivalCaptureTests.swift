@@ -405,6 +405,21 @@ import ModelPlanWire
             let said = try XCTUnwrap(row(), "\(state.name): no reset row")
             XCTAssertTrue(said.value.contains(language == .english ? state.title.english : state.title.chinese),
                           "\(state.name): \(said.value)")
+            let content = try XCTUnwrap(host.cardContent(for: Self.a))
+            let week = try XCTUnwrap(content.rows.first { $0.id == "quota:week" })
+            if state.outOfDate {
+                XCTAssertEqual(said.detail, "")
+            } else {
+                XCTAssertEqual(week.remainingFraction, 0.8, state.name)
+                let headline = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
+                XCTAssertEqual(headline.value, language == .english ? "Quota available" : "现在有额度可用", state.name)
+                if state.name != "confirmed-cannot-tell" {
+                    XCTAssertEqual(said.detail, language == .english ? "This Mac now reads the new weekly period"
+                                                                    : "本机已读到新的每周周期", state.name)
+                }
+                XCTAssertFalse(content.rows.contains { $0.id == "te.conclusion" &&
+                    ($0.value.contains("Can't read") || $0.value.contains("读不到")) }, state.name)
+            }
             try presentSyntheticHostCard(host, id: Self.a)
             try write(try draw(card: host.card), to: file)
         } catch { failure = error }
