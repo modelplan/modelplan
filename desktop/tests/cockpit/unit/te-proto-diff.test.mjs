@@ -59,6 +59,8 @@ test('the report lists the verdict, every unexplained diff and the pixel numbers
   pixels:[{state:'quota-4plans',theme:'silver',interaction:'base',part:null,diffPixels:120,total:1000,ratio:0.12,image:'states/x.png'}],
   missing:[{part:'tape',state:'quota-4plans',side:'proto'}],errors:[]});
  assert.match(md,/Verdict: DIFFERENT/);
+ assert.match(md,/Prototype evidence for pages without a state table/);
+ assert.doesNotMatch(md,/tables are the contract/);
  assert.match(md,/knob/);assert.match(md,/12\.00%/);assert.match(md,/known/);assert.match(md,/tape/);
  assert.match(renderReport({meta:{},diffs:[],pixels:[],missing:[],errors:[]}),/Verdict: ZERO-DIFF/);
 });

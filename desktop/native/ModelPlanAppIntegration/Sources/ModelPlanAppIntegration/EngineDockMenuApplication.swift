@@ -185,6 +185,10 @@ struct StatusNoticePresentation {
     /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
     private var uncleanQuitMarker: UncleanQuitMarker?
     private var lifecycleCoordinator: AppLifecycleCoordinator?
+    // One foreground request covers all the rows pressed while this delivery is becoming ready.
+    private var waitingRetries: Set<String> = []
+    /// Times the OS gate has closed: a press sent before one of them is dropped.
+    private var gateClosures = 0
     /// Recovery step 6: the engine stopped on its own and the supervisor has not brought it back yet.
     var lifecycleEngineStopped: Bool {
         guard case .stopped(let reason) = lifecycleState?.connection else { return false }
@@ -258,16 +262,46 @@ struct StatusNoticePresentation {
     private let makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)?
     private var console: (any EngineRowsConsoleSurface)?
     private var firstRunFlow: CommunityConnectionFlow?
-    /// First run v1 (owner OK 2026-11-12, D216). Setup is "active" from launch until Done saves it: the guide window is
-    /// up, the menu bar icon says "setting up", and the Quota Gauges and the cockpit prewarm wait.
-    /// It starts at the real launch (`beginSetupAtLaunch`), so compositions that never launch the guide are unchanged.
+    /// #2976: setup is "active" from launch until the first-run page has been shown once. Normally that is the same moment;
+    /// while the consent gate does not pass, no page is shown, the engine does not start, the menu bar icon says "setting
+    /// up", and the Quota Gauges and the cockpit prewarm wait.
+    /// It starts at the real launch (`beginSetupAtLaunch`), so compositions that never launch the page are unchanged.
     var setupActive: Bool { setupLaunched && settings.editor.snapshot?.preferences.onboarding.completed == false }
+    /// Nothing else opens by itself while the first run is due or on screen.
+    private var firstRunHoldsLaunch: Bool { setupActive || firstRunFlow?.isPresentingSetup == true }
+    /// Set by the app entry with the real engine. Without it (a fake client in a test) there is no store to ask for.
+    var firstRunConsentGate: FirstRunConsentGate?
+    private var consentGateTask: Task<Bool, Never>?
+    private var consentGatePassed = false
+    /// The last attempt to confirm the permission store ended without one. The menu says so until the next attempt.
+    private var consentGateFailed = false { didSet { if oldValue != consentGateFailed { renderMenu() } } }
+    /// #2976: nothing is read before a tool's own consent. A profile that has not seen the first run may show it, and may
+    /// start the engine, only after the engine's permission store waits for each tool. Seen is saved only after that, so a
+    /// profile that has seen it needs no second look.
+    func passFirstRunConsentGate() async -> Bool {
+        if consentGatePassed { return true }
+        if let consentGateTask { return await consentGateTask.value }
+        guard let gate = firstRunConsentGate else { return true }
+        let store = foundationStore
+        let task = Task { @MainActor in
+            if await store.snapshot().preferences.onboarding.completed { return true }
+            do { try await gate.requireConsent(); return true } catch {
+                DiagnosticsLog.shared.notice("consent", "first run gate failed error=\(DiagnosticsLog.errorName(error))")
+                return false
+            }
+        }
+        consentGateTask = task
+        consentGateFailed = false
+        let passed = await task.value
+        consentGateTask = nil
+        if passed { consentGatePassed = true } else { consentGateFailed = true }
+        return passed
+    }
     private(set) var setupLaunched = false
     /// The launch opens the OS gate before the saved setup mark is read. Until it is, `setupActive` cannot tell a first
     /// run from a set-up profile, so the Quota Gauges wait.
     private var onboardingUnresolved = false
-    /// The launch's setup: if the saved mark says setup is not finished, the guide window, the "setting up" menu bar
-    /// state and the held Quota Gauges and prewarm all start here, before the reader is asked for anything.
+    /// The launch's setup: if the saved mark says the first run was not shown, its page starts here, before the engine.
     func beginSetupAtLaunch() async {
         guard !terminating, settings.editor.snapshot?.preferences.onboarding.completed == false else { return }
         setupLaunched = true; renderMenu()
@@ -286,8 +320,6 @@ struct StatusNoticePresentation {
         let language = settings.editor.snapshot?.preferences.language ?? .fallback
         presentSettingsRecoveryNotice(SettingsRecoveryNotice.message(recovery, original: status.path, language: language))
     }
-    /// The local presence check that lists tool rows before the reader answers (E2). Tests replace it.
-    public var firstRunPresence: FirstRunPresenceDetector = .live()
     /// Set by the cockpit factory: starts the cockpit prewarm that the first launch held back (E4).
     public var releaseCockpitPrewarm: (@MainActor () -> Void)?
     /// macrevc-844-1: the cockpit plugin choices and sampler, once the saved file is read (CockpitPluginBridge).
@@ -301,9 +333,8 @@ struct StatusNoticePresentation {
     /// b8-owner-55: feeds the cockpit the engine's detection list.
     var cockpitDetection: CockpitDetectionBridge?
     private var prewarmReleased = false
-    private var setupScanObserver: UUID?
     /// Done with nothing read yet: the widget appears when the first tool is read, then Find Quota Gauges runs once.
-    private(set) var pendingFirstWidget: Bool?
+    private(set) var pendingFirstWidget = false
     /// Injection point for the OS login service; the normal entry supplies the live adapter.
     public var loginServiceAdapter: CommunityLoginServiceAdapter?
     public var notificationAuthorizationService: (any SettingsNotificationAuthorizationServing)?
@@ -341,10 +372,9 @@ struct StatusNoticePresentation {
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
     private let notificationConsumer = SettingsNotificationConsumer()
-    /// The default uses the native first-run window. Synthetic composition tests
+    /// The default is the one-page first run in its native window. Synthetic composition tests
     /// may supply an in-memory surface before preparation; no system service runs.
     public var makeFirstRunSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
-    public var makeFirstRunSurfaceWithConsent: (@MainActor (SettingsEditor, ScopeConsentEntry) -> any SettingsWindowSurface)?
     private let activateSettings: @MainActor () -> Void
     public private(set) lazy var settingsHost = SettingsWindowHost(application: settings, canPresent: { [weak self] in self?.settingsAvailable == true }, activate: activateSettings, scopeConsentEntry: scopeConsentEntry, presence: dockPresence, makeSurface: makeSettingsSurface)
     /// Native-shell spec item 4 (CodexBar `DockIconController`, Pulse `PulseDockPresence`): one owner of the Dock icon and
@@ -521,6 +551,7 @@ struct StatusNoticePresentation {
         composition.dock.cockpitEntryEnabled = self.cockpitEntryEnabled
         composition.dock.menuNoticeDidChange = { [weak self] notice, first in self?.applyMenuNotice(notice, first: first) }
         composition.dock.showSettings = settingsHost.action
+        composition.dock.showConsent = { [weak self] in self?.openEmptyWidgetTarget() }
         composition.dock.suspensionReason = { [weak self] in
             self?.lifecycleState.map { EngineRowsText.suspended($0.reason) }
         }
@@ -753,7 +784,7 @@ struct StatusNoticePresentation {
     }
 
     private func revealDesktopNoticeIfReady() {
-        guard let (form, subscription) = pendingDesktopNotice, !terminating, !setupActive,
+        guard let (form, subscription) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
               lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
         if form == .deck, composition.store.snapshot.rows == nil { return }
         pendingDesktopNotice = nil
@@ -774,9 +805,32 @@ struct StatusNoticePresentation {
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
+    /// #2976: a tool whose quota waits for consent opens its own consent on the first-run page instead.
     public func presentSettingsRow(_ key: String) async {
+        if waitsForQuotaConsent(key), let firstRunFlow { await firstRunFlow.openFirstRun(tool: key); return }
         await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
                                    teSubscriptionsAllowed: key != "supported" && key != "detected", subscriptionFocus: key)
+    }
+    private func waitsForQuotaConsent(_ tool: String) -> Bool {
+        let consent = scopeConsentEntry.controller
+        return consent.quotaConsentScope(forTool: tool) != nil && !consent.isQuotaReading(tool)
+    }
+    /// The widget shows its empty station while no tool is read. That is the first run's page as long as a tool waits for
+    /// consent or none was found; with a tool already allowed, the reason is in Settings.
+    func openEmptyWidgetTarget() {
+        if !openConsentFromEmptySurface() { settingsHost.action() }
+    }
+    /// The one row of an empty Glance, by the same rule; otherwise it adds a subscription in Settings.
+    func openEmptyGlanceTarget() {
+        if !openConsentFromEmptySurface() { Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } }
+    }
+    private func openConsentFromEmptySurface() -> Bool {
+        let consent = scopeConsentEntry.controller
+        let tools = consent.settingsTools.map(\.tool)
+        guard let firstRunFlow, consent.facts != nil,
+              tools.contains(where: waitsForQuotaConsent) || !tools.contains(where: consent.isQuotaReading) else { return false }
+        Task { await firstRunFlow.openFirstRun() }
+        return true
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).
@@ -1176,30 +1230,16 @@ struct StatusNoticePresentation {
         settings.editor.onHostRequest = { [weak self] request in self?.dispatchHostRequest(request) }
         if firstRunFlow == nil {
             firstRunFlow = try? CommunityConnectionFlow(application: settings,
-                canPresent: { [weak self] in
-                    guard let self, self.settingsAvailable else { return false }
-                    return !self.lifecyclePaused || self.setupActive
-                },
+                // The page may be up while the engine starts, fails or starts again; a lock or sleep takes it away.
+                canPresent: { [weak self] in self?.settingsAvailable == true },
                 showSettings: { [weak self] pane in await self?.settingsHost.present(paneID: pane) },
-                activate: activateSettings, scopeConsentEntry: scopeConsentEntry,
-                makeFirstRun: makeFirstRunSurface, makeFirstRunWithConsent: makeFirstRunSurfaceWithConsent,
-                presence: firstRunPresence)
-            firstRunFlow?.onSetupClosed = { [weak self] in
-                // Owner 11-12 (answer 1): not done, nothing saved. The icon stays "setting up"; the held work no longer waits.
-                self?.releasePrewarmOnce(); self?.renderMenu()
-            }
-            let controller = scopeConsentEntry.controller
-            controller.onRetryEngine = { [weak self] in
-                self?.scopeConsentEntry.controller.setFirstRunEngineFailed(false)
-                self?.lifecycleCoordinator?.retryPending()
-            }
-            controller.onRetryTool = { [weak self] tool in self?.retryReading(tool) }
-            if setupScanObserver == nil {
-                setupScanObserver = controller.observe { [weak self] in
-                    guard let self, self.setupActive, self.scopeConsentEntry.controller.firstRunScanSettled else { return }
-                    self.releasePrewarmOnce()
-                }
-            }
+                activate: activateSettings,
+                makeFirstRun: makeFirstRunSurface ?? { [settingsHost] _ in FirstRunWindowSurface(host: settingsHost) })
+            firstRunFlow?.admit = { [weak self] in await self?.passFirstRunConsentGate() ?? false }
+            firstRunFlow?.onSetupClosed = { [weak self] in self?.releasePrewarmOnce(); self?.renderMenu() }
+            settingsHost.firstRunEngine = { [weak self] in self?.firstRunEngine ?? .looking }
+            settingsHost.onFirstRunRetry = { [weak self] in self?.lifecycleCoordinator?.retryPending() }
+            scopeConsentEntry.controller.onRetryTool = { [weak self] tool in self?.retryReading(tool) }
         }
         updateSystemAccessibility(SettingsWindowController.systemEnvironment())
         await settings.reload()
@@ -1236,11 +1276,7 @@ struct StatusNoticePresentation {
                 return DockStatusHelpAnchor(frame: frame, sharing: window.sharingType, collection: window.collectionBehavior)
             }, cockpitAnchor: { [weak self] in self?.console?.attachmentHintAnchor },
                statusRequestID: { [weak self] in self?.statusHelpRequestID },
-               statusDidDismiss: { [weak self] id in self?.statusHelpDidDismiss(id) },
-               tourSupport: .init(cockpitTourFrames: { [weak self] in self?.console?.tourAnchorFrames ?? [:] },
-                                  refreshCockpitTourFrames: { [weak self] in self?.console?.refreshTourAnchors() },
-                                  openCockpit: { [weak self] in self?.showConsole() },
-                                  hasSubscription: { [weak self] in self?.hasReadings == true }))
+               statusDidDismiss: { [weak self] id in self?.statusHelpDidDismiss(id) })
             dockHelpSetupInProgress = false
             if terminating { await help?.dispose(); return }
             if dockHelp == nil { dockHelp = help }
@@ -1261,7 +1297,7 @@ struct StatusNoticePresentation {
     }
 
     func allowDockPresentation() {
-        // Owner 11-12: no Quota Gauges until Done; Done reveals it (`.revealDock`).
+        // No Quota Gauges before the first run was shown.
         guard settingsAvailable, !onboardingUnresolved, !setupActive,
               !lifecycleEverReady || !lifecyclePaused || composition.holdsReading else { return }
         composition.dock.setPresentationAllowed(true)
@@ -1297,7 +1333,13 @@ struct StatusNoticePresentation {
             guard let self, !self.lifecyclePaused else { return }
             self.composition.resumeDeadlines()
         }
-        coordinator.beforeStart = { [weak self] in await self?.announceReadExclusions() }
+        coordinator.beforeStart = { [weak self] in
+            guard let self, await self.passFirstRunConsentGate() else { return false }
+            await self.announceReadExclusions()
+            // The gate failed at launch and passed now, on a retry: the page that waited for it is due.
+            if self.setupActive { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
+            return true
+        }
         composition.heldReadingDidChange = { [weak self] in self?.heldReadingChanged() }
         coordinator.setActivityPaused(activityPaused)
         coordinator.observeSystem(workspace: workspace, local: local, lockEvents: lockEvents, displayIDs: displayIDs,
@@ -1317,11 +1359,32 @@ struct StatusNoticePresentation {
         await composition.sendReadExclusions()
     }
 
+    /// The first-run page has a list once the engine's facts are in. Before that it says what the engine does.
+    private var firstRunEngine: SettingsWindowHost.FirstRunEngine {
+        guard scopeConsentEntry.controller.facts == nil else { return .ready }
+        guard case .unavailable(let reason) = lifecycleState?.presentation else { return .looking }
+        // "Nothing was read" is only said of an engine that has not answered once since the launch.
+        return reason == .engine && !engineAnswered ? .failed : .stopped
+    }
+    private var engineAnswered = false
+
     private func applyLifecycle(previous: AppLifecycleState, current: AppLifecycleState) {
         guard !terminating else { return }
+        if current.delivery != nil { engineAnswered = true }
+        defer { settingsHost.refreshFirstRun() }
+        if previous.osGateOpen, !current.osGateOpen { gateClosures += 1 }
+        if !waitingRetries.isEmpty {
+            if current.presentation == .ready {
+                let tools = waitingRetries
+                waitingRetries.removeAll()
+                refreshRetries(tools)
+            } else {
+                // What a press waits for changes with the state.
+                holdRetries(waitingRetries, current)
+            }
+        }
         if current.presentation == .ready, previous.presentation != .ready {
             lifecycleEverReady = true
-            if setupActive { scopeConsentEntry.controller.setFirstRunEngineFailed(false) }
             composition.dock.resumeFromLifecycle()
             composition.resumeDeadlines()
             allowDockPresentation()
@@ -1333,7 +1396,7 @@ struct StatusNoticePresentation {
             if let open = launchOpen {
                 launchOpen = nil
                 let kept = launchActed; launchActed = nil
-                if console?.isShowing != true, !setupActive {
+                if console?.isShowing != true, !firstRunHoldsLaunch {
                     openConsole(rackEntrance: open.rackEntrance, openPoint: open.openPoint, kept: kept)
                 }
                 refreshStatusTooltip()
@@ -1345,10 +1408,7 @@ struct StatusNoticePresentation {
         } else if !previous.osGateOpen && current.osGateOpen {
             allowDockPresentation()
             renderMenu()
-            if setupActive { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
-        }
-        if case .unavailable = current.presentation, previous.presentation != current.presentation, setupActive {
-            scopeConsentEntry.controller.setFirstRunEngineFailed(true)
+            if setupActive || firstRunFlow?.interrupted == true { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
         }
     }
 
@@ -1387,8 +1447,8 @@ struct StatusNoticePresentation {
             // After the other windows, so that a keyboard none of them needs goes back.
             if let teGlance { teGlance.closeAtOnce(); teEntry.glanceDidClose() }
         } else {
-            // The guide can stay open through reader startup, failure and retry.
-            if !(setupActive && firstRunFlow?.isPresentingSetup == true) { firstRunFlow?.suspend() }
+            // The page can stay open through reader startup, failure and retry.
+            if firstRunFlow?.isPresentingSetup != true { firstRunFlow?.suspend() }
             allowDockPresentation()
         }
         renderMenu()
@@ -1477,24 +1537,11 @@ struct StatusNoticePresentation {
             if let file = settings.editor.context.diagnosticsExportFile { revealInFinder(file) }
         case .shortcutPreferencesChanged(let openCockpit, let toggleDock):
             registerShortcuts(openCockpit: openCockpit, toggleDock: toggleDock)
-        case .firstRunCompleted(let effects, _):
-            releasePrewarmOnce() // setup is over whatever the scan was doing
-            for effect in effects {
-                switch effect {
-                case .revealDock:
-                    // D56: once, at the end of first run, show where the widget is. "See what's
-                    // here" latches the Help map over the widget instead, which already shows it.
-                    // Owner 11-12 (answer 2): with nothing read yet there is no widget to show; it appears, and is found
-                    // once, when the first tool is read. It never shows "?".
-                    let find = !effects.contains(.latchOptionHelp)
-                    if hasReadings { revealFirstWidget(find: find) } else { pendingFirstWidget = find }
-                case .returnToSettings: Task { [weak self] in await self?.settingsHost.present() }
-                case .openCockpit: showConsole()
-                // D641: "See what's here" starts the four-step tour; a build without the cockpit entry keeps the Help map.
-                case .latchOptionHelp: if dockHelp?.startTourFromFirstRun() != true { showHelp() }
-                case .closeFirstRunPopup: break
-                }
-            }
+        case .firstRunShown:
+            releasePrewarmOnce()
+            renderMenu()
+            // D56: once, when the first tool is read, show where the widget is.
+            if hasReadings { revealFirstWidget() } else { pendingFirstWidget = true }
         default:
             // Shortcut, notification delivery and help actions remain explicitly deferred
             // in this draft until their owners supply production consumers.
@@ -1549,23 +1596,28 @@ struct StatusNoticePresentation {
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
         if previous != teUpdateAlert { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
     }
-    private func revealFirstWidget(find: Bool) {
-        pendingFirstWidget = nil
+    private func revealFirstWidget() {
+        pendingFirstWidget = false
         allowDockPresentation()
-        if find { findQuotaWidget() }
+        findQuotaWidget()
     }
-    /// A first reading arrived after a Done with nothing to show.
+    /// The first reading arrived after the first run was shown.
     private func revealPendingWidgetIfReadable() {
-        guard let find = pendingFirstWidget, !terminating, !lifecyclePaused, hasReadings else { return }
-        revealFirstWidget(find: find)
+        guard pendingFirstWidget, !terminating, !lifecyclePaused, hasReadings else { return }
+        revealFirstWidget()
     }
-    /// E4: the first launch holds the cockpit prewarm until the scan ends or the window is closed, whichever is first.
+    /// E4: the first launch holds the cockpit prewarm until the first-run page is up.
     func releasePrewarmOnce() {
         guard !prewarmReleased else { return }
         prewarmReleased = true; releaseCockpitPrewarm?()
     }
     /// E6: the menu bar icon, the menu and a second launch bring the guide window back to the front.
-    func reopenSetup() async { await firstRunFlow?.reopenSetup() }
+    /// After a failed consent gate it is also the retry of the engine start that the gate held back.
+    func reopenSetup() async {
+        let held = setupActive
+        await firstRunFlow?.reopenSetup()
+        if held, !setupActive { lifecycleCoordinator?.retryPending() }
+    }
     /// The same restore used by the real launch; it never grants access itself.
     public func restoreFirstRunIfNeeded() async { await firstRunFlow?.restoreFirstRunIfNeeded() }
     /// Completed profiles can start the engine during preparation. First run keeps the guide ahead of the engine.
@@ -2022,8 +2074,8 @@ struct StatusNoticePresentation {
 
     /// D44: opening the running app again from Spotlight or Launchpad opens the cockpit.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Owner 11-12 (E6): while setup is not finished, opening the app again returns to the guide, not the cockpit.
-        if setupActive { Task { await reopenSetup() }; return false }
+        // E6: while the first run is due or on screen, opening the app again returns to it, not to the cockpit.
+        if firstRunHoldsLaunch { Task { await reopenSetup() }; return false }
         openDeckEntry()
         return false
     }
@@ -2101,7 +2153,7 @@ struct StatusNoticePresentation {
         let canRetry = lifecyclePaused && dockPresentationGateOpen
         let helpError = helpMapUnavailable ? SettingsText("Help is unavailable. Try again when the Quota Bar is visible.", "帮助暂时打不开，请先显示额度条再试。").value(language) : nil
         let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
-        let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
+        let detail = setupActive ? (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuTip).value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
         if cleared { LivePrivateMenus.scrub(menu) }
         let available = !lifecyclePaused
@@ -2124,8 +2176,8 @@ struct StatusNoticePresentation {
         if setupActive {
             // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
             menuItems = [
-                .init(title: FirstRunCopy.menuSettingUp.value(language)),
-                .init(title: FirstRunCopy.menuContinue.value(language), accessibilityID: "status.continueSetup",
+                .init(title: (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuSettingUp).value(language)),
+                .init(title: (consentGateFailed ? FirstRunCopy.menuRetry : FirstRunCopy.menuContinue).value(language), accessibilityID: "status.continueSetup",
                       action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
                 .init(title: nil),
                 .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),
@@ -2550,14 +2602,66 @@ struct StatusNoticePresentation {
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
     /// #3344: "Retry" on one tool's row. It starts a read, or the row says at once why not and when the engine asks again.
     func retryReading(_ tool: String) {
-        if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let reason = lifecycleState?.reason.rawValue ?? "unmanaged"
+        DiagnosticsLog.shared.info("retry", "pressed reason=\(reason)")
+        sendOrHoldRetries([tool])
+        // No reader, or nothing from it: start it again. The held press goes out when it is back.
+        if let state = lifecycleState, state.osGateOpen, case .unavailable = state.presentation { lifecycleCoordinator?.retryPending() }
+    }
+
+    private func sendOrHoldRetries(_ tools: Set<String>) {
+        if let state = lifecycleState, state.presentation != .ready { holdRetries(tools, state) }
+        else { refreshRetries(tools) }
+    }
+
+    /// Keeps the presses until the app is ready and says on each row what that waits for. A closed OS gate (sleep, lock,
+    /// no display) ends the wait instead: nothing is sent later, so no row still says so.
+    private func holdRetries(_ tools: Set<String>, _ state: AppLifecycleState) {
+        let note = state.osGateOpen ? RetryNotice.waiting(Self.retryWait(state.reason)) : nil
+        if note == nil { waitingRetries.subtract(tools) } else { waitingRetries.formUnion(tools) }
+        for tool in tools { scopeConsentEntry.controller.setRetryNotice(note, tool: tool) }
+    }
+
+    private static func retryWait(_ reason: AppLifecycleState.Reason) -> RetryNotice.Wait {
+        switch reason {
+        case .preparing, .engineStarting, .ready, .paused, .terminating: return .readerStart
+        case .awaitingRows: return .readings
+        case .awaitingConsent: return .permissionCheck
+        case .engineUnavailable: return .reader
+        case .consentUnavailable: return .failedPermissionCheck
+        case .rowsUnavailable: return .failedReadings
+        }
+    }
+
+    private func refreshRetries(_ tools: Set<String>) {
         let controller = scopeConsentEntry.controller
-        controller.setRetryNotice(nil, tool: tool)
+        let delivery = lifecycleState?.delivery, closures = gateClosures
+        var running: [String: RetryNotice] = [:]
+        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
+        // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
+        let proceed: @MainActor () -> Bool = { [weak self] in
+            // A gate that closed since then dropped the press, also when it is open again by now.
+            guard let self, !self.terminating, self.gateClosures == closures else { return false }
+            // The app moved on before the request: the press waits again, or goes to the reader that is there now.
+            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { self.sendOrHoldRetries(tools); return false }
+            DiagnosticsLog.shared.info("retry", "request")
+            return true
+        }
         Task { [weak self] in
-            await self?.composition.refresh(onResult: { result in
+            guard let self else { return }
+            await self.composition.refresh(proceed: proceed, onResult: { result in
+                guard !self.terminating, self.gateClosures == closures else { return }
+                // The reader was replaced while it had the request, so the one that is there now has not been asked.
+                guard self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
                 switch result {
-                case .success(let reply): controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool)
-                case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
+                case .success(let reply):
+                    DiagnosticsLog.shared.info("retry", "reply")
+                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool]) }
+                case .failure:
+                    DiagnosticsLog.shared.info("retry", "failed")
+                    // The reader went down with the request: the press waits for it, and no row says it did not answer.
+                    if self.lifecyclePaused { return self.sendOrHoldRetries(tools) }
+                    for tool in tools { controller.setRetryNotice(.unanswered, tool: tool) }
                 }
             })
         }

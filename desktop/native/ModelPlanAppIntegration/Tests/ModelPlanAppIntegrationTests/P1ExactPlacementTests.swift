@@ -58,7 +58,6 @@ private actor P1SyntheticEngine: EngineClient {
 @MainActor final class P1ExactPlacementTests: XCTestCase {
     private func protect(_ app: EngineDockMenuApplication) {
         app.makeFirstRunSurface = { _ in P1NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in P1NoWindowSurface() }
         addTeardownBlock { @MainActor in
             await app.stopLifecycle()
             app.composition.dock.close()

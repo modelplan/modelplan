@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,126 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
+
+func TestHistoryCountsContinuedCycleOnce(t *testing.T) {
+	consentFixtureHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	st, err := store.Locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().UTC().Add(-time.Hour)
+	observe := func(at time.Time, used float64, binding *quota.Binding) {
+		t.Helper()
+		account := quota.Account{Source: "codex", Plan: "pro", Subscription: binding, Windows: []quota.Window{{
+			Kind: "five_hour", WindowMinutes: 300, UsedPercent: &used, ResetsAt: &reset, ObservedAt: at,
+		}}}
+		if err := history.Observe(st.Dir, quota.Report{Accounts: []quota.Account{account}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe(reset.Add(-2*time.Hour), 5, nil)
+	observe(reset.Add(-time.Hour), 15, &quota.Binding{Ref: "account-a", Status: "verified"})
+	output := func(flags ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := run(append([]string{"history", "--offline"}, flags...), nil, &out, &stderr); code != 0 {
+			t.Fatalf("history exited %d: %s", code, &stderr)
+		}
+		if strings.Contains(out.String(), "account-a") || strings.Contains(out.String(), "subscriptionRef") {
+			t.Fatalf("account exposed: %s", &out)
+		}
+		return out.String()
+	}
+	if text := output("--lang", "en"); strings.Count(text, "1 cycles · used 15% on average") != 1 {
+		t.Fatalf("completed cycle summary: %s", text)
+	}
+	var doc history.Ledger
+	if err := json.Unmarshal([]byte(output("--json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Cycles) != 1 || doc.Cycles[0].FirstUsed != 5 || doc.Cycles[0].LastUsed != 15 || !doc.Cycles[0].Done(time.Now()) {
+		t.Fatalf("completed cycles: %+v", doc.Cycles)
+	}
+}
+
+func TestHistoryJSONCodexScopeForget(t *testing.T) {
+	binary := buildAppBinary(t)
+	for _, tc := range []struct{ scope, gone string }{
+		{consent.ScopeCodexLocalHistory, "local_history"},
+		{consent.ScopeCodexRuntimeUsage, quota.ProvenanceCodexRuntime},
+		{consent.ScopeCodexAccountUsageSavedLogin, quota.ProvenanceSavedLogin},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			consentFixtureHome(t)
+			t.Setenv("MODELPLAN_HISTORY", "")
+			st, err := store.Locate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			var ledger history.Ledger
+			ledger.SchemaVersion = 1
+			for _, feed := range []string{"local_history", quota.ProvenanceCodexRuntime, quota.ProvenanceSavedLogin, quota.ProvenanceUnknown} {
+				ledger.Cycles = append(ledger.Cycles, history.Cycle{Source: "codex", Kind: "weekly", Plan: feed,
+					FirstAt: now, LastAt: now, ResetsAt: now.Add(time.Hour), Feeds: []string{feed}})
+			}
+			writeFixture(t, history.Path(st.Dir), publicationJSON(t, ledger))
+			if err := consent.Change(consent.Path(), func(s *consent.State) error {
+				for _, scope := range []string{consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage, consent.ScopeCodexAccountUsageSavedLogin} {
+					s.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			state, err := consent.EnsureStore(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "forget-codex-feed",
+				ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+				ConsentTextVersion: consent.TextVersion, Forget: []string{tc.scope}},
+				consent.GrantHooks{Cleanup: func(string, bool) error { return consent.ErrBusy }})
+			if err != nil || len(receipt.CleanupPending) != 1 {
+				t.Fatalf("expected pending cleanup: %+v %v", receipt, err)
+			}
+			check := func() {
+				t.Helper()
+				out, err := exec.Command(binary, "history", "--json", "--offline").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc history.Ledger
+				if err := json.Unmarshal(out, &doc); err != nil {
+					t.Fatal(err)
+				}
+				var plans []string
+				for _, c := range doc.Cycles {
+					plans = append(plans, c.Plan)
+				}
+				want := []string{"local_history", quota.ProvenanceCodexRuntime, quota.ProvenanceSavedLogin}
+				want = slices.DeleteFunc(want, func(plan string) bool { return plan == tc.gone })
+				if tc.scope == consent.ScopeCodexRuntimeUsage {
+					// The saved-login extension also requires the runtime grant.
+					want = []string{"local_history"}
+				}
+				slices.Sort(want)
+				slices.Sort(plans)
+				if !slices.Equal(plans, want) {
+					t.Errorf("history plans = %v, want %v", plans, want)
+				}
+			}
+			check()
+			if err := consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+				return quota.EraseScopeGuarded(quota.Paths{Cache: st.Dir}, scope, forget, guard)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+		})
+	}
+}
 
 // A committed Forget hides the revoked rows at once, also while its erase is still owed.
 func TestHistoryJSONHidesForgottenClaudeCyclesWhileCleanupPending(t *testing.T) {
@@ -334,8 +455,9 @@ func TestHistoryPrintsUnderTheConsentReadLast(t *testing.T) {
 						if want := change.fn == nil && f.name != "json"; notice != want {
 							t.Errorf("Claude suggestion printed = %v, want %v:\n%s", notice, want, text)
 						}
-						if !strings.Contains(text, f.codex) {
-							t.Errorf("Codex's own history is missing:\n%s", text)
+						// If consent never settles the final read uses Off for all scoped history.
+						if shown := strings.Contains(text, f.codex); shown != (moment != "after-every-reading") {
+							t.Errorf("Codex history printed = %v:\n%s", shown, text)
 						}
 						// Measured rows have no scope-free form, so a view that never settles withholds them.
 						if measured := strings.Contains(text, "codex-measured"); measured != (moment != "after-every-reading") {

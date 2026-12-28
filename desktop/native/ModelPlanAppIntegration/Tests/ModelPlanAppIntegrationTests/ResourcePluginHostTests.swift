@@ -4,7 +4,7 @@ import ModelPlanResources
 import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
-/// D324 in the app: what the user sees decides the cadence (column = its setting, widget = 10 s, neither = 60 s,
+/// D324 in the app: what the user sees decides the cadence (column = its setting, widget = 10 s, neither = none,
 /// off = none), and the page receives the samples in the shape resource-plugin.ts accepts.
 @MainActor final class ResourcePluginHostTests: XCTestCase {
     private final class Reader: ResourceReader {
@@ -53,13 +53,13 @@ import ModelPlanSettings
         let host = host()
         host.apply(preferences())
         timers.run(until: 180)
-        XCTAssertEqual(reader.reads, [0, 60, 120, 180], "nothing visible: every 60 s")
+        XCTAssertTrue(reader.reads.isEmpty, "nothing visible: no reads")
+        XCTAssertTrue(timers.pending.isEmpty)
         host.setWidgetShown(true)
-        var mark = reader.reads.count
         timers.run(until: 240)
-        XCTAssertEqual(Set(gaps(since: mark - 1)), [10], "widget shown: every 10 s")
+        XCTAssertEqual(reader.reads, [180, 190, 200, 210, 220, 230, 240], "widget shown: every 10 s")
         host.pageRunning(["resources"])
-        mark = reader.reads.count
+        var mark = reader.reads.count
         timers.run(until: 300)
         XCTAssertEqual(Set(gaps(since: mark - 1)), [5], "column on the shown page: the setting, 5 s")
         host.apply(preferences(interval: 2))
@@ -72,8 +72,12 @@ import ModelPlanSettings
         XCTAssertEqual(Set(gaps(since: mark - 1)), [10], "another plugin's column does not count: widget 10 s")
         host.setWidgetShown(false); host.pageRunning([])
         mark = reader.reads.count
+        XCTAssertTrue(timers.pending.isEmpty, "the last surface closed")
         timers.run(until: 700)
-        XCTAssertEqual(Set(gaps(since: mark - 1)), [60], "back to 60 s")
+        XCTAssertEqual(reader.reads.count, mark, "no more reads while hidden")
+        host.pageRunning(["resources"])
+        timers.run(until: 702)
+        XCTAssertEqual(reader.reads.suffix(2), [700, 702], "the reopened column gets fresh samples")
     }
 
     func testDisablingStopsSampling() {

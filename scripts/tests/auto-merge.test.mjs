@@ -715,6 +715,190 @@ const child = (o = {}) => pr({ number: 21, id: "PR_21", headRefOid: C, headRefNa
   stack: { id: "ST_1" }, stackEntry: { id: "SE_21" }, ...o });
 const stacked = (more = {}) => ({ AUTO_MERGE_STACKS: "on", GITHUB_EVENT_NAME: "schedule", ...more });
 
+function layers(count, overrides = {}, id = 1) {
+  return Array.from({ length: count }, (_, i) => {
+    const number = 100 * id + i;
+    return pr({ number, id: `PR_${number}`, headRefOid: sha(number), headRefName: `layer-${number}`,
+      baseRefName: i ? `layer-${number - 1}` : "main", stack: { id: `ST_${id}` }, stackEntry: { id: `SE_${number}` },
+      ...overrides[number] });
+  });
+}
+
+test("#3949 two held eleven-layer stacks leave the P2 its first turn and step aside on subsequent sweeps", async () => {
+  const held = { labels: ["priority:P1", "hold"] };
+  const prs = [...layers(11, { 100: held }), ...layers(11, { 200: held }, 2), pr({ labels: ["priority:P2"] })];
+  const store = memory();
+  for (let turn = 0; turn < 25; turn++) {
+    const gh = fakeGh(prs);
+    await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: quiet, store });
+    assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]]);
+    assert.ok(reads(gh, "CANDIDATE").every(n => [7, 100, 200].includes(n)));
+    if (turn === 0) assert.deepEqual(reads(gh, "CANDIDATE"), [100, 200, 7]);
+    if (turn === 1) assert.deepEqual(reads(gh, "CANDIDATE"), [7]);
+  }
+});
+
+test("#3949 a stack longer than the evaluation budget resumes after its prefix lands", async () => {
+  const prs = layers(25);
+  const queued = prs.map((p, i) => ({ ...p, isInMergeQueue: i < 20 }));
+  const first = await lander(prs, "on", stacked(), { afterPut: queued });
+  assert.deepEqual(submissions(first.gh), [["/pulls/119/merge-async", sha(119)]]);
+  assert.deepEqual(first.result.acted[0].members, prs.slice(0, 20).map(p => p.number));
+  assert.deepEqual(reads(first.gh, "CANDIDATE"), prs.slice(0, 20).map(p => p.number));
+  assert.deepEqual(writes((await lander(queued, "on", stacked())).gh), []);
+  const landed = prs.map((p, i) => i < 20 ? { ...p, state: "MERGED" } : i === 20 ? { ...p, baseRefName: "main" } : p);
+  const stacks = [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: landed.map(p => restPull(p, landed)) }];
+  const second = await lander(landed, "on", stacked(), { stacks });
+  assert.deepEqual(submissions(second.gh), [["/pulls/124/merge-async", sha(124)]]);
+  assert.deepEqual(second.result.acted[0].members, prs.slice(20).map(p => p.number));
+});
+
+test("#3949 a long stack submits its ready prefix and leaves a slot for a lower tier", async () => {
+  const stack = layers(25, { 104: { labels: ["priority:P2", "hold"] } });
+  for (const member of stack.slice(0, 4)) member.labels = pr({ labels: ["priority:P2"] }).labels;
+  const low = pr({ labels: ["priority:P3"] });
+  const { gh, result } = await lander([...stack, low], "on", stacked());
+  assert.deepEqual(submissions(gh), [["/pulls/103/merge-async", sha(103)], ["/pulls/7/merge-async", H]]);
+  assert.deepEqual(result.acted[0].members, [100, 101, 102, 103]);
+  assert.deepEqual(reads(gh, "CANDIDATE"), [100, 101, 102, 103, 104, 7]);
+});
+
+test("#3949 a lower tier uses the last two evaluations beside a long stack", async () => {
+  const high = Array.from({ length: 18 }, (_, i) => pr({ number: i + 1, headRefOid: sha(i + 1), labels: ["priority:P0", "hold"] }));
+  const stack = layers(25, { 100: { labels: ["priority:P2"] } });
+  const { gh } = await lander([...high, ...stack], "on", stacked());
+  assert.deepEqual(submissions(gh), [["/pulls/101/merge-async", sha(101)]]);
+  assert.equal(reads(gh, "CANDIDATE").length, 20);
+});
+
+test("#3949 an earlier request above the prefix blocks a duplicate and still gets checked for withdrawal", async () => {
+  const active = layers(21, { 120: armed });
+  assert.deepEqual(writes((await lander(active, "on", stacked())).gh), []);
+  const held = layers(21, { 100: { labels: ["priority:P1", "hold"] }, 120: { ...armed, labels: ["priority:P1", "hold"] } });
+  const { gh } = await lander(held, "on", stacked());
+  assert.deepEqual(reads(gh, "CANDIDATE"), [100, 120]);
+  assert.deepEqual(disarms(gh), ["PR_120"]);
+  assert.deepEqual(submissions(gh), []);
+});
+
+test("#3949 a disappearing request never lets a long stack exceed the evaluation budget", async () => {
+  const { gh } = await lander(layers(21, { 100: armed }), "on", stacked(), { atCandidate: layers(21) });
+  assert.deepEqual(submissions(gh), [["/pulls/119/merge-async", sha(119)]]);
+});
+
+test("#3949 a full-budget stack with a P2 bottom and a P0 child gives an independent P1 the first turn", async () => {
+  const stack = layers(20, { 100: { labels: ["priority:P2"] }, 101: { labels: ["priority:P0"] } });
+  const store = memory();
+  const submitted = [];
+  for (let turn = 0; turn < 3; turn++) {
+    const gh = fakeGh([...stack, pr()]);
+    await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: quiet, store });
+    submitted.push(...submissions(gh));
+  }
+  assert.deepEqual(submitted, Array(3).fill(["/pulls/7/merge-async", H]));
+});
+
+test("#3949 three seven-layer stacks with P2 bottoms and P1 children make progress across sweeps", async () => {
+  const prs = [1, 2, 3].flatMap(id => layers(7, { [100 * id]: { labels: ["priority:P2"] } }, id));
+  const store = memory();
+  for (let turn = 0; turn < 3; turn++) {
+    const gh = fakeGh(prs);
+    const result = await run(env("on", stacked()), { gh, now: NOW + turn * 300_000, out: quiet, store });
+    assert.match(submissions(gh)[0][0], /^\/pulls\/[123]06\/merge-async$/);
+    assert.deepEqual(result.acted.map(a => a.members.length), [7, 7, 6]);
+    assert.equal(new Set(result.acted.map(a => a.why)).size, 3);
+  }
+});
+
+test("#3949 an eleven-layer stack withdraws a lower request only on a fresh ready prefix", async () => {
+  const low = pr({ ...armed, id: "PR_7", labels: ["priority:P2"] });
+  const stack = layers(11);
+  const ready = await lander([low, ...stack], "on", stacked());
+  assert.deepEqual(disarms(ready.gh), ["PR_7"]);
+  const held = layers(11, { 100: { labels: ["priority:P1", "hold"] } });
+  const changed = await lander([low, ...stack], "on", stacked(), { fresh: [low, ...held] });
+  assert.deepEqual(disarms(changed.gh), []);
+});
+
+test("#3949 eight green layers land together and each layer needs its own green gate", async () => {
+  const prs = layers(8);
+  const ready = await lander(prs, "on", stacked());
+  assert.deepEqual(ready.result.acted[0].members, prs.map(p => p.number));
+  const red = await lander(prs, "on", stacked(), { statuses: { [sha(101)]: [{ ...TRUSTED_GATE, state: "failure" }] } });
+  assert.deepEqual(submissions(red.gh), [["/pulls/100/merge-async", sha(100)]]);
+  assert.deepEqual(reads(red.gh, "CANDIDATE"), [100, 101]);
+  for (const [i, member] of prs.entries()) {
+    const { result, gh } = await lander(prs, "on", stacked(), { statuses: { [member.headRefOid]: [] } });
+    assert.deepEqual(result.acted.flatMap(a => a.members), prs.slice(0, i).map(p => p.number));
+    assert.deepEqual(reads(gh, "CANDIDATE"), prs.slice(0, i + 1).map(p => p.number));
+  }
+});
+
+test("#3949 a held, failed, moved or closed middle layer stops exactly the suffix", async () => {
+  const prs = layers(5);
+  const snapshot = [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: prs.map(p => restPull(p, prs)) }];
+  for (const change of [{ labels: ["priority:P1", "hold"] }, { contexts: [gate("FAILURE")] },
+    { headRefOid: H2 }, { state: "CLOSED" }]) {
+    const live = layers(5, { 102: change });
+    const options = change.headRefOid ? { stacks: snapshot } : {};
+    if (change.contexts) options.statuses = { [prs[2].headRefOid]: [{ ...TRUSTED_GATE, state: "failure" }] };
+    if (change.state) {
+      options.stacks = [{ ...snapshot[0], pull_requests: live.map(p => restPull(p, live)) }];
+    }
+    const { gh, result } = await lander(live, "on", stacked(), options);
+    assert.deepEqual(submissions(gh), [["/pulls/101/merge-async", sha(101)]], JSON.stringify(change));
+    assert.deepEqual(result.acted[0].members, [100, 101]);
+  }
+});
+
+test("#3949 a dispatch with only the child in scope names its blocking parent once", async () => {
+  for (const [bottom, why] of [[parent({ labels: ["priority:P1", "hold"] }), "label hold"],
+    [parent({ contexts: [gate("FAILURE")] }), "modelplan-gates is failure"]]) {
+    const { gh, lines } = await lander([bottom, child()], "canary:21", stacked({ PR: "21" }));
+    assert.deepEqual(writes(gh), []);
+    assert.deepEqual(lines.filter(line => line.startsWith("#")), [`#21: none (#20 below it: ${why})`]);
+  }
+});
+
+test("#3949 a request above a closed middle layer leaves the bottom eligible on the first sweep", async () => {
+  for (const top of [armed, { ...armed, labels: ["priority:P1", "hold"] }]) {
+    const prs = layers(3, { 101: { state: "CLOSED" }, 102: top });
+    const stacks = [{ id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: prs.map(p => restPull(p, prs)) }];
+    const { gh, result } = await lander(prs, "on", stacked(), { stacks });
+    assert.deepEqual(disarms(gh), []);
+    assert.deepEqual(submissions(gh), [["/pulls/100/merge-async", sha(100)]]);
+    assert.deepEqual(result.acted.map(a => a.members), [[100]]);
+  }
+});
+
+test("#3949 a dispatch only submits the requested prefix when it fits the evaluation budget", async () => {
+  const held = layers(8, { 100: { labels: ["priority:P1", "hold"] } });
+  const blocked = await lander(held, "on", stacked({ PR: "107" }));
+  assert.deepEqual(writes(blocked.gh), []);
+  assert.deepEqual(reads(blocked.gh, "CANDIDATE"), [100]);
+  for (const count of [1, 10, 11, 20, 21]) {
+    const prs = layers(count);
+    const { gh, lines } = await lander(prs, "on", stacked({ PR: String(prs.at(-1).number) }));
+    if (count <= 20) {
+      assert.deepEqual(submissions(gh), [[`/pulls/${prs.at(-1).number}/merge-async`, prs.at(-1).headRefOid]]);
+    } else {
+      assert.deepEqual(writes(gh), []);
+      assert.deepEqual(lines.filter(line => line.startsWith("#")), ["#120: none (not looked at in this run)"]);
+    }
+  }
+});
+
+test("#3949 rotation shares evaluations between a competing PR and a long stack", async () => {
+  const prs = [pr(), ...layers(20)];
+  for (const turn of [0, 1]) {
+    const gh = fakeGh(prs);
+    const lines = [];
+    await run(env("on", stacked()), { gh, now: turn * 300_000, out: line => lines.push(line) });
+    assert.deepEqual(submissions(gh), turn ? [["/pulls/119/merge-async", sha(119)]] : [["/pulls/7/merge-async", H], ["/pulls/118/merge-async", sha(118)]]);
+    assert.ok(lines.some(line => line.includes("stack #1 submits")));
+  }
+});
+
 test("#2469 an eligible stack is one submission of its top member, and each member is reconciled", async () => {
   const queued = [parent({ isInMergeQueue: true }), child({ isInMergeQueue: true })];
   for (const sw of ["on", "canary:20,21"]) {
@@ -761,7 +945,7 @@ test("#2469 a predecessor that changes before the write drops the whole submissi
   const grown = pr({ number: 22, id: "PR_22", headRefOid: "5".repeat(40), headRefName: "feat-c", baseRefName: "feat-b", stack: { id: "ST_1" }, stackEntry: { id: "SE_22" } });
   const joined = await lander([parent(), child()], "on", stacked(), { fresh: [parent(), child(), grown] });
   assert.deepEqual(submissions(joined.gh), []);
-  assert.ok(joined.lines.includes("#21: stack #1 submission dropped (native stack exceeds 2 open layers)"));
+  assert.ok(joined.lines.includes("#21: stack #1 submission dropped (stack membership changed)"));
 });
 
 test("#2469 SHA-bound evidence is read again at the rebased heads", async () => {
@@ -1823,7 +2007,7 @@ test("#2482 contradictory or ambiguous stack membership holds lower priorities; 
   }
 });
 
-test("#2517 a stack over the layer limit releases lower priorities only when every member matches its live PR", async () => {
+test("#2517 a three-layer stack holds lower priorities and requires every member to match its live PR", async () => {
   const p0 = { labels: ["priority:P0"] };
   const top = (over = {}) => pr({ number: 22, id: "PR_22", headRefOid: "5".repeat(40), headRefName: "feat-c", baseRefName: "feat-b", stack: { id: "ST_1" }, stackEntry: { id: "SE_22" }, ...p0, ...over });
   const world = third => [parent(p0), child(p0), third, pr({ number: 7, labels: ["priority:P2"] })];
@@ -1843,9 +2027,9 @@ test("#2517 a stack over the layer limit releases lower priorities only when eve
       assert.deepEqual(writes(gh), [], sw);
       assert.ok(lines.includes("::warning::#20: stack membership is unresolved; lower priorities wait"), lines.join("\n"));
     }
-    // Consistent reads establish the violation, so it holds nobody back.
+    // Consistent reads allow the stack to press at P0.
     const { gh } = await lander(before, sw, stacked(), { stacks: snapshot });
-    assert.deepEqual(submissions(gh), [["/pulls/7/merge-async", H]], sw);
+    assert.deepEqual(submissions(gh), sw === "on" ? [["/pulls/22/merge-async", top().headRefOid]] : [], sw);
   }
 });
 
@@ -1891,7 +2075,9 @@ test("#2482 stack evidence ends when the parent becomes ready or the membership 
   // A pushed child changes the membership: its unit is evaluated again before any evidence is renewed.
   store.save(known);
   const pushed = await sweep([...high.slice(0, -1), { ...high.at(-1), headRefOid: C2, commits: child({ headRefOid: C2 }).commits }], 2);
-  assert.ok(reads(pushed, "CANDIDATE").slice(0, 2).includes(121), JSON.stringify(reads(pushed, "CANDIDATE")));
+  assert.ok(reads(pushed, "CANDIDATE").slice(0, 2).includes(120), JSON.stringify(reads(pushed, "CANDIDATE")));
+  assert.ok(!reads(pushed, "CANDIDATE").includes(121));
+  assert.notEqual(store.load(NOW + 2 * 5 * 60 * 1000).get(121).stack, known.get(121).stack);
 });
 
 test("#2482 a required check on a later page that turns red during the priority refresh stops the submission", async () => {

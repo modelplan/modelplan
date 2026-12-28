@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Markdown and HTML reports of a fidelity run (D815): every difference between the prototype and the skin, with images.
+import { EVIDENCE_NOTE } from './reference.mjs';
+
 const cell = v => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 export function renderMarkdown(r) {
   const L = ['# TE prototype fidelity report', '',
+    EVIDENCE_NOTE, '',
     '- prototype snapshot: ' + r.meta.snapshot + (r.meta.tokensMatchSnapshot === false ? ' (params.json was extracted from ANOTHER snapshot)' : ''),
     '- finish: ' + r.meta.theme + ', frames at ' + r.meta.frameTimes.join('/') + ' ms of virtual time, rendered ' + r.meta.when, ''];
   const traceRows = r.scenarios.flatMap(s => s.rows);
@@ -39,7 +42,8 @@ export function renderHTML(r) {
   const frames = r.scenarios.flatMap(s => s.frames.map(f => [esc(s.id), f.t, esc(f.crop), (f.ratio * 100).toFixed(2) + '%' + (f.over ? ' <b>OVER</b>' : ''),
     ...['proto', 'skin', 'diff'].map(k => '<img src="' + esc(f.images[k]) + '" height="60">')]));
   return '<!doctype html><meta charset="utf-8"><title>TE prototype fidelity report</title><style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse;margin:8px 0 24px}td,th{border:1px solid #ccc;padding:4px 8px;vertical-align:top}img{image-rendering:pixelated;background:#eee}</style>' +
-    '<h1>TE prototype fidelity report</h1><p>snapshot ' + esc(r.meta.snapshot) + ', finish ' + esc(r.meta.theme) + ', ' + esc(r.meta.when) + '</p>' +
+    '<h1>TE prototype fidelity report</h1><p>' + esc(EVIDENCE_NOTE) + '</p>' +
+    '<p>snapshot ' + esc(r.meta.snapshot) + ', finish ' + esc(r.meta.theme) + ', ' + esc(r.meta.when) + '</p>' +
     '<h2>Interaction trace differences (' + trace.length + ')</h2>' + table(['scenario', 'step', 'aspect', 'prototype', 'skin', 'note'], trace) +
     '<h2>Fixture differences at rest (' + r.scenarios.flatMap(s => s.rest ?? []).length + ')</h2>' + table(['scenario', 'aspect', 'prototype', 'skin'], r.scenarios.flatMap(s => s.rest ?? []).map(d => [d.scenario, d.aspect, d.proto, d.skin].map(esc))) + '<h2>Frames</h2>' + table(['scenario', 't (ms)', 'part', 'share', 'prototype', 'skin', 'diff'], frames) +
     '<h2>Design token mismatches (' + r.tokens.length + ')</h2>' + table(['finish', 'part', 'kind', 'property', 'prototype', 'skin'], r.tokens.map(d => [d.theme, d.part, d.kind, d.prop, d.proto, d.impl].map(esc))) +

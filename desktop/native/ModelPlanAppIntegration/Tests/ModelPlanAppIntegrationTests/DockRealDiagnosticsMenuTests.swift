@@ -51,6 +51,8 @@ import XCTest
             XCTFail("Synthetic CLI failed: \(arguments.joined(separator: " "))")
             throw CocoaError(.fileReadUnknown)
         }
+        // --quiet, as the app itself asks: the account is read, nothing is printed and no later read is started.
+        if arguments.contains("--quiet") { return [:] }
         return try decode(output.fileHandleForReading.readDataToEndOfFile())
     }
 
@@ -85,7 +87,7 @@ import XCTest
             "expectGeneration": try XCTUnwrap(before["generation"] as? Int),
             "consentTextVersion": try XCTUnwrap(before["consentTextVersion"] as? Int), "allow": [scope], "deny": [String]()
         ])
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         let healthy = try decode(Data(contentsOf: snapshot))
         XCTAssertEqual(healthy["status"] as? String, "ok")
 
@@ -127,7 +129,7 @@ import XCTest
         }
         try makeDue(healthy, seconds: 360)
         try Data().write(to: failed)
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         let failure = try decode(Data(contentsOf: snapshot))
         XCTAssertEqual(failure["status"] as? String, "error", "A real failed reader result must replace the cached success")
         let end = ContinuousClock.now + .seconds(5)
@@ -149,7 +151,7 @@ import XCTest
 
         try makeDue(failure, seconds: 3_600)
         try FileManager.default.removeItem(at: failed)
-        _ = try await command(["quota", "--refresh-account", "--json", "--offline"], helper: helper, environment: environment)
+        _ = try await command(["quota", "--refresh-account", "--quiet"], helper: helper, environment: environment)
         let recovery = ContinuousClock.now + .seconds(5)
         while row()?.state != .fresh && ContinuousClock.now < recovery {
             try await Task.sleep(for: .milliseconds(20))
