@@ -2,11 +2,75 @@
 package speed
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestAuditSpeedUnreadableAndTooLarge(t *testing.T) {
+	cache := t.TempDir()
+	seedPerf(t, cache, t0)
+	save := func(l *Ledger) bool {
+		l.Files["file"] = Cursor{Seen: day(t0)}
+		return true
+	}
+	for _, bad := range []string{"{", strings.Repeat(" ", maxFile+1)} {
+		if err := os.WriteFile(Path(cache), []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		observe(cache, t0, save)
+		if string(mustRead(t, Path(cache))) != bad {
+			t.Error("overwrote unreadable speed history")
+		}
+	}
+	if err := os.Remove(Path(cache)); err != nil {
+		t.Fatal(err)
+	}
+	if err := observe(cache, t0, save); err != nil {
+		t.Fatal(err)
+	}
+	before := mustRead(t, Path(cache))
+	observe(cache, t0, func(l *Ledger) bool {
+		l.Files[strings.Repeat("x", maxFile)] = Cursor{Seen: day(t0)}
+		return true
+	})
+	if string(mustRead(t, Path(cache))) != string(before) {
+		t.Error("wrote an unreadably large ledger")
+	}
+}
+
+func TestAuditInvalidBoundary(t *testing.T) {
+	for _, bad := range []string{"{", `{"schemaVersion":1,"tools":{"codex":"bad"}}`, "directory"} {
+		f := newFixture(t)
+		f.codexLog("rollout-a.jsonl", -1)
+		seedPerf(t, f.cache, t0)
+		path := ClearedPath(f.cache)
+		var err error
+		if bad == "directory" {
+			err = os.Mkdir(path, 0700)
+		} else {
+			err = os.WriteFile(path, []byte(bad), 0600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Import(context.Background(), f.cache, ImportOptions{Codex: &ImportRoot{Dir: f.home}, Now: f.now, Admission: both()}); err == nil {
+			t.Errorf("accepted invalid boundary %q", bad)
+		}
+		if l, _ := LoadImported(f.cache); len(l.Rows) != 0 || len(l.Coverage) != 0 {
+			t.Errorf("imported through %q", bad)
+		}
+		if MarkCleared(f.cache, "claude", t0) == nil || MarkClearedDB(f.cache, "zai") == nil {
+			t.Errorf("updated invalid boundary %q", bad)
+		}
+		if bad != "directory" && string(mustRead(t, path)) != bad {
+			t.Error("invalid boundary changed on disk")
+		}
+	}
+}
 
 func readPerfFile(t *testing.T, cache string) PerfLedger {
 	t.Helper()

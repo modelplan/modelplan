@@ -1,7 +1,6 @@
 package speed
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/historysource"
-	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -29,8 +27,9 @@ type Cleared struct {
 	Tools         map[string]time.Time `json:"tools,omitempty"` // consent tool id → clear time, UTC
 	// DBRows: consent tool id → the cached high-water mark at the clear.
 	DBRows map[string]int64 `json:"dbRows,omitempty"`
-	// Newer: the file on disk is of a newer schema: it reads as no boundaries and is never written over.
-	Newer bool `json:"-"`
+	// Newer: this build cannot interpret or update the boundaries.
+	Newer   bool `json:"-"`
+	invalid bool
 }
 
 var errClearedNewer = errors.New("clear boundaries are of a newer schema; left as they are")
@@ -38,17 +37,38 @@ var errClearedNewer = errors.New("clear boundaries are of a newer schema; left a
 // ClearedPath is the boundary file.
 func ClearedPath(cache string) string { return filepath.Join(cache, "observed", "cleared.json") }
 
-// LoadCleared never fails: a missing or unreadable file has no boundaries.
+// LoadCleared preserves the read-only view's fallback. Writers check the
+// result before reading source history or advancing a boundary.
 func LoadCleared(cache string) Cleared {
 	var c Cleared
-	b, err := idlework.ReadFile(ClearedPath(cache))
-	if err == nil && len(b) <= 64<<10 {
-		idlework.Decode()
+	missing, err := readLedger(ClearedPath(cache), 64<<10, &c)
+	if missing {
+		return Cleared{SchemaVersion: 1}
 	}
-	if err != nil || len(b) > 64<<10 || json.Unmarshal(b, &c) != nil || c.SchemaVersion != 1 {
-		return Cleared{SchemaVersion: 1, Newer: err == nil && c.SchemaVersion > 1}
+	if err != nil || c.SchemaVersion != 1 {
+		return Cleared{SchemaVersion: 1, Newer: c.SchemaVersion > 1, invalid: true}
+	}
+	for tool, at := range c.Tools {
+		if strings.TrimSpace(tool) == "" || at.IsZero() {
+			return Cleared{SchemaVersion: 1, invalid: true}
+		}
+	}
+	for tool, row := range c.DBRows {
+		if strings.TrimSpace(tool) == "" || row < 0 {
+			return Cleared{SchemaVersion: 1, invalid: true}
+		}
 	}
 	return c
+}
+
+func (c Cleared) check() error {
+	if c.Newer {
+		return errClearedNewer
+	}
+	if c.invalid {
+		return errors.New("clear boundaries unreadable; left as they are")
+	}
+	return nil
 }
 
 // MarkCleared records a clear of tool at now. A boundary never moves back. The caller holds the
@@ -60,8 +80,8 @@ func MarkCleared(cache, tool string, now time.Time) error {
 	// Rounded up: a request that finished in the second of the clear is cleared with it.
 	at := now.UTC().Truncate(time.Second).Add(time.Second)
 	c := LoadCleared(cache)
-	if c.Newer {
-		return errClearedNewer
+	if err := c.check(); err != nil {
+		return err
 	}
 	if c.Tools == nil {
 		c.Tools = map[string]time.Time{}
@@ -72,8 +92,7 @@ func MarkCleared(cache, tool string, now time.Time) error {
 	if err := os.MkdirAll(filepath.Dir(ClearedPath(cache)), 0o700); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(c)
-	return write(ClearedPath(cache), append(b, '\n'))
+	return writeLedger(ClearedPath(cache), c, 64<<10)
 }
 
 // The first admitted scan uses these queries to find the last old row past a verified
@@ -97,16 +116,18 @@ func MarkClearedDB(cache, tool string) error {
 		return nil
 	}
 	var rows int64
-	if p, ok := LoadPerf(cache); ok {
+	if p, ok := loadPerf(cache); ok {
 		for key, cursor := range p.Stores {
 			if strings.HasPrefix(key, toolid.LedgerSource(tool)+":") {
 				rows = max(rows, cursor.RowID)
 			}
 		}
+	} else {
+		return errors.New("performance history unreadable; retry clear")
 	}
 	c := LoadCleared(cache)
-	if c.Newer {
-		return errClearedNewer
+	if err := c.check(); err != nil {
+		return err
 	}
 	if c.DBRows == nil {
 		c.DBRows = map[string]int64{}
@@ -119,8 +140,7 @@ func MarkClearedDB(cache, tool string) error {
 	if err := os.MkdirAll(filepath.Dir(ClearedPath(cache)), 0o700); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(c)
-	return write(ClearedPath(cache), append(b, '\n'))
+	return writeLedger(ClearedPath(cache), c, 64<<10)
 }
 
 // dbRows: the row a database of source was cleared through, 0 when none.
@@ -162,10 +182,6 @@ func LegacyCursorSources(cache string) map[string]string {
 	}
 	unattributed := map[string]bool{}
 	for _, p := range []string{Path(cache), PerfPath(cache)} {
-		b, err := os.ReadFile(p)
-		if err != nil || len(b) > 4<<20 {
-			continue
-		}
 		var l struct {
 			Files    map[string]Cursor `json:"files"`
 			Counted  []CountedRequest  `json:"counted"`
@@ -178,7 +194,7 @@ func LegacyCursorSources(cache string) map[string]string {
 				Source string `json:"source"`
 			} `json:"live"`
 		}
-		if json.Unmarshal(b, &l) != nil {
+		if missing, err := readLedger(p, 4<<20, &l); missing || err != nil {
 			continue
 		}
 		for key, c := range l.Files {
