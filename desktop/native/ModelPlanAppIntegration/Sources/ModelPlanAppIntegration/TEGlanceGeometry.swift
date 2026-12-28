@@ -148,5 +148,6 @@ enum TEGlancePlate {
     style.seam = metal.rim
     style.window = metal.glass
     style.windowSeam = nil
-    style.windowRadius = 5.5
+    // The glass sits 1.5 inside the plate, so the metal rim stays unbroken round each corner.
+    style.windowRadius = max(0, radius - 1.5)
 }
