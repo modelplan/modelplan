@@ -19,7 +19,8 @@ type Env struct {
 	// (its value is never kept).
 	DataHome, OpenCodeDB   string
 	OpenCodeKeySet         bool
-	OpenCodeStoreFilesOnly bool // diagnostics may stat the store but may not open it
+	OpenCodeStoreFilesOnly bool  // diagnostics may stat the store but may not open it
+	OpenCodeStoreEvidence  *bool // cached presence for a hidden account
 	// DeepSeekKeySet: whether DEEPSEEK_API_KEY is set (D543); its value is never kept.
 	DeepSeekKeySet  bool
 	BundlePresent   func(string) string
@@ -27,10 +28,16 @@ type Env struct {
 }
 
 func Local() Env {
+	return LocalWithOpenCodeEvidence(nil)
+}
+
+// LocalWithOpenCodeEvidence uses the cached route in place of probing a hidden login.
+func LocalWithOpenCodeEvidence(store *bool) Env {
 	home, _ := os.UserHomeDir()
 	agy, agySet := os.LookupEnv("ANTIGRAVITY_CLI_PATH")
 	return Env{AntigravityCLIPath: agy, AntigravityCLIPathSet: agySet, Home: home, Path: os.Getenv("PATH"), OS: runtime.GOOS, ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), CodexHome: os.Getenv("CODEX_HOME"),
-		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeKeySet: os.Getenv("OPENCODE_API_KEY") != "", DeepSeekKeySet: os.Getenv("DEEPSEEK_API_KEY") != ""}
+		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeStoreEvidence: store,
+		OpenCodeKeySet: store == nil && os.Getenv("OPENCODE_API_KEY") != "", DeepSeekKeySet: os.Getenv("DEEPSEEK_API_KEY") != ""}
 }
 
 type Tool struct {

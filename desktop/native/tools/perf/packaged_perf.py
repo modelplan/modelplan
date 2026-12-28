@@ -44,6 +44,7 @@ FAILURES_BEFORE_REFRESH = 4
 MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every 30 seconds.
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
+RETRY = re.compile(r"\[retry\] (pressed reason=[a-z-]+|request|reply|failed)\b")
 READER = re.compile(r"\breader tool=codex (state=.*)$")
 
 
@@ -149,7 +150,9 @@ def fresh_at(lines: list[str]) -> float | None:
 def after_press(asked: int, lines: list[str]) -> str:
     """What followed a press that brought no reading: it tells a press that asked nothing from a read that failed (#3344)."""
     states = [match[1] for match in map(READER.search, lines) if match]
-    return f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
+    result = f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
+    stages = [match[1] for match in map(RETRY.search, lines) if match]
+    return result + "; Retry: " + (", ".join(stages[-5:]) or "no action logged")
 
 
 def saw_fresh(lines: list[str], tool: str) -> bool:

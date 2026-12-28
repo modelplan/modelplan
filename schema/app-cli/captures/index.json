@@ -4025,6 +4025,15 @@
       ]
     },
     {
+      "file": "WireSurfaceGlanceExpiry.json",
+      "type": "WireSurfaceGlanceExpiry",
+      "optional": [],
+      "required": [
+        "at",
+        "glance"
+      ]
+    },
+    {
       "file": "WireSurfaceLane.json",
       "type": "WireSurfaceLane",
       "optional": [
@@ -4226,6 +4235,14 @@
       "type": "WireSurfaceSingle",
       "optional": [
         {
+          "field": "spokenRead",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "reserve",
           "omission": true,
           "null": false,
@@ -4327,6 +4344,14 @@
       "optional": [
         {
           "field": "nextChangeAt",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "glanceExpiries",
           "omission": true,
           "null": false,
           "wrongType": false,
