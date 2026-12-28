@@ -197,9 +197,9 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	}
 	used, at := *w.UsedPercent, w.ObservedAt.UTC().Truncate(time.Second)
 	ref := verifiedSubscriptionRef(a)
-	dayChanged := l.addDay(a, w, ref)
 	c := l.find(a, w, ref)
 	if c == nil {
+		l.addDay(a, w, ref)
 		l.Cycles = append(l.Cycles, PaceCycle{SubscriptionRef: ref, Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
 			LengthBasis: lengthBasis(a.Source, w.Kind), ResetsAt: w.ResetsAt.UTC(), FirstObservedAt: at, FirstUsed: used, LastObservedAt: at, LastUsed: used, Readings: 1,
 			Feeds: []string{w.Provenance()}})
@@ -207,8 +207,9 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	}
 	gap := at.Sub(c.LastObservedAt)
 	if gap <= 0 || (used == c.LastUsed && gap < paceThrottle) {
-		return dayChanged
+		return false
 	}
+	l.addDay(a, w, ref)
 	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	if gap > GapLimit(w.Kind) {
 		c.GapCount++

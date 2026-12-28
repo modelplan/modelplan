@@ -33,7 +33,10 @@ type PaceDay struct {
 	LastFeed        string    `json:"lastFeed"`
 }
 
-func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) bool {
+func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) {
+	if ref == "" {
+		return
+	}
 	at := w.ObservedAt.UTC()
 	day := at.Local().Format(time.DateOnly)
 	used := *w.UsedPercent
@@ -51,7 +54,7 @@ func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) bool {
 		}
 	}
 	if previous != nil && !at.After(previous.LastObservedAt) {
-		return false
+		return
 	}
 	if current == nil {
 		l.Days = append(l.Days, PaceDay{
@@ -78,7 +81,6 @@ func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) bool {
 	current.Feeds = addFeed(current.Feeds, current.LastFeed)
 	current.LastObservedAt, current.LastUsed = at, used
 	current.ResetsAt = w.ResetsAt.UTC()
-	return true
 }
 
 func (l *PaceLedger) pruneDays(now time.Time) {

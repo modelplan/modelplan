@@ -249,6 +249,7 @@ func withdrawnFeeds(admission consent.Admission) func(string, time.Time, time.Ti
 		allowed[scope], _, _, _ = admission.ScopeGrant(scope)
 	}
 	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
+	claudeLogin, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeAccountUsageSavedLogin)
 	return func(source string, last, reset time.Time, feeds []string) bool {
 		switch source {
 		case toolid.Codex:
@@ -256,7 +257,8 @@ func withdrawnFeeds(admission consent.Admission) func(string, time.Time, time.Ti
 				return !allowed[scope]
 			})
 		case toolid.ClaudeCodeSource:
-			return !claude && quota.ClaudeHistoryMayContainLocal(feeds)
+			return !claude && quota.ClaudeHistoryMayContainLocal(feeds) ||
+				!claudeLogin && quota.ClaudeHistoryMayContainSavedLogin(feeds)
 		}
 		return false
 	}

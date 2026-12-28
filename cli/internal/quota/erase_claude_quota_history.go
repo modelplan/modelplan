@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // PRIV-09: the Claude Code status line (claude.local_history) feeds the derived quota-history ledgers
@@ -138,4 +140,21 @@ func ClaudeHistoryMayContainLocal(feeds []string) bool {
 		}
 	}
 	return false
+}
+
+// Before the saved-login reader stamped its windows, its feed was "other".
+// A row with no provenance could have come from either Claude reader.
+func ClaudeHistoryMayContainSavedLogin(feeds []string) bool {
+	for _, feed := range feeds {
+		if feed != "local_history" {
+			return true
+		}
+	}
+	return len(feeds) == 0
+}
+
+func claudeSavedLoginRow(row map[string]json.RawMessage, _ string, feeds []string, malformed bool) bool {
+	var source string
+	return json.Unmarshal(row["source"], &source) == nil && source == toolid.ClaudeCodeSource &&
+		(malformed || ClaudeHistoryMayContainSavedLogin(feeds))
 }

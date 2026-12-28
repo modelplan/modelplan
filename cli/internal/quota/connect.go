@@ -684,6 +684,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
+	if scope == consent.ScopeClaudeAccountUsageSavedLogin && identity {
+		if err := filterQuotaHistoryLedgers(observed, claudeSavedLoginRow); err != nil {
+			return err
+		}
+	}
 	if quotaOnly {
 		// Quota cycles include unprefixed status-line and runtime readings.
 		// Filter their provenance sidecars with them under the same locks.
