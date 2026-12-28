@@ -50,14 +50,18 @@ const reminderKey = page => page.locator('[data-role=te-alert]');
 const acks = page => page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck'));
 
 for (const locale of ['en', 'zh-CN']) {
-  test(`#3295 an alert leads to the subscription and returns to its row in ${locale}`, async ({ page }) => {
+  test(`#3295 an alert leads to the subscription and returns to its row in ${locale}`, async ({ page }, info) => {
     const receive = await openReminders(page, reminderFixture());
-    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const theme = locale === 'en' ? 'day' : 'night';
+    expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
     const key = reminderKey(page), alert = page.locator('[data-unread-id="' + weeklyID + '"]');
     const title = page.locator('.te-screen-title b'), overview = await title.innerText();
     await key.press('Enter');
     await expect(alert).toContainText('Codex');
     await expect(alert.locator('.te-lead-mark')).toBeVisible();
+    await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+    await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled',
+      path: info.outputPath(locale === 'en' ? 'alerts-open-silver-en-US.png' : 'alerts-open-black-zh-CN.png') });
     await alert.hover();
     await page.mouse.down();
     await expect(alert).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.17)');
@@ -74,6 +78,31 @@ for (const locale of ['en', 'zh-CN']) {
     await page.keyboard.press('Escape');
     await expect(alert).toBeFocused();
     await expect(key).toHaveAttribute('aria-pressed', 'true');
+    await alert.getByRole('link', { name: /Codex/ }).press('Enter');
+    await expect(title).toContainText('Codex');
+  });
+}
+
+for (const route of ['Esc', 'Back']) {
+  test(`#3295 Alerts keeps its opening IDs after ${route}`, async ({ page }) => {
+    const data = reminderFixture();
+    const receive = await openReminders(page, data);
+    const key = reminderKey(page);
+    await key.press('Enter');
+    const [row] = data.projection.rows, [account] = row.accounts;
+    const daily = { ...account.windows[0], id: 'daily', role: 'daily', durationSeconds: 86_400 };
+    account.windows.push(daily);
+    data.projection.unread.records.push(unreadRecord(row, account, daily, dailyID));
+    expect(await receive('display', { data })).toBe(true);
+    const first = page.locator(`[data-unread-id="${weeklyID}"]`);
+    await expect(page.locator(`[data-unread-id="${dailyID}"]`)).toBeVisible();
+    await first.click();
+    if (route === 'Esc') await page.keyboard.press('Escape');
+    else await page.locator('[data-back]').click();
+    await expect(first).toBeFocused();
+    await key.press('Enter');
+    await expect(key).toHaveAttribute('aria-pressed', 'false');
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID], [weeklyID]]);
   });
 }
 

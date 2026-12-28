@@ -2703,6 +2703,18 @@ test('model comparison: pointer re-entry cancels restore and the next leave star
   await expect(name).toHaveText('Model 3');
 });
 
+test('#3295 glass keys reach and select a Models chart point', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.locator('.te-screen').press('ArrowDown');
+  const point = page.locator('[data-role=te-model-point]:focus');
+  await expect(point).toHaveCount(1);
+  await page.keyboard.press('ArrowRight');
+  const name = (await point.getAttribute('aria-label')).split(' · ')[0];
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=te-lit-model]')).toHaveAccessibleName(new RegExp('^' + name + ' ·'));
+});
+
 test('model comparison: one Tab stop walks every point in cost order and reverses', async ({ page }) => {
   await openOwnerModels(page, comparisonFixture(5));
   await page.locator('[data-act=page3]').press('Enter');
