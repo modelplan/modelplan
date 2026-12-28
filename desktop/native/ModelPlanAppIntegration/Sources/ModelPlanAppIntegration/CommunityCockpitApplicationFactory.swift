@@ -219,7 +219,6 @@ import ModelPlanTEWindowLayout
                       let surface = (try? TELayout.decode(data))?.surfaces.first(where: { $0.id == "subscriptions" }) else {
                     return nil
                 }
-                SettingsFramePreview.configureTypography()
                 return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
             application.settingsHost.makeTEWindow = { await window(.subscriptions) }
