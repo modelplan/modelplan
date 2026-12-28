@@ -1,0 +1,1 @@
+Forgetting local history now uses cached progress without reopening tool databases or walking log folders. Codex quota history respects the withdrawn source, and forgetting ZCode removes its import dates.

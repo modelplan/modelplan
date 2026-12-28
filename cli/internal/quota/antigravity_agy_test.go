@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // Fixture shaped like Token Monitor@9c63e554 tests/shared/antigravityLimits.test.js and Pulse@7e248229
@@ -17,6 +19,62 @@ import (
 const agyUsageOK = `{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
  {"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2099-01-01T00:00:00Z"},{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.5}]},
  {"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.25}]}]}},"response":"x","usage":{}}`
+
+func TestAgyAccountUsesMainPool(t *testing.T) {
+	for _, tc := range []struct {
+		fraction string
+		want     float64
+	}{{"0.25", 25}, {"0", 0}} {
+		t.Run(tc.fraction, func(t *testing.T) {
+			body := strings.Replace(agyUsageOK, "0.25", tc.fraction, 1)
+			entry, _ := parseAntigravityAgy([]byte(body), now)
+			account := Account{Source: "native:antigravity", Via: "native", ObservedAt: now, Windows: entry.Windows}
+			Evaluate(&account, now)
+			in := rows.Input{
+				Now: now, ConsentGeneration: 1,
+				Catalogue: []rows.CatalogueEntry{{ToolID: "antigravity", Detected: true, ReaderExists: true}},
+				Consents:  []rows.ConsentRecord{{ToolID: "antigravity", Generation: 1, State: rows.ConsentAllowed}},
+			}
+			AppendReportRows(&in, Report{Accounts: []Account{account}}, false)
+			out := rows.Build(in)
+			if err := rows.Validate(in, out); err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range out.Rows {
+				if row.ID != "antigravity" {
+					continue
+				}
+				a := row.Accounts[0]
+				d := a.QuotaDisplay[0]
+				left := map[string]float64{}
+				var secondary string
+				for _, w := range a.Windows {
+					if w.RemainingPercent == nil {
+						t.Fatalf("missing reading for %s", w.ID)
+					}
+					left[w.ID] = *w.RemainingPercent
+					if w.LimitKey == "claude_gpt" {
+						secondary = w.ID
+						if rows.PlanWide(w) || w.Label.EN != "C/GPT" || left[w.ID] != tc.want {
+							t.Errorf("secondary window: %s, plan-wide=%v, left=%g", w.ID, rows.PlanWide(w), left[w.ID])
+						}
+					}
+				}
+				if !d.Available || d.State != rows.QuotaStateNormal || left[d.LimitingWindowID] != 50 {
+					t.Errorf("automatic reading: %g%%, available=%v, state=%s", left[d.LimitingWindowID], d.Available, d.State)
+				}
+				if left[d.Cells[0].WindowID] != 75 || left[d.Cells[1].WindowID] != 50 {
+					t.Errorf("cells: %+v, readings: %v", d.Cells, left)
+				}
+				if secondary == "" || len(left) != 3 || len(d.Windows) != 3 {
+					t.Fatalf("readings: %v, shown: %+v", left, d.Windows)
+				}
+				return
+			}
+			t.Fatal("missing account row")
+		})
+	}
+}
 
 // fakeAgy writes an executable agy that logs every argv and the guard environment to log, prints
 // version for --version, and runs usageBody for anything else.

@@ -388,7 +388,13 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			p := startQueryBinaryCaps(t, binary, testenv.AppCapabilities(t))
+			// The provider file is readable by default. Hold startup reads so the grant
+			// and the requested refresh cannot race an earlier observation (#3033).
+			var signals []wire.SystemSignal
+			if tc.Fixture == "zcode-provider-file-key" {
+				signals = []wire.SystemSignal{{Kind: wire.SignalNetworkLost}}
+			}
+			p := startQueryBinarySignals(t, 30*time.Second, binary, testenv.AppCapabilities(t), signals)
 			publication := func() wire.PublicationResult {
 				t.Helper()
 				var result wire.Envelope[wire.PublicationResult]
@@ -416,6 +422,10 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if tc.Fixture == "claude-statusline" {
 				grant.Deny = []string{consent.ScopeClaudeAccountUsageSavedLogin}
 			}
+			// First run grants both account scopes. The key wins only when present.
+			if tc.Fixture == "kimi-saved-login" || tc.Fixture == "kimi-api-key" {
+				grant.Allow = []string{consent.ScopeKimiLocalHistory, consent.ScopeKimiAccountUsageSavedLogin, consent.ScopeKimiAccountUsageAPIKey}
+			}
 			if tc.Fixture == "claude-file" || tc.RefusedFirst {
 				denied := false
 				for _, scope := range facts.Data.Scopes {
@@ -433,6 +443,9 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 				grant.Keychain = map[string]wire.KeychainChoice{tc.Scope: wire.KeychainAllow}
 			}
 			var receipt wire.Envelope[wire.ConsentReceipt]
+			if len(signals) != 0 && journeyLines(t, home, "journey-requests.log") != 0 {
+				t.Fatal("the provider was asked before the grant")
+			}
 			reply := p.call("consent/grant", grant)
 			if err := json.Unmarshal(reply["result"], &receipt); err != nil || !receipt.Data.Committed ||
 				receipt.ConsentGeneration <= facts.ConsentGeneration {
@@ -464,7 +477,15 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					view.rows(t)
 				}
 			}
-			refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
+			var refresh any = "automatic"
+			if tc.Fixture == "kimi-api-key" {
+				// Start with the key already allowed. Only the engine may ask for this reading.
+				p.stop(t)
+				p = startQueryBinaryCaps(t, binary, testenv.AppCapabilities(t))
+				view = subscribeJourneyRows(t, p)
+			} else {
+				refresh = p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
+			}
 			if tc.Fixture == "zcode-signin" {
 				requireOpenQuestionIsNoFailure(t, p, view, tc.Reader)
 			}

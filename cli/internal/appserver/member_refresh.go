@@ -17,7 +17,7 @@ var memberReference = regexp.MustCompile(`^[a-f0-9]{16}$`)
 func liveMemberScope(tool string, route rows.Route, state consent.State, mode string, allowed []string) string {
 	for _, scope := range liveRefreshScopes(state, mode) {
 		definition, ok := consent.Definition(scope)
-		if !ok || definition.Tool != tool || rows.Route(definition.Route) != route {
+		if !ok || definition.Tool != tool || memberRefreshRoute(definition) != route {
 			continue
 		}
 		for _, active := range allowed {

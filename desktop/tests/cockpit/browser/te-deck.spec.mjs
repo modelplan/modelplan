@@ -4,6 +4,7 @@ import { test, expect } from '../../../cockpit/node_modules/@playwright/test/ind
 import { assertChartOrder } from '../chart-order.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
+import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -462,7 +463,7 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   await expect(detail).toContainText('100% of all subscriptions');
 });
 
-test('Single Quota names the top model and effort of each usage row\'s own range, whatever the lever says', async ({ page }) => {
+test('Single Quota ranks each usage row by its own range and shows effort only for Today', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
   const { subscriptionRef } = data.history.subscriptions[0];
@@ -492,14 +493,14 @@ test('Single Quota names the top model and effort of each usage row\'s own range
   await page.locator('[data-role=te-subscription]').first().press('Enter');
   const top = id => page.locator(`[data-role=quota-home-single-usage][data-range="${id}"] .te-home-usage-detail .te-home-line-one`);
   const leading = page.locator('[data-role=te-model-key]').first();
-  for (const [shown, today, week] of [[data, 'Top model Alpha', 'Top model Bravo'], [ranked, 'Top model Alpha ★M', 'Top model Bravo ★H']]) {
+  for (const [shown, today] of [[data, 'Top model Alpha'], [ranked, 'Top model Alpha ★M']]) {
     expect(await receive('display', { data: shown })).toBe(true);
     for (const [lever, key] of [[0, 'Alpha'], [1, 'Bravo'], [2, 'Alpha']]) {
       await page.locator('[data-role=te-range-key]').nth(lever).press('Enter');
       // The model keys follow the lever; the two rows keep the range they name.
       await expect(leading).toHaveAttribute('title', key);
       await expect.soft(top('today')).toHaveText(new RegExp('^' + today + '\\s*$'));
-      await expect.soft(top('7d')).toHaveText(new RegExp('^' + week + '\\s*$'));
+      await expect.soft(top('7d')).toHaveText('Top model Bravo');
     }
   }
 });
@@ -775,6 +776,36 @@ for (const [locale, words] of Object.entries({
     expect(await receive('shell', { ...at(month), range: 'today' })).toBe(true);
     await subscription.nth(0).press('Enter');
     await stands('today');
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) for (const count of [1, 2]) {
+  const spare = locale === 'zh-CN' ? `可重置 ${count} 次` : count === 1 ? '1 spare reset' : '2 spare resets';
+  const brief = locale === 'zh-CN' ? `可重置 ${count}` : `res. ${count}`;
+  test(`#3543 Deck Quota All keeps Pro 200 and ${spare} visible (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const account = data.projection.rows[0].accounts[0];
+    account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+    data.details.subscriptions.push({ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [],
+      resetCards: { state: 'complete', count, truncated: false, sources: [],
+        items: Array.from({ length: count }, (_, i) => ({ id: String(i + 1).padStart(64, '0'), expiresAt: '2026-11-04T15:00:00Z' })) } });
+    expect(await receive('display', { data })).toBe(true);
+    const line = page.locator('.te-quota-home-row').first().locator('strong small');
+    await expect(line).toHaveAttribute('title', 'Pro 200 · ' + spare);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await line.evaluate(node => node.clientWidth)).toBeGreaterThan(0);
+    expect(await cutLines(line)).toEqual([]);
+    await expect(line).toHaveText('Pro 200 · ' + (locale === 'en' ? brief : spare));
+    account.plan.name = { en: 'Pro', zh: 'Pro' };
+    expect(await receive('display', { data })).toBe(true);
+    await expect(line).toHaveText('Pro · ' + spare);
+    expect(await cutLines(line)).toEqual([]);
+    account.plan.name = { en: 'Extended subscription plan', zh: 'Extended subscription plan' };
+    expect(await receive('display', { data })).toBe(true);
+    await expect(line).toHaveText(spare);
+    await expect(line).toHaveAttribute('title', 'Extended subscription plan · ' + spare);
+    expect(await cutLines(line)).toEqual([]);
   });
 }
 
@@ -1320,26 +1351,48 @@ test('TE-04: an app-owned Quota Gauges selection supersedes a local consent sele
   await expect(page.getByRole('button', { name: '1 · Codex' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('TE-05: saved percentage basis changes both the quota value and bar on load and live', async ({ page }) => {
-  const { receive } = await open(page, 'day', { showUsedPercent: true });
-  const data = readings();
-  const [codex] = data.projection.rows;
-  const [session, week] = codex.accounts[0].windows;
-  session.remainingPercent = 80;
-  codex.accounts[0].windows = [session, week];
-  data.projection.rows = [codex];
-  expect(await receive('display', { data })).toBe(true);
-  const fiveHours = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]').first();
-  const assertBasis = async (amount, segments) => {
-    await expect(fiveHours.locator('b')).toHaveText(amount + '%');
-    await expect(fiveHours.locator('.te-bar .lit')).toHaveCount(segments);
-  };
-  await assertBasis(20, 2);
-  expect(await receive('appearance', { ...appearance, theme: 'day', showUsedPercent: false })).toBe(true);
-  await assertBasis(80, 10);
-  expect(await receive('appearance', { ...appearance, theme: 'day', showUsedPercent: true })).toBe(true);
-  await assertBasis(20, 2);
-});
+for (const locale of ['en', 'zh-CN']) {
+  test(`TE-05: label used percentages and keep the quota bar and tick on what is left (${locale})`, async ({ page }, testInfo) => {
+    const deckAppearance = { ...appearance, locale, theme: 'day' };
+    const { receive } = await open(page, 'day', { appearance: deckAppearance, showUsedPercent: true });
+    const data = readings();
+    const [codex] = data.projection.rows;
+    const [session, week, extra] = codex.accounts[0].windows;
+    session.remainingPercent = 80;
+    codex.accounts[0].windows = [session, week, extra];
+    data.projection.rows = [codex];
+    expect(await receive('display', { data })).toBe(true);
+    const values = page.locator('[data-role=quota-value]');
+    const fiveHours = values.first();
+    const assertBasis = async (amount, basis) => {
+      await expect(fiveHours.locator('b')).toHaveText(amount + '%');
+      await expect(fiveHours.locator('.te-bar .lit')).toHaveCount(10);
+      // One hour left in a five-hour window puts the tick on the third cell.
+      await expect(fiveHours.locator('.te-bar i:nth-child(3).needle')).toHaveCount(1);
+      await expect(values).toHaveCount(3);
+      const labels = values.locator('.te-used-percent');
+      if (amount === 20) {
+        await expect(labels).toHaveText(Array(3).fill(locale === 'en' ? 'used' : '已用'));
+        await expect(values.filter({ hasText: '100%' }).locator('.te-bar .lit')).toHaveCount(0);
+      } else {
+        await expect(labels).toHaveCount(0);
+        await expect(values.locator('.te-used-up')).toHaveText(locale === 'en' ? 'Used' : '用完');
+      }
+      if (basis) await page.screenshot({ path: testInfo.outputPath(`quota-${locale}-${basis}.png`), animations: 'disabled' });
+    };
+    await expect(page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]')).toHaveCount(3);
+    await assertBasis(20, 'used');
+    expect(await receive('appearance', { ...deckAppearance, showUsedPercent: false })).toBe(true);
+    await assertBasis(80, 'remaining');
+    expect(await receive('appearance', { ...deckAppearance, showUsedPercent: true })).toBe(true);
+    await assertBasis(20);
+    await page.locator('[data-role=te-subscription]').first().click();
+    await expect(page.locator('.te-home-window-row [data-role=quota-value]')).toHaveCount(3);
+    await assertBasis(20);
+    expect(await receive('appearance', { ...deckAppearance, showUsedPercent: false })).toBe(true);
+    await assertBasis(80);
+  });
+}
 
 test('D696 and D697: knob preview requests detent feedback only with motion enabled', async ({ page }) => {
   const { receive } = await open(page);
@@ -2127,6 +2180,19 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
   expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
 });
 
+test('#2976 a waiting row pressed in the Glance opens that tool\'s consent on the official Deck, which leads on to it', async ({ page }) => {
+  const { receive } = await open(page);
+  // `seen` is sent by the official build: its consent is given in the app's own window, not on the Deck.
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  expect(await receive('detected', { tools: ['kimi', 'grok'].map(id => (
+    { id, name: id === 'kimi' ? 'Kimi' : 'Grok', detected: true, quotaSources: ['runtime'] })) })).toBe(true);
+  expect(await receive('consentReview', { tool: 'grok' })).toBe(true);
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Grok');
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Allow in Settings' }).click();
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow').map(message => message.key))).toEqual(['grok']);
+});
+
 for (const [theme, finish, ink] of [
   ['day', 'silver', 'rgb(65, 66, 68)'],
   ['night', 'black', 'rgb(185, 187, 190)'],
@@ -2204,24 +2270,24 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       extra.resetsAt = extra.validUntil = new Date(now.valueOf() + ms).toISOString();
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
-      const time = locale === 'en' ? en : zh;
+      const time = locale === 'en' ? en : zh.replaceAll(' ', '').replace('小时', '时');
       await expect(line.locator('.te-label-time')).toHaveText(locale === 'en' ? `· In ${time}` : `· ${time}后`);
       const label = locale === 'en' ? extra.label.en : extra.label.zh;
-      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${time}后`);
+      await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${zh}后`);
       const box = await line.evaluate(node => {
         const time = node.querySelector('.te-label-time');
         const label = node.querySelector('.te-label-name');
         const next = node.closest('.te-home-quota-cell').nextElementSibling;
         return {
-          labelCut: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis',
-          timeCut: time.scrollWidth > time.clientWidth,
+          labelEllipsis: getComputedStyle(label).textOverflow,
           right: time.getBoundingClientRect().right,
           lineRight: node.getBoundingClientRect().right,
           nextLeft: next.getBoundingClientRect().left,
         };
       });
-      expect(box.labelCut).toBe(true);
-      expect(box.timeCut).toBe(false);
+      expect(box.labelEllipsis).toBe('ellipsis');
+      expect(await cutLines(line.locator('.te-label-name'))).toHaveLength(1);
+      expect(await cutLines(line.locator('.te-label-time'))).toEqual([]);
       expect(box.right).toBeLessThanOrEqual(box.lineRight + 0.5);
       expect(box.right + 8).toBeLessThanOrEqual(box.nextLeft + 0.5);
     }
@@ -2838,6 +2904,24 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(rows.nth(1).getByRole('cell').first()).toHaveText('1 次');
   });
 
+  test('#3543 Chinese Quota All spells out the named countdown when the whole line fits', async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
+    const data = quotaHomeDesignFixture();
+    const windows = data.projection.rows[0].accounts[0].windows;
+    const reset = new Date(now.valueOf() + 2 * 3_600_000).toISOString();
+    windows[0].resetsAt = reset;
+    Object.assign(windows[2], { remainingPercent: 0, resetsAt: reset });
+    expect(await receive('display', { data })).toBe(true);
+    const codex = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
+    const line = codex.locator('.te-home-usage-value .te-label-reset');
+    await page.evaluate(() => document.fonts.ready);
+    await expect(codex.locator('.te-home-quota-cell').first().locator('small')).toHaveText('2 小时后');
+    await expect(line).toHaveText('专项型号 · 2 小时后');
+    await expect(line.locator('.te-label-name')).toHaveText('专项型号');
+    expect(await cutLines(line)).toEqual([]);
+    expect(await cutLines(line.locator(':scope > span'))).toEqual([]);
+  });
+
   test('fourth overview column replaces usage only for the strictly most used extra window or an exhausted extra', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
     const data = quotaHomeDesignFixture();
@@ -2860,7 +2944,16 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(fourth('ZCode').locator('[data-role=reading-number]')).toHaveText('用完');
     await expect(fourth('ZCode').locator('.te-bar i')).toHaveCount(12);
     await expect(fourth('ZCode').locator('.te-bar i.lit')).toHaveCount(0);
-    await expect(fourth('ZCode')).toContainText('MCP · 3 天 20 小时后');
+    const mcp = fourth('ZCode').locator('.te-label-name');
+    await expect(mcp).toHaveText('MCP');
+    await page.evaluate(() => document.fonts.ready);
+    expect(await mcp.evaluate(node => node.clientWidth)).toBeGreaterThan(0);
+    expect(await cutLines(mcp)).toEqual([]);
+    await expect(fourth('ZCode')).toContainText('MCP · 3天20时后');
+    const line = fourth('ZCode').locator('.te-label-reset');
+    await expect(line).toHaveAttribute('title', 'MCP · 3 天 20 小时后恢复');
+    expect(await cutLines(line.locator('.te-label-time'))).toEqual([]);
+    expect(await line.evaluate(node => node.querySelector('.te-label-time').getBoundingClientRect().right <= node.getBoundingClientRect().right)).toBe(true);
     await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;
