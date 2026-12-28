@@ -24,7 +24,9 @@ for (const entry of cases) for (const [key, locale] of locales) {
     const c = { appearance: { locale, teCanUpdate: false }, text: name => name };
     const selected = { account: undefined, row: { reason: { code: entry.rowCode } }, display: {}, windows: [], observed: NaN };
     const block = unread(c, selected, 0);
-    assert.ok(block.includes(entry.settings.reason[key]), block);
+    // The engine's words are a part of a sentence; the block's heading begins with a capital.
+    const heading = entry.settings.reason[key].replace(/^[a-z]/, letter => letter.toUpperCase());
+    assert.ok(block.includes(heading), block);
     assert.match(block, /data-primary data-act="subscriptions"/);
     assert.doesNotMatch(block, /data-act="retry"/);
 
