@@ -140,13 +140,13 @@ export function subscriptionPanel(post: (message: string) => void) {
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
     const failure = (tool: Tool) => {
-      if (tool.reasonLabel) return tool.reasonLabel;
+      if ((tool.reasonClass || tool.reasonStep) && tool.reasonLabel) return tool.reasonLabel;
       if (tool.reason === 'file_unreadable') return words.fileUnreadable;
       return causeGroup(words, tool) || tool.reasonLabel || words.failed;
     };
     // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
     const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last &&
-      (tool.reasonClass ? tool.reasonClass !== 'user_must_act' : !!causeGroup(words, tool));
+      (tool.reasonClass ? tool.reasonClass !== 'user_must_act' : [words.network, words.changed].some(text => text === failure(tool)));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;
@@ -175,7 +175,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       retry: words.shortRetry, key: words.key };
     // The opened row, shared by connected and found rows.
     const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}">
-      ${!tool.dismissed && tool.reasonLabel && tool.status === 'failed' ? `<p class="te-sub-cause">${html(tool.reasonLabel)}</p>` : ''}
+      ${!tool.dismissed && (tool.reasonClass || tool.reasonStep) && tool.reasonLabel && tool.status === 'failed' ? `<p class="te-sub-cause">${html(tool.reasonLabel)}</p>` : ''}
       ${!tool.dismissed && tool.reasonStep ? `<p>${html(tool.reasonStep)}</p>` : ''}<dl>
       ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
       ${tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
@@ -208,7 +208,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         const held = tool.held === true && !hidden;
         const status = held ? '' : hidden ? tool.hidden === false ? words.hiddenOnly : words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
           tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] :
-            tool.status !== 'reading' ? signIn && tool.reasonLabel || stateWord(tool) :
+            tool.status !== 'reading' ? signIn && (tool.reasonClass || tool.reasonStep) && tool.reasonLabel || stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
         const plate = held || hidden || tool.status === 'reading' || tool.status === 'stopped' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         // A Retry answer shares the state column with the old reading. Keep its time visible.

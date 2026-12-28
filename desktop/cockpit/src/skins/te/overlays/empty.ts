@@ -3,21 +3,14 @@ import { teFirstRunWords } from '../../../strings/te/first-run.js';
 import { DOCTOR_COMMAND, foundTools } from '../../../first-run-guide.js';
 import { keyToolNames, localToolNames } from '../../../provider-facts.js';
 import { teCommonWords } from '../../../strings/te/common.js';
+import { teSubscriptionWords } from '../../../strings/te/subscriptions.js';
+import { unreadableCause } from '../../../../shared/runtime/alert-sentence.js';
 import { teQuotaWords } from '../../../strings/te/quota.js';
 import { teEdgeWords } from '../../../strings/te/quota.js';
 import { keptAfterFailure, readAt } from '../page.js';
 import type { QuotaRow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
-
-/** What the engine says to do about it, without the sentence that the heading already gives. */
-function engineStep(c: TE, selected: QuotaRow) {
-  const failure = selected.row.state === 'needs_keychain' ? undefined : selected.account?.lastFailure;
-  const step = failure?.nextStep ?? selected.row.nextStep?.text;
-  if (!step) return '';
-  const said = c.local(failure?.text ?? selected.row.reason.text) + ' · ', text = c.local(step);
-  return text.startsWith(said) ? text.slice(said.length) : text;
-}
 
 /** Why the selected subscription has no new reading: the engine's sentence for its cause (#3313), with this page's own hint
  * and button. "?" stands only where the user must act, which Go decides: a failed verdict. A kept reading after any other
@@ -26,7 +19,8 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const words = teQuotaWords[c.appearance.locale], subscriptions = teCommonWords[c.appearance.locale].subscriptions;
   // A row that needs the Keychain waits for the user whatever its account's last read said, like its class in Go.
   const failure = selected.row.state === 'needs_keychain' ? undefined : selected.account?.lastFailure, code = failure?.code ?? selected.row.reason.code;
-  const label = html(c.local(failure?.text ?? selected.row.reason.text));
+  const sameCause = selected.row.reason.code === code;
+  const reason = failure?.text ?? (sameCause ? selected.row.reason.text : undefined);
   // Busy for now is no lost access (#2157): nothing to grant.
   const keychainBusy = code === 'keychain_temporarily_unavailable';
   const keychain = !keychainBusy && code.startsWith('keychain_');
@@ -35,8 +29,25 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const format = ['schema_changed', 'parse_error', 'update_required'].includes(code);
   const savedKey = code === 'saved_key_refused';
   const linked = code === 'file_linked';
-  const heading = format ? '<h2 class="te-update-cause">' : '<h2>';
-  const hint = html(engineStep(c, selected));
+  // Before causeFactsV1 a kept failure has only a code. Use existing labels
+  // without borrowing a different reading's explanation or next step.
+  const legacyLabel = () => {
+    const old = teSubscriptionWords[c.appearance.locale];
+    if (keychainBusy) return words.keychainBusy;
+    if (permission || privacy) return old.fileUnreadable;
+    if (linked || code === 'http_403') return c.text('cannotRead');
+    if (code === 'login_expired' || code === 'http_401') return old['signed-out'];
+    if (code === 'not_signed_in') return old.signedOut;
+    if (format) return old.changed;
+    const cause = keychain || savedKey ? unreadableCause(code, selected.row.id) : null;
+    return cause ? c.local(cause) : old.network;
+  };
+  const label = html(reason ? c.local(reason) : legacyLabel());
+  const heading = format && reason ? '<h2 class="te-update-cause">' : '<h2>';
+  const step = failure?.nextStep ?? (sameCause ? selected.row.nextStep?.text : undefined);
+  const guidance = step ? html(c.local(step)) : '';
+  const prefix = label + ' · ';
+  const hint = guidance.startsWith(prefix) ? guidance.slice(prefix.length) : guidance;
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   if (keptAfterFailure(selected)) {
     const update = code === 'update_required' && c.appearance.teCanUpdate;

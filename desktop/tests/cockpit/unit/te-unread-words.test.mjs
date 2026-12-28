@@ -159,6 +159,23 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
  assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
+ const legacy={...failed('network'),reasonLabel:'Old host label'};
+ assert.equal(status('en',legacy),'·|Can’t reach the service');
+ assert.equal(status('en',{...legacy,reasonLabel:'Engine reason',reasonClass:'user_must_act'}),'?|Engine reason');
+});
+
+test('a code-only retained failure keeps Retry and never borrows the stale row’s step',()=>{
+ const seen=scene('old reading, timeout'),row=seen.data.projection.rows[0];
+ row.reason={code:'stale_reading',text:{en:'Stale row',zh:'旧数据'}};
+ row.nextStep={text:{en:'Unrelated step',zh:'无关步骤'}};
+ row.accounts[0].lastFailure={code:'timeout',at:row.accounts[0].lastFailure.at};
+ const rows=quotaRows(seen.data,now,true);
+ for(const [locale,label,retry] of [['en','Can’t reach the service','Retry now'],['zh-CN','连不上服务','现在重试']]){
+  const {lower}=page({...seen,rows},locale,{selected:rows[0]});
+  assert.ok(flat(lower).startsWith(label+'|'),lower);
+  assert.ok(flat(lower).endsWith('|'+retry),lower);
+  assert.doesNotMatch(lower,/te-badge|Stale row|Unrelated step|旧数据|无关步骤/);
+ }
 });
 
 test('#3831: a stopped account stays in the count with Allow and Remove',()=>{
