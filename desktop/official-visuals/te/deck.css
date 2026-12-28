@@ -1104,10 +1104,6 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-deck .te-home-line-two, .te-deck .te-home-usage-value small { color:var(--te-muted) }
 .te-deck .te-home-usage-detail { color:var(--te-ink) }
 .te-deck .te-home-usage-detail i { color:var(--te-accent); font-style:normal }
-.te-deck .te-home-usage-detail button {
-  appearance:none; background:none; color:inherit; padding:0; border:0; font:inherit;
-}
-.te-deck .te-home-usage-detail button:is(:hover,:focus-visible) { text-decoration:underline }
 .te-deck .te-screen-title .te-home-plan { font:500 11px/1.2 var(--te-font); max-width:44%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 /* Every value cell of a 48 pt row: the reading on + 20, the bar on + 25, the small text on + 42. */
 .te-deck :is(.te-quota-home-row,.te-home-window-row,.te-usage-row,.te-snapshot-usage-row) .te-value {

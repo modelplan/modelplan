@@ -150,12 +150,28 @@ export function act(c: TE, action: string, button?: HTMLElement) {
       else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; c.alerts = false;
+    if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
+      const range = button.dataset.range;
+      if (range === 'today' || range === '7d') {
+        pickRange(c, range);
+        c.actions.action('rangeSelect', range);
+      }
+    }
   } else if (action === 'alerts') {
-    if (!c.alerts) c.alertsOpener = button?.tagName === 'BUTTON' ? button as HTMLButtonElement : c.get<HTMLButtonElement>('te-alert');
+    if (c.alerts) {
+      const ids = c.openedAlertIDs ?? [];
+      const records = ids.filter(id => id.length === 32);
+      if (records.length) c.actions.acknowledgeUnread(records);
+      const offer = c.appearance.teUpdateReminder;
+      if (offer && !c.appearance.teUpdateRead && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
+    } else {
+      c.alertsOpener = button?.tagName === 'BUTTON' ? button as HTMLButtonElement : c.get<HTMLButtonElement>('te-alert');
+    }
     c.alerts = !c.alerts; c.preview = null; c.more = false;
   }
   else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
     c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
+    c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== c.appearance.teUpdateReminder) ?? null;
     return;
   }
   else if (action === 'dial') c.preview = null;

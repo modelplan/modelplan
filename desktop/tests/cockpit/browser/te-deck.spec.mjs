@@ -463,6 +463,45 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   await expect(detail).toContainText('100% of all subscriptions');
 });
 
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 scoped Quota opens Usage at the row range and restores its place in ${locale}`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    expect(await receive('display', { data: quotaHomeDesignFixture() })).toBe(true);
+    await page.keyboard.press('1');
+    await page.keyboard.press('Meta+1');
+    const screen = page.locator('.te-screen'), title = screen.locator('.te-screen-title b');
+    const quota = await title.innerText();
+    const list = screen.locator('[data-role=quota-home-window-scroll]');
+    const rows = list.locator('[data-role=quota-home-single-usage]');
+    const range = page.locator('[data-role=te-range-key][aria-pressed=true]');
+    const back = screen.locator('[data-back]');
+    for (const [index, target] of ['today', '7d'].entries()) {
+      const row = rows.nth(index);
+      await expect(row.locator('.te-home-window-label .te-lead-mark')).toBeVisible();
+      await page.keyboard.press('Home');
+      if (index) await page.keyboard.press('ArrowDown');
+      await expect(row).toBeFocused();
+      const offset = await list.evaluate(node => node.scrollTop);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('[data-role=te-page-key][data-act=page1]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(title).toContainText('Codex');
+      await expect(range).toHaveAttribute('data-act', target);
+      await page.keyboard.press('Escape');
+      await expect(title).toHaveText(quota);
+      await expect(range).toHaveAttribute('data-act', '7d');
+      await expect(row).toBeFocused();
+      expect(await list.evaluate(node => node.scrollTop)).toBe(offset);
+      await row.click({ position: { x: 350, y: 20 } });
+      await expect(range).toHaveAttribute('data-act', target);
+      await expect(title).toContainText('Codex');
+      await back.click();
+      await expect(row).toBeFocused();
+      await expect(title).toHaveText(quota);
+      await expect(range).toHaveAttribute('data-act', '7d');
+    }
+  });
+}
+
 test('Single Quota ranks each usage row by its own range and shows effort only for Today', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
@@ -908,6 +947,10 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(conclusion).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(screen.locator('[data-back]')).toBeVisible();
+    for (const range of ['today', '7d']) {
+      await page.keyboard.press('ArrowDown');
+      await expect(screen.locator(`[data-role=quota-home-single-usage][data-range="${range}"]`)).toBeFocused();
+    }
     await page.keyboard.press('ArrowDown');
     await expect(tape).toBeFocused();
     await page.keyboard.press('ArrowRight');

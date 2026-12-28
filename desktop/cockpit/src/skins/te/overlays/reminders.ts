@@ -20,6 +20,7 @@ export function paintReminderKey(c: TE, now: number) {
     c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
     .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
   const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
+  c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
   const reminderWords = teReminderWords[c.appearance.locale];
   const unreadLabel = unreadCount ? reminderWords.unread.replace('{n}', String(unreadCount)) : reminderWords.none;

@@ -2,7 +2,7 @@
 import type { CockpitRange } from '../../range.js';
 import { shortModelName } from '../../../shared/runtime/model-display.js';
 import { sessionTool } from '../../session-binding.js';
-import { unlistedHTML } from './label.js';
+import { leadName, unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
@@ -111,7 +111,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     // #3192: the share of a single subscription is 100% and says nothing, so it is not drawn.
     const share = !usage.localObserved && compatible.length > 1 && compatible.length === measured.length ?
       words.shareOf(Math.round(100 * usage.tokens / total)) : '';
-    // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
+    // #2118: the marker sits beside the name, which alone truncates.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';
     const short = !model ? '' : model.unlisted ? model.model.name : shortModelName(model.model.name, [...keys, ...c.models].map(key => key.model.name));
@@ -119,14 +119,14 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + (effort ? ' ' + effort : '')) + '">' +
         (marker ? '<span class="te-name">' + words.mainModel + ' ' + html(short) + '</span>' + unlistedHTML(marker, effort) :
           words.mainModel + ' ' + html(short) + (effort ? ' ' + star + html(effort) : '')) + '</small>' : '') +
-      '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
-      '</button></small></span>';
+      '<small class="te-home-line-two">' + html(share) + '</small></span>';
   }
 
   return {
     column: (row: QuotaRow) => '<div class="te-home-usage-value" data-role="quota-home-usage" role="cell">' + reading(row, false) + '</div>',
-    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange + '" role="row">' +
-      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + html(range) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
+    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange +
+      '" data-lead="usage:' + committedRange + '" data-act="page1" tabindex="-1" role="row">' +
+      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + leadName(html(range), true) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
       '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + detail(row) + '</div>',
   };
 }

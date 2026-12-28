@@ -3,7 +3,7 @@ import { focusElement, type TE } from './state.js';
 import { keepTape, resetTape } from './tape-input.js';
 import type { TEKey } from './input.js';
 
-const sessions = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions');
+const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
 const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session;
 const rows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session]')]
   .filter(row => !row.closest('.te-ghost') && getComputedStyle(row).visibility === 'visible');
@@ -15,10 +15,11 @@ export function clearNavigation(c: TE) {
 }
 
 export function followRow(c: TE, row: HTMLElement) {
-  const { screenPage, page, scope, range, alerts, modelID, pickedModelID } = c;
+  const { screenPage, page, scope, alerts, modelID, pickedModelID } = c;
+  const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
     row: row.dataset.lead!, screenPage, page, scope, range, alerts, modelID, pickedModelID,
-    top: c.top.scrollTop, lower: c.lower.scrollTop, sessions: sessions(c)?.scrollTop ?? 0,
+    top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
   if (row.dataset.unreadId) c.actions.acknowledgeUnread([row.dataset.unreadId]);
   if (row.dataset.model) c.modelID = c.pickedModelID = row.dataset.model;
@@ -26,7 +27,7 @@ export function followRow(c: TE, row: HTMLElement) {
 
 function open(c: TE, row: HTMLElement) {
   if (!c.active || !rows(c).includes(row) || c.root.hasAttribute('data-tour-step')) return;
-  c.act(row.dataset.model ? 'page3' : 'member', row);
+  c.act(row.dataset.act === 'page1' ? 'page1' : row.dataset.model ? 'page3' : 'member', row);
   if (c.navigation?.back) focusElement(c, c.screen);
 }
 
@@ -38,6 +39,7 @@ function back(c: TE) {
   c.pages.models.onLeave();
   resetTape(c);
   const { screenPage, page, scope, range, alerts, modelID, pickedModelID } = saved;
+  if (range !== c.range) c.actions.action('rangeSelect', range);
   if (scope !== c.scope && (scope === 'all' || c.rows.some(row => row.id === scope))) {
     c.scope = scope;
     c.actions.action('scopeSelect', scope);
@@ -48,8 +50,8 @@ function back(c: TE) {
   c.refresh();
   c.top.scrollTop = saved.top;
   c.lower.scrollTop = saved.lower;
-  const list = sessions(c);
-  if (list) list.scrollTop = saved.sessions;
+  const list = scrollingList(c);
+  if (list) list.scrollTop = saved.listOffset;
   const row = rows(c).find(item => rowID(item) === saved.row);
   focusElement(c, row ?? c.screen);
   c.root.dispatchEvent(new Event('cockpit-deadline'));

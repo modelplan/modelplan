@@ -10,7 +10,7 @@ globalThis.document ??= { documentElement: {} };
 const { act } = await import('../../../cockpit/.tmp/compiled/src/skins/te/input.js');
 const { paintReminderKey } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/reminders.js');
 
-test('TE waits for the engine to change the lamp and leaves unread records alone on close', () => {
+test('TE uses the opening engine IDs and waits for the engine to change the lamp', () => {
   const now = Date.parse('2026-11-04T12:30:00Z');
   const data = sampleWithDetails();
   const [row] = data.projection.rows;
@@ -45,13 +45,13 @@ test('TE waits for the engine to change the lamp and leaves unread records alone
   data.projection.unread.records.push(next);
   assert.equal(c.refresh().unreadCount, 2);
   act(c, 'alerts');
-  assert.deepEqual(batches, []);
+  assert.deepEqual(batches, [[first.id]]);
   assert.equal(c.refresh().unreadCount, 2, 'sending a request leaves the lamp lit');
   data.projection.unread.records = [next];
   assert.equal(c.refresh().unreadCount, 1);
   act(c, 'alerts');
   act(c, 'alerts');
-  assert.deepEqual(batches, []);
+  assert.deepEqual(batches, [[first.id], [next.id]]);
   data.projection.unread.records = [];
   assert.equal(c.refresh().unreadCount, 0);
 });

@@ -201,8 +201,11 @@ const STATES = {
       // #2501: the table's "today and 7-day usage" are two rows; each opens Usage.
       for (const range of ['today', '7d']) {
         await d.open(one());
-        await d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] button`).click();
+        const row = d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"]`);
+        await expect(row.locator('.te-lead-mark')).toBeVisible();
+        await row.click();
         await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+        await expect(d.page.locator('[data-role=te-range-key][aria-pressed=true]')).toHaveAttribute('data-act', range);
       }
     }),
   ],

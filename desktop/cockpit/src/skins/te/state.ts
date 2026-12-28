@@ -22,6 +22,8 @@ export interface TE extends TapeState {
   readonly actions: CockpitActions;
   readonly abort: AbortController;
   readonly keyClick: ReturnType<typeof createTEKeyClick>;
+  /** Unread IDs on the opening paint, before any later arrivals. */
+  openedAlertIDs: string[] | null;
   navigation?: {
     row?: string;
     back?: {
@@ -35,7 +37,7 @@ export interface TE extends TapeState {
       pickedModelID: string;
       top: number;
       lower: number;
-      sessions: number;
+      listOffset: number;
     };
   };
   readonly reduced: MediaQueryList;
@@ -160,7 +162,7 @@ export function createTE(root: HTMLElement, actions: CockpitActions): TE {
     keyPress: new WeakMap(),
     selfTestDone: false, appearance: undefined as unknown as Appearance, showUsed: false, showAllModels: false, redBelow: 15, yellowBelow: undefined,
     range: INITIAL_RANGE, model: null, detected: [], detectedIdle: false, detectedReading: false, managedSubscriptions: false, formMotion: undefined, screenMotion: undefined, screenPage: 0,
-    active: false, page: 0, scope: 'all', alerts: false, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
+    active: false, page: 0, scope: 'all', alerts: false, openedAlertIDs: null, more: false, hostScope: 'all', hostScopeRevision: 0, engineBusy: false, gap: null,
     modelID: '', pickedModelID: '', entryUntil: 0, preview: null, holdingDial: false, draggingDial: false, tapeOffset: 0, tapeHome: null, tapeDrag: null, tapeHover: null, tapeTimer: undefined,
     tapeRest: undefined, tapeZoom: undefined, tapeGlide: undefined, tapeFrame: undefined, tapeNow: 0, tapeReadingAt: null, tapeLastRead: -Infinity, widgetTapeMinute: null, lockHint: '', lockHintTimer: undefined, note: null, noteTimer: undefined,
     rows: [], models: [], chartModels: [],
