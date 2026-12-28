@@ -225,6 +225,8 @@ public final class TEKnobMachine {
       let u = duration > 0 ? (now - start) / duration : 1
       a = u >= 1 ? to : from + (to - from) * k.settleCurve.value(u)
     }
+    // Stops beyond an occupied end have distinct drag angles, but share the end of the printed scale.
+    a = scaleAngle(a)
     if let b = bounce {
       let t = (now - b.start) / k.endStopMs
       if t >= 0 && t < 1 {
@@ -309,7 +311,7 @@ public final class TEKnobMachine {
   @discardableResult
   public func resetSubject(real level: TEEffortLevel, enabled on: Bool, offered levels: [TEEffortLevel] = TEEffortLevel.allCases) -> [TEKnobEvent] {
     begin()
-    offered = TEEffortLevel.allCases.filter(levels.contains)
+    offered = levels.contains { $0.hardwareTier == .unmarked } ? levels : TEEffortLevel.allCases.filter(levels.contains)
     real = level
     enabled = on && offered.contains(level)
     rebuild()
@@ -349,7 +351,8 @@ public final class TEKnobMachine {
     needle = .fixed(a)
     releasedDrag = false
     bounce = nil
-    mechanical = a
+    let center = k.angle(of: shown)
+    mechanical = a + center - scaleAngle(center)
     let mode: TEKnobDragMode = p.length >= k.rimInnerRadiusPt ? .rim : .capCentre
     // A/B is armed only when there is a preview B different from the real A
     let deadline: Double? = shown != real ? now + k.abHoldMs : nil
@@ -669,7 +672,12 @@ public final class TEKnobMachine {
     capReleaseAt = Swift.max(clock.nowMs, down + params.press.minHoldFromDownMs)
   }
 
-  private func settleNeedle(to target: Double) {
+  private func scaleAngle(_ angle: Double) -> Double {
+    min(k.angle(of: .max), max(k.angle(of: .low), angle))
+  }
+
+  private func settleNeedle(to angle: Double) {
+    let target = scaleAngle(angle)
     let from = needleAngle
     releasedDrag = false
     bounce = nil
@@ -702,7 +710,7 @@ public final class TEKnobMachine {
     }
     if wasPreview { emit(.previewEnded) }
     mechanical = k.angle(of: real)
-    needle = .fixed(mechanical)
+    needle = .fixed(scaleAngle(mechanical))
     releasedDrag = false
   }
 
@@ -873,12 +881,15 @@ public final class TEKnobMachine {
   /// so the way back over the same boundary needs 1 − changeAt (0.44); one step may cross several levels.
   func selection(from s: TEEffortLevel, angle a: Double) -> TEEffortLevel {
     guard var i = offered.firstIndex(of: s) else { return real }
-    // Preserve the printed angles. Hysteresis spans the gap between adjacent offered stops.
+    // Keep the direction fixed across coincident stops, including a marked end followed by an unmarked tier.
+    let start = k.angle(of: s)
+    guard a != start else { return s }
+    let direction = a > start ? 1 : -1
     while true {
       let center = k.angle(of: offered[i])
-      let next = i + (a > center ? 1 : -1)
+      let next = i + direction
       guard offered.indices.contains(next),
-            abs(a - center) + 1e-9 >= k.changeAt * abs(k.angle(of: offered[next]) - center)
+            (a - center) * Double(direction) + 1e-9 >= k.changeAt * abs(k.angle(of: offered[next]) - center)
       else { return offered[i] }
       i = next
     }

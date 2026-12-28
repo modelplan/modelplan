@@ -866,6 +866,33 @@ test('D26: hiding or losing Deck focus releases the comparison before another ha
   }
 });
 
+test('#3663: native frames locate an unmarked current and preview on the model ladder', async ({ page }) => {
+  const { data } = fixture('knob');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.map(level => level.effort === 'max' ? { ...level, effort: 'extra', label: 'extra' } : level);
+  for (const session of data.details.recentSessions) session.effort = 'extra';
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const drag = (phase, tier, ladderIndex) => input({ kind: 'knobDrag', partId: 'knob', pointerGen: 1, mode: 'capCentre', phase,
+    ...(tier ? { tier } : {}), ...(ladderIndex === undefined ? {} : { ladderIndex }) });
+  const frame = await lastFrame(page);
+  expect(frame.recommendedTier).toBe('H');
+  expect(frame.knobLadder).toEqual({ currentIndex: 4, stops: [
+    { tier: 'L', angle: -120 }, { tier: 'M', angle: -60 }, { tier: 'H', angle: 0 },
+    { tier: 'XH', angle: 60 }, { label: 'EXTR', angle: 120 },
+  ] });
+  await drag('began');
+  await drag('changed', 'XH');
+  expect((await lastFrame(page)).previewTier).toBe('XH');
+  await drag('changed', 'UNMARKED', 4);
+  await drag('ended');
+  expect(await lastFrame(page)).toEqual(frame);
+
+  for (const session of data.details.recentSessions) session.effort = 'high';
+  const deck = await open(page, { native: true, data: withEffortComparisons(data) });
+  await deck.input({ kind: 'knobStep', partId: 'knob', tier: 'UNMARKED', ladderIndex: 4 });
+  expect((await lastFrame(page)).knobLadder).toMatchObject({ currentIndex: 2, previewIndex: 4 });
+});
+
 test('a tier the model does not publish is named and refused', async ({ page }) => {
   const { data } = fixture('knob');
   const model = data.details.publication.models[0];
