@@ -63,6 +63,17 @@ import ModelPlanWire
     page.verificationReceive(try reply(load, type: "ready", sequence: 1), source: source)
   }
 
+  func testRemovedNativeTourHasNoCockpitAnchorQuery() throws {
+    let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let sources = package.appendingPathComponent("Sources/ModelPlanCockpitWeb")
+    for name in ["CockpitWindowController+Layout.swift", "CockpitWindowController.swift", "EngineCockpitCoordinator.swift"] {
+      let source = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
+      XCTAssertFalse(source.contains("refreshTourAnchors"), name)
+      XCTAssertFalse(source.contains("tourAnchorFrames"), name)
+    }
+  }
+
   /// macrevb-1785-1 (b15): the engine connection is lost while the Deck shows data. The coordinator marks the page busy and
   /// clears it to an unknown floor. Once the page acknowledges the clear (no private view left) its waiting state stays on
   /// screen with the busy line, instead of a withdrawn web view (a blank Deck) for the whole restart; the old data is gone

@@ -109,6 +109,46 @@ import XCTest
         XCTAssertEqual(routed, [.glanceToDeck])
     }
 
+    func testNineSubscriptionsOpenThePageOfTheFirstOmittedRowByClickAndReturn() throws {
+        surface = try Self.scene("nine")
+        let content = content()
+        let (_, panel) = try open(content)
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        let last = try XCTUnwrap(view.face?.elements.first { $0.target == .row("#7") })
+        try click(CGPoint(x: last.frame.midX, y: last.frame.midY), panel)
+        for _ in 0..<8 { try press(panel, 48, "\t") }
+        XCTAssertEqual(content.interaction.focused, last.target)
+        try press(panel, 36, "\r")
+        var surfaces = TEOpenSurfaces()
+        surfaces.glance = true
+        XCTAssertEqual(routed.count, 2)
+        for entry in routed {
+            XCTAssertEqual(TESurfaceRule.effects(entry, open: surfaces), [.expandGlance(scope: .allFromGlance(7))])
+        }
+        try click(panelKey, panel)
+        XCTAssertEqual(routed.last, .glanceToDeck)
+    }
+
+    func testAnAlertArrivingInAnEmptyOpenListStaysUnread() throws {
+        for chinese in [false, true] {
+            unread = []
+            acknowledged = []
+            let content = content(chinese: chinese)
+            let (_, panel) = try open(content)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            try click(alertsKey, panel)
+            unread = ["new"]
+            content.refresh()
+            let face = try XCTUnwrap(view.face)
+            let hint = chinese ? "再按一次收起" : "Press again to close"
+            XCTAssertEqual(face.alerts?.hint, hint)
+            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint)
+            try click(alertsKey, panel)
+            XCTAssertEqual(acknowledged, [[]])
+            XCTAssertEqual(view.face?.unread, true)
+        }
+    }
+
     func testAClickOnARowOpensItAndAKeyDoesItsOwnThing() throws {
         let content = content()
         let (_, panel) = try open(content)
@@ -268,6 +308,8 @@ import XCTest
         // One more arrives while the list is open: nobody has seen it yet.
         unread = ["a", "b", "c"]
         content.refresh()
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close")
         try click(alertsKey, panel)
         XCTAssertEqual(acknowledged, [["a", "b"]])
         XCTAssertFalse(content.takesEscape)

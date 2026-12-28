@@ -100,7 +100,11 @@ import ModelPlanWire
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
         for row in surface.rows where !row.memberId.isEmpty { names[row.memberId] = chinese ? row.name.zh : row.name.en }
-        let alerts = environment.alerts(names, now, chinese)
+        var alerts = environment.alerts(names, now, chinese)
+        if let opened {
+            alerts.hasNewerAlerts = !Set(alerts.ids).isSubset(of: opened.ids)
+                || (alerts.update != nil && alerts.update != opened.update)
+        }
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
                                 unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
