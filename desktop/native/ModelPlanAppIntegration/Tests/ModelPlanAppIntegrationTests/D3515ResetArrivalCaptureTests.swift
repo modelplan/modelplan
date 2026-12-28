@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #3515 (issue #3494): pictures of the real hover card with a reset row, and of the hosted Deck with the same two
 // accounts, one arrived and one not. The engine is synthetic (D3494Scene). The capture harness sets the output
-// directories; each test is skipped without its own.
+// directories; each capture is skipped without its own.
 import AppKit
 import ImageIO
 import XCTest
@@ -127,6 +127,36 @@ import ModelPlanWire
     }
 
     // MARK: - Rocket reset news (#3956)
+
+    func testD3515ConfirmedResetNewsKeepsWaitingAccounts() throws {
+        let noon = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
+        let scene = D3494Scene(now: noon)
+        for state in ["both-waiting", "two-same-plan"] {
+            let data = try rocketData(scene, state: state)
+            XCTAssertEqual(data.subscriptions.map(\.subscriptionRef), [Self.a, Self.b], state)
+            let events = try XCTUnwrap(data.details?.resetEvents)
+            XCTAssertEqual(events.count, 1, state)
+            let event = try XCTUnwrap(events.first)
+            XCTAssertEqual(event.id, Self.reset)
+            XCTAssertEqual(event.kind, .directReset)
+            XCTAssertEqual(event.status, .confirmed)
+            XCTAssertEqual(event.confirmedAt?.rawValue, scene.iso(-120))
+
+            let row = try XCTUnwrap(data.projection.rows.first { $0.id == event.rowId })
+            XCTAssertEqual(row.accounts.compactMap(\.subscriptionRef), [Self.a, Self.b], state)
+            XCTAssertTrue(row.accounts.allSatisfy { event.planIds?.contains($0.plan.id) ?? true })
+            let arrivals = try XCTUnwrap(event.arrivals)
+            XCTAssertEqual(arrivals.count, 2, state)
+            // The Deck keeps the news while a matching account is still waiting.
+            let waiting = arrivals.filter { $0.state == .notArrived }.map(\.subscriptionRef)
+            XCTAssertEqual(waiting, state == "both-waiting" ? [Self.a, Self.b] : [Self.b], state)
+            if state == "two-same-plan" {
+                let first = try XCTUnwrap(arrivals.first { $0.subscriptionRef == Self.a })
+                XCTAssertEqual(first.state, .arrived)
+                XCTAssertEqual(first.arrivedAt?.rawValue, event.confirmedAt?.rawValue)
+            }
+        }
+    }
 
     func testCaptureTheResetArrivalCalendar() async throws {
         let out = try output("ROCKETARRIVAL_CALENDAR_OUTPUT")
