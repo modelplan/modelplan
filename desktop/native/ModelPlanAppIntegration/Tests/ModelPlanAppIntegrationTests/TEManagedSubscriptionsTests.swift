@@ -295,7 +295,8 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let id = "0000000000000011"
             var context = manager.editor.context
             context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), plan: "Pro", source: .unavailable,
-                                           causeCode: "not_signed_in", tool: "codex", readRoute: .runtimeRpc)]
+                                           causeCode: "not_signed_in", tool: "codex", readRoute: .runtimeRpc),
+                                     .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .fresh, tool: "claude")]
             manager.editor.update(context: context)
             entry.controller.onRetryTool = { _ in }
             let page = try SubscriptionPage(manager, entry: entry)
@@ -320,13 +321,23 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             page.window.contentView?.layoutSubtreeIfNeeded()
             let notice = try XCTUnwrap(page.find("subscriptions.notice." + id))
             let row = try XCTUnwrap(page.find("subscriptions.row." + id))
-            XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(notice.convert(notice.bounds, to: row)))
+            let noticeBox = notice.convert(notice.bounds, to: row)
+            XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(noticeBox), "\(noticeBox) in \(row.bounds)")
+            let other = try XCTUnwrap(page.find("subscriptions.row.claude"))
+            let first = row.convert(row.bounds, to: page.window.contentView).midY
+            let second = other.convert(other.bounds, to: page.window.contentView).midY
+            XCTAssertNotEqual(first, second)
             try page.press("details." + id)
             try page.press("dismiss." + id)
             try await page.wait { manager.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id) == true }
             XCTAssertEqual((page.find("subscriptions.visible." + id) as? NSSwitch)?.state, .off)
             XCTAssertNil(page.find("subscriptions.notice." + id))
             XCTAssertNil(page.find("subscriptions.retry." + id))
+            page.window.contentView?.layoutSubtreeIfNeeded()
+            let hidden = try XCTUnwrap(page.find("subscriptions.row." + id))
+            let neighbour = try XCTUnwrap(page.find("subscriptions.row.claude"))
+            XCTAssertEqual(hidden.convert(hidden.bounds, to: page.window.contentView).midY <
+                           neighbour.convert(neighbour.bounds, to: page.window.contentView).midY, first < second)
             try page.press("restore." + id)
             try await page.wait { manager.editor.snapshot?.preferences.subscriptions.hiddenIDs.isEmpty == true }
             XCTAssertEqual((page.find("subscriptions.visible." + id) as? NSSwitch)?.state, .on)

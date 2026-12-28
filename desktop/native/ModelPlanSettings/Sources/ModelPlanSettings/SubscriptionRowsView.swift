@@ -321,12 +321,18 @@ import AppKit
 
     // MARK: reading parts (b8-owner-56)
 
+    func capabilityWidth(_ part: ReaderCapability) -> CGFloat {
+        guard configuration.look != nil else { return SettingsGrid.capability }
+        // The longer heading needs more room than Quota and Sessions.
+        return part == .history ? 72 : 56
+    }
+
     private func capabilityHeader() -> NSView {
         let flex = NSView(); flex.translatesAutoresizingMaskIntoConstraints = false
         flex.setContentHuggingPriority(.init(1), for: .horizontal); flex.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         var views: [NSView] = [SettingsGrid.spacer(configuration.look == nil ? SettingsGrid.mark : Self.hostedMark), flex]
         for part in ReaderCapability.allCases {
-            let label = SettingsGrid.headerLabel(text(part.title), width: SettingsGrid.capability, alignment: .left)
+            let label = SettingsGrid.headerLabel(text(part.title), width: capabilityWidth(part), alignment: .left)
             label.font = .systemFont(ofSize: 10)
             label.setAccessibilityIdentifier("subscriptions.header." + part.rawValue); views.append(label)
         }
@@ -360,7 +366,7 @@ import AppKit
             views.append(word)
             let stack = NSStackView(views: views); stack.orientation = .horizontal; stack.alignment = .firstBaseline; stack.spacing = 4
             stack.translatesAutoresizingMaskIntoConstraints = false
-            stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
+            stack.widthAnchor.constraint(equalToConstant: capabilityWidth(cell.capability)).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
             stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(value))
             stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here

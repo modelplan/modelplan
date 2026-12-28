@@ -186,8 +186,9 @@ import ModelPlanWire
                                         "读取本机的会话历史，用于用量页和 7/30 天视图"))
                 }
             }
-            let notice = blocked && row.notice == nil ? SettingsScopeConsentView.cleanupPendingLine.value(language) :
-                row.dismissed && !row.permissionNotice ? nil : row.notice
+            // The Settings row owns live Retry wording. Only permission notices override it.
+            let notice = row.permissionNotice ? row.notice :
+                blocked ? SettingsScopeConsentView.cleanupPendingLine.value(language) : nil
             items[row.id] = .init(tool: row.tool, details: details, actions: actions, notice: notice,
                                   needsInspection: blocked, removed: removed, pending: pending, request: request) { [weak self] action, window in
                 guard let self else { return }

@@ -582,6 +582,8 @@ extension SettingsFrameWindowServerTests {
             let across = row.convert(row.bounds, to: frame.bodyView)
             XCTAssertGreaterThanOrEqual(across.minX, 0, id)
             XCTAssertLessThanOrEqual(across.maxX, 432 + 8.5, id)
+            let name = try XCTUnwrap(find("subscriptions.name." + id, in: row) as? NSButton)
+            XCTAssertTrue(name.toolTip?.contains(name.title) == true, id)
             for part in ["name", "visible", "drag", "details", "cap.quota", "cap.history", "cap.session"] {
                 let view = try XCTUnwrap(find("subscriptions.\(part)." + id, in: row), "\(id) \(part)")
                 XCTAssertFalse(view.isHiddenOrHasHiddenAncestor, "\(id) \(part)")

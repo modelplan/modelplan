@@ -661,17 +661,21 @@ private actor KeyEngine: EngineClient {
         let pane = try XCTUnwrap(window.contentView)
         // The detected tools are behind the page's Add control. Wait for the engine's
         // accepted facts before opening it, then use the row's own secure key action.
-        let detected = { app.scopeConsentEntry.controller.settingsTools.contains { $0.tool == "zai" && $0.detected } }
-        for _ in 0..<500 where !detected() { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(detected())
+        let ready = {
+            app.scopeConsentEntry.controller.settingsTools.contains { $0.tool == "zai" && $0.detected && $0.keyMissing }
+                && app.scopeConsentEntry.readerKeys != nil
+        }
+        for _ in 0..<500 where !ready() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(ready(), "ZCode is detected, the key is missing and the engine supports key entry")
         let add = try XCTUnwrap(find(pane, "subscriptions.connect", as: NSButton.self))
         XCTAssertEqual(add.title, "Add…")
         XCTAssertTrue(add.isEnabled)
-        add.performClick(nil)
+        if find(pane, "subscriptions.row.zai", as: NSView.self) == nil { add.performClick(nil) }
         for _ in 0..<500 { if find(pane, "subscriptions.fix.zai", as: ConnectionButton.self) != nil { break }; try await Task.sleep(for: .milliseconds(10)) }
         // SET-9-41: ZCode is detected but no key is found: its own row says so and offers Add key.
         let addKey = try XCTUnwrap(find(pane, "subscriptions.fix.zai", as: ConnectionButton.self), "the detected ZCode row offers Add key once the engine supports it")
         XCTAssertEqual(addKey.title, "Add key")
+        XCTAssertTrue(addKey.isEnabled)
         XCTAssertNotNil(find(pane, "subscriptions.row.zai", as: NSView.self))
         XCTAssertNil(find(pane, "readerkey.opencodego.field", as: NSSecureTextField.self), "a tool that is not detected gets no key entry")
         XCTAssertNil(find(pane, "readerkey.zai.field", as: NSSecureTextField.self), "closed until Add key is pressed")

@@ -100,6 +100,9 @@ extension SubscriptionRowsView {
                 links.append(button(.init("Check current permissions", "检查当前权限"),
                                     id: "subscriptions.inspect." + row.id, enabled: configuration.canInspect,
                                     action: configuration.inspect))
+            } else if row.withCapabilityFix.fix?.target == .addKey, let offered,
+                      item?.pending != true, item?.actions.contains("restore") != true {
+                links.append(offered)
             } else if let primary, let shortcut = managementButton(primary, row: row) {
                 links.append(shortcut)
             } else if item?.pending != true, item?.actions.contains("restore") != true {
@@ -157,14 +160,13 @@ extension SubscriptionRowsView {
         }
         let title = NSStackView(views: titles)
         title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
+        name.widthAnchor.constraint(lessThanOrEqualTo: title.widthAnchor).isActive = true
         title.setContentHuggingPriority(.init(1), for: .horizontal)
         title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
-        let flexible = NSView(); flexible.translatesAutoresizingMaskIntoConstraints = false
-        flexible.setContentHuggingPriority(.init(1), for: .horizontal)
-        flexible.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        let top = NSStackView(views: [mark, disclosure(row), title, flexible] + controls)
+        // Give the title all the space left by the fixed columns, including the last gap.
+        let top = NSStackView(views: [mark, disclosure(row), title] + controls)
         top.orientation = .horizontal; top.alignment = .centerY; top.distribution = .fill; top.spacing = Self.hostedGap
-        top.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+        top.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
         let line = SubscriptionDropRow(frame: .zero)
         line.rowID = row.id
         line.orientation = .vertical; line.alignment = .leading; line.spacing = 2
@@ -177,17 +179,13 @@ extension SubscriptionRowsView {
         if !below.isEmpty {
             let column = NSStackView(views: below); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
             column.translatesAutoresizingMaskIntoConstraints = false
-            let indent = NSView(); indent.translatesAutoresizingMaskIntoConstraints = false
-            indent.addSubview(column)
-            line.addArrangedSubview(indent)
-            NSLayoutConstraint.activate([
-                indent.widthAnchor.constraint(equalTo: line.widthAnchor),
-                column.leadingAnchor.constraint(equalTo: indent.leadingAnchor, constant: Self.hostedMark + Self.hostedGap),
-                column.trailingAnchor.constraint(equalTo: indent.trailingAnchor),
-                column.topAnchor.constraint(equalTo: indent.topAnchor),
-                column.bottomAnchor.constraint(equalTo: indent.bottomAnchor),
-            ])
-            for view in below { view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true }
+            let inset = Self.hostedMark + Self.hostedGap
+            column.edgeInsets = .init(top: 0, left: inset, bottom: 0, right: 0)
+            line.addArrangedSubview(column)
+            column.widthAnchor.constraint(equalTo: line.widthAnchor).isActive = true
+            for view in below {
+                view.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -inset).isActive = true
+            }
         }
         line.setAccessibilityIdentifier("subscriptions.row." + row.id)
         rowViews[row.id] = line
@@ -204,6 +202,7 @@ extension SubscriptionRowsView {
         let name = NSTextField(labelWithString: value)
         look.dress(name, .name)
         name.lineBreakMode = .byTruncatingTail
+        name.toolTip = value
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         name.setAccessibilityIdentifier("subscriptions.name." + row.id)
         return name
@@ -221,7 +220,7 @@ extension SubscriptionRowsView {
             let label = hostedLabel(row, text(row.name), look: look)
             if !pending, locked != nil {
                 label.setAccessibilityIdentifier("subscriptions.alias.locked." + row.id)
-                label.toolTip = Self.lockedAliasTip(language)
+                label.toolTip = text(row.name) + "\n" + Self.lockedAliasTip(language)
                 label.setAccessibilityHelp(Self.lockedAliasTip(language))
             }
             name = label
@@ -253,7 +252,9 @@ extension SubscriptionRowsView {
         handle.setAccessibilityLabel(language == .english ? "Drag to reorder \(row.name.english)" : "拖动以调整 \(row.name.chinese) 的顺序")
         if !editable { handle.alphaValue = 0.35 }
         let below = hostedBelow(row, look: look, fix: fixButton(row, prefix: "subscriptions."))
-        let cells = row.capability == nil ? [SettingsGrid.spacer(3 * SettingsGrid.capability + 2 * SettingsGrid.gap)] : capabilityCells(row)
+        let cells = row.capability == nil
+            ? ReaderCapability.allCases.map { SettingsGrid.spacer(capabilityWidth($0)) }
+            : capabilityCells(row)
         let controls = cells + [SettingsGrid.cell(visibility, width: 40), SettingsGrid.cell(handle, width: SettingsGrid.handle)]
         let line = hostedShell(row, look: look, name: name, controls: controls, below: below)
         guard editable else { return }
@@ -333,16 +334,16 @@ extension SubscriptionRowsView {
         name = row.name.value(language)
         field.removeFromSuperview()
         for constraint in field.constraints where constraint.firstAttribute == .width { constraint.isActive = false }
-        well = SettingsFieldWell(field, look: look, width: 140)
+        well = SettingsFieldWell(field, look: look, width: nil)
         super.init(frame: .zero)
         orientation = .horizontal; spacing = 0
         key.dress = .init(look: look, face: .name)
         key.target = self; key.action = #selector(open)
         key.setAccessibilityIdentifier("subscriptions.name." + row.id)
-        key.toolTip = SettingsWords.text("Click to edit the alias", "点按编辑别名", language)
         key.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addArrangedSubview(key)
         addArrangedSubview(well)
+        well.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         title()
         show(editing: field.editing || field.hasUnsavedDraft)
         field.onEditingEnded = { [weak self] _, byCommand in
@@ -362,6 +363,7 @@ extension SubscriptionRowsView {
         let shown = field.committedAlias.isEmpty ? name : field.committedAlias
         guard key.title != shown else { return }
         key.title = shown
+        key.toolTip = shown + "\n" + SettingsWords.text("Click to edit the alias", "点按编辑别名", language)
         key.setAccessibilityLabel(SettingsWords.text("Edit the alias of ", "编辑别名：", language) + shown)
         key.invalidateIntrinsicContentSize()
         key.needsDisplay = true
