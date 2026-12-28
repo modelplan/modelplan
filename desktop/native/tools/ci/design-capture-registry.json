@@ -24,6 +24,7 @@
         "3313-te-cause-words",
         "3576-te-quota-status",
         "3582-te-quota-rows",
+        "te-quota-payg-spend",
         "3515-te-reset-arrival-card",
         "3515-te-reset-arrival-deck",
         "3515-te-reset-arrival-card-states",
@@ -41,6 +42,7 @@
         "3313-te-cause-words",
         "3576-te-quota-status",
         "3582-te-quota-rows",
+        "te-quota-payg-spend",
         "3515-te-reset-arrival-deck",
         "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
@@ -61,6 +63,7 @@
         "3313-te-cause-words",
         "3576-te-quota-status",
         "3582-te-quota-rows",
+        "te-quota-payg-spend",
         "3515-te-reset-arrival-deck",
         "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
@@ -2048,6 +2051,31 @@
         "rows-reading-silver-zh-CN.png",
         "rows-reading-black-en-US.png",
         "rows-reading-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
+    "te-quota-payg-spend": {
+      "filter": "G1SettingsJourneys/testHostedDesignCaptureQuotaPaygSpend",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-quota-payg-alone-silver-en-US.png",
+        "deck-quota-payg-alone-silver-zh-CN.png",
+        "deck-quota-payg-alone-black-en-US.png",
+        "deck-quota-payg-alone-black-zh-CN.png",
+        "deck-quota-payg-shared-silver-en-US.png",
+        "deck-quota-payg-shared-silver-zh-CN.png",
+        "deck-quota-payg-shared-black-en-US.png",
+        "deck-quota-payg-shared-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },

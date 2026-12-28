@@ -86,6 +86,7 @@ extension G1SettingsJourneys {
 
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
+    func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
@@ -111,6 +112,10 @@ extension G1SettingsJourneys {
                     }
                 } else if area == "quota-status" {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-payg" {
+                    for variant in ["quota-payg-alone", "quota-payg-shared"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-rows" {
@@ -277,6 +282,42 @@ extension G1SettingsJourneys {
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
+      if (scene === 'quota-payg-alone' || scene === 'quota-payg-shared') {
+        const key = rows.find(row => row.name.en === 'Gemini CLI');
+        const { subscriptionRef, observedAt, freshUntil } = key.accounts[0];
+        const account = {
+          kind: 'api', route: 'api_key_api', subscriptionRef, accountLocator: subscriptionRef,
+          plan: { id: 'api', name: { en: 'Pay as you go', zh: '按量付费' } },
+          beta: false, valueState: 'current', observedAt, freshUntil, windows: [], lastFailure: null,
+          credits: { unit: 'money', balance: 12.5, currency: 'CNY', observedAt, displayUntil: at(1440) },
+          quotaDisplay: [{
+            state: 'normal', available: true, payAsYouGo: true, readingUsable: true,
+            order: '110000000000000000.00', cells: [{}, {}], windows: [],
+            balance: { label: { en: 'Wallet balance', zh: '钱包余额' }, amount: { en: '¥12.50', zh: '¥12.50' },
+              read: { en: 'last read ' + observedAt.slice(11, 16), zh: '上次成功 ' + observedAt.slice(11, 16) } }
+          }]
+        };
+        key.accounts = [account];
+        const member = data.subscriptions.find(item => item.subscriptionRef === subscriptionRef);
+        // The Deck fixture adds the engine display to the projected rows after copying their accounts.
+        for (const row of rows) {
+          const current = row.accounts[0];
+          data.subscriptions.find(item => item.subscriptionRef === current.subscriptionRef).accounts[0].account = current;
+        }
+        const history = data.history.subscriptions.find(item => item.subscriptionRef === subscriptionRef);
+        history.usage.today = { ...history.usage.today, estimatedUsd: 1.5 };
+        history.usage.recent7d = { ...history.usage.recent7d, estimatedUsd: 4.25 };
+        if (scene === 'quota-payg-alone') {
+          data.projection.rows = [key];
+          data.subscriptions = [member];
+          data.history.subscriptions = [history];
+          data.history.sources = [key.id];
+          const today = data.history.usage.today;
+          today.sessions = today.sessions.filter(session => session.subscriptionRef === subscriptionRef);
+          today.sessionCount = today.sessions.length;
+        }
+        return data;
+      }
       const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
       rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : scene === 'quota-all-spare-resets' ? 3 : 4;
@@ -516,7 +557,8 @@ extension G1SettingsJourneys {
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
-        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "no-usage-source"
+        let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
+            || area == "no-usage-source"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
@@ -672,6 +714,22 @@ extension G1SettingsJourneys {
                 }
                 images.append(try await image("deck-" + area))
             }
+        case "quota-payg-alone", "quota-payg-shared":
+            let shared = area == "quota-payg-shared"
+            let slot = shared ? 4 : 1
+            try await waitDOM("document.querySelector('[data-role=te-subscription][data-act=\"\(slot - 1)\"]')?.ariaLabel.includes('Gemini CLI')")
+            try await press("key-sub-\(slot)")
+            try await waitDOM("!!document.querySelector('[data-role=quota-home-balance]')")
+            try await waitDOM("""
+                ['today', '7d'].every(range => {
+                  const row = document.querySelector('[data-role=quota-home-single-usage][data-range="' + range + '"]');
+                  const link = row?.querySelector('button[data-act=page1]');
+                  return !!link && row.querySelector('.te-home-usage-value b')?.textContent.startsWith('$')
+                    && link.parentElement.textContent.includes('%') === \(shared);
+                })
+                """)
+            XCTAssertEqual(window.frame.size, NSSize(width: 580, height: 528))
+            images.append(try await image("deck-" + area))
         case "quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets":
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
