@@ -869,6 +869,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if name == "cycles.json" || name == "pace.json" || name == "cycles-feeds.json" || name == "pace-feeds.json" {
 		keys = []string{"cycles"}
 	}
+	if name == "pace.json" {
+		keys = append(keys, "days")
+	}
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
 		keys = []string{"rows"}
 	}

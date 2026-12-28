@@ -230,26 +230,29 @@ func loadFeeds(ledger string) (entries []quota.LedgerFeed, ok bool) {
 	return entries, status == "" || status == "missing"
 }
 
-// withdrawnHistory reports whether a row of this ledger may hold readings of a scope that is not
+// withdrawnHistoryUnder reports whether a row of this ledger may hold readings of a scope that is not
 // allowed now. It applies from the committed decision on, before any owed erase has run.
-func withdrawnHistory(ledger string, rows []quota.LedgerFeed) func(quota.LedgerFeed, []string) bool {
-	return withdrawnHistoryUnder(ledger, rows, consent.Capture())
-}
-
 func withdrawnHistoryUnder(ledger string, rows []quota.LedgerFeed, admission consent.Admission) func(quota.LedgerFeed, []string) bool {
-	allowed := map[string]bool{}
-	for _, scope := range []string{consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage, consent.ScopeCodexAccountUsageSavedLogin} {
-		allowed[scope], _, _, _ = admission.ScopeGrant(scope)
-	}
-	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
+	withdrawn := withdrawnFeeds(admission)
 	side, _ := loadFeeds(ledger)
 	return func(row quota.LedgerFeed, feeds []string) bool {
 		if matched := quota.MatchLedgerFeed(side, rows, row); matched != nil {
 			feeds = matched
 		}
-		switch row.Source {
+		return withdrawn(row.Source, row.Last, row.ResetsAt, feeds)
+	}
+}
+
+func withdrawnFeeds(admission consent.Admission) func(string, time.Time, time.Time, []string) bool {
+	allowed := map[string]bool{}
+	for _, scope := range []string{consent.ScopeCodexLocalHistory, consent.ScopeCodexRuntimeUsage, consent.ScopeCodexAccountUsageSavedLogin} {
+		allowed[scope], _, _, _ = admission.ScopeGrant(scope)
+	}
+	claude, _, _, _ := admission.ScopeGrant(consent.ScopeClaudeLocalHistory)
+	return func(source string, last, reset time.Time, feeds []string) bool {
+		switch source {
 		case toolid.Codex:
-			return quota.CodexHistoryWithdrawn(row.Last, row.ResetsAt, feeds, func(scope string) bool {
+			return quota.CodexHistoryWithdrawn(last, reset, feeds, func(scope string) bool {
 				return !allowed[scope]
 			})
 		case toolid.ClaudeCodeSource:

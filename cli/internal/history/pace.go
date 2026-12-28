@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -57,13 +58,14 @@ type PaceLedger struct {
 	SchemaVersion int         `json:"schemaVersion"`
 	Since         time.Time   `json:"since"`
 	Cycles        []PaceCycle `json:"cycles"`
+	Days          []PaceDay   `json:"days,omitempty"`
 }
 
 const (
 	paceKeepFiveHour = 35 * 24 * time.Hour
 	paceKeepLonger   = 84 * 24 * time.Hour
 	paceThrottle     = 2 * time.Minute
-	paceMaxFile      = 1 << 20
+	paceMaxFile      = 3 << 20 // original 1 MiB plus 2 MiB for daily entries
 	// PaceMinCycles: closed cycles needed before a rate is shown. An engineering threshold for
 	// showing a number, not proof that it is reliable enough to advise from.
 	PaceMinCycles = 2
@@ -88,9 +90,15 @@ func PacePath(cache string) string { return filepath.Join(cache, "observed", "pa
 func LoadPace(cache string) (PaceLedger, bool) {
 	l, ok := loadPace(cache)
 	if ok {
-		withdrawn := withdrawnHistory(PacePath(cache), l.feedKeys())
+		admission := consent.Capture()
+		withdrawn := withdrawnHistoryUnder(PacePath(cache), l.feedKeys(), admission)
 		l.Cycles = slices.DeleteFunc(l.Cycles, func(c PaceCycle) bool {
 			return withdrawn(c.feedKey(), c.Feeds)
+		})
+		// Days carry their own feeds. The legacy sidecar indexes cycles only.
+		withdrawnDay := withdrawnFeeds(admission)
+		l.Days = slices.DeleteFunc(l.Days, func(d PaceDay) bool {
+			return withdrawnDay(d.Source, d.LastObservedAt, d.ResetsAt, d.Feeds)
 		})
 	}
 	return l, ok
@@ -165,7 +173,10 @@ func observePace(cache string, r quota.Report, now time.Time) error {
 	for _, c := range l.Cycles {
 		feeds = appendFeed(feeds, c.feedKey(), c.Feeds)
 	}
-	b, _ := json.Marshal(l)
+	b, err := l.marshal()
+	if err != nil {
+		return err
+	}
 	return errors.Join(writeFeeds(PacePath(cache), sideOK, feeds), write(PacePath(cache), append(b, '\n')))
 }
 
@@ -186,6 +197,7 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	}
 	used, at := *w.UsedPercent, w.ObservedAt.UTC().Truncate(time.Second)
 	ref := verifiedSubscriptionRef(a)
+	dayChanged := l.addDay(a, w, ref)
 	c := l.find(a, w, ref)
 	if c == nil {
 		l.Cycles = append(l.Cycles, PaceCycle{SubscriptionRef: ref, Source: a.Source, Plan: a.Plan, Limit: w.Limit, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
@@ -195,7 +207,7 @@ func (l *PaceLedger) add(a *quota.Account, w quota.Window) bool {
 	}
 	gap := at.Sub(c.LastObservedAt)
 	if gap <= 0 || (used == c.LastUsed && gap < paceThrottle) {
-		return false
+		return dayChanged
 	}
 	c.Feeds = addFeed(c.Feeds, w.Provenance())
 	if gap > GapLimit(w.Kind) {
@@ -263,6 +275,7 @@ func (l *PaceLedger) prune(now time.Time) {
 		kept = kept[len(kept)-maxCycles:]
 	}
 	l.Cycles = kept
+	l.pruneDays(now)
 }
 
 // PaceCycleView is one cycle in the snapshot.
