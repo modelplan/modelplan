@@ -3406,18 +3406,6 @@ struct DockHelpInteraction: Equatable {
         guard let expiry = attentionSignals.first(where: { $0.id == id })?.reset?.expiresAt, now < expiry else { return [] }
         return model?.presentationRows[id]?.links ?? []
     }
-    private func applyCardMetal(to style: inout DockCardStyle) {
-        let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
-        let metal = TEAluminium.finish(dark: dark)
-        style.aluminiumDark = dark
-        style.plateRadius = Self.teCardRadius
-        style.background = metal.middle
-        style.seam = metal.rim
-        style.window = metal.glass
-        style.windowSeam = nil
-        style.windowRadius = 5.5
-    }
-
     /// G3-136: the reason card's id; never a subscription id (those are 16 hex digits).
     static let emptyCardID = "dock.empty"
     /// G3-136: shows the empty ring's reason card (hover or click on the empty station). The card says why there is
@@ -3449,7 +3437,7 @@ struct DockHelpInteraction: Equatable {
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
-        if usesTEWidget { applyCardMetal(to: &style) }
+        if usesTEWidget { applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius) }
         do { try card.apply(content, style: style) } catch { dismissCard(); return }
         cardSize = card.frame.size
         guard createsNativePanels else { return }
@@ -3526,7 +3514,7 @@ struct DockHelpInteraction: Equatable {
             style = DockCardStyle()
             // D24 card19HTML: ch6/fc6 shell, a nearly full-bleed pk6 recess and the 208 pt glass.
             style.width = 240; style.showsActions = false
-            applyCardMetal(to: &style)
+            applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius)
             style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
             style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
             style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)

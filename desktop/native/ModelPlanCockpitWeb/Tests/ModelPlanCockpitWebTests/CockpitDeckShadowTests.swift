@@ -35,7 +35,7 @@ final class CockpitDeckShadowTests: XCTestCase {
       XCTAssertEqual(panel.childWindows?.count, 1)
       XCTAssertEqual(shadow.casts.map(\.shadowOpacity), dark ? [0.38, 0.50] : [0.16, 0.26])
       XCTAssertEqual(shadow.casts.map(\.shadowRadius), [2.5, 13])
-      XCTAssertEqual(shadow.casts.map(\.shadowOffset), [CGSize(width: 0.5, height: -1), CGSize(width: 3.5, height: -8)])
+      XCTAssertEqual(shadow.casts.map(\.shadowOffset), [CGSize(width: 0.47, height: -1.01), CGSize(width: 3.67, height: -7.92)])
       let contact = try XCTUnwrap(shadow.casts[0].shadowPath)
       XCTAssertEqual(shadow.convertToScreen(contact.boundingBoxOfPath), visibleHull)
       XCTAssertEqual(shadow.frame, visibleHull.insetBy(dx: -47, dy: -47))

@@ -23,8 +23,8 @@ public struct TEAluminium: Sendable {
     blackLit: NSColor(srgbRed: 62 / 255, green: 63 / 255, blue: 67 / 255, alpha: 1),
     lip: NSColor(srgbRed: 255 / 255, green: 255 / 255, blue: 255 / 255, alpha: 0.75),
     grey: NSColor(srgbRed: 88.5 / 255, green: 89.5 / 255, blue: 93.5 / 255, alpha: 1),
-    key: Shadow(x: 0.75, y: 1.5, sigma: 1.5, alpha: 0.2),
-    contact: Shadow(x: 0.5, y: 1, sigma: 2.5, alpha: 0.16), ambient: Shadow(x: 3.5, y: 8, sigma: 13, alpha: 0.26))
+    key: Shadow(x: 0.7, y: 1.52, sigma: 1.5, alpha: 0.2),
+    contact: Shadow(x: 0.47, y: 1.01, sigma: 2.5, alpha: 0.16), ambient: Shadow(x: 3.67, y: 7.92, sigma: 13, alpha: 0.26))
   private static let black = TEAluminium(
     top: NSColor(srgbRed: 50 / 255, green: 51 / 255, blue: 54 / 255, alpha: 1),
     middle: NSColor(srgbRed: 48 / 255, green: 49 / 255, blue: 52 / 255, alpha: 1),
@@ -35,6 +35,6 @@ public struct TEAluminium: Sendable {
     blackLit: NSColor(srgbRed: 48 / 255, green: 49 / 255, blue: 53 / 255, alpha: 1),
     lip: NSColor(srgbRed: 138 / 255, green: 140 / 255, blue: 145 / 255, alpha: 0.4),
     grey: NSColor(srgbRed: 77 / 255, green: 78 / 255, blue: 82 / 255, alpha: 1),
-    key: Shadow(x: 0.75, y: 1.5, sigma: 1.5, alpha: 0.42),
-    contact: Shadow(x: 0.5, y: 1, sigma: 2.5, alpha: 0.38), ambient: Shadow(x: 3.5, y: 8, sigma: 13, alpha: 0.5))
+    key: Shadow(x: 0.7, y: 1.52, sigma: 1.5, alpha: 0.42),
+    contact: Shadow(x: 0.47, y: 1.01, sigma: 2.5, alpha: 0.38), ambient: Shadow(x: 3.67, y: 7.92, sigma: 13, alpha: 0.5))
 }

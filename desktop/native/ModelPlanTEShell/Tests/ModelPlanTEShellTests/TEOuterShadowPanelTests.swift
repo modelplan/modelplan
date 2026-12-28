@@ -16,7 +16,7 @@ final class TEOuterShadowPanelTests: XCTestCase {
     let shadow = TEOuterShadowPanel()
     typealias Expected = (cast: TEOuterShadowPanel.Cast, opacity: [Float], sigma: [CGFloat], offset: [CGSize])
     // #4036 specifies offsets and Gaussian sigma in 2x pixels, here in AppKit points.
-    let window = [CGSize(width: 0.5, height: -1), CGSize(width: 3.5, height: -8)]
+    let window = [CGSize(width: 0.47, height: -1.01), CGSize(width: 3.67, height: -7.92)]
     let pairs: [Expected] = [
       (.window(dark: false), [0.16, 0.26], [2.5, 13], window),
       (.window(dark: true), [0.38, 0.50], [2.5, 13], window),

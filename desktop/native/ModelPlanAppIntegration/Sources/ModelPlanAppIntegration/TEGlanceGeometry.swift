@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import ModelPlanTEShell
+import ModelPlanDock
 import CoreGraphics
 import Foundation
 
@@ -137,4 +138,15 @@ enum TEGlancePlate {
         context.strokePath()
         context.restoreGState()
     }
+}
+
+@MainActor func applyCardMetal(to style: inout DockCardStyle, dark: Bool, radius: CGFloat) {
+    let metal = TEAluminium.finish(dark: dark)
+    style.aluminiumDark = dark
+    style.plateRadius = radius
+    style.background = metal.middle
+    style.seam = metal.rim
+    style.window = metal.glass
+    style.windowSeam = nil
+    style.windowRadius = 5.5
 }

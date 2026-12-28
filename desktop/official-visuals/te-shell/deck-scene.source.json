@@ -106,18 +106,18 @@
    "track.shade": 0.35,
    "track.lit": 0.6,
    "track.bounce": 0.28,
-   "shadow.key.x": 0.75,
-   "shadow.key.y": 1.5,
+   "shadow.key.x": 0.70,
+   "shadow.key.y": 1.52,
    "shadow.key.sigma": 1.5,
-   "shadow.ring.x": 1.25,
-   "shadow.ring.y": 2.25,
+   "shadow.ring.x": 1.08,
+   "shadow.ring.y": 2.33,
    "shadow.ring.sigma": 2,
    "shadow.ring.travel": 0.12,
-   "shadow.cap.x": 4,
-   "shadow.cap.y": 5.5,
+   "shadow.cap.x": 2.86,
+   "shadow.cap.y": 6.17,
    "shadow.cap.sigma": 3.5,
-   "shadow.contact.x": 1,
-   "shadow.contact.y": 1.5,
+   "shadow.contact.x": 0.76,
+   "shadow.contact.y": 1.64,
    "shadow.contact.sigma": 1.25,
    "shadow.cap.travel": 0.4,
    "tick.majorStart": 28,
@@ -211,8 +211,8 @@
      "shadow.contact.alpha": 0.225
     },
     "shadow": [
-     [ 0.5, 1, 2.5, 0.16 ],
-     [ 3.5, 8, 13, 0.26 ]
+     [ 0.47, 1.01, 2.5, 0.16 ],
+     [ 3.67, 7.92, 13, 0.26 ]
     ]
    },
    "black": {
@@ -287,8 +287,8 @@
      "shadow.contact.alpha": 0.4725
     },
     "shadow": [
-     [ 0.5, 1, 2.5, 0.38 ],
-     [ 3.5, 8, 13, 0.5 ]
+     [ 0.47, 1.01, 2.5, 0.38 ],
+     [ 3.67, 7.92, 13, 0.5 ]
     ]
    }
   },

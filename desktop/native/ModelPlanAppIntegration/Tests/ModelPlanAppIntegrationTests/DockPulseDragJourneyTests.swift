@@ -667,7 +667,7 @@ import ModelPlanShell
         let casts = shadow.casts
         XCTAssertEqual(casts.map(\.shadowOpacity), [0.38, 0.50])
         XCTAssertEqual(casts.map(\.shadowRadius), [2.5, 13])
-        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.5, height: -1), CGSize(width: 3.5, height: -8)])
+        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.47, height: -1.01), CGSize(width: 3.67, height: -7.92)])
         let body = CGRect(x: 47, y: 47, width: panel.frame.width, height: panel.frame.height)
         XCTAssertEqual(casts.last?.shadowPath?.boundingBoxOfPath, body)
         let outside = try XCTUnwrap(shadow.outsideBody.path)

@@ -120,6 +120,18 @@ test('#4036: light is local to the window, with one lamp for the cuts, surfaces 
   assert.doesNotMatch(shader, /uCompactPlate|uPlateRR|uSheen\b|uSheenW|DEPTH89|\b(mill|lcd89|pocket89|keyPlateShade|blastSlopes|deckPlate|deckEdge|deckScreen)\(/);
 });
 
+test('#4036: every cast shadow follows the light direction within one degree', () => {
+  const hull = JSON.parse(readFileSync(resolve(VISUALS, 'deck-scene.source.json'), 'utf8')).hull;
+  const [lx, ly] = hull.uniforms.uLight.map(value => -value);
+  const offsets = ['key', 'ring', 'cap', 'contact'].map(name =>
+    [hull.params[`shadow.${name}.x`], hull.params[`shadow.${name}.y`]]);
+  for (const finish of Object.values(hull.finishes)) offsets.push(...finish.shadow.map(([x, y]) => [x, y]));
+  for (const [x, y] of offsets) {
+    const angle = Math.abs(Math.atan2(x * ly - y * lx, x * lx + y * ly));
+    assert.ok(angle <= Math.PI / 180, `shadow (${x}, ${y}) differs by ${angle * 180 / Math.PI} degrees`);
+  }
+});
+
 test('#4036: system windows leave no separate Settings metal behind', () => {
   for (const file of ['TEWindowHostedFaces.swift', 'TEWindowMaterial.swift']) {
     assert.equal(existsSync(resolve(SHELL, file)), false, file);
