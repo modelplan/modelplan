@@ -197,8 +197,8 @@ code and stderr, and pairs mutation stdout with its stdin file. Do not edit
 fixture JSON by hand. Review regenerated diffs with schema and consumer changes.
 The reset pair runs last against an isolated profile. The generator checks
 that preview leaves the profile intact and confirmation removes its app settings
-folder. On macOS it uses the bundled command's normal dispatch. Elsewhere it
-uses the CLI test binary to enable that dispatch for the synthetic profile only.
+folder. On every host the CLI test binary enables the Mac dispatch and supplies
+an empty process list for the synthetic profile so an open app cannot affect the capture.
 Both captures are display text. The app checks the exit status of each step.
 The standard hosted CLI CI job also runs `make app-cli-contract-check` explicitly,
 so Go test caching cannot skip regeneration when only production command code

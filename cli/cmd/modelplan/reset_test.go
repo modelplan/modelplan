@@ -176,9 +176,8 @@ func TestResetStaysInsideAProfileRoot(t *testing.T) {
 	}
 }
 
-// The contract generator runs this test binary on hosts without the Mac app.
-// Only the platform gate is simulated. The CLI dispatch, plan and file removal
-// run against a dedicated profile inside the generator's synthetic home.
+// The contract generator runs this test binary against a dedicated profile
+// inside its synthetic home, including on Macs where the app may be open.
 func TestAppResetFilesCapture(t *testing.T) {
 	args := flag.Args()
 	if len(args) != 2 || args[0] != "app-reset-files" {
@@ -190,8 +189,63 @@ func TestAppResetFilesCapture(t *testing.T) {
 	}
 	// ambient_profile_test.go clears inherited overrides before any test runs.
 	t.Setenv(profile.RootEnv, filepath.Join(home, "profile"))
+	os.Exit(runAppResetCapture(t, args))
+}
+
+func runAppResetCapture(t *testing.T, args []string) int {
+	t.Helper()
+	// Only the fixture process sees an empty process list.
+	resetSeams(t, false, nil, false)
 	resetKeychain = true
-	os.Exit(run(args, os.Stdin, os.Stdout, os.Stderr))
+	return run(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func TestAppResetCaptureWithRunningApp(t *testing.T) {
+	isolateHome(t)
+	root := t.TempDir()
+	t.Setenv(profile.RootEnv, root)
+	settings := filepath.Join(root, "app", "Application Support", "ModelPlan")
+	if err := os.MkdirAll(settings, 0700); err != nil {
+		t.Fatal(err)
+	}
+	resetSeams(t, listsMacApp("/Applications/ModelPlan.app/Contents/MacOS/ModelPlan\n"), nil, false)
+	if code := runAppResetCapture(t, []string{"app-reset-files", "--confirm"}); code != 0 || present(settings) {
+		t.Fatalf("capture with ModelPlan open: exit %d, settings remain: %v", code, present(settings))
+	}
+}
+
+func TestAppResetFilesNothingToRemove(t *testing.T) {
+	isolateHome(t)
+	t.Setenv(profile.RootEnv, t.TempDir())
+	resetSeams(t, false, nil, false)
+	resetKeychain = true
+	if code, out, errOut := consentRun([]string{"app-reset-files", "--preview"}, ""); code != 0 || out != "" || errOut != "" {
+		t.Fatalf("empty preview: exit %d: %s%s", code, out, errOut)
+	}
+	code, out, errOut := consentRun([]string{"app-reset-files", "--confirm"}, "")
+	if code != 0 || out != "No ModelPlan files to remove. / 没有可删除的 ModelPlan 文件。\n" || errOut != "" {
+		t.Fatalf("empty reset: exit %d: %s%s", code, out, errOut)
+	}
+}
+
+func TestAppResetFilesPlanningError(t *testing.T) {
+	isolateHome(t)
+	resetSeams(t, false, nil, false)
+	resetKeychain = true
+	link := profile.ConfigDir(os.Getenv("HOME"))
+	if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"--preview", "--confirm"} {
+		code, out, errOut := consentRun([]string{"app-reset-files", step}, "")
+		if code != exitErr || out != "" || !strings.Contains(errOut, "无法生成文件重置计划") ||
+			!strings.Contains(errOut, "symbolic link") || !present(link) {
+			t.Errorf("%s: exit %d: %s%s", step, code, out, errOut)
+		}
+	}
 }
 
 func TestAppResetFilesAfterKeychainDeletion(t *testing.T) {
