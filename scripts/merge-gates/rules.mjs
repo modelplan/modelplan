@@ -12,6 +12,7 @@
 
 import { isTarget } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
+import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
@@ -233,14 +234,16 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/states/quota.json",
   "desktop/tests/shared/states/widget.json",
 ]);
-export const macAffected = (path) => MAC_READS.includes(path) || !MAC_UNAFFECTED.some((re) => re.test(path));
+export const macAffected = (path) => MAC_READS.includes(path) || !distributionTest(path) && !MAC_UNAFFECTED.some((re) => re.test(path));
 // A PR that changes (or renames away) such a file cannot merge without a mac-compile success status at its head.
 // Except a PR of the approved target alone (#3052): it needs no Mac job. Swift tests read some state tables, so this holds
 // only for the change as a whole; beside any other file a target counts like every file.
 export const needsCompile = (paths) => !paths.every(isTarget) && paths.some(macAffected);
 // The one answer for the planner (mac-compile/pr.mjs) and this gate: a change that needs the Mac, a capture the body asks
 // for, or a file list GitHub cut off. listed: the number of changed files GitHub reports.
-export const needsMac = ({ paths, body = "", listed = paths.length }) => listed >= FILE_LIST_LIMIT || declares(body) || needsCompile(paths);
+export const needsMac = ({ paths, body = "", listed = paths.length, labels = [] }) =>
+  listed >= FILE_LIST_LIMIT || declares(body) || needsCompile(paths)
+  || (paths.some(distributionTest) && labels.some((label) => label.name === "pictures"));
 export const COMPILE_CONTEXT = "mac-compile";
 
 // The pull request runs its own definition of the job, so these files decide what its mac-compile verdict means. A head
@@ -459,6 +462,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "scripts/design-captures-plan.mjs", // decides which captures the required Mac job makes.
   "desktop/native/tools/check-fixture-manifests.py", // a step of the required Mac job.
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
+  "scripts/desktop-surface-copy.mjs", // selects the copy test in repo-checks.
   // repo-checks runs the checker from the merge checkout and its tests from the detached PR-head checkout.
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
   "desktop/native/tools/distribution/test_cli_pin_consistency.py",
@@ -1509,8 +1513,8 @@ export const highRiskLabel = (labels = []) =>
 // the data-sync dispatch contract, and default-branch judging on changes to workflows
 // (which also contain scope decisions) or the executable that judges their results.
 const touchesCiPolicy = (paths) => touchesWorkflows(paths) || paths.includes("scripts/ci-ok/final.mjs");
-// #2422: a draft result verifies only declared skips. Require a subsequent
-// successful ready run on the same head before accepting a deferred family.
+// #2422, #4022: a draft result verifies only declared skips. A deferred
+// family needs a successful latest ready run on the same head, regardless of draft run IDs.
 // This uses the existing workflow run listing and does not read extra job lists.
 export const DRAFT_DEFERRED_TITLE = "Ready-only CI deferred: draft PR (no ready proof)";
 export const READY_PROOF_TITLE = "Ready-only CI: ready PR";
@@ -1519,9 +1523,11 @@ function readyOnlyPending(runs, pr) {
   const candidates = runs.filter((run) => run.event === "pull_request" && scope(run)
     && Object.hasOwn(resultNames, run.path) && ![ANCHOR_WORKFLOW, DATA_SYNC.repoChecks].includes(run.path));
   const routed = new Set(candidates.filter((run) => [DRAFT_DEFERRED_TITLE, READY_PROOF_TITLE].includes(run.display_title)).map((run) => run.path));
+  const ready = latestRuns(candidates, (run) => run.display_title === READY_PROOF_TITLE, { keepCancelled: true });
   const latest = latestRuns(candidates, () => true, { keepCancelled: true });
-  return latest.filter((run) => routed.has(run.path)
-    && (run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success"));
+  return latest.filter((run) => routed.has(run.path))
+    .map((run) => ready.find((proof) => proof.path === run.path) ?? run)
+    .filter((run) => run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success");
 }
 
 export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
@@ -1713,7 +1719,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (missing.length) return res(PENDING, say(claudeHead && !claude && claudeWait || `tier ${tier}: needs ${missing.join(", ")}`), extra);
   // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
   // judges a recorded status. A missing status must still block group admission when other checks are running.
-  const mac = !dataSync && needsMac({ paths, body: pr.body, listed: files.length });
+  const mac = !dataSync && needsMac({ paths, body: pr.body, listed: files.length, labels: pr.labels });
   if (mac && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))
     return res(PENDING, say(`waiting for mac-compile at this head${needsCompile(paths) || files.length >= FILE_LIST_LIMIT ? "" : " (Design-captures asks: re-run mac pr)"}`), extra);
   if (!dataSync && macBuild?.unreadable) return res(PENDING, say("the mac pr jobs cannot be read"), extra);

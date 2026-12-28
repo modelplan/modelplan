@@ -64,7 +64,7 @@ extension SubscriptionRowsView {
         let capability = row.position == nil ? nil : row.capability
         let (entry, removalNote) = configuration.keyEntry(row)
         let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
-        if let lineText = capability != nil ? capability?.line : row.status {
+        if row.showsStatus, let lineText = capability != nil ? capability?.line : row.status {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, capability?.hasProblem == true ? .name : .note)
             status.font = look.font(.note)

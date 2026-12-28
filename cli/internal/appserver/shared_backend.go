@@ -323,7 +323,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	var report quota.Report
 	if !changed && admission.Mode() != consent.Off {
 		if scheduler := b.scheduler.Load(); scheduler != nil {
-			p.ProjectionHidden = scheduler.hiddenMember
+			p.ProjectionHidden = scheduler.HiddenMember
 		}
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
