@@ -3,12 +3,15 @@
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 
 output = Path(os.environ["MODELPLAN_DESIGN_CAPTURE_OUT"])
 manifest = json.loads((output / "manifest.json").read_text())
-registry = json.loads((Path(__file__).parent.parent / "design-capture-registry.json").read_text())
-expected = {name for name in registry["scenarios"][output.name]["outputs"] if name.endswith(".png")}
+ci = Path(__file__).resolve().parent.parent
+planner = os.environ.get("MODELPLAN_DESIGN_CAPTURE_PLANNER", ci.parents[3] / "scripts/design-captures-plan.mjs")
+outputs = json.loads(subprocess.check_output(["node", planner, ci / "design-captures.d", "--outputs", output.name]))
+expected = {name for name in outputs if name.endswith(".png")}
 head = os.environ["MODELPLAN_DESIGN_CAPTURE_SHA"]
 pr = int(os.environ["MODELPLAN_DESIGN_CAPTURE_PR"])
 attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])

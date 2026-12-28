@@ -246,7 +246,7 @@ import XCTest
     }
 
     /// The pictures of the design capture scenario `glance-face`
-    /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
+    /// (desktop/native/tools/ci/design-captures.d/glance-face.json), from the scenes the state table names.
     private static let picturesByRow = [
         "one": "rows-1", "four": "current", "six": "rows-5-8", "eight": "prepaid-balance",
         "kept": "failed-reading-user-must-act", "used-up": "used-up", "nine": "rows-9-plus",
