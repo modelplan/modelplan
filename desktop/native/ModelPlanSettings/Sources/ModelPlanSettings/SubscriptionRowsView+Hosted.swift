@@ -92,6 +92,12 @@ extension SubscriptionRowsView {
         let primary = item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
         let problem = capability?.line ?? (row.needsAttention || row.isNeverRead ? row.status : nil)
         let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : problem
+        // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
+        var causeFix: ConnectionButton?
+        if row.isNeverRead, item?.needsInspection != true, item?.pending != true, item?.actions.contains("restore") != true,
+           let caused = row.withCauseFix, !keyFieldStandsIn(for: caused, entry: entry) {
+            causeFix = fixButton(caused, prefix: "subscriptions.", id: "causeFix.")
+        }
         if let lineText = reason {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, capability?.hasProblem == true ? .name : .note)
@@ -118,6 +124,7 @@ extension SubscriptionRowsView {
             } else if item?.pending != true, item?.actions.contains("restore") != true {
                 if let offered { links.append(offered) }
             }
+            if let causeFix { links.insert(causeFix, at: 0) }
             views.append(SubscriptionStatusLine(reason: status, links: links))
         }
         if open {
@@ -126,10 +133,6 @@ extension SubscriptionRowsView {
             }
             if item != nil { views.append(managementDetails(row, look: look, primary: reason == nil ? nil : primary)) }
             if row.isNeverRead && item?.needsInspection != true {
-                if let caused = row.withCauseFix, !keyFieldStandsIn(for: caused, entry: entry),
-                   let own = fixButton(caused, prefix: "subscriptions.", id: "causeFix.") {
-                    views.append(own)
-                }
                 let off = button(.init("Switch off", "关掉"), id: "subscriptions.switchOff." + row.id,
                                  enabled: configuration.canMutate && configuration.mayRead(row.tool)) {
                     [handlers = configuration.handlers] in handlers.stopReading(row.tool)

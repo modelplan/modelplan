@@ -181,9 +181,16 @@ import ModelPlanWire
             if pending { actions = ["cancel"] }
             if pending && self.pending?.id == row.id {
                 actions.insert("confirm", at: 0)
-                if self.pending?.action == "history" {
+                // The question below names no choice, so the line before it says which one is confirmed.
+                switch self.pending?.action {
+                case "history":
                     details.append(text("Reads local session history on this Mac for Usage and the 7/30-day views",
                                         "读取本机的会话历史，用于用量页和 7/30 天视图"))
+                case "key-consent": details.append(text("Read the quota with your API key", "用你的 API 密钥读取额度"))
+                case "store-consent": details.append(text("Read the quota with the key OpenCode saved", "用 OpenCode 已保存的密钥读取额度"))
+                case "store-decline": details.append(text("Do not read the key OpenCode saved", "不读取 OpenCode 已保存的密钥"))
+                case "revoke": details.append(text("Stop reading this tool", "停止读取这个工具"))
+                default: break
                 }
             }
             // The Settings row owns live Retry wording. Only permission notices override it.

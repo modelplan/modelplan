@@ -326,7 +326,12 @@ import AppKit
 
     func capabilityWidth(_ part: ReaderCapability) -> CGFloat {
         guard configuration.look != nil else { return SettingsGrid.capability }
-        return 72
+        // The first column holds "Unavailable", the other two "Not offered", each whole in the row's 11 points.
+        switch part {
+        case .quota: return 75
+        case .history: return 71
+        case .session: return 70
+        }
     }
 
     private func capabilityHeader() -> NSView {
@@ -355,7 +360,7 @@ import AppKit
         return capability.cells.map { cell in
             let value = configuration.look == nil ? cell.word : cell.tableWord
             let word = NSTextField(labelWithString: text(value))
-            word.font = .systemFont(ofSize: 10); word.lineBreakMode = .byTruncatingTail
+            word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
             word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
             word.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             var views: [NSView] = []

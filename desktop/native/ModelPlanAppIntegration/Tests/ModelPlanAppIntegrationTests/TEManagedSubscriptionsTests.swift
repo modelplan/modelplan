@@ -789,10 +789,12 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertNotNil(page.find("scope.forget." + history.scope))
             try page.press("store-consent.opencodego")
             XCTAssertNotNil(page.find("subscriptions.confirm.opencodego"))
+            XCTAssertTrue(try page.words("opencodego").contains("Read the quota with the key OpenCode saved"), "the question names the choice")
             try page.press("cancel.opencodego")
             let before = await client.grantCount()
             XCTAssertEqual(before, 0)
             try page.press("store-decline.opencodego")
+            XCTAssertTrue(try page.words("opencodego").contains("Do not read the key OpenCode saved"), "the question names the choice")
             XCTAssertTrue(page.window.isKeyWindow)
             try page.press("confirm.opencodego")
             for _ in 0..<100 where spoken.isEmpty { try await Task.sleep(for: .milliseconds(10)) }

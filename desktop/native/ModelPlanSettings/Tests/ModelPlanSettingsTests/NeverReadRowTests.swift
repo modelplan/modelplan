@@ -192,6 +192,37 @@ import XCTest
         }
     }
 
+    /// The step that the last try needs stands first on the closed row, and every state word is whole at 11 points.
+    func testTheClosedRowOffersTheCausesStepBeforeTheRetry() throws {
+        let view = SubscriptionRowsView(.init(
+            model: model(paused("kiro", "Kiro", lastCause: "not_signed_in")), language: .english, mark: { _ in NSView() },
+            toolName: { _ in .init("", "") }, lockedReason: { _ in .init("Unverified", "未验证") }, canMutate: true, canSave: true,
+            canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [:], handlers: .init(),
+            highlightedID: nil, look: PlainHostedLook(), mayRead: { _ in true }))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 432, height: 500), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.layoutSubtreeIfNeeded()
+        XCTAssertNil(find(view, "subscriptions.switchOff.kiro"), "the row is closed")
+        let own = try button(view, "subscriptions.causeFix.kiro"), retry = try button(view, "subscriptions.fix.kiro")
+        let ownFrame = own.convert(own.bounds, to: view), retryFrame = retry.convert(retry.bounds, to: view)
+        XCTAssertTrue(ownFrame.maxX <= retryFrame.minX + 1 || !ownFrame.intersects(retryFrame), "side by side or one under the other")
+        for part in ReaderCapability.allCases {
+            let cell = try XCTUnwrap(find(view, "subscriptions.cap." + part.rawValue + ".kiro") as? NSStackView)
+            let word = try XCTUnwrap(cell.arrangedSubviews.last as? NSTextField)
+            XCTAssertEqual(word.font?.pointSize, 11)
+            func width(_ label: NSView) -> CGFloat {
+                label.alignmentRect(forFrame: NSRect(origin: .zero, size: label.fittingSize)).width
+            }
+            let longest = NSTextField(labelWithString: part == .quota ? "Unavailable" : "Not offered")
+            longest.font = word.font
+            let mark = cell.arrangedSubviews.dropLast().reduce(CGFloat(0)) { $0 + width($1) + cell.spacing }
+            XCTAssertLessThanOrEqual(mark + width(longest), cell.frame.width + 1, longest.stringValue)
+        }
+    }
+
     /// Switching it off asks first, then refuses the tool's reading permission; the engine starts nothing without it.
     func testSwitchingOffRefusesTheToolsPermission() async throws {
         let engine = ScopeConsentTestClient()
