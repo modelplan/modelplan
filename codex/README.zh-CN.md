@@ -19,7 +19,7 @@ codex plugin add modelplan-codex@modelplan
 
 在桌面版点击输入框旁的钩子图标，在命令行输入 `/hooks`。查看并允许来源为 `modelplan-codex@modelplan` 的 UserPromptSubmit 钩子。第一条消息可能会启动下载。下载完成后新建对话，Codex 就能收到任务开始简报。对 Codex 说「检查 ModelPlan 设置」可查看 CLI 和钩子上次运行的结果。
 
-简报向 Codex 提供模型列表和推理档位比较。你发送消息时，提交消息的钩子会显示新的额度提醒。可选的 SessionStart 钩子会在压缩或恢复对话后再次显示仍有效的提醒。可选的 PreToolUse 钩子会在 Codex 启动子代理前提示额度不足。设置 `MODELPLAN_TASK_BRIEF=off` 可单独关闭简报。模型、档位、Fast 和兑换重置额度都由你决定。
+简报向 Codex 提供模型列表和推理档位比较。你发送消息时，提交消息的钩子会向你显示新的额度提醒。可选的 SessionStart 钩子会在压缩或恢复对话后将仍有效的提醒加入模型上下文。可选的 PreToolUse 钩子会在 Codex 启动子代理前提示额度不足。设置 `MODELPLAN_TASK_BRIEF=off` 会关闭简报和这两个可选钩子。模型、档位、Fast 和兑换重置额度都由你决定。
 
 CLI 读取本机会话中的额度记录，也可通过 Codex 自己的登录查询账户额度。设置 `MODELPLAN_CODEX_ACCOUNT=off` 只读日志，设置 `MODELPLAN_HISTORY=off` 停止记录本机历史。
 

@@ -35,30 +35,50 @@ test('automatic hints persist off/on and off prevents a fetch', async () => {
     assert.equal(hook(h, { MODELPLAN_PLUGIN_CLI: 'on' }), '', 'off is silent even before the CLI is available');
     await assert.rejects(stat(join(h, '.cache/modelplan-cli')));
     await assert.rejects(stat(join(h, '.cache/modelplan-codex')), 'disabled hook writes nothing');
-    const own = await put(pinnedDir(h), script(pin.version));
+    const own = await put(pinnedDir(h), script(pin.version, `
+      case "$*" in
+        'advise --hook codex'*) echo '{"hints":1}' ;;
+        'agent-quota --json') echo '{"schemaVersion":1,"status":"ok","rows":[{"id":"codex","state":"fresh","accounts":[]}]}' ;;
+        'advise --json --source codex') echo '{"schemaVersion":1,"events":[]}' ;;
+        *) exit 1 ;;
+      esac`));
     assert.equal(hook(h), '');
     await assert.rejects(stat(join(h, 'args')), 'disabled hook never executes the CLI');
     assert.match(status(h), /hints: off by choice/);
     assert.doesNotMatch(status(h), /allow the hook/);
-    const { setupStatus } = await import('../setup.mjs');
-    const state = await setupStatus({ home: h, find: () => own });
-    assert.equal(state.automaticHints, false);
-    const { readQuota, readAdvice } = await import('../quota.mjs');
+    assert.equal(setting('status'), 'automatic-hints: off\n');
+    const cli = run(h, 'find-cli.sh').trim();
+    assert.equal(cli, own);
+    const read = args => JSON.parse(execFileSync(cli, args, { env: { HOME: h, PATH: '/usr/bin:/bin' } }));
     const expected = { schemaVersion: 1, status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [] }] };
-    const quota = await readQuota({ cli: own, exec: async () => JSON.stringify(expected) });
-    assert.deepEqual(quota.summary, expected);
+    const quota = read(['agent-quota', '--json']);
+    assert.deepEqual(quota, expected);
     assert.equal(quota.status, 'ok', 'explicit quota reads remain available');
-    const advice = await readAdvice({ cli: own, exec: async () => JSON.stringify({ schemaVersion: 1, events: [] }) });
-    assert.equal(advice.status, 'ok', 'explicit advice remains available');
-    const { renderQuota } = await import('../render.mjs');
-    const text = renderQuota(quota, 'en', advice, state);
-    assert.match(text, /Automatic hints are off; commands and the panel still work/);
-    assert.doesNotMatch(text, /allow it|not verified|Setup complete/);
+    assert.deepEqual(read(['advise', '--json', '--source', 'codex']), { schemaVersion: 1, events: [] });
     setting('on');
     assert.match(status(h), /automatic-hints: on/);
     assert.deepEqual(JSON.parse(hook(h)), { hints: 1 }, 'turning on restores prompt hints');
     assert.throws(() => setting('invalid'));
     assert.equal(setting('status'), 'automatic-hints: on\n');
+  } finally { await rm(h, { recursive: true }); }
+});
+
+test('missing CLI sends a Codex quota question to setup without an install offer', async () => {
+  const h = await home();
+  try {
+    assert.throws(() => run(h, 'find-cli.sh'), { status: 1 });
+    assert.match(status(h), /cli: missing; fetching is off/);
+    const skill = await readFile(join(root, 'skills/model-plan/SKILL.md'), 'utf8');
+    assert.match(skill, /personal quota is unknown/);
+    assert.match(skill, /single next step/);
+    assert.match(skill, /hooks\/setup-status\.sh/);
+    const standalone = skill.match(/### Own quota: ask once before installing[\s\S]*?(?=^## )/m);
+    if (standalone) assert.match(standalone[0], /Outside the Codex plugin only/);
+    else assert.doesNotMatch(skill, /cli-install-choice|install-cli\.sh|Install the ModelPlan CLI\?/);
+    assert.doesNotMatch(skill, /\bnode\b/i);
+    for (const file of ['doctor.cjs', 'render.mjs', 'quota.mjs', 'setup.mjs', 'server.bundle.mjs']) {
+      await assert.rejects(stat(join(root, file)), { code: 'ENOENT' });
+    }
   } finally { await rm(h, { recursive: true }); }
 });
 
