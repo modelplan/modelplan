@@ -782,6 +782,15 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   assert.equal(accounts("rows-top")[0].plan.name.en, "Pro 200");
   assert.equal(accounts("rows-old")[0].valueState, "retained");
   assert.equal(accounts("rows-failed")[0].lastFailure.code, "network");
+  for (const captured of [new Date(2026, 0, 1, 12), new Date(2026, 2, 8, 23, 45)]) {
+    const data = reviewScene(teEdgeFixture, "rows-failed", captured.toISOString(), "zai", { en: "ZCode", zh: "ZCode" });
+    const account = data.projection.rows[0].accounts[0];
+    const yesterday = new Date(captured);
+    yesterday.setDate(yesterday.getDate() - 1);
+    assert.equal(new Date(account.observedAt).toDateString(), yesterday.toDateString());
+    assert.ok(account.windows.every(window => window.observedAt === account.observedAt));
+    assert.equal(new Date(account.lastFailure.at).toDateString(), captured.toDateString());
+  }
   for (const [tier, ability, cost] of [["extreme", 65, 6], ["none", 20, 0.5]]) {
     const { publishedModels, recentSessions, effortComparisons } = scene(tier).details;
     const model = publishedModels[0];

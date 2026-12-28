@@ -238,6 +238,9 @@ extension G1SettingsJourneys {
     function reviewScene(teEdgeFixture, scene, clock, vendor, title) {
       const now = Date.parse(clock);
       const at = minutes => new Date(now + minutes * 60000).toISOString();
+      // The Deck compares local calendar days. A fixed age can land on today across a clock change.
+      const yesterday = new Date(now);
+      yesterday.setDate(yesterday.getDate() - 1);
       if (scene === 'extreme' || scene === 'none') {
         const data = teEdgeFixture('models-five', clock);
         const { publishedModels, publication, effortComparisons, recentSessions } = data.details;
@@ -337,7 +340,7 @@ extension G1SettingsJourneys {
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
         const kept = failed || scene === 'rows-old';
         const age = scene === 'quota-all-failed' ? [20, 1440, 4320, 1][index] : kept ? 80 : 1;
-        const observed = at(-age);
+        const observed = scene === 'rows-failed' ? yesterday.toISOString() : at(-age);
         const code = index === 2 ? 'login_expired' : 'network';
         Object.assign(account, { observedAt: observed, freshUntil: at(kept ? -1 : 60),
           valueState: kept ? 'retained' : 'current', lastFailure: failed ? { code, at: at(-1) } : null });
