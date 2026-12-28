@@ -8,16 +8,42 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 const (
-	Arrived    = "arrived"
-	NotArrived = "not_arrived"
+	Arrived    = deadline.Arrived
+	NotArrived = deadline.NotArrived
 	CannotTell = "cannot_tell"
 	// Allow for a late post or a reset slightly ahead of a published window.
 	earlyAllowance = 6 * time.Hour
 )
+
+type Outlook string
+
+const (
+	Lasts       Outlook = "lasts"
+	Usual       Outlook = "usual"
+	HoldHeavy   Outlook = "hold_heavy"
+	UnknownRate Outlook = "unknown_rate"
+)
+
+// UntilReset compares the recent forecast with the time left to the deadline.
+func UntilReset(now, through time.Time, runout *time.Time) Outlook {
+	if runout == nil {
+		return UnknownRate
+	}
+	shortfall := through.Sub(*runout)
+	switch {
+	case shortfall <= 0:
+		return Lasts
+	case shortfall <= through.Sub(now)/4:
+		return Usual
+	default:
+		return HoldHeavy
+	}
+}
 
 type announcement struct {
 	id, rawID            string
