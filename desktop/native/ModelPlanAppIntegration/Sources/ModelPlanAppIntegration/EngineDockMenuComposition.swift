@@ -591,10 +591,13 @@ public struct EngineMenuRefreshResult {
         do { _ = try await client.consent(timeout: nil) }
         catch { /* The accepted event stream owns consent state and failures. */ }
     }
-    public func refresh(prepared: (@MainActor @Sendable (WireRequestID) -> Void)? = nil,
+    /// `proceed` is asked right before the request goes, after every wait in front of it; false sends nothing.
+    public func refresh(proceed: (@MainActor () -> Bool)? = nil,
+                        prepared: (@MainActor @Sendable (WireRequestID) -> Void)? = nil,
                         onResult: (@MainActor (Result<EngineMenuRefreshResult, Error>) -> Void)? = nil) async {
         // A refresh pressed right after a hide must not reach the engine ahead of it.
         await sendReadExclusions()
+        guard proceed?() ?? true else { return }
         var replies:[(WireRequestID,[WireRefreshScheduled])]=[]
         let token=onResult == nil ? nil : store.observeRefreshReplies { replies.append(($0,$1)) }
         defer { if let token { store.removeRefreshReplyObserver(token) } }

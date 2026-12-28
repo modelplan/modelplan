@@ -229,6 +229,8 @@ public struct SettingsPageContext: Sendable {
     public var subscriptions: [SettingsSubscription] = []
     public var readerDiagnostics: [SettingsReaderDiagnostic] = []
     /// Nil until the engine provides its admitted bounded history.
+    /// Fixed tool and reason labels with numeric counts from the current cockpit delivery.
+    public var unconfirmedSessions: [String: [String: Int]] = [:]
     public var refreshHistory: [SettingsRefreshAttempt]?
     /// Diagnostics times are local to the reader; tests pin a zone.
     public var timeZone: TimeZone = .autoupdatingCurrent

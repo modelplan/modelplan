@@ -639,7 +639,7 @@ extension DecodeTests {
         // The scenes the drawings are held to, then those of the Glance state table (#3141).
         XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "one", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "mcp", "paid_use", "counted_used",
                                                "calm", "calm_six", "some_judged_six", "dense_old", "failed_kept", "dense_earlier_day", "kept_keychain", "kept_keychain_used_up", "kept_keychain_overage", "kept_keychain_day_window", "all_kept", "sign_in_lost", "causes", "never_read",
-                                               "no_information", "nothing_to_show", "some_unread", "used_up_unknown", "all_used_up_unknown", "overage", "announced",
+                                               "no_information", "nothing_to_show", "some_unread", "used_up_unknown", "all_used_up_unknown", "overage", "tight_announced", "announced",
                                                "confirmed_reset", "twins", "one_hidden", "all_hidden", "hidden_and_nothing", "readers_off", "consent_later", "peak",
                                                // The Glance's own drawing states (#2972): peak hours and names that need room in the conclusion.
                                                "announced_claude", "run_out_long_name", "peak_one", "peak_tentative", "peak_unavailable",
@@ -648,7 +648,7 @@ extension DecodeTests {
                                                // The scenes the state tables' rows name beside those (#3141).
                                                "friday_risk", "thursday_return", "system_permission", "refill", "unread_alerts", "strip_marks", "spoken",
                                                "login_kept", "login_lost", "network_kept", "old_week", "monthly_only", "wallet_only", "one_week", "quiet",
-                                               "card_peak"])
+                                               "card_peak", "card_run_out"])
         for scene in scenes {
             for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)

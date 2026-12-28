@@ -28,6 +28,10 @@ PS = f"""  100     1   0:10.00  204800 /work/ModelPlan.app/Contents/MacOS/ModelP
 
 
 class SamplingTests(unittest.TestCase):
+    def test_retry_diagnostics_distinguish_a_press_from_a_request_and_reply(self):
+        lines = ["info [retry] pressed reason=awaiting-consent", "info [retry] request", "info [retry] reply"]
+        self.assertTrue(perf.after_press(0, lines).endswith("Retry: pressed reason=awaiting-consent, request, reply"))
+
     def test_manual_refresh_uses_the_settings_page_retry_button(self):
         ui = Mock()
         ui.await_target.return_value = {"id": "subscriptions.fix.codex.account"}
@@ -71,9 +75,9 @@ class LogTests(unittest.TestCase):
         self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)
 
     def test_a_press_without_a_reading_says_what_followed(self):
-        self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged")
+        self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged; Retry: no action logged")
         self.assertEqual(perf.after_press(1, self.LINES[:2]),
-                         "1 readings asked after the press, row then: state=failed cause=rpc_error")
+                         "1 readings asked after the press, row then: state=failed cause=rpc_error; Retry: no action logged")
 
     def test_log_reads_only_complete_new_lines(self):
         with tempfile.TemporaryDirectory() as directory:

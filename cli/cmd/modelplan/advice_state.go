@@ -42,6 +42,9 @@ func saveAdviceStateUntil(state *advise.State, cache string, now, deadline time.
 // Never hold the consent lock through a wait for the advice lock. If another
 // writer took it after the output check, wait outside Publish and fence again.
 func saveJSONAdviceState(state *advise.State, cache string, now time.Time, fence consent.Fence) {
+	if !state.NeedsSave() {
+		return
+	}
 	save := func() error {
 		return consent.Publish(fence, func() error {
 			return state.SaveWithLockWait(cache, now, 0)

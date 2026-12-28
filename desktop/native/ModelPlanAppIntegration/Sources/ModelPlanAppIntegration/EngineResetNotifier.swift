@@ -21,6 +21,7 @@ import ModelPlanWire
     private let cacheURL:URL
     private let deliverToSystem:Bool
     private var pending=Set<String>()
+    private var eventsToRecheck = Set<String>()
     private var deliveryGeneration = UUID()
     private var attachment:UUID?
     var deliveryOverride:(@MainActor (String,String) async throws -> Void)?
@@ -38,6 +39,7 @@ import ModelPlanWire
         var resets: [String: Date] = [:]
     }
     private var readings: [String: QuotaReadings] = [:]
+    private var disconnectedFloor: EngineConsentFloor?
     /// True when this notifier can actually deliver (system delivery or a host override).
     var delivers:Bool { deliverToSystem || deliveryOverride != nil || kindDeliveryOverride != nil }
     init(composition:EngineDockMenuComposition,settings:SettingsStore,cacheURL:URL,deliverToSystem:Bool) throws {
@@ -75,7 +77,15 @@ import ModelPlanWire
         // Queued work can resume after a new snapshot has arrived for the same key.
         deliveryGeneration = UUID()
         pending.removeAll()
-        guard invalidation.reason == .connectionLost || invalidation.reason == .protocolFault else {
+        eventsToRecheck.removeAll()
+        // The replacement child's handshake also advances the delivery revision when consent is unchanged.
+        if invalidation.reason == .connectionLost || invalidation.reason == .protocolFault {
+            disconnectedFloor = invalidation.previous?.floor
+        } else if invalidation.reason == .generationAdvanced, let disconnectedFloor,
+                  invalidation.nextFloor == disconnectedFloor {
+            return
+        } else {
+            disconnectedFloor = nil
             readings.removeAll()
             return
         }
@@ -89,9 +99,21 @@ import ModelPlanWire
         // D166 / #3494: a forecast never notifies. A reset tells each account once: when it arrives there, or when it is confirmed.
         for event in events where event.status == "confirmed" || event.hasArrival {
             let key = event.rowID + "#" + event.id
-            guard pending.insert(key).inserted else { continue }
+            guard pending.insert(key).inserted else {
+                eventsToRecheck.insert(key)
+                continue
+            }
             let generation = deliveryGeneration
-            Task { @MainActor [weak self] in await self?.sendIfAllowed(event, key: key, generation: generation) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                // Keep the event reserved until delivery is recorded. Coalesce intervening snapshots
+                // and read the current audience again, including accounts that arrived during the send.
+                repeat {
+                    await self.sendIfAllowed(event, generation: generation)
+                    guard self.deliveryGeneration == generation else { return }
+                } while self.eventsToRecheck.remove(key) != nil
+                self.pending.remove(key)
+            }
         }
     }
 
@@ -126,8 +148,7 @@ import ModelPlanWire
         return named.isEmpty ? members : named
     }
 
-    private func sendIfAllowed(_ observed: EngineResetEvent, key: String, generation: UUID) async {
-        defer { if deliveryGeneration == generation { pending.remove(key) } }
+    private func sendIfAllowed(_ observed: EngineResetEvent, generation: UUID) async {
         guard let composition, attachment != nil, deliveryGeneration == generation, await authorizeDelivery() else { return }
         let snapshot = await settings.snapshot()
         // Confirmation keeps the announcement's event ID on the wire. Read the current
@@ -197,6 +218,7 @@ import ModelPlanWire
     private func applyQuotaResets(_ snapshot:EngineStoreSnapshot) {
         // An empty store during reconnect says nothing about which accounts signed out.
         guard let rows = snapshot.rows, !rows.projection.rows.isEmpty else { return }
+        disconnectedFloor = nil
         let members = EngineAccountMemberCatalogue(rows: rows.projection.rows).members
         var events:[EngineResetEvent]=[]
         if case .available(let decoded)=EngineRowsEventDecoder.decode(snapshot.rows) { events=decoded }

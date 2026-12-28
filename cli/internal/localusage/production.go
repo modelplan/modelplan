@@ -79,7 +79,11 @@ func kimiHistoryRoot(home string) string {
 		}
 	}
 	if len(roots) == 0 {
-		roots = []string{filepath.Join(home, ".kimi", "sessions"), filepath.Join(home, ".kimi-code", "sessions")}
+		codeHome := strings.TrimSpace(os.Getenv("KIMI_CODE_HOME"))
+		if !filepath.IsAbs(codeHome) || strings.ContainsRune(codeHome, filepath.ListSeparator) {
+			codeHome = filepath.Join(home, ".kimi-code")
+		}
+		roots = []string{filepath.Join(home, ".kimi", "sessions"), filepath.Join(codeHome, "sessions")}
 	}
 	return strings.Join(roots, string(os.PathListSeparator))
 }
@@ -434,7 +438,11 @@ func CheckUsage(ctx context.Context, home, cache, tool string, now time.Time, ad
 		} else {
 			entries := state.Entries
 			if tool == toolid.Kimi {
-				entries = kimiUnpairedEntries(entries, cutoff, now)
+				var partial bool
+				entries, partial = kimiLedger(entries, cutoff, now)
+				if partial && status == "ok" {
+					status = "partial"
+				}
 			}
 			for _, entry := range entries {
 				emit(entry)

@@ -245,21 +245,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
-	if len(args) == 0 || (args[0] != "doctor" && args[0] != "history") {
-		detect.RemoveStaleOpenCodeDBCopies(time.Now())
-	}
-	if len(args) > 0 && args[0] == "app-server" {
-		return appServerCmd(args[1:], stdin, stdout, stderr)
-	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
 	cmd, rest := args[0], args[1:]
-	if cmd == "diagnostics" {
+	switch cmd {
+	case "app-server":
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+		return appServerCmd(rest, stdin, stdout, stderr)
+	case "diagnostics":
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		return diagnosticsCmd(rest, stdout, stderr)
-	}
-	if cmd == "reset" { // before any store is opened: opening one would create it again
+	case "reset": // before any store is opened: opening one would create it again
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		return resetCmd(rest, stdin, stdout, stderr)
 	}
 	var c common
@@ -313,6 +313,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		printStaticFlagUsage(stderr, fs)
 		return exitUsage
+	}
+	if c.offline {
+		var action string
+		switch {
+		case cmd == "quota" && *refreshAccount:
+			action = "quota --refresh-account"
+		case cmd == "sync" && *background:
+			action = "sync --background"
+		case cmd == "sync":
+			action = "sync"
+		case cmd == "codexbar" && fs.Arg(0) == "fetch":
+			action = "codexbar fetch"
+		}
+		if action != "" {
+			fmt.Fprintf(stderr, "%s cannot be used with --offline.\n", action)
+			return exitUsage
+		}
+	}
+	if cmd != "doctor" && cmd != "history" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	if cmd == "lineup" || cmd == "plan" {
 		if fs.NArg() > 1 || fs.NArg() == 1 && *dev != "" && !strings.EqualFold(*dev, fs.Arg(0)) {
@@ -1044,7 +1064,7 @@ func defaultEffortHint(style render.Style, st *store.Store, d *digest.Digest, re
 				}
 			}
 			current := history.Share{Model: a.Harness.Model, Effort: a.Harness.Effort,
-				Fast: (a.Harness.FastMode != nil && *a.Harness.FastMode) || a.Harness.ServiceTier == "fast"}
+				Fast: a.Harness.IsFast()}
 			v := history.SuggestDefaultEffort(cycles, current, d, now)
 			if v = history.ClaimEffortSuggestion(st.Dir, v, now); v != nil {
 				return style.EffortSuggestionShort(v)
