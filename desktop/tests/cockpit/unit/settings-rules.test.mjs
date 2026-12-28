@@ -55,8 +55,8 @@ test('the login item says why it cannot be switched (#3387)', () => {
   assert.deepEqual(said('login'), [unavailable[1], unavailable[0]]);
   assert.deepEqual(said('notificationConsent'),
     ['Not available in this copy. Use Notifications in System Settings', '此副本不支持，请用系统设置里的通知']);
-  // The first-run journey, which only a Mac runs, expects the same English words.
-  const journey = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryFirstRunWindowJourneyTests.swift');
+  // The Settings journey, which only a Mac runs, expects the same English words.
+  const journey = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntrySettingsJourneyTests.swift');
   for (const key of ['login', 'notificationConsent']) {
     assert.equal(found(journey, new RegExp(`\\.${key}: "([^"]+)",`)), said(key)[0], `${key} in the journey`);
   }
@@ -152,4 +152,27 @@ test('a row whose key was removed stays in view, and the list it moves to opens 
   const view = settings('SettingsScopeConsentView.swift');
   assert.match(view, /self\?\.keyEntryOpen\.insert\(provider\.rawValue\); self\?\.removedKeyTools\.insert\(provider\.rawValue\)/);
   assert.match(view, /if !moved\.isEmpty \{ notInstalledExpanded = true; removedKeyTools\.subtract\(moved\) \}/);
+});
+
+test('a removed key has a result on its row even when the field goes away (#3975)', () => {
+  const view = settings('SettingsScopeConsentView.swift');
+  const row = found(view, /(private func rowKeyEntry\([\s\S]*?\n    })/);
+  const rule = found(row, /guard (row\.section != \.notInstalled \|\| provider\.isAPIAccount) else/);
+  const missing = found(row, /guard row\.section != \.notInstalled[^\n]*\n\s*return (.+)/);
+  const entry = settings('ReaderKeyEntryView.swift');
+  assert.match(entry, /addArrangedSubview\(help\)\n\s*addArrangedSubview\(result\)/);
+  assert.doesNotMatch(entry, /removeArrangedSubview\(result\)|resultForRow/);
+  assert.match(row, /return \(entry, nil\)/);
+  const note = found(entry, /(func removalNote\([\s\S]*?\n    })/);
+  assert.match(note, /inlineEntries\[provider\]\?\.entry\.message, message == ReaderKeyOutcome\.removed\.message else \{ return nil \}/);
+  assert.match(note, /let label = SettingsHostedLabel\(wrappingLabelWithString: message\.value\(language\)\)/);
+  assert.match(note, /label\.setAccessibilityIdentifier\("readerkey\." \+ provider\.rawValue \+ "\.result"\)/);
+  assert.match(note, /look\?\.dress\(label, \.note\)\n\s*return label/);
+  assert.match(settings('SubscriptionRowsView.swift'), /if let removalNote \{\s*below\.addArrangedSubview\(removalNote\)/);
+  assert.match(settings('SubscriptionRowsView+Hosted.swift'), /if let removalNote \{ views\.append\(removalNote\) \}/);
+  for (const tool of ['zai', 'opencodego', 'deepseek']) {
+    const provider = { isAPIAccount: tool === 'deepseek' };
+    const field = run(rule.replace('!= .notInstalled', "!== 'notInstalled'"), { row: { section: 'notInstalled' }, provider });
+    if (!field) assert.equal(missing, '(nil, keySection?.removalNote(for: provider))', tool);
+  }
 });

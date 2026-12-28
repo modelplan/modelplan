@@ -316,6 +316,55 @@ func TestGlanceTableStrip(t *testing.T) {
 	}
 }
 
+func tightAnnouncement() rows.ResetEvent {
+	e := announcedReset("codex", 20*hour)
+	e.Provider = "openai"
+	e.Schedule.Precision = "window"
+	e.Schedule.From = now.Add(12 * hour)
+	e.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "not_arrived"}}
+	return e
+}
+
+func TestGlanceTightAnnouncementUsesOnlyItsOwnReturn(t *testing.T) {
+	codex := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}
+	claude := sub{tool: "claude", windows: []rows.WindowInput{week(0, 2*hour)}}
+	glance := at(project(codex, claude), now, told(tightAnnouncement())).Glance
+	want := tableFacts(t, "tight-announced-reset", "", "{名称}", "Codex", "{name}", "Codex")[0]
+	if got := line(glance); got != want {
+		t.Fatalf("Codex conclusion with Claude returning in two hours: got %+v, want %+v", got, want)
+	}
+}
+
+func TestGlanceTightAnnouncedReset(t *testing.T) {
+	want := tableFacts(t, "tight-announced-reset", "", "{名称}", "Codex", "{name}", "Codex")[0]
+	for _, hours := range []int{20, 17, 9, 0} {
+		w := week(47, 6*day)
+		if hours == 0 {
+			w.Forecast = &rows.WindowForecast{Pace: "tight", Basis: "none"}
+		} else {
+			w = runsOut(w, time.Duration(hours)*hour)
+		}
+		p := project(sub{tool: "codex", windows: []rows.WindowInput{w}})
+		if got := line(at(p, now, told(tightAnnouncement())).Glance); got != want {
+			t.Errorf("%d hours: got %+v, want %+v", hours, got, want)
+		}
+	}
+	p := project(sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}})
+	e := tightAnnouncement()
+	e.Schedule.From = now.Add(-22 * hour)
+	if got := line(at(p, now, told(e)).Glance); got != want {
+		t.Errorf("elapsed midpoint: %+v", got)
+	}
+	spent := project(sub{tool: "codex", windows: []rows.WindowInput{week(0, 6*day)}})
+	if got := line(at(spent, now, told(e)).Glance); !strings.Contains(got.EN, "back Mon 10:30, announced reset by Wed 06:30") {
+		t.Errorf("used up: %+v", got)
+	}
+	e.Arrivals[0].State = "arrived"
+	if got := line(at(p, now, told(e)).Glance); got != line(at(p, now).Glance) {
+		t.Errorf("already arrived: %+v", got)
+	}
+}
+
 func TestGlanceTableAnnouncedReset(t *testing.T) {
 	want := tableFacts(t, "announced-reset", "")[0]
 	want = text("Codex "+want.ZH, "Codex "+want.EN)

@@ -36,11 +36,11 @@ func (s *State) SurplusNotice(thread string, a *quota.Account, events []Event, n
 		}
 	}
 	for _, e := range events {
-		if e.Source != a.Source || (e.Type != ResetSoonSurplus && e.Type != AnnouncedSurplus) || e.At == nil || !e.At.After(now) {
+		if e.Source != a.Source || e.subscriptionRef != verifiedSubscriptionRef(a) || (e.Type != ResetSoonSurplus && e.Type != AnnouncedSurplus) || e.At == nil || !e.At.After(now) {
 			continue
 		}
 		w, _ := noticeWindow(a, e.Window, now)
-		if w == nil || w.Stale {
+		if w == nil || !freshForSurplus(a, w, now) {
 			continue
 		}
 		n := AgentSurplus{Window: w.Kind, At: *e.At, Announced: e.Type == AnnouncedSurplus}
@@ -57,7 +57,7 @@ func (s *State) SurplusNotice(thread string, a *quota.Account, events []Event, n
 	// Use the fresh trail and the same twofold comparison as the
 	// weekly warning, here against the elapsed share of the actual cycle.
 	w, _ := freshNoticeWindow(longerWindow(a), now)
-	if w == nil || w.Stale || w.UsedPercent == nil || w.RunsOutInMinutes != nil || w.Pace != "on_track" {
+	if w == nil || !freshForSurplus(a, w, now) || w.UsedPercent == nil || w.RunsOutInMinutes != nil || w.Pace != "on_track" {
 		return nil
 	}
 	began := windowBegan(w)

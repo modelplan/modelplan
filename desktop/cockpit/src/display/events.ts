@@ -12,8 +12,13 @@ export type TapeLabel = WireText;
 
 const recovery = (window: QuotaWindow, now: number) => window.reset > now ? window.reset : Infinity;
 
-export function unavailable(window: QuotaWindow, at: number, now: number): boolean {
-  return !window.full && (at < recovery(window, now)) && (window.remaining === 0 || (window.runOut !== null && at >= window.runOut));
+export function effectiveReset(window: QuotaWindow, now: number, earlyReset: number) {
+  const reset = recovery(window, now);
+  return window.wire.role === 'weekly' || window.wire.role === 'monthly' ? Math.min(reset, earlyReset) : reset;
+}
+
+export function unavailable(window: QuotaWindow, at: number, now: number, earlyReset = Infinity): boolean {
+  return !window.full && at < effectiveReset(window, now, earlyReset) && (window.remaining === 0 || (window.runOut !== null && at >= window.runOut));
 }
 
 export function nextUnblockedReset(windows: readonly QuotaWindow[], now: number): number | undefined {

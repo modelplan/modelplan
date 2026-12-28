@@ -19,7 +19,7 @@ const repository = { full_name: repo };
 const ref = (name, sha) => ({ ref: name, sha, repo: repository });
 const pull = (number, head, base) => ({ number, head, base, state: "open", draft: false, labels: [], body: "", user: TRUSTED });
 
-async function fixture(t) {
+async function fixture(t, depth = 2) {
   const cwd = mkdtempSync(join(tmpdir(), "native-stack-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -50,6 +50,20 @@ async function fixture(t) {
   const prs = [parent, child];
   const stacks = [parent, child];
   const groups = new Map([[lowerGroup, parent], [upperGroup, child], [childOnly, child]]);
+  const chain = [lowerGroup, upperGroup];
+  for (let i = 2; i < depth; i++) {
+    const base = stacks.at(-1).head;
+    const name = `layer-${i + 1}`;
+    branch(name, base.sha);
+    const layer = pull(10 + i, ref(name, commit(name)), base);
+    prs.push(layer);
+    stacks.push(layer);
+    git("switch", "group");
+    git("merge", "--no-ff", "--no-edit", name);
+    const sha = git("rev-parse", "HEAD");
+    chain.push(sha);
+    groups.set(sha, layer);
+  }
   const green = new Map([...groups.keys()].map((sha) => [sha, true]));
   const ejected = new Set();
   const failed = new Set();
@@ -85,7 +99,8 @@ async function fixture(t) {
   // GitHub reports the stack of a member on the PR itself and omits the field on any other PR.
   const departed = new Set();
   const live = (pr) => (stacks.some((p) => p.number === pr?.number) && !departed.has(pr.number) ? { ...pr, stack: { number: 1 } } : pr);
-  const state = { departed, membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null };
+  const state = { departed, membershipDown: false, listIncomplete: false, associationMissing: false, onQueueRuns: null, onPrReviews: null,
+    comments: new Map(), files: new Map() };
   const server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname.replace(`/repos/${repo}`, "");
@@ -113,9 +128,10 @@ async function fixture(t) {
     if (m) return send(live(prs.find((p) => p.number === Number(m[1]))));
     if (/^\/(issues|pulls)\/\d+\/(comments|reviews)$/.test(path)) {
       if (path.endsWith("/reviews")) state.onPrReviews?.(path);
+      if (path.endsWith("/comments")) return send(state.comments.get(Number(path.split("/")[2])) ?? []);
       return send([]);
     }
-    if (path.startsWith("/compare/")) return send({ files: [{ filename: "README.md" }] });
+    if (path.startsWith("/compare/")) return send({ files: state.files.get(path.split("...").at(-1)) ?? [{ filename: "README.md" }] });
     if (path === "/rate_limit") return send({ resources: { core: { remaining: 5000 } } });
     if (path.startsWith("/contents/")) return send({}, 404);
     if (path === "/actions/runs") {
@@ -152,7 +168,7 @@ async function fixture(t) {
     assert.ok(posts.length > before, stdout);
     return posts.slice(before);
   }
-  return { cwd, env, git, branch, commit, main, parent, child, prs, stacks, lowerGroup, upperGroup, childOnly,
+  return { cwd, env, git, branch, commit, main, parent, child, prs, stacks, lowerGroup, upperGroup, childOnly, chain,
     green, ejected, failed, requests, state, evaluate };
 }
 
@@ -166,6 +182,44 @@ test("verified native stack passes per-head admission and joint queue landing wi
   f.green.set(f.lowerGroup, false);
   assert.deepEqual(states(await f.evaluate("--group", f.lowerGroup)), ["pending"], "the predecessor publishes its policy result on its own SHA");
   assert.deepEqual(states(await f.evaluate("--group", f.upperGroup)), ["success"], "GitHub enforces the predecessor separately");
+});
+
+test("#3949 the queue judges all eleven members and rejects a chain beyond the walk limit", async (t) => {
+  const f = await fixture(t, 25);
+  const eleven = await f.evaluate("--group", f.chain[10]);
+  assert.deepEqual(states(eleven), ["success"], eleven[0].description);
+  assert.match(eleven[0].description, /group of 11: gates pass/);
+  f.parent.body = "Process change: yes";
+  f.state.files.set(f.parent.head.sha, [{ filename: "AGENTS.md", status: "modified", patch: "+instruction" }]);
+  const blocked = await f.evaluate("--group", f.chain[10]);
+  assert.deepEqual(states(blocked), ["failure"]);
+  assert.match(blocked[0].description, /#10:.*independent review/);
+  f.parent.body = "";
+  f.state.files.clear();
+  const tooLong = await f.evaluate("--group", f.chain[24]);
+  assert.deepEqual(states(tooLong), ["failure"]);
+  assert.equal(tooLong[0].description, "group does not start on main within 24 PRs");
+});
+
+test("#3949 a red head or missing independent review stops its queue layer and the suffix", async (t) => {
+  const f = await fixture(t, 3);
+  const target = f.stacks[1];
+  const check = async reason => {
+    assert.deepEqual(states(await f.evaluate("--group", f.chain[0])), ["success"]);
+    for (const sha of f.chain.slice(1)) {
+      const posts = await f.evaluate("--group", sha);
+      assert.deepEqual(states(posts), ["failure"]);
+      assert.match(posts[0].description, reason);
+    }
+  };
+  f.failed.add(target.head.sha);
+  await check(/#11:.*ci/);
+  f.failed.clear();
+  target.body = "Process change: yes";
+  f.state.files.set(target.head.sha, [{ filename: "AGENTS.md", status: "modified", patch: "+instruction" }]);
+  await check(/#11:.*independent review/);
+  f.state.comments.set(target.number, [{ user: TRUSTED, body: `Independent review of ${target.head.sha}\n\nVERDICT: merge` }]);
+  assert.deepEqual(states(await f.evaluate("--group", f.chain.at(-1))), ["success"]);
 });
 
 test("bottom-only queue landing is independent of a failed child and supports GitHub retargeting the survivor", async (t) => {
@@ -484,7 +538,7 @@ test("an otherwise native child cannot also contain a second open branch", async
   assert.match(posts[0].description, /undeclared dependency #12/);
 });
 
-test("a parent branch alone grants no admission, and three native layers exceed the limit", async (t) => {
+test("a parent branch alone grants no admission, and a third declared layer passes", async (t) => {
   const f = await fixture(t);
   f.stacks.length = 0;
   const unregistered = await f.evaluate("--pr", 11);
@@ -494,13 +548,37 @@ test("a parent branch alone grants no admission, and three native layers exceed 
   const third = pull(12, ref("third", f.commit("third native layer")), f.child.head);
   f.stacks.push(f.parent, f.child, third);
   f.prs.push(third);
-  const tooDeep = await f.evaluate("--pr", 12);
-  assert.deepEqual(states(tooDeep), ["failure"]);
-  assert.match(tooDeep[0].description, /exceeds 2 open layers/);
+  const { stdout } = await run(process.execPath, [script("native-stacks"), "12", third.head.sha], { cwd: f.cwd, env: f.env });
+  assert.equal(stdout, "");
   // The third PR leaves with the same head and base while the stack read is older: contradictory, not a violation.
   f.state.departed.add(12);
   const departed = await f.evaluate("--pr", 11);
   assert.deepEqual(states(departed), ["pending"]);
+});
+
+test("#3949 repo checks admit each of seven layers and still prove the current parent", async (t) => {
+  const f = await unstacked(t);
+  f.stacks.push(f.parent);
+  assert.equal(await f.verdict(f.parent), "pass");
+  f.child.base = f.parent.head;
+  f.stacks.push(f.child);
+  for (let number = 12; number <= 16; number++) {
+    const base = f.stacks.at(-1).head;
+    const name = `layer-${number}`;
+    f.branch(name, base.sha);
+    const layer = pull(number, ref(name, f.commit(name)), base);
+    f.prs.push(layer);
+    f.stacks.push(layer);
+  }
+  for (const layer of f.stacks) assert.equal(await f.verdict(layer), "pass", String(layer.number));
+  const middle = f.stacks[3];
+  f.advance(middle);
+  f.stacks[4].base = middle.head;
+  assert.equal(await f.verdict(f.stacks[2]), "pass");
+  assert.match(await f.verdict(f.stacks[6]), /#14 does not contain current parent #13/);
+  middle.state = "closed";
+  assert.equal(await f.verdict(f.stacks[2]), "pass");
+  assert.match(await f.verdict(f.stacks[6]), /#13 blocks the rest of the stack/);
 });
 
 test("native stack design evidence stays bound to its own head across a verified code-review carry", () => {
