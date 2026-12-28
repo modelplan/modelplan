@@ -1078,6 +1078,22 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+            fixture = try edgeData("models-current-high", clock: clock)
+            coordinator.refresh()
+            try await g1Wait("current H ready for preview") {
+                mount.lastFrame?.currentTier?.rawValue == "H" && mount.input.knob.shown == .high &&
+                mount.input.canUse(knob) && !deck.engineBusy
+            }
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            let marker = locale == "en-US" ? "now H" : "当前 H"
+            try await waitDOM("""
+                document.querySelector('.te-compare-head .te-badge')?.textContent.endsWith('XH') &&
+                document.querySelectorAll('.te-comparison > div').length === 3 &&
+                Array.from(document.querySelectorAll('.te-comparison > div')).every(column =>
+                    column.querySelector('em')?.textContent === '\(marker)' &&
+                    column.querySelector('small')?.textContent.startsWith('\(vs)H · '))
+                """)
+            images.append(try await image("deck-models-current-h-preview-xh"))
         case "models-off-dock":
             try await press("key-page-models")
             let knob = try XCTUnwrap(mount.input.parts["knob"])

@@ -10,7 +10,7 @@ const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
 
 test("the scenes and surface assignments on main before #3787 still produce the same plans", () => {
-  // Captured on 3d3b668a8. New scenes can join a surface without changing this fixture.
+  // Captured on a3d85a438. New scenes can join a surface without changing this fixture.
   const baseline = JSON.parse(fs.readFileSync(new URL("fixtures/design-captures-3787.json", import.meta.url)));
   assert.equal(plan("", registry).scenarios[0].id, baseline.default);
   for (const [id, digest] of Object.entries(baseline.plans)) {
@@ -379,7 +379,9 @@ const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.joi
 test("the Mac job bootstraps the scene reader before main has the directory and uses main's reader afterwards", { skip: !HAVE_YAML }, t => {
   const step = jobSteps().find(s => s.name === "Take the scripts from main");
   const planner = "scripts/design-captures-plan.mjs";
-  for (const migrated of [false, true]) {
+  for (const layout of ["bootstrap", "split", "legacy-head"]) {
+    const migrated = layout !== "bootstrap";
+    const legacyHead = layout === "legacy-head";
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "capture-bootstrap-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
@@ -392,15 +394,22 @@ test("the Mac job bootstraps the scene reader before main has the directory and 
     assert.equal(git("remote", "add", "origin", ".").status, 0);
     fs.mkdirSync(path.join(dir, "scripts/mac-compile"), { recursive: true });
     fs.writeFileSync(path.join(dir, "scripts/mac-compile/pr.mjs"), "main");
-    fs.writeFileSync(path.join(dir, planner), "main");
+    const reader = fs.readFileSync(new URL("../../" + planner, import.meta.url), "utf8");
+    const mainReader = legacyHead ? reader : "main";
+    fs.writeFileSync(path.join(dir, planner), mainReader);
     const partition = "desktop/native/tools/ci/native-test-partition.json";
     fs.cpSync(new URL("../../" + partition, import.meta.url), path.join(dir, partition));
     if (migrated) fs.cpSync(sceneFiles, path.join(dir, SCENE_DIR), { recursive: true });
     commit("main");
     assert.equal(git("switch", "-qc", "head").status, 0);
     fs.writeFileSync(path.join(dir, "scripts/mac-compile/pr.mjs"), "head");
-    fs.cpSync(new URL("../../" + planner, import.meta.url), path.join(dir, planner));
+    fs.writeFileSync(path.join(dir, planner), legacyHead ? "head" : reader);
     if (!migrated) fs.cpSync(sceneFiles, path.join(dir, SCENE_DIR), { recursive: true });
+    if (legacyHead) {
+      fs.rmSync(path.join(dir, SCENE_DIR), { recursive: true });
+      const legacy = path.join(dir, path.dirname(SCENE_DIR), "design-capture-registry.json");
+      fs.writeFileSync(legacy, JSON.stringify({ ...registry, default: "2417-settings-alerts" }));
+    }
     const harness = registry.scenarios[registry.default].harnessFiles[0];
     fs.cpSync(new URL("../../" + harness, import.meta.url), path.join(dir, harness));
     commit("head");
@@ -410,16 +419,19 @@ test("the Mac job bootstraps the scene reader before main has the directory and 
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.readFileSync(path.join(env.TRUSTED, "scripts/mac-compile/pr.mjs"), "utf8"), "main");
     assert.equal(fs.readFileSync(path.join(env.TRUSTED, planner), "utf8"),
-      migrated ? "main" : fs.readFileSync(path.join(dir, planner), "utf8"));
+      migrated ? mainReader : fs.readFileSync(path.join(dir, planner), "utf8"));
     assert.equal(fs.existsSync(path.join(env.TRUSTED, SCENE_DIR)), migrated);
-    if (!migrated) {
+    if (!migrated || legacyHead) {
       const captures = jobSteps().find(s => s.id === "captures");
-      fs.writeFileSync(path.join(dir, "gh"), "#!/bin/bash\necho 'Design-captures: settings-general'\n", { mode: 0o755 });
+      const body = legacyHead ? "Visual-change: none" : "Design-captures: settings-general";
+      fs.writeFileSync(path.join(dir, "gh"), "#!/bin/bash\necho '" + body + "'\n", { mode: 0o755 });
       const planned = spawnSync("bash", ["-e", "-o", "pipefail", "-c", captures.run], {
         cwd: dir, encoding: "utf8", env: { ...env, PATH: dir + ":" + env.PATH },
       });
       assert.equal(planned.status, 0, planned.stderr);
-      assert.match(fs.readFileSync(env.GITHUB_OUTPUT, "utf8"), /"id":"settings-general"/);
+      const output = fs.readFileSync(env.GITHUB_OUTPUT, "utf8");
+      if (legacyHead) assert.match(output, /"id":"2417-settings-alerts"/);
+      else assert.match(output, /"id":"settings-general"/);
     }
   }
 });
@@ -609,7 +621,7 @@ for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 108);
+    assert.equal(pictures.length, 112);
     const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
       for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
       touch empty.png

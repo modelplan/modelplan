@@ -14,6 +14,7 @@ const states = [
   'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
   'mixed-history',
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
+  'current-h-preview-xh',
 ];
 
 const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-level'];
