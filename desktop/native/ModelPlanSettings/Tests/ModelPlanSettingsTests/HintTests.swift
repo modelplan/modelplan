@@ -198,6 +198,51 @@ final class HintTests: XCTestCase {
             XCTAssertTrue(h.preferences.seen.contains(kind)); XCTAssertTrue(h.cockpitBudgetUsed)
         }
     }
+    /// #2976: a profile that stored the removed native tour's state (skipped, running or damaged) still loads, keeps its
+    /// hints, writes no tour back, and gets no hint that only that tour used to hand out.
+    func testARemovedNativeTourStateIsReadPastAndEnablesNoHint() throws {
+        for tour in [#"{"phase":"skipped","step":1,"completed":[],"interruptions":0}"#, #"{"phase":"running","step":9}"#, "7"] {
+            let stored = Data((#"{"seen":["ringRefresh"],"opens":1,"reveals":2,"tour":"# + tour + "}").utf8)
+            let preferences = try JSONDecoder().decode(FirstUseHintPreferences.self, from: stored)
+            XCTAssertEqual(preferences, FirstUseHintPreferences(seen: [.ringRefresh], opens: 1, reveals: 2))
+            let written = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as? [String: Any])
+            XCTAssertNil(written["tour"])
+            var context = HintContext(dockReveal: UUID()); context.v1MinimalHints = true
+            var hints = FirstUseHints(preferences: preferences)
+            try hints.updateContext(context, at: 0)
+            XCTAssertEqual(hints.reservedDockHint, .drag, "the skipped tour's Launch button hint does not come back")
+            try hints.beginDockRevealDwell(at: 0)
+            XCTAssertNil(try hints.nextOffer(placeable: [.ignition, .drag], at: 0.1), "Drag waits for its dwell")
+            XCTAssertEqual(try hints.nextOffer(placeable: [.ignition, .drag], at: 0.6)?.kind, .drag)
+        }
+    }
+    func testRemovedTourKeepsSeenHintsAndGrantsNoMinimalCockpitHints() throws {
+        for seen in [Set<FirstUseHintKind>(), [.shutter, .field]] {
+            let flags = String(decoding: try JSONEncoder().encode(seen), as: UTF8.self)
+            let stored = #"{"seen":\#(flags),"opens":2,"reveals":0,"tour":{"phase":"done","step":4,"completed":[1,2,3,4],"interruptions":0}}"#
+            let preferences = try JSONDecoder().decode(FirstUseHintPreferences.self, from: Data(stored.utf8))
+            XCTAssertEqual(preferences.seen, seen)
+            var context = HintContext(cockpitOpen: UUID())
+            context.captureReady = true
+            context.v1MinimalHints = true
+            var minimal = FirstUseHints(preferences: preferences)
+            try minimal.updateContext(context, at: 0)
+            try minimal.beginDwell(.field, at: 0)
+            minimal.request(.shutter)
+            XCTAssertNil(try minimal.nextOffer(placeable: [.shutter, .field], at: 0.5))
+            XCTAssertEqual(minimal.preferences.seen, seen)
+
+            context.v1MinimalHints = false
+            var field = FirstUseHints(preferences: preferences)
+            try field.updateContext(context, at: 0)
+            try field.beginDwell(.field, at: 0)
+            XCTAssertNil(try field.nextOffer(placeable: [.field], at: 0.49))
+            XCTAssertEqual(try field.nextOffer(placeable: [.field], at: 0.5)?.kind, seen.isEmpty ? .field : nil)
+            var shutter = FirstUseHints(preferences: preferences)
+            try shutter.updateContext(context, at: 0)
+            XCTAssertEqual(try shutter.nextOffer(placeable: [.shutter], at: 0)?.kind, seen.isEmpty ? .shutter : nil)
+        }
+    }
     func testStorageContainsKnownFlagsAndBoundedCounters() throws {
         let p = FirstUseHintPreferences(seen: Set(FirstUseHintKind.allCases), opens: Int.max, reveals: Int.max)
         let data = try JSONEncoder().encode(p), dictionary = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

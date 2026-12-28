@@ -94,28 +94,19 @@ import XCTest
         XCTAssertThrowsError(try SettingsB22Edit(key: .clearCLI, value: "true"))
         XCTAssertThrowsError(try SettingsB22Edit(key: .retention, value: "1"))
     }
-    func testFirstRunCommitSharesStoreAndPublishesOneNavigationBatchAfterSave() async throws {
-        let store = try SettingsStore(url: file())
-        var ctx = SettingsPageContext(); ctx.capabilities.helpMapAvailable = true
-        let editor = SettingsEditor(store: store, context: ctx); await editor.reload()
-        var map = OptionHelpState(), events = [SettingsHostRequest](), commits = 0
+    func testShownFirstRunSharesTheStoreAndIsReportedOnceAfterTheSave() async throws {
+        let store = try SettingsStore(url: file()), editor = SettingsEditor(store: store); await editor.reload()
+        var events = [SettingsHostRequest](), commits = 0
         editor.onCommit = { _, _ in commits += 1 }
         editor.onHostRequest = { request in
+            XCTAssertTrue(editor.snapshot!.preferences.onboarding.completed, "reported only after the save")
             events.append(request)
-            if case .firstRunCompleted(let effects, _) = request.intent, effects.contains(.latchOptionHelp) { map.latchFromFirstRun() }
         }
-        var options = OnboardingOptions(preferences: editor.snapshot!.preferences)
-        options.openAtLogin = false; options.readerConsent.gemini = true
-        let completed = try await editor.completeFirstRun(options: options, action: .seeWhatsHere, host: .popup, expectedRevision: 0)
-        XCTAssertEqual(completed.effects, [.closeFirstRunPopup,.openCockpit,.latchOptionHelp])
-        XCTAssertEqual(commits, 1); XCTAssertEqual(events.count, 1); XCTAssertTrue(map.latched)
+        let saved = try await editor.recordFirstRunShown()
+        XCTAssertEqual(commits, 1); XCTAssertEqual(events.map(\.intent), [.firstRunShown]); XCTAssertEqual(events.first?.revision, saved.revision)
         XCTAssertTrue(editor.snapshot!.preferences.onboarding.completed)
-        XCTAssertFalse(editor.snapshot!.preferences.openAtLogin); XCTAssertTrue(editor.snapshot!.preferences.readerConsent.gemini)
+        XCTAssertEqual(editor.snapshot!.preferences.readerConsent, .init())
         XCTAssertTrue(editor.context.readerObservations.isEmpty)
-        map.release(); XCTAssertFalse(map.visible)
-        do { _ = try await editor.completeFirstRun(options: options, action: .done, host: .popup, expectedRevision: 0); XCTFail("stale completion accepted") }
-        catch { XCTAssertEqual(error as? SettingsError, .staleRevision) }
-        XCTAssertEqual(events.count, 1)
     }
     func testFailureHasNoFirstRunEffectsAndObserversDoNotReplaceSettingsPresentation() async throws {
         let url = try file(), store = try SettingsStore(url: url), editor = SettingsEditor(store: store)
@@ -127,7 +118,7 @@ import XCTest
         editor.removeChangeObserver(one); editor.update(environment: .init())
         XCTAssertEqual(first, 2); XCTAssertEqual(second, 3); editor.removeChangeObserver(two)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
-        do { _ = try await editor.completeFirstRun(options: .init(preferences: editor.snapshot!.preferences), action: .done, host: .popup, expectedRevision: 0); XCTFail("failed save accepted") } catch {}
+        do { _ = try await editor.recordFirstRunShown(); XCTFail("failed save accepted") } catch {}
         XCTAssertEqual(events, 0); XCTAssertFalse(editor.snapshot!.preferences.onboarding.completed)
     }
     func testBilingualAboutLinksAndDiagnosticsStayAllowlisted() throws {

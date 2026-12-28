@@ -150,9 +150,7 @@ struct WidgetTableRow: Decodable {
     /// Needs no output directory: the capture's pictures are exactly the registry's outputs, every scene states.json names
     /// is pictured, and the engine rows of every scene decode with nothing refused or dropped. It draws nothing.
     func testCaptureListMatchesTheRegistryAndEveryEngineScene() throws {
-        let registry = try XCTUnwrap(json("desktop/native/tools/ci/design-capture-registry.json") as? [String: Any])
-        let scenarios = try XCTUnwrap(registry["scenarios"] as? [String: Any])
-        let scenario = try XCTUnwrap(scenarios["3051-te-widget-states"] as? [String: Any])
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/3051-te-widget-states.json") as? [String: Any])
         let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
         let pictures = try shots().map(\.file)
         let written = pictures + ["states.json"]
@@ -200,6 +198,8 @@ struct WidgetTableRow: Decodable {
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
             "card-failed-must-act-no-reading", "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
+            // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
+            "card-arrived-reset",
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-refill",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
         ]

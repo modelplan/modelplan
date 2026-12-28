@@ -30,7 +30,7 @@ final class ResourceReadoutTests: XCTestCase {
     }
 
     func testOneLateSampleSpanningTheWindowCounts() {
-        // Nothing visible: samples are 60 s apart; two high samples in a row are 60 s ≥ 20 s.
+        // A delayed sample can span the whole 20 s window.
         var readout = ResourceReadout()
         XCTAssertEqual(readout.step(cpu(80, at: 0)).key, .memory)
         XCTAssertEqual(readout.step(cpu(80, at: 60)).key, .cpu)

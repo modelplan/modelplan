@@ -2,12 +2,52 @@
 // Turns the "Design-captures:" line of a PR body into the list of registered capture scenarios to run.
 // The trusted parser checks the head's registry. Main's registry is used only to diagnose a missing scene.
 import fs from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 const TEST_DIR = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
 const TOOLS_DIR = "desktop/native/tools/ci/";
+export const SCENE_DIR = TOOLS_DIR + "design-captures.d";
+const SURFACES = [
+  "desktop/native/ModelPlanSettings/Sources/",
+  "desktop/native/ModelPlanTEShell/Sources/",
+  "desktop/native/ModelPlanCockpitShell/Sources/",
+  "desktop/native/ModelPlanCockpitWeb/Sources/",
+];
 const plainPath = (p) => typeof p === "string" && !p.startsWith("/") && p.split("/").every((s) => s && s !== "." && s !== "..");
+
+export function readCaptures(input = fileURLToPath(new URL("../" + SCENE_DIR, import.meta.url))) {
+  // Remove the single-file fallback once no open PR head uses the old registry.
+  const fromFile = input.endsWith(".json");
+  const root = fromFile ? join(dirname(input), basename(SCENE_DIR)) : input;
+  const legacy = fromFile ? input : join(dirname(input), "design-capture-registry.json");
+  const files = fs.existsSync(root) ? fs.readdirSync(root).filter(file => file.endsWith(".json")) : [];
+  const scenarios = Object.create(null);
+  const surfaces = SURFACES.map(path => ({ path, scenarios: [] }));
+  let primary;
+  for (const file of files.sort()) {
+    const { id, surfaces: paths, default: isDefault = false, ...scene } = JSON.parse(fs.readFileSync(join(root, file), "utf8"));
+    if (typeof id !== "string" || !ID.test(id)) throw new Error(`${file}: invalid scene id`);
+    if (Object.hasOwn(scenarios, id)) throw new Error(`${file}: duplicate scene ${id}`);
+    if (file !== id + ".json") throw new Error(`${file}: expected ${id}.json`);
+    if (typeof isDefault !== "boolean" || (isDefault && primary)) throw new Error(`${file}: invalid or duplicate default`);
+    if (isDefault) primary = id;
+    if (!Array.isArray(paths)) throw new Error(`${file}: surfaces must be a list`);
+    for (const path of paths) {
+      const surface = surfaces.find(s => s.path === path);
+      if (!surface) throw new Error(`${file}: unknown surface ${path}`);
+      if (surface.scenarios.includes(id)) throw new Error(`${file}: duplicate surface ${path}`);
+      surface.scenarios.push(id);
+    }
+    scenarios[id] = scene;
+  }
+  const registry = files.length ? { default: primary, scenarios, surfaces: surfaces.filter(s => s.scenarios.length) }
+    : JSON.parse(fs.readFileSync(legacy, "utf8"));
+  const problems = registryProblems(registry);
+  if (problems.length) throw new Error(problems.join("; "));
+  return registry;
+}
 
 export function registryProblems(registry) {
   const problems = [];
@@ -77,7 +117,7 @@ export function parseDeclaration(body, registry, main) {
         if (main && Object.hasOwn(main.scenarios, id)) {
           return { error: `merge main: scene ${id} came after this branch` };
         }
-        const known = Object.keys(registry.scenarios).join(", ");
+        const known = Object.keys(registry.scenarios).sort().join(", ");
         return { error: `Unknown design-capture scenario "${raw.trim()}". Registered: ${known}` };
       }
       if (!ids.includes(id)) ids.push(id);
@@ -95,8 +135,12 @@ export function plan(body, registry, paths = [], main) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const registry = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-  const main = process.argv[3] && JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+  const registry = readCaptures(process.argv[2]);
+  if (process.argv[3] === "--outputs") {
+    console.log(JSON.stringify(registry.scenarios[process.argv[4]].outputs));
+    process.exit(0);
+  }
+  const main = process.argv[3] && readCaptures(process.argv[3]);
   const paths = process.env.CHANGED_FILES ? fs.readFileSync(process.env.CHANGED_FILES, "utf8").split("\n").filter(Boolean) : [];
   const result = plan(process.env.PR_BODY ?? "", registry, paths, main);
   if (result.error) {

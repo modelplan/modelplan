@@ -284,18 +284,17 @@ func (b *builder) threeLanes(list []member) ([]wire.SurfaceStripLane, *rows.Text
 	for _, m := range picked {
 		lanes = append(lanes, stripLane(m, b.lane(m)))
 	}
+	if len(picked) == 0 {
+		if !slices.ContainsFunc(list, func(m member) bool { return !m.waiting }) {
+			return lanes, nil
+		}
+		line := wordf("%s 个都没有当前额度读数", "None of the %s has a current quota reading", same(strconv.Itoa(len(list))))
+		return lanes, &line
+	}
 	// The number and the lanes add up to the title's, so a wallet is one of the others.
 	rest := slices.DeleteFunc(slices.Clone(list), func(m member) bool {
 		return slices.ContainsFunc(picked, func(p member) bool { return p.id == m.id })
 	})
-	if len(picked) == 0 {
-		plans := len(slices.DeleteFunc(rest, func(m member) bool { return !m.hasQuota() }))
-		if plans == 0 {
-			return lanes, nil
-		}
-		line := wordf("%s 个都没有当前读数", "None of the %s has a current reading", same(strconv.Itoa(plans)))
-		return lanes, &line
-	}
 	if len(rest) == 0 {
 		return lanes, nil
 	}

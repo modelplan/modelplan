@@ -1,0 +1,1 @@
+On the Mac Deck, the effort knob starts at the current tier even when it has no printed mark. Dragging one step back from a tier above XHigh previews XHigh, and dragging forward returns to the current tier.
