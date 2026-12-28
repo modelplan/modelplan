@@ -1092,6 +1092,45 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 	}
 }
 
+func TestCockpitUsageSignedOutSessionMatchesUnconfirmedBinding(t *testing.T) {
+	const current = "bbbbbbbbbbbbbbbb"
+	view := usageFixture(time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local))
+	old, active := &view.Ledger.Sessions[0], &view.Ledger.Sessions[1]
+	old.SubscriptionRef = "aaaaaaaaaaaaaaaa"
+	active.SubscriptionRef = current
+	groups := map[string][]wire.CockpitAccount{current: nil}
+	usage := cockpitUsage(view, map[string]bool{"codex": true}, groups, true, nil, nil)
+	for _, w := range []wire.CockpitUsageWindow{usage.Today, usage.Recent7d, usage.Recent30d} {
+		if len(w.Sessions) != 2 || w.OtherSessions.Count != 0 {
+			t.Fatalf("expected both sessions without a cut: %+v", w)
+		}
+		unconfirmed := 0
+		for _, binding := range *w.Bindings {
+			if binding.SubscriptionRef == nil {
+				unconfirmed += binding.Sessions
+			}
+		}
+		if unconfirmed != 1 {
+			t.Fatalf("unconfirmed count: %d", unconfirmed)
+		}
+		byRef := map[string]wire.CockpitUsageSession{}
+		for _, session := range w.Sessions {
+			byRef[session.SessionRef] = session
+		}
+		if session, ok := byRef[old.Ref]; !ok || session.SubscriptionRef != nil {
+			t.Fatalf("expected the old session without an account: %+v", session)
+		}
+		if ref := byRef[active.Ref].SubscriptionRef; ref == nil || *ref != current {
+			t.Fatal("current session lost its account")
+		}
+		for _, project := range w.Projects {
+			if slices.Contains(project.SubscriptionRefs, old.SubscriptionRef) {
+				t.Fatal("project still refers to the signed-out account")
+			}
+		}
+	}
+}
+
 func TestCockpitUsageBindingSlots(t *testing.T) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)
 	view := usageFixture(now)

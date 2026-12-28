@@ -83,6 +83,31 @@ func (f linkFixture) totals(t *testing.T, after time.Duration) (reqs int, out in
 	return
 }
 
+func TestOpenCodeForgetSkipsMalformedUserMessage(t *testing.T) {
+	utc(t)
+	claudeHistory(t, false)
+	f := newLinkFixture(t)
+	if err := consent.Transaction(consent.Path(), func(state *consent.State) error {
+		state.Scopes[consent.ScopeOpenCodeGoLocalHistory] = consent.Record{Allowed: true, At: t0.Add(-time.Minute), ConsentTextVersion: consent.TextVersion}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.msg("old", "openai", `[]`, t0.Add(-10*time.Second), 1000)
+	if err := MarkCleared(f.cache, "opencodego", t0); err != nil {
+		t.Fatal(err)
+	}
+	f.msg("first", "openai", `[]`, t0.Add(5*time.Second), 10)
+	exec(t, f.db, `INSERT INTO session_message VALUES ('broken', 'ses-a', 'user', '{')`)
+	f.msg("second", "openai", `[]`, t0.Add(10*time.Second), 80)
+	for _, at := range []time.Duration{time.Minute, 2 * time.Minute} {
+		f.observe(t, at)
+		if requests, output := f.totals(t, at); requests != 2 || output != 90 {
+			t.Fatalf("scan at %s: got %d requests and %d output tokens, want 2 and 90", at, requests, output)
+		}
+	}
+}
+
 // MP-03. Invariant: a linked request is left out of the OpenCode ledger only while the Claude usage that holds it is in
 // the admitted view; with the Claude history denied the OpenCode usage the user allowed is kept.
 func TestOpenCodeLinkedRequestIsKeptWhileClaudeHistoryIsDenied(t *testing.T) {

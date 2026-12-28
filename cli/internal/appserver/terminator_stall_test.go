@@ -20,8 +20,8 @@ import (
 )
 
 // terminatorStall is a consumer that, once armed, takes a private frame's body and then
-// stops reading, so only the terminating newline blocks (#1262 macrevb-1262-1). With
-// bodyDelay the body itself is first held past commitTimeout, so the newline is written
+// stops reading, so only the closing brace and newline block (#1262 macrevb-1262-1). With
+// bodyDelay the body itself is first held past commitTimeout, so the ending is written
 // through the second commit after the lock was released.
 type terminatorStall struct {
 	mu        sync.Mutex
@@ -43,7 +43,7 @@ func (w *terminatorStall) Write(p []byte) (int, error) {
 		return 0, io.ErrClosedPipe
 	default:
 	}
-	if armed && string(p) == "\n" {
+	if armed && string(p) == "}\n" {
 		w.stallOnce.Do(func() { close(w.stalled) })
 		<-w.closed
 		return 0, io.ErrClosedPipe
@@ -69,7 +69,7 @@ func (w *terminatorStall) output() string {
 }
 
 // Invariant: a consent change never waits behind a frame write. A Deny sent on the same
-// session while only a private frame's newline is stalled (under the consent lock) becomes
+// session while a private frame's final write is stalled (under the consent lock) becomes
 // durable before the session ends, its receipt replays, and the stalled frame never
 // completes. Covers the initial commit and the second commit after a slow body.
 func TestDenyBehindStalledTerminatorIsDurableBeforeSessionEnds(t *testing.T) {
@@ -132,7 +132,7 @@ func TestDenyBehindStalledTerminatorIsDurableBeforeSessionEnds(t *testing.T) {
 			select {
 			case <-w.stalled:
 			case <-time.After(5 * time.Second):
-				t.Fatalf("the private frame's newline never stalled: %q", w.output())
+				t.Fatalf("the private frame's final write never stalled: %q", w.output())
 			}
 			before := consent.Capture().State()
 			deny := wire.ConsentGrantParams{RequestID: "deny-behind-terminator", ExpectStoreEpoch: before.StoreEpoch, ExpectGeneration: before.Generation,
@@ -156,6 +156,10 @@ func TestDenyBehindStalledTerminatorIsDurableBeforeSessionEnds(t *testing.T) {
 			out := w.output()
 			if i := strings.LastIndex(out, `"id":2,`); i < 0 || strings.Contains(out[i:], "\n") {
 				t.Fatalf("the stalled private frame was completed or never started: %q", out)
+			}
+			partial := out[strings.LastIndex(out, "\n")+1:]
+			if json.Valid([]byte(partial)) {
+				t.Fatal("the stalled private frame was valid JSON")
 			}
 			// The receipt replays (as after a reconnect) without a second commit.
 			replay, err := b.Grant(context.Background(), deny)

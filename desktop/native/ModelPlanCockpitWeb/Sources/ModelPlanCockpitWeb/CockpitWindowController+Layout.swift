@@ -312,32 +312,6 @@ extension CockpitWindowController {
     #endif
   }
   func toggleAttachment() { if !deckInputOwned { setAttached(isAwayFromMark) } }
-  public func refreshTourAnchors() {
-    guard let web, shown, !ending, window?.isVisible == true else { tourAnchorFrames = [:]; return }
-    let script = "(()=>{const q=s=>{const e=[...document.querySelectorAll(s)].find(x=>x.isConnected&&x.getClientRects().length);"
-      + "if(!e)return null;const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};const o={};"
-      + "const a=q('[data-shutter]');if(a)o.shutter=a;const b=q('[data-bigfield]');if(b)o.expand=b;"
-      + "const c=q('.fd-chs .fd-cap:not([hidden])')||q('.fd-chs .fd-travel');if(c)o.cap=c;return JSON.stringify(o)})()"
-    Task { @MainActor [weak self] in
-      let text = (try? await web.evaluateJavaScript(script)) as? String
-      guard let self else { return }
-      guard let text, self.shown, !self.ending, let window = self.window, window.isVisible, let layout = self.layout,
-            let content = window.contentView,
-            let raw = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: [Double]] else {
-        self.tourAnchorFrames = [:]; return
-      }
-      var frames: [String: CGRect] = [:]
-      for (key, a) in raw where a.count == 4 && a.allSatisfy(\.isFinite) && a[2] > 0 && a[3] > 0 {
-        // Convert the bottom-origin page rect to the window’s local coordinates.
-        let page = CGRect(x: a[0], y: layout.pageSize.height - a[1] - a[3], width: a[2], height: a[3])
-        let local = layout.windowRect(page: page)
-        let frame = window.convertToScreen(content.convert(local, to: nil))
-        if !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0 { frames[key] = frame }
-      }
-      frames["window"] = window.frame   // the tour's fallback when a ring's own control is not on screen
-      self.tourAnchorFrames = frames
-    }
-  }
   /// D88: the detach / put-back key on screen, once the open has settled and no drag is moving the window.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? {
     guard let window, shown, !ending, !animation.isMoving, closeTask == nil, dragStart == nil, window.isVisible,

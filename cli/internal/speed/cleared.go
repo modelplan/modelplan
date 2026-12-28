@@ -85,7 +85,7 @@ var clearedDBs = func() map[string]string {
 		case "model_usage":
 			queries[spec.Owner] = `SELECT COALESCE(MAX(rowid), ?) FROM model_usage WHERE rowid > ? AND CAST(COALESCE(started_at, 0) AS INTEGER) < ?`
 		case "session_message":
-			queries[spec.Owner] = `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`
+			queries[spec.Owner] = `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND ` + openCodeCounted + ` AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`
 		}
 	}
 	return queries

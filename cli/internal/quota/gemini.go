@@ -289,14 +289,19 @@ func geminiUnsupported(root string) string {
 	return ""
 }
 
-func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerOutcome {
-	base := c
-	c = accountReadClient(consent.ScopeGeminiAccountUsageSavedLogin, c)
-	meta := r.Previous.Metadata
+func configuredGeminiProject() string {
 	configured := os.Getenv("GOOGLE_CLOUD_PROJECT")
 	if configured == "" {
 		configured = os.Getenv("GOOGLE_CLOUD_PROJECT_ID")
 	}
+	return configured
+}
+
+func collectGemini(ctx context.Context, c *http.Client, r readerContext) readerOutcome {
+	base := c
+	c = accountReadClient(consent.ScopeGeminiAccountUsageSavedLogin, c)
+	meta := r.Previous.Metadata
+	configured := configuredGeminiProject()
 	configuredKey := ""
 	if configured != "" && geminiProjectID.MatchString(configured) {
 		configuredKey = readerHash(r.Paths.Cache, "gemini:project", configured)

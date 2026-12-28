@@ -21,10 +21,10 @@ const choices = {
   contrast: ['false', 'true'], keySounds: ['false', 'true'], haptics: ['false', 'true'], selfTest: ['false', 'true'],
 } as const;
 const links = ['website', 'source', 'privacy', 'license'] as const;
-function snapshot(value: unknown): value is Snapshot {
+function snapshot(value: unknown, kind: TEPanelKind): value is Snapshot {
   if (!value || typeof value !== 'object') return false;
   const state = value as Record<string, unknown>;
-  return validSubscriptions(state) && state.version === 1 && (state.locale === 'en' || state.locale === 'zh-CN') &&
+  return validSubscriptions(state, kind === 'first-run') && state.version === 1 && (state.locale === 'en' || state.locale === 'zh-CN') &&
     (state.theme === 'day' || state.theme === 'night') &&
     typeof state.appearance === 'string' && (choices.appearance as readonly string[]).includes(state.appearance) &&
     typeof state.motion === 'string' && (choices.motion as readonly string[]).includes(state.motion) &&
@@ -194,7 +194,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
     if (firstRun && current && event.isTrusted && event.key === 'Enter') {
       if (event.repeat) { event.preventDefault(); return; }
       if (event.target instanceof HTMLButtonElement) return;
-      const primary = root.querySelector<HTMLButtonElement>('[data-primary][data-first-action]');
+      const primary = root.querySelector<HTMLButtonElement>('[data-primary][data-first-action]:not(:disabled)');
       if (!primary) return;
       event.preventDefault();
       firstRun.activate(primary);
@@ -210,7 +210,7 @@ export function mountTEPanel(root: HTMLElement, kind: TEPanelKind, post: (messag
       return true;
     },
     receive(value: unknown) {
-      if (!snapshot(value)) return false;
+      if (!snapshot(value, kind)) return false;
       const changed = current?.theme !== value.theme && current !== null;
       current = value;
       render(value);
