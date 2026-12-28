@@ -80,11 +80,16 @@ async function retryFamilies(gh, run, io) {
   await retryHostedMac(gh, misses[0].own, io, together ? undefined : `/actions/jobs/${misses[0].id}/rerun`);
 }
 
-async function openIncident(gh, run, stop) {
-  await gh.post("/issues", {
+export function hostedIssue(run, stop) {
+  return {
     title: hostedIncidentTitle(run),
-    body: `GitHub did not assign a hosted Mac for ${run.hostedFamily ? `${familyName(run.hostedFamily)} in ` : ""}${run.path} ([run ${run.id}](${run.html_url})). Automatic retry stopped at attempt ${run.run_attempt}: ${stop}.`,
-  }, { retry: false });
+    body: `GitHub did not assign a hosted Mac for ${run.hostedFamily ? `${familyName(run.hostedFamily)} in ` : ""}${run.path} ([run ${run.id}](${run.html_url})). Automatic retry stopped at attempt ${run.run_attempt}: ${stop}.`
+      + "\n\n## Done when\nThe affected jobs run on a hosted Mac and report their results.",
+  };
+}
+
+async function openIncident(gh, run, stop) {
+  await gh.post("/issues", hostedIssue(run, stop), { retry: false });
   console.log(`rerun-once: hosted Mac infrastructure for run ${run.id}: ${stop}; coordinator issue opened`);
 }
 

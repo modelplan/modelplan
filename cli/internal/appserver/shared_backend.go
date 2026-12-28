@@ -323,7 +323,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	var report quota.Report
 	if !changed && admission.Mode() != consent.Off {
 		if scheduler := b.scheduler.Load(); scheduler != nil {
-			p.ProjectionHidden = scheduler.hiddenMember
+			p.ProjectionHidden = scheduler.HiddenMember
 		}
 		quota.AppendManagedRows(&in, p)
 		report = quota.ReadPermitted(p, in.Now)
@@ -646,6 +646,9 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 			_, record.KeyEnv, _ = quota.NativeReader(definition.Tool)
 			if record.KeyEnv == "" {
 				return consent.Record{}, errors.New("reader_unavailable")
+			}
+			if definition.ID == consent.ScopeKimiAccountUsageAPIKey {
+				record.KeyEnv = quota.KimiKeyEnv()
 			}
 			// D90: saving a manual GLM key allows this scope too. Where ZCode's own provider file is the detected
 			// source, the record must not name an environment key: that would count as a chosen source and switch ZCode's

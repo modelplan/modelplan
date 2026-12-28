@@ -16,6 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"math"
 	"os"
 	"regexp"
@@ -194,6 +195,11 @@ type Harness struct {
 	Attribution string     `json:"attribution,omitempty"` // current-thread | recent-thread
 	Origin      string     `json:"origin,omitempty"`      // cli, vscode, exec, …
 	Endpoint    string     `json:"endpoint,omitempty"`    // Claude Code: ANTHROPIC_BASE_URL (scheme, host, path) when set
+}
+
+// IsFast covers the status line's explicit flag and the rollout's service tier.
+func (h *Harness) IsFast() bool {
+	return h != nil && (h.FastMode != nil && *h.FastMode || speed.CodexFast(h.ServiceTier))
 }
 
 type Card struct {
@@ -421,6 +427,8 @@ var defaultMinutes = map[string]int{"five_hour": 300, "weekly": 10080, "monthly"
 
 // Paths lets tests point every reader at a temporary tree.
 type Paths struct {
+	// Doctor can inspect cached readings and file metadata without opening credential stores.
+	diagnosticsOnly             bool
 	Admission                   *consent.Admission // immutable command input; live reader/publication fences remain live
 	CLIVersion                  string             // framework admission: minCli for the verified catalogue
 	Cache, CodexHome, LocalFile string
@@ -884,6 +892,21 @@ func Boundaries(a *Account) []time.Time {
 }
 
 func round1(v float64) *float64 { x := math.Round(v*10) / 10; return &x }
+
+// RemainingForDisplay keeps the report's one-decimal value for notices and
+// supplies the unrounded remainder to rows and whole-percent displays.
+func (w Window) RemainingForDisplay() *float64 {
+	if w.RemainingPercent == nil || w.UsedPercent == nil {
+		return w.RemainingPercent
+	}
+	left := math.Max(0, 100-*w.UsedPercent)
+	// A provider fraction such as 0.42 can come back one float below 42
+	// after conversion to used percent. Never snap a positive value to zero.
+	if whole := math.Round(left); whole > 0 && whole < 100 && math.Nextafter(left, whole) == whole {
+		left = whole
+	}
+	return &left
+}
 
 // ObservedUsage returns the original reading, including after evaluation hides an expired
 // cycle. It is for identifying observation changes, never for displaying current allowance.

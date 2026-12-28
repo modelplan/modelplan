@@ -60,7 +60,8 @@ import ModelPlanWire
         var all: [Element] = []
         if let single = surface.single {
             let spoken = single.windows.map {
-                [local($0.name), local($0.value) + local($0.unit), local($0.period), local($0.detail), local($0.pace)]
+                [local($0.name), local($0.value) + local($0.unit), local($0.period), local($0.detail), local($0.pace),
+                 single.spokenRead.map(local) ?? ""]
             } + (single.reserve.map { [[local($0.name), local($0.value), local($0.expiry)]] } ?? [])
             for (index, words) in spoken.enumerated() {
                 all.append(Element(target: .row("\(single.memberId)#\(index)"), frame: rowFrame(index),

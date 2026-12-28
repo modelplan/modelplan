@@ -315,6 +315,15 @@ func (b *builder) keptAt(m member) *time.Time {
 	return oldest
 }
 
+// readStamp gives the time alone today, and the date and time on subsequent days.
+func (b *builder) readStamp(at time.Time) rows.Text {
+	layout := "15:04"
+	if b.daysSince(at) > 0 {
+		layout = "1/2 15:04"
+	}
+	return same(at.In(b.in.Zone).Format(layout))
+}
+
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
 	// #2592: the verdict keeps a reading as old although the last read failed, so it says that the read failed.
@@ -326,17 +335,21 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		}
 		return text("读取时间未知", "read time unknown"), text("读取时间未知", "read time unknown")
 	}
+	var when rows.Text
+	if b.fixedReadTimes {
+		when = b.readStamp(*at)
+	} else {
+		when = b.clock(*at)
+	}
 	if m.State == rows.QuotaStateFailed || unread {
-		when := b.clock(*at)
 		return wordf("读不到 · 上次 %s", "Can't read · last %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
 	}
-	if age := b.in.Now.Sub(*at); age < time.Hour {
+	if age := b.in.Now.Sub(*at); !b.fixedReadTimes && age < time.Hour {
 		minutes := int(age / time.Minute)
 		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
 		n := same(strconv.Itoa(max(1, minutes)))
 		return wordf("%s 分钟前", "%sm ago", n), wordf("%s 分钟前读到", "read %s min ago", n)
 	}
-	when := b.clock(*at)
 	return wordf("上次 %s", "last %s", when), wordf("上次成功 %s", "last read %s", when)
 }
 

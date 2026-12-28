@@ -264,8 +264,8 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
   const period = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
-  // While a subscription is off the Dock, a key marks the level of the newest visible record of its model: the scopes'
-  // own entries, admitted sessions and history. Otherwise nothing is collected here and the keys stay as built.
+  // While a subscription is off the Dock, only the scopes' own entries and admitted sessions date a level.
+  // History totals rank models and record use, but cannot establish a current effort.
   const offDock = all && !completeDock;
   const latest = new Map<string, { effort: string; at: number }>();
   const see = (model: string | null, effort: string | null | undefined, timestamp: string | undefined) => {
@@ -278,10 +278,6 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     if (admitted(session) && !('modelApprox' in session && session.modelApprox) && Date.parse(session.lastObservedAt) >= since) {
       see(session.model, session.effort, session.lastObservedAt);
     }
-  }
-  for (const entry of [...(recorded?.subscriptionProjects ?? []).filter(scope => refs.has(scope.subscriptionRef))
-    .flatMap(scope => scope.models ?? []), ...unbound(recorded) ?? []]) {
-    if (Date.parse(entry.lastObservedAt) >= since) see(entry.model, entry.effort, entry.lastObservedAt);
   }
   const ladderFor = (model: ModelKey['model'], current: string) => publicationMatches ?
     comparisons?.ladders?.find(candidate => candidate.model === model.id && candidate.current === current && candidate.efforts.includes(current)) :
@@ -307,10 +303,11 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     };
     // The aggregates were counted on the engine's day; they rank the models only while that day is the one shown.
     const usage = data.history?.usage?.measure === 'total-tokens' ? recorded : undefined;
-    const usages = new Map<string, { tokens: number; position: number }>();
+    const usages = new Map<string, { tokens: number; unboundTokens: number; position: number }>();
     const addUsage = (model: string, tokens: number, position: number) => {
       const previous = usages.get(model);
       usages.set(model, { tokens: tokens + (previous?.tokens ?? 0),
+        unboundTokens: (previous?.unboundTokens ?? 0) + (position === Infinity ? tokens : 0),
         position: Math.min(previous?.position ?? Infinity, position) });
     };
     const scopedPositions = new Set<number>();
@@ -406,12 +403,22 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       if (offDock) {
         for (const entry of [...ranked.models, ...ranked.liveModels ?? []])
           see(entry.model, entry.current?.effort, entry.current?.observedAt);
-        const listed = new Set([...measured, ...live].map(entry => entry.key.model.id));
-        for (const key of observedKeys())
-          if (!listed.has(key.model.id)) {
-            listed.add(key.model.id);
-            (key.tokens > 0 ? measured : live).push({ key, tokens: key.tokens, position: key.position });
+        const listed = new Map([...measured, ...live].map(entry => [entry.key.model.id, entry]));
+        for (const key of observedKeys()) {
+          const entry = listed.get(key.model.id);
+          if (entry) {
+            // The visible scopes already counted bound use. Only the unbound share is missing.
+            entry.tokens += key.unboundTokens;
+            if (entry.tokens > 0 && live.includes(entry)) {
+              live.splice(live.indexOf(entry), 1);
+              measured.push(entry);
+            }
+          } else {
+            const added = { key, tokens: key.tokens, position: key.position };
+            listed.set(key.model.id, added);
+            (key.tokens > 0 ? measured : live).push(added);
           }
+        }
         // A session a scoped history total stands for carries no tokens of its own, yet its model was used.
         for (const id of latest.keys())
           if (!listed.has(id)) live.push({ key: fallbackKey(byID.get(id)!), tokens: 0, position: Infinity });
