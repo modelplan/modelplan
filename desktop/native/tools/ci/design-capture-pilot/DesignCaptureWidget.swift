@@ -2,7 +2,7 @@
 // The TE widget as the hosted app draws it, headless: its top lamp off, unread and with the Deck open (#2776), at rest
 // on an edge and away from every edge (#2794), its auto-hide strip at rest, with the keyboard, under the pointer and opened
 // (#2848), its face with 1, 3 and 8 subscriptions (#2088), and its used-up tile with and without the engine's return time
-// (#2850). The engine's rows are synthetic. Staged by the Design-captures registry into the integration target. It compiles
+// (#2850). The time-preview tests control the clock and replies. Staged by the Design-captures registry into the integration target. It compiles
 // against main; the one call that only #2776 has is behind a flag of that scenario.
 import AppKit
 import ImageIO
@@ -31,10 +31,7 @@ import ModelPlanWire
     /// One subscription of the synthetic rows, named for the state the widget shows for it (#2088).
     private enum Tile {
         case normal, secondPlan, runsOut, usedUp, stale, monthly, reading, unreadable, signedOut
-        /// One early run-out, one used-up and one "?" the user has to act on: every mark of the collapsed strip.
-        static let marked: [Tile] = [.normal, .runsOut, .usedUp, .signedOut]
         static let three: [Tile] = [.normal, .runsOut, .usedUp]
-        static let eight: [Tile] = [.normal, .secondPlan, .runsOut, .usedUp, .stale, .monthly, .reading, .unreadable]
     }
     /// Key without a window server, so the strip in it draws the focus line it has with the keyboard.
     private final class KeyWindow: NSWindow {
@@ -48,12 +45,14 @@ import ModelPlanWire
     /// each picture is named for.
     func testHostedDesignCapture2776WidgetLamp() async throws {
         let out = try output()
+        let unread = try teWidgetScene(WidgetTableRow.scene("key-unread"))
+        let count = try XCTUnwrap(unread.unread)
         for finish in Self.finishes {
             try await withWidget(finish.appearance) { app, _ in
                 let view = app.composition.dock.dockView
                 for state in ["off", "unread", "deck-open"] {
                     #if MODELPLAN_WIDGET_UNREAD
-                    view.setTEWidgetUnread(state == "unread")
+                    view.setTEWidgetUnread(state == "unread" && count > 0)
                     #endif
                     view.setTEWidgetDeckOpen(state == "deck-open")
                     let large = try draw(view, scale: 3)
@@ -135,17 +134,20 @@ import ModelPlanWire
     func testHostedDesignCapture2848WidgetStrip() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        let rows = try syntheticRows(Tile.marked, base: wall)
+        let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene("strip-label"), at: wall)
+        let failed = try teWidgetScene(WidgetTableRow.scene("strip-failed"))
+        XCTAssertTrue(TEWidgetTileFace(failed, chinese: false, zaiMarkEnabled: true).tiles.facts.contains { $0.strip == .unreadable })
         for finish in Self.finishes {
             let desk = Desk(), clock = StripClock()
-            try await withRows(rows, count: Tile.marked.count, wall: wall, appearance: finish.appearance, autoHide: true,
-                               clock: clock, finished: { try self.finished(Tile.marked, rows, back: "1.2") }, desk: desk) { dock, _ in
+            try await withRows(rows, count: finished.widget.rows.count, wall: wall, appearance: finish.appearance, autoHide: true,
+                               clock: clock, finished: { finished }, desk: desk) { dock, _ in
                 XCTAssertEqual(dock.edgePresentation?.state, .sliver)
+                dock.teUnreadCount = finished.widget.unread ?? 0
                 let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
                 let strip = try dock.prepareSliver(size: frame.size)
                 // The pictures are evidence only when the strip holds the three marks they are taken for.
                 let spoken = strip.accessibilityLabel() ?? ""
-                for words in ["runs out early", "used up", "unreadable"] { XCTAssertTrue(spoken.contains(words), spoken) }
+                for words in ["runs out early", "used up", "2 unread"] { XCTAssertTrue(spoken.contains(words), spoken) }
                 try capture(dock, desk, "rest", finish.name, to: out, view: strip, prefix: "strip")
                 let window = KeyWindow(contentRect: CGRect(origin: .zero, size: frame.size), styleMask: .borderless,
                                        backing: .buffered, defer: true)
@@ -174,22 +176,24 @@ import ModelPlanWire
     func testHostedDesignCapture2088WidgetFace() async throws {
         let out = try output()
         let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-        for tiles in [[Tile.normal], Tile.three, Tile.eight] {
-            let rows = try syntheticRows(tiles, base: wall)
+        for (id, count) in [("widget-one", 1), ("tile-used-up", 3), ("widget-many", 8)] {
+            let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall)
+            XCTAssertEqual(finished.widget.rows.count, count, id)
             for finish in Self.finishes {
                 for (sizeName, size) in Self.sizes {
                     for (locale, language) in Self.locales {
-                        try await withRows(rows, count: tiles.count, wall: wall, appearance: finish.appearance, size: size,
-                                           language: language, finished: { try self.finished(tiles, rows, back: "1.2") },
+                        try await withRows(rows, count: count, wall: wall, appearance: finish.appearance, size: size,
+                                           language: language, finished: { finished },
                                            desk: Desk()) { dock, _ in
                             // The pictures are evidence only when the widget holds the states they are taken for.
-                            let readings = dock.dockView.presentedReadingsForChecks.values
-                            if tiles.contains(.runsOut) {
-                                XCTAssertEqual(readings.filter { $0.widgetRunOutAt != nil }.count, 1, "No early run-out")
+                            if id == "widget-many" {
+                                XCTAssertEqual(dock.dockView.teStripMarks().filter { $0.kind == .runsOut }.count, 1)
                             }
-                            if tiles.contains(.stale) { XCTAssertTrue(readings.contains { $0.readoutDimmed }, "No old reading") }
+                            if id == "tile-used-up" {
+                                XCTAssertEqual(dock.dockView.teStripMarks().filter { $0.kind == .usedUp }.count, count)
+                            }
                             try write(try draw(dock.dockView, scale: 2), to: out.appendingPathComponent(
-                                "widget-face-\(tiles.count)-\(finish.name)-\(sizeName)-\(locale).png"))
+                                "widget-face-\(count)-\(finish.name)-\(sizeName)-\(locale).png"))
                         }
                     }
                 }
@@ -337,23 +341,25 @@ import ModelPlanWire
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
-        let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)), member = WP15Rows.Member.tight
-        let rows = try WP15Rows.snapshot([member], base: wall, sessionForecastKnown: false)
+        let wall = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene("widget-one"), at: wall)
+        let member = try XCTUnwrap(finished.widget.rows.first?.memberId)
         let desk = Desk()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: { desk.environment }, deadlineNow: { wall },
-            makeClient: { _, store in WP15Engine(store: store, rows: rows) }, activateSettings: {})
+            makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
+        app.composition.dock.teStatedRowsForChecks = nil
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock
-        for _ in 0..<1000 where dock.dockView.presentedReadingsForChecks[member.ref] == nil {
+        for _ in 0..<1000 where dock.dockView.presentedReadingsForChecks[member] == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
         // Past the short guard in which a widget that has just arrived takes no press.
         try await Task.sleep(for: .milliseconds(600))
         dock.refreshPresence()
         var failure: Error?
-        if dock.dockView.presentedReadingsForChecks[member.ref] == nil {
+        if dock.dockView.presentedReadingsForChecks[member] == nil {
             XCTFail("The widget never drew its reading")
         } else {
             do { try await body(app, desk) } catch { failure = error }
@@ -387,6 +393,7 @@ import ModelPlanWire
                 WP15Engine(store: store, rows: rows, finished: tiles, previewed: later.map { later in { _ in later } })
             }, activateSettings: {})
         #if DEBUG
+        app.composition.dock.teStatedRowsForChecks = nil
         if let clock {
             EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
         }

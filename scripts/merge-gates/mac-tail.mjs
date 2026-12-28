@@ -22,6 +22,7 @@
 import { appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { client } from "./github.mjs";
 import { ACTIVE, readQueue } from "./gui-defer.mjs";
 import { queueFamilyRun, queueRunSources } from "./queue-mac.mjs";
@@ -36,10 +37,12 @@ export async function mainSupportsMacCover(gh) {
 }
 
 export const ALL_PATHS = "*";
-export const watchedBy = (paths) => {
+export const watchedBy = (paths, workflow) => {
   if (paths === ALL_PATHS) return () => true;
   const re = new RegExp(paths);
-  return (list) => list.some((p) => re.test(p));
+  // Both the candidate and the window must include the tests that neutral-build runs.
+  if (workflow === ".github/workflows/macos-distribution.yml") return (list) => list.some((p) => re.test(p));
+  return (list) => list.some((p) => !distributionTest(p) && re.test(p));
 };
 
 // The queue entries after this one that are built or being merged. Found by PR number or group commit.
@@ -135,7 +138,7 @@ async function main() {
   const env = process.env;
   const num = (v, d) => (Number(v) > 0 ? Number(v) : d);
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
-  const watched = watchedBy(env.QUEUE_PATHS || ALL_PATHS);
+  const watched = watchedBy(env.QUEUE_PATHS || ALL_PATHS, env.WORKFLOW_FILE);
   const gh = client({ token: env.GITHUB_TOKEN, repo });
   const out = (line) => env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, `${line}\n`);
   const say = (line) => { console.log(line); if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`); };
