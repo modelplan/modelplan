@@ -748,7 +748,7 @@ const STATES = {
         await expect(legend).toBeVisible();
         await expect(legend).toHaveText(pattern(included));
       }
-    }, full ? both('#3857') : {},
+    },
   )),
   'announced-reset': [
     check('the line with the time', async d => {

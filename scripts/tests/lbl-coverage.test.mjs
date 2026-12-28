@@ -9,7 +9,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -74,83 +73,61 @@ for (const p of pairs) { p.en = plain(p.en); p.zh = plain(p.zh); }
 const zh = pairs.map((p) => p.zh);
 const en = pairs.map((p) => p.en);
 
-const featureTour = fs.readFileSync(path.join(root,
-  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FeatureTour.swift"), "utf8");
+const deckTour = fs.readFileSync(path.join(root, "desktop/cockpit/src/strings/te/tour.ts"), "utf8");
+const deckGuide = fs.readFileSync(path.join(root, "desktop/cockpit/src/skins/te/tour.ts"), "utf8");
 
-product.test("#3467: the native tour omits the retired step in both languages", () => {
-  // Include fragments joined by Swift expressions, which the paired catalog cannot collect.
-  const copy = [...featureTour.matchAll(new RegExp(quoted, "g"))].map((match) => match[1]);
+product.test("#3467: the Deck tour omits the retired step in both languages", () => {
+  const copy = [...deckTour.matchAll(new RegExp(single, "g"))].map((match) => match[1]);
   assert.ok(copy.some((text) => cjk.test(text)), "expected Chinese tour text");
   assert.ok(copy.some((text) => /[a-z]/i.test(text)), "expected English tour text");
   for (const text of copy) assert.doesNotMatch(text, /porthole|Model (?:Map|Fleet)|舷窗|星图|模型舰队/i);
 });
 
-product.test("#3467: both invitations describe three controls", () => {
-  const invite = featureTour.match(/let inviteBody = SettingsText\("([^"]+)",\s*"([^"]+)"\)/);
-  assert.ok(invite, "expected a bilingual invitation");
-  assert.match(invite[1], /\b3 hidden controls\b/);
-  assert.match(invite[2], /3 个藏起来的操作/);
+product.test("#3467: first run has no native tour invitation or replay panel", () => {
+  for (const file of ["ModelPlanSettings/FeatureTour", "ModelPlanAppIntegration/TourCoordinator",
+    "ModelPlanAppIntegration/TourPresenter", "ModelPlanAppIntegration/TourInvitePoller"]) {
+    const [module, name] = file.split("/");
+    assert.equal(fs.existsSync(path.join(root, "desktop/native", module, "Sources", module, name + ".swift")), false, file);
+  }
+  const app = fs.readFileSync(path.join(root,
+    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"), "utf8");
+  assert.doesNotMatch(app, /startTourFromFirstRun|TourCoordinator|TourText/);
 });
 
-product.test("#3467: every bubble counts the three tour steps", () => {
-  const steps = featureTour.match(/enum TourStep[^{]*\{\s*case ([^\n]+)/);
-  assert.ok(steps, "expected the tour step cases");
-  assert.deepEqual(steps[1].split(",").map((item) => item.split("=")[0].trim()),
-    ["launchButton", "attachOrFloat", "effortSliders"]);
-  const bubbles = featureTour.slice(featureTour.indexOf("public static func bubble("));
-  assert.match(bubbles, /let n = TourStep\.allCases\.count/);
-  assert.equal(bubbles.match(/\.init\(step: step, count: n,/g)?.length, 3);
+product.test("#3467: both Deck languages cover all five highlights", () => {
+  const steps = [...deckTour.matchAll(/steps: \[([\s\S]*?)\n    \]/g)];
+  assert.equal(steps.length, 2);
+  for (const [, rows] of steps) assert.equal(rows.match(/^\s*\['/gm)?.length, 5);
+  const highlights = deckGuide.match(/const highlights = \[([\s\S]*?)\] as const/);
+  assert.equal(highlights?.[1].match(/\[/g)?.length, 5);
+  assert.match(deckGuide, /words\.steps\[step - 1\]/);
+  assert.match(deckGuide, /highlights\[step - 1\]/);
 });
 
-product.test("#3467: the panel displays 1/3, 2/3 and 3/3", () => {
-  const coordinator = fs.readFileSync(path.join(root,
-    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TourCoordinator.swift"), "utf8");
-  const counter = coordinator.match(/counter: "([^"]+)"/);
-  assert.ok(counter, "expected the panel counter");
-  assert.match(featureTour, /var number: Int \{ Self\.allCases\.firstIndex\(of: self\)! \+ 1 \}/);
-  const cases = featureTour.match(/enum TourStep[^{]*\{\s*case ([^\n]+)/)[1].split(",");
-  let rawValue = 0;
-  const labels = cases.map((entry, index) => {
-    const explicit = entry.split("=")[1];
-    rawValue = explicit === undefined ? rawValue + 1 : Number(explicit);
-    return counter[1].replace("\\(bubble.step.number)", String(index + 1))
-      .replace("\\(bubble.step.rawValue)", String(rawValue))
-      .replace("\\(bubble.count)", String(cases.length));
-  });
-  assert.deepEqual(labels, ["1/3", "2/3", "3/3"]);
+product.test("#3467: Deck progress counts the current highlight in both languages", () => {
+  assert.match(deckGuide, /words\.progress\.replace\('\{n\}', String\(step\)\)\.replace\('\{total\}', String\(highlights\.length\)\)/);
+  assert.match(deckGuide, /aria-label="\$\{html\(progress\)\}"/);
+  assert.match(deckGuide, /highlights\.map\(\(_, index\) => .*index \+ 1 === step/);
+  const labels = [...deckTour.matchAll(/progress: '([^']+)'/g)].map(([, label]) =>
+    label.replace("{n}", "5").replace("{total}", "5"));
+  assert.deepEqual(labels, ["Step 5 of 5", "第 5 步，共 5 步"]);
 });
 
-product.test("#3467: the cockpit query returns only the slider cap or its track", () => {
-  const layout = fs.readFileSync(path.join(root,
-    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController+Layout.swift"), "utf8");
-  const query = layout.match(/func refreshTourAnchors\(\)[\s\S]*?let script = ([\s\S]*?)\n\s*Task \{/);
-  assert.ok(query, "expected the tour anchor query");
-  const script = [...query[1].matchAll(new RegExp(quoted, "g"))].map((part) => part[1]).join("");
-  const controls = new Map([
-    ["[data-shutter]", 1], ["[data-bigfield]", 2],
-    [".fd-chs .fd-cap:not([hidden])", 3], [".fd-chs .fd-travel", 4],
-  ]);
-  const document = {
-    querySelectorAll(selector) {
-      if (!controls.has(selector)) return [];
-      return [{ isConnected: true, getClientRects: () => [1],
-        getBoundingClientRect: () => ({ x: controls.get(selector), y: 0, width: 10, height: 10 }) }];
-    },
-  };
-  const frames = () => JSON.parse(runInNewContext(script, { document }, { timeout: 1000 }));
-  assert.deepEqual(frames(), { cap: [3, 0, 10, 10] });
-  controls.delete(".fd-chs .fd-cap:not([hidden])");
-  assert.deepEqual(frames(), { cap: [4, 0, 10, 10] });
-  controls.delete(".fd-chs .fd-travel");
-  assert.deepEqual(frames(), {});
+product.test("#3467: the cockpit has no retired native tour anchor queries", () => {
+  const sources = path.join(root, "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb");
+  for (const file of ["CockpitWindowController+Layout.swift", "CockpitWindowController.swift", "EngineCockpitCoordinator.swift"]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(sources, file), "utf8"), /refreshTourAnchors|tourAnchorFrames/, file);
+  }
+  assert.doesNotMatch(deckGuide, /data-shutter|data-bigfield|fd-cap|fd-travel/);
 });
 
-product.test("#3467: the standalone field hint requires a finished tour, dwell and an unseen hint", () => {
+product.test("#3467: saved native tours grant no field hint and ordinary hints still require dwell and an unseen hint", () => {
   const hints = fs.readFileSync(path.join(root,
     "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FirstUseHints.swift"), "utf8");
-  const field = hints.match(/case \.field: return ([^\n]+)/);
-  assert.equal(field?.[1], "context.cockpitOpen != nil && context.captureReady && preferences.tour.isFinished");
-  assert.match(featureTour, /var isFinished: Bool \{ phase == \.done \|\| phase == \.skipped \}/);
+  assert.doesNotMatch(hints, /TourProgress|tourEnablesHint|preferences\.tour/);
+  const minimal = hints.slice(hints.indexOf("func contextSupports("), hints.indexOf("func allowed("));
+  assert.match(minimal, /case \.drag: return context\.dockReveal != nil && preferences\.reveals >= 2\s+default: return false/);
+  assert.doesNotMatch(minimal, /case \.field/);
   const dwell = hints.slice(hints.indexOf("func beginDwell("), hints.indexOf("func cancelDwell("));
   assert.match(dwell, /\[\.ignition,\.field,\.drag\]\.contains\(kind\), !preferences\.seen\.contains\(kind\)/);
   assert.match(dwell, /!context\.v1MinimalHints \|\| contextSupports\(kind\)/);

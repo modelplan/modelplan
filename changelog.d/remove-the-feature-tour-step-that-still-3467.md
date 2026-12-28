@@ -1,1 +1,1 @@
-The native feature tour now goes straight from attaching or floating the Deck to trying the effort sliders.
+The old native tour’s porthole and Model Map step is gone with the four-step tour. The Deck still has its own five-step tour.
