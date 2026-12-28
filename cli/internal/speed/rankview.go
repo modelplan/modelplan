@@ -368,7 +368,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 		projectRef, projectLabel, kind := s.Project()
 		row := UsageRow{Ref: s.Ref, Source: s.Source, Sources: []string{s.Source}, ProjectRef: refOrNil(projectRef), ProjectKind: kind,
-			SubscriptionRef: refOrNil(s.SubscriptionRef), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
+			SubscriptionRef: refOrNil(ref), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
 		row.Tokens.Complete = true
 		var c configSums
 		var last string
@@ -435,8 +435,8 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 			t := s.Title
 			row.Title = &t
 		}
-		if s.SubscriptionRef != "" {
-			row.SubscriptionRefs = []string{s.SubscriptionRef}
+		if ref != "" {
+			row.SubscriptionRefs = []string{ref}
 		}
 		row.Cost = v.sessionCostThrough(s, from, responseEnd, p)
 		// An unavailable account's history remains visible without assigning it to a current account.
@@ -622,7 +622,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 	}
 	w.Projects, w.ProjectRows = projectRows(sessions, share)
 	if admitted != nil {
-		w.ProjectScopes = projectScopes(sessions, share, admitted, models)
+		w.ProjectScopes = projectScopes(sessions, share, models)
 	}
 	w.SessionRows, w.OtherSessions = capRows(sessions, share, limit, true)
 	w.ProjectRows, w.OtherProjects = capRows(w.ProjectRows, share, limit, false)
@@ -776,10 +776,10 @@ func (v PerfView) observeScopeModels(s PerfSession, from, through string, respon
 	return models
 }
 
-func projectScopes(sessions []UsageRow, share func(int64) float64, admitted func(string) bool, models map[string]map[UsageModelKey]UsageModelObservation) []UsageProjectScope {
+func projectScopes(sessions []UsageRow, share func(int64) float64, models map[string]map[UsageModelKey]UsageModelObservation) []UsageProjectScope {
 	bySubscription := map[string][]UsageRow{}
 	for _, session := range sessions {
-		if session.Tokens.Total > 0 && session.SubscriptionRef != nil && admitted(*session.SubscriptionRef) {
+		if session.Tokens.Total > 0 && session.SubscriptionRef != nil {
 			ref := *session.SubscriptionRef
 			bySubscription[ref] = append(bySubscription[ref], session)
 		}

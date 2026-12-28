@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 import {sampleWithDetails} from '../fixture.mjs';
 import {withQuotaDisplay} from '../quota-display-fixture.mjs';
+import {edgeClock, teEdgeFixture} from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+const {tapeHTML,tapeSpan}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 
 const now=Date.parse('2026-11-04T12:00:00Z');
@@ -65,4 +66,62 @@ test('an exhausted hard limit wins over an overage-enabled window',()=>{
  const html=lane(reading({remainingPercent:0,full:true,resetsAt:at(60)},{remainingPercent:0,resetsAt:at(3*24*60)}));
  assert.match(html,/class="te-tape-empty-rail"/);
  assert.match(html,/class="te-tape-available"/);
+});
+
+const monthBands = data => {
+ const html = tapeHTML(data, quotaRows(withQuotaDisplay(data), now), undefined, now, '30d', 'en', name => name.en);
+ return [...html.matchAll(/<rect class="te-tape-(\w+)" x="([\d.]+)"/g)].map(([, kind, x]) => [kind, Number(x)]);
+};
+
+test('#3829: a hard stop masks paid use until it clears, then the announced reset ends paid use', () => {
+ const data = reading({remainingPercent: 0, resetsAt: at(360)}, {remainingPercent: 0, full: true, resetsAt: at(5 * 1440)});
+ assert.deepEqual(monthBands(data), [['unavailable', 0.5], ['metered', 2.8], ['available', 56.3]]);
+ const reset = at(2 * 1440);
+ data.details.resetEvents = [{
+  rowId: data.projection.rows[0].id, status: 'announced', kind: 'direct_reset', expiresAt: at(6 * 1440),
+  schedule: {from: reset, through: reset, precision: 'deadline'}, source: {kind: 'publication'},
+ }];
+ assert.deepEqual(monthBands(data), [['unavailable', 0.5], ['metered', 2.8], ['available', 22.5]]);
+ data.projection.rows[0].accounts[0].windows[1].role = 'monthly';
+ assert.deepEqual(monthBands(data), [['unavailable', 0.5], ['metered', 2.8], ['available', 22.5]]);
+});
+
+test('#3829: a wallet with a balance stays metered for all 30 days', () => {
+ const data = reading({}, {});
+ const account = data.projection.rows[0].accounts[0];
+ Object.assign(account, {kind: 'api', windows: [], credits: {
+  unit: 'money', currency: 'USD', balance: 10, observedAt: at(-1), displayUntil: at(60),
+ }});
+ assert.deepEqual(monthBands(data), [['metered', 0]]);
+});
+
+test('#3857: the capture fixtures draw the monthly split, hard stop and unconfirmed deadline', () => {
+ const clock = Date.parse(edgeClock);
+ const strip = (name, single) => {
+  const data = teEdgeFixture('30d-' + name);
+  const rows = quotaRows(data, clock);
+  return tapeHTML(data, rows, single ? rows[0] : undefined, clock, '30d', 'en', text => text.en,
+   undefined, { span: tapeSpan('30d'), strip: true });
+ };
+ for (const single of [false, true]) {
+  for (const [name, kind] of [['overage-paid', 'metered'], ['overage-off', 'unavailable']]) {
+   const html = strip(name, single);
+   assert.match(html, new RegExp('te-tape-' + kind + '" x="'));
+   assert.match(html, /te-tape-available" x="56.3"/);
+   assert.match(html, /te-tape-reset" x1="56.3"/);
+   assert.equal(html.match(/class="te-month-track"/g).length, single ? 1 : 2);
+  }
+ }
+ const stop = strip('hard-stop-then-paid', false);
+ assert.match(stop, /te-tape-unavailable" x="0.5"/);
+ assert.match(stop, /te-tape-metered" x="2.8"/);
+ assert.match(stop, /te-tape-available" x="56.3"/);
+ const announced = strip('announced-monthly', true);
+ assert.equal(announced.match(/te-tape-announced" data-confirmed="false"/g).length, 2);
+ const [week, month] = announced.match(/<button [^>]*class="te-tape-announced"[^>]*>/g);
+ assert.doesNotMatch(week, /data-below/);
+ assert.match(month, /data-below/);
+ for (const mark of [week, month]) assert.match(mark, /data-tape-left="6\.667%"/);
+ assert.match(announced, /te-tape-available" x="22.5"/);
+ assert.doesNotMatch(announced, /te-tape-reset" x1="56.3"/);
 });

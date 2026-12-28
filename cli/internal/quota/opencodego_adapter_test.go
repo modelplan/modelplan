@@ -9,7 +9,6 @@ import (
 )
 
 func TestOpenCodeGoScopeRefreshAuthorisesTheSelectedRoute(t *testing.T) {
-	isolateHome(t)
 	const key = consent.ScopeOpenCodeGoAccountUsageAPIKey
 	const store = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	for _, tc := range []struct {
@@ -27,13 +26,20 @@ func TestOpenCodeGoScopeRefreshAuthorisesTheSelectedRoute(t *testing.T) {
 		{"pasted key blocks store fallback", "", []string{store}, true, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
 			t.Setenv("OPENCODE_API_KEY", tc.env)
-			state := consent.Empty()
-			state.RequireConsent = true
-			for _, scope := range tc.grants {
-				state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+			// Route selection checks the live grants against the captured admission.
+			if err := consent.Change(consent.Path(), func(state *consent.State) error {
+				state.RequireConsent = true
+				for _, scope := range tc.grants {
+					state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
 			}
-			admission := consent.NewAdmission(state, consent.Automatic)
+			admission := consent.Capture()
+			state := admission.State()
 			p := Paths{Cache: t.TempDir(), Admission: &admission}
 			if tc.pasted {
 				if err := SetManualKey(p.Cache, toolid.OpenCodeGo, fakeGoKey, ""); err != nil {

@@ -87,6 +87,16 @@ func TestD230OpenCodeGoSubscriptionIsFoundByEntryExistenceOnly(t *testing.T) {
 		{"auth.json other provider whose value names opencode-go", func(t *testing.T, h string, _ *Env) {
 			d230Auth(t, h, `{"openrouter":{"type":"api","key":"opencode-go","note":{"opencode-go":1}},"x":["opencode-go"]}`)
 		}, SubscriptionNotFound},
+		{"legacy entry behind linked database", func(t *testing.T, h string, _ *Env) {
+			d230Auth(t, h, `{"opencode-go":{"type":"api","key":"old"}}`)
+			if err := os.Symlink("auth.json", filepath.Join(h, ".local", "share", "opencode", "opencode.db")); err != nil {
+				t.Fatal(err)
+			}
+		}, SubscriptionNotFound},
+		{"legacy entry after sign-out", func(t *testing.T, h string, _ *Env) {
+			d230Auth(t, h, `{"opencode-go":{"type":"api","key":"old"}}`)
+			d230DB(t, h, "opencode-go", 0)
+		}, SubscriptionNotFound},
 		{"database active row", func(t *testing.T, h string, _ *Env) { d230DB(t, h, "opencode-go", 1) }, SubscriptionFound},
 		{"database inactive row", func(t *testing.T, h string, _ *Env) { d230DB(t, h, "opencode-go", 0) }, SubscriptionNotFound},
 		{"database other integration", func(t *testing.T, h string, _ *Env) { d230DB(t, h, "anthropic", 1) }, SubscriptionNotFound},

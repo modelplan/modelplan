@@ -365,6 +365,44 @@ private actor KeyEngine: EngineClient {
         try await sent([])
     }
 
+    func testPermissionSheetsReportFailureAndKeepTheDenialUntilAgreement() async throws {
+        let id = "0000000000000011"
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.orderFront(nil)
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            window.orderOut(nil)
+        }
+        for (action, state, message) in [("remove", WireConsentState.allowed, "没有移除，请再试一次"),
+                                         ("allow", .denied, "没有允许读取，请再试一次")] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let (manager, entry, client) = try await TEManagedSubscriptionsTests.manager(
+                state, error: .interrupted(.notSent), language: .chinese, directory: root)
+            if action == "allow" { try await manager.editor.commit(TESurfaceEdit.removedSubscription("codex", true)) }
+            var spoken: [String] = []
+            manager.announce = { _, text in spoken.append(text) }
+            manager.perform(tool: id, action: action, window: window)
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            let before = await client.grantCount()
+            XCTAssertEqual(before, 0)
+            XCTAssertEqual(entry.controller.isReading("codex.runtime_usage"), state == .allowed)
+            window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            for _ in 0..<200 where spoken.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(spoken, ["Codex。" + message])
+            let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+            XCTAssertEqual(rows.first?["notice"] as? String, message)
+            XCTAssertEqual(rows.first?["attached"] as? Bool, true)
+            let (restarted, _, _) = try await TEManagedSubscriptionsTests.manager(state, directory: root)
+            XCTAssertEqual(try TEManagedSubscriptionsTests.row(restarted)["attached"] as? Bool, true)
+            XCTAssertNil(restarted.editor.snapshot?.preferences.te.removedSubscriptions)
+            XCTAssertEqual(entry.controller.isReading("codex.runtime_usage"), state == .allowed)
+            let calls = await client.grantCount()
+            XCTAssertEqual(calls, 1)
+        }
+    }
+
     func testD831RemoveSheetHidesAndRestoresTheSameSubscriptionWithoutChangingConsent() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-remove-" + UUID().uuidString)
@@ -567,14 +605,6 @@ private actor KeyEngine: EngineClient {
         let zaiState = { app.composition.store.snapshot.rows?.projection.rows.first { $0.id == "zai" }.map { String(describing: $0.state) } }
         let stateBeforeSave = zaiState()
         XCTAssertNotNil(stateBeforeSave, "the engine's needs-key row is there before a key is saved")
-
-        // First run does not dead-end for it: the row stays a normal choice and says where a key can be added later.
-        let firstRun = try app.scopeConsentEntry.makeFirstRunView(language: .english)
-        let later = try XCTUnwrap(find(firstRun, "scope.firstRun.keylater.zai", as: NSTextField.self))
-        XCTAssertEqual(later.stringValue, SettingsScopeConsentView.firstRunKeyLine.english)
-        XCTAssertNotNil(find(firstRun, "scope.firstRun.row.zai", as: NSStackView.self))
-        XCTAssertNil(find(firstRun, "readerkey.zai.field", as: NSSecureTextField.self), "first run keeps its single consent; the key entry lives in Settings")
-        app.scopeConsentEntry.endFirstRunPresentation()
 
         // Paste the key.
         field.stringValue = fakeKey

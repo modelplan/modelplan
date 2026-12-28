@@ -173,7 +173,7 @@ func NativeReader(provider string) (regions []string, keyEnv string, ok bool) {
 const zaiMembershipKey = "zaiMembership"
 
 type nativeSnap struct {
-	OpenCodeKeyCheck *openCodeGoKeyCheck `json:"openCodeKeyCheck,omitempty"`
+	OpenCodeKeyCheck *nativeKeyCheck `json:"openCodeKeyCheck,omitempty"`
 	// RhythmChanges records the last time each runtime's figures moved (#3345).
 	RhythmChanges map[string]time.Time             `json:"rhythmChanges,omitempty"`
 	SchemaVersion int                              `json:"schemaVersion"`
@@ -909,8 +909,15 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// subscription); the key itself is read on this Mac, never sent, logged or stored.
 			e.DetectedKeyRef = assignSubscription(p.Cache, zaiKeyBasis, detectedZaiKey(p, x), now)
 		}
-		if e.Status == "ok" && openCodeGo && !hasManual && IdentityOff() {
-			s.OpenCodeKeyCheck = newOpenCodeGoKeyCheck(nativeKeyBasis(x, stampScope), key)
+		if e.Status == "ok" && IdentityOff() && (!hasManual || x.Provider == toolid.OpenCodeGo && e.ManualKeyGeneration == 0) {
+			switch x.Provider {
+			case toolid.OpenCodeGo:
+				s.OpenCodeKeyCheck = newNativeKeyCheck(nativeKeyBasis(x, stampScope), key)
+			case toolid.Kimi, zaiVendor:
+				if key != "" && !loginRoute && !legacyConfigRoute(p, x.Provider) {
+					e.EnvironmentKeyCheck = newNativeKeyCheck(nativeIdentityBasis(x), key)
+				}
+			}
 		}
 		// D369: ZCode's sign-in credential is never the basis of a reference. Its reference (D632) comes
 		// from the account stamp the read resolved, assigned with the typed cache (zaiconfig_state.go).
@@ -1473,7 +1480,7 @@ func kimiCacheMatches(cache string, x Selection, e codexbarEntry) bool {
 		return true
 	}
 	if IdentityOff() {
-		return e.Status == "ok" // a reading kept after a failure needs its key's binding (macrevb-1356-1)
+		return e.EnvironmentKeyCheck.matchesReading(e, nativeIdentityBasis(x), os.Getenv(x.KeyEnv))
 	}
 	ref := lookupSubscription(cache, nativeIdentityBasis(x), os.Getenv(x.KeyEnv))
 	return ref != "" && ref == e.SubscriptionRef
@@ -1512,7 +1519,13 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 	if x.Provider == "zai" {
 		g, granted := p.ReaderAccessGrant(x.Provider)
 		login := zcodeLoginRoute(p, x.Provider)
-		_, pasted, err := p.pastedKey(x.Provider)
+		var pasted bool
+		var err error
+		if p.diagnosticsOnly {
+			pasted = !p.ZaiPastedKeyPassed && ManualKeyPresent(p.Cache, x.Provider)
+		} else {
+			_, pasted, err = p.pastedKey(x.Provider)
+		}
 		switch {
 		case login:
 			ctx := productionReaderContext(context.Background(), p, x.Provider)
@@ -1556,6 +1569,8 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 			}
 		case x.Blocked == "no-key":
 			ok = false
+		case ok && IdentityOff() && (e.Status == "ok" || len(e.Windows) != 0):
+			ok = e.EnvironmentKeyCheck.matchesReading(e, nativeIdentityBasis(x), nativeDetectedKey(p, x))
 		case ok && e.SubscriptionRef != "" && !IdentityOff():
 			if key := nativeDetectedKey(p, x); key != "" {
 				ok = lookupSubscription(p.Cache, nativeIdentityBasis(x), key) == e.SubscriptionRef
