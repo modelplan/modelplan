@@ -157,6 +157,11 @@ public enum TEShellVisuals {
     "blank.opacity",
     "well.shade",
     "shadow.key.alpha",
+    "widget.glassTop",
+    "widget.glassBottom",
+    "widget.outerShade",
+    "widget.lipNear",
+    "widget.lipFar",
   ]
 
   /// Metal Shading Language source; compiled at run time with fast math off.
@@ -516,8 +521,23 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       hull *= 1. - lip * max(facing, 0.) * P[20];
     }
     if (gi > 0. && gi < 1.5) {
-      // Full-bleed glass. Only pixel coverage blends it with the bare aluminium between cells.
-      col = mix3(hull, RGB(uGlass), cover89(C, -sd / uRecK));
+      // The first and last widget cells finish the continuous glass: a half-point seam and lit edge,
+      // and a lower reflection. Intermediate cell edges and their metal separators remain untouched.
+      float y = q.y / uRecK, halfHeight = h.y / uRecK;
+      float top = y + halfHeight, bottom = halfHeight - y;
+      bool first = wp.y == 1. || wp.y == 3., last = wp.y >= 2.;
+      float topLine = first ? cover89(C, top) - cover89(C, top - .5) : 0.;
+      float bottomLine = last ? cover89(C, bottom) - cover89(C, bottom - .5) : 0.;
+      float seam = first ? cover89(C, top + .5) - cover89(C, top) : 0.;
+      float nearLip = last ? cover89(C, bottom + .25) - cover89(C, bottom) : 0.;
+      float farLip = last ? cover89(C, bottom + .5) - cover89(C, bottom + .25) : 0.;
+      float3 ink = RGB(uGlass);
+      float blue = C.u->uGlass.b - C.u->uGlass.g;
+      col = hull * (1. - P[134] * seam);
+      col = mix3(col, RGB(uLip), P[125] * (P[135] * nearLip + P[136] * farLip));
+      col = mix3(col, ink, cover89(C, -sd / uRecK));
+      col += (float3(P[132], P[132], P[132] + blue) / 255. - ink) * topLine;
+      col += (float3(P[133], P[133], P[133] + blue) / 255. - ink) * bottomLine;
     } else if (gi > 0. && gi < 3.5 && uMxFlush > 0) {
       // Small screen: printed black surround on the glass plane, flush with the plate. Only the joint is drawn: the plate
       // edge that looks into the lamp is lit, the other lies in shadow and the edge of the glass takes the light instead.

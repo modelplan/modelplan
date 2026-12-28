@@ -76,9 +76,12 @@ import AppKit
       profiles += try profile("uWP", in: template) { $0[2] == 7 && $0[3] == 4 }
     }
     // Square, flush glass with no recessed wall.
-    for cell in request.cells.prefix(TEShellUniforms.partSlots - profiles.count / 4) {
+    let cells = Array(request.cells.prefix(TEShellUniforms.partSlots - profiles.count / 4))
+    for (index, cell) in cells.enumerated() {
       wells += box(cell)
-      profiles += [0, 0, 7, 1]
+      var ends = 0
+      if case .widget = request.surface { ends = (index == 0 ? 1 : 0) + (index == cells.count - 1 ? 2 : 0) }
+      profiles += [0, Double(ends), 7, 1]
     }
     uniforms["uNW"] = [Double(profiles.count / 4)]
     uniforms["uW"] = wells

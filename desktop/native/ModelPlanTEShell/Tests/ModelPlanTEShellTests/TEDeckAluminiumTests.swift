@@ -356,12 +356,14 @@ final class TEDeckAluminiumTests: XCTestCase {
     for dark in [false, true] {
       let request = widgetPlate(dark: dark, dockedTo: nil)
       let image = try TECompactPlate.render(request, using: r)
-      for cell in request.cells {
+      for (index, cell) in request.cells.enumerated() {
         let glass = mean(image, [20, Int(cell.midY * 2), 60, 1])
-        for y in [Int(cell.minY * 2), Int(cell.maxY * 2) - 1] {
+        for y in [Int(cell.minY * 2) + (index == 0 ? 1 : 0), Int(cell.maxY * 2) - (index == request.cells.count - 1 ? 2 : 1)] {
           XCTAssertEqual(mean(image, [20, y, 60, 1]), glass, "glass at row \(y), dark=\(dark)")
         }
       }
+      XCTAssertGreaterThan(mean(image, [20, Int(request.cells[0].minY * 2), 60, 1])[1], 23)
+      XCTAssertGreaterThan(mean(image, [20, Int(request.cells.last!.maxY * 2) - 1, 60, 1])[1], 39)
     }
   }
 
