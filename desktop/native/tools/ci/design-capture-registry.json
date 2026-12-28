@@ -513,7 +513,11 @@
         "deck-models-below-low-tier-preview-silver-en-US.png",
         "deck-models-below-low-tier-preview-silver-zh-CN.png",
         "deck-models-below-low-tier-preview-black-en-US.png",
-        "deck-models-below-low-tier-preview-black-zh-CN.png"
+        "deck-models-below-low-tier-preview-black-zh-CN.png",
+        "deck-models-current-h-preview-xh-silver-en-US.png",
+        "deck-models-current-h-preview-xh-silver-zh-CN.png",
+        "deck-models-current-h-preview-xh-black-en-US.png",
+        "deck-models-current-h-preview-xh-black-zh-CN.png"
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
