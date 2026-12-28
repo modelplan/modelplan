@@ -41,7 +41,6 @@ import ModelPlanWire
             makeClient: { _, target in WP15Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in WP15NoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in WP15NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in WP15NoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
         app.composition.dock.dockView.appearance = appearance
         await app.prepare()
@@ -122,6 +121,13 @@ import ModelPlanWire
         let actualMark = try XCTUnwrap(host.card.subviews.compactMap { ($0 as? NSImageView)?.image }.first)
         let expectedMark = try XCTUnwrap(StaticDockPreviewHost.teVendorMark("openai", zaiMarkEnabled: false))
         XCTAssertEqual(try XCTUnwrap(actualMark.tiffRepresentation), try XCTUnwrap(expectedMark.tiffRepresentation))
+        let markFrame = try XCTUnwrap(host.card.brandMarkFrameForChecks)
+        let nameFrame = try XCTUnwrap(host.card.nameFrameForChecks)
+        XCTAssertEqual(markFrame.size, CGSize(width: 12, height: 12))
+        XCTAssertEqual(markFrame.minX, 26)
+        XCTAssertEqual(nameFrame.minX - markFrame.minX, 22)
+        XCTAssertEqual(markFrame.minY, 25)
+        XCTAssertEqual(nameFrame.minY, 24)
         let quotas = content.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
         XCTAssertFalse(quotas.isEmpty)
         XCTAssertTrue(quotas.contains { $0.detail.contains("时") })
@@ -569,8 +575,8 @@ import ModelPlanWire
         }
     }
 
-    /// The empty widget explains the absence of readings and keeps the Settings action.
-    func testEmptyWidgetTileExplainsMissingSubscriptionsAndOpensSettings() async throws {
+    /// The empty widget explains the absence of readings and leads to the consent page (#2976).
+    func testEmptyWidgetTileExplainsMissingSubscriptionsAndOpensTheConsent() async throws {
         let (app, view) = try await launch([], language: .english)
         let host = app.composition.dock
         XCTAssertNotNil(view.emptyStationRectForChecks)
@@ -578,7 +584,7 @@ import ModelPlanWire
         XCTAssertEqual(card.rows.map(\.value), ["No subscriptions yet"])
         XCTAssertFalse(card.rows.contains { $0.value.contains("?") })
         try write(widgetImage(view), "after-widget-empty-M.png")
-        // Hover (the view's own mouseMoved/mouseExited path): the pointer on the empty ring shows the reason card; leaving hides it.
+        // Hovering the empty tile shows the reason card. Leaving hides it.
         let rect = try XCTUnwrap(view.emptyStationRectForChecks)
         XCTAssertFalse(host.emptyCardShownForChecks)
         view.hoverEmptyStationForChecks(atLocal: CGPoint(x: rect.midX, y: rect.midY))
@@ -589,11 +595,13 @@ import ModelPlanWire
         try write(card: host.card, "after-card-empty-en.png")
         view.hoverEmptyStationForChecks(atLocal: nil)
         XCTAssertFalse(host.emptyCardShownForChecks, "leaving the empty widget hides the reason card")
-        // Click: the real pointer dispatcher shows the same reason card while Settings opens.
-        var opened = 0; host.showSettings = { opened += 1 }
+        // Click: the real pointer dispatcher shows the same reason card while the consent page opens. Where the page
+        // leads instead when a tool is already allowed is in FirstRunLaunchJourneyTests.
+        var opened = 0, settings = 0
+        host.showConsent = { opened += 1 }; host.showSettings = { settings += 1 }
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: rect.midX, y: rect.midY)))
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 1); XCTAssertEqual(settings, 0)
         XCTAssertTrue(host.emptyCardShownForChecks, "clicking the empty widget also explains why there is no data")
     }
 }

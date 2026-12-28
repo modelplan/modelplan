@@ -23,6 +23,7 @@ import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/
 import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
 import { missingDeclaration } from "./design-captures-plan.mjs";
+import { copyTest, selectsCopyTest } from "./desktop-surface-copy.mjs";
 
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
@@ -206,8 +207,11 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     scriptRelated = Object.keys(scriptTests)
       .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
       .sort();
-    nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   }
+  if (Object.hasOwn(scriptTests, copyTest) && selectsCopyTest(changed) && !scriptRelated.includes(copyTest)) {
+    scriptRelated.push(copyTest);
+  }
+  nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   let guiTests = [];
   if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
     // The GUI map test plus every script test that reads the map; tests the check above already runs are not run twice.
@@ -445,7 +449,7 @@ async function main() {
   const head = git(["rev-parse", "HEAD"], root);
   const teProtoDiff = teProtoDiffMode(process.argv, process.env);
   const base = git(["merge-base", "origin/main", head], root);
-  const changed = git(["diff", "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
+  const changed = git(["diff", "--name-only", "--no-renames", "-z", `${base}..${head}`], root).split("\0").filter(Boolean);
   const goAvailable = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0;
   const userModules = resolve(root, "desktop/cockpit/node_modules");
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));

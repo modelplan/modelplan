@@ -125,7 +125,9 @@ class Assemble(unittest.TestCase):
 
     def test_official_page_must_match_this_commits_reserved_visuals(self):
         root = Path(self.temp.name)
-        visuals = parts_tool.ROOT / 'desktop/official-visuals'
+        pins = parts_tool._pins_module(parts_tool.ROOT)
+        reserved_prefix, _ = pins.register(parts_tool.ROOT)
+        visuals = parts_tool.ROOT / reserved_prefix
         files = {
             'assets/te/deck-black.svg': (visuals / 'te/deck-black.svg').read_bytes(),
             'runtime/field-scene/launch-field.css': (visuals / 'runtime/field-scene/launch-field.css').read_bytes(),

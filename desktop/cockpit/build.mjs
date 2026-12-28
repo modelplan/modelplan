@@ -69,6 +69,7 @@ if (official) {
   css="@import url('./fonts/fonts.css');\n"+css+'\n'+await readFile(resolve(te,'deck.css'),'utf8');
   notices.push('Official appearance/artwork: LicenseRef-ModelPlan-Visuals-1.0; see VISUAL-LICENSE.md.','Fonts: OFL-1.1; see fonts/*/OFL.txt and fonts/README.md.','Vendor marks: third-party trademarks, not under our licences; see assets/brands/SOURCES.md.');
 } else {
+  css+='\n'+await readFile(resolve(here,'web/te-layout.css'),'utf8');
   notices.push('Community edition excludes reserved artwork.');
   // The launch field is official only; its page has no place in this edition.
   await rm(resolve(output,'src/field-page.js'),{force:true});

@@ -897,8 +897,8 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
    when there is none). A re-run of a run that built, and a hand start, build again.
 
-   For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For the upper
-   layer of a two-layer native stack on `main`, `readStackMembership` must identify the live direct parent and Git
+   For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For each
+   layer above the bottom of a native stack on `main`, `readStackMembership` must identify the live direct parent and Git
    must prove that the head contains the parent's current commit. Only the changed paths use that parent. The plan
    reads Rocket exclusions from `origin/main` so an exclusion takes effect after merge (D709). An unreadable or
    unproven stack stops the plan. For any other base the remedy is still “base is not main: retarget it to main, then re-run this run”.
@@ -906,6 +906,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
@@ -919,7 +920,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 `desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the
 pull request changes. A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.
 
-- **Selection.** `gui_test_selection.py types` reads the diff against the merge base. A type counts when a changed or removed line
+- **Selection.** `gui_test_selection.py types` reads the diff from the live base to the merged checkout. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
   (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed scene that shows a row, picks the classes that read
@@ -938,7 +939,7 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   selected class that is missing from the built suite is an error. A selected class, or a single test of it, that did not run is
   refused, unless `main` gives a reason: it is in an `ownerGui` class, in the Rocket report, in `preexistingSkip`, or behind a build flag that
   `gui-left-out.json` names. The result line names up to five per reason, the log all of them, and a refused one always by name. A class that did not fit into the time cap is a warning.
-- **Branches from before this rule.** The workflow comes from the merge with `main`, the scripts from the head. When the head's
+- **Branches from before this rule.** The job reads the partition script from the merged checkout. When its
   `native_test_partition.py` has no `--left-out-ref`, the job runs as it did before, without the pins and the CLIs, and says
   "merge main to get the rule of #3053".
 - **A new reason lands first.** The job reads these lists from `main`, so a pull request cannot excuse its own class or test. A new opt-in
@@ -961,7 +962,7 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
 **What the gate asks for.** For a head that needs the Mac, `modelplan-gates` requires the status `mac-compile` and,
 because that status comes right after the build, the success of the newest `mac / build` job of this pull request and
 head that did something. The build attempt records `main:<sha>` or `parent:<sha>` with the full comparison SHA in its
-`Mac comparison base` step. Both the planner and the gate require that step to have succeeded for the current
+`Mac comparison base` step. The adjacent merge step names the full head and live base SHAs. Both the planner and the gate require the comparison step to have succeeded for the current
 comparison. A missing or different record requires a new build. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
 owner compile Mac posted (`mac-compile.yml`) counts where no `mac / build` job exists for the head; it never clears a
 failed one.

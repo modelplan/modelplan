@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
+import { copyTest, roots } from "../desktop-surface-copy.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -204,6 +205,30 @@ test("Swift, GUI map or merge-gate changes run the GUI map test and every script
 
 const scriptRuns = (changed, scriptTests, repoChecks) => selectChecks({ changed, scriptTests, repoChecks })
   .filter((c) => c.name === "script tests for changed files" || c.name === "GUI map tests").flatMap((c) => c.args.slice(1));
+
+test("#4011: each copy root selects the test in preflight and in the PR checks step", () => {
+  const workflow = workflowText("repo-checks.yml");
+  const step = workflow.match(/- name: "source-policy: desktop surface copy \(#4011\)"\n(.*?)(?=\n      - name:)/s)[1];
+  assert.match(step, /if: \$\{\{ !cancelled\(\) && steps.proof.outputs.reuse != 'true' \}\}/);
+  const run = step.split("run: |\n")[1];
+  const scripts = { [copyTest]: readFileSync(copyTest, "utf8") };
+  for (const root of roots) {
+    assert.deepEqual(scriptRuns([root + "/nested/新 file.txt"], scripts, workflow), [copyTest], root);
+  }
+  for (const [file, expected] of [
+    ["cli/internal/surfaces/surfaces.go", [copyTest]],
+    ["desktop/tests/shared/states/glance.json", [copyTest]],
+    ["cli/internal/surfaces-old/words.go", []],
+  ]) {
+    assert.deepEqual(scriptRuns([file], scripts, workflow), expected, file);
+    // Supply a single-path Git diff to the shipped shell step and trace its test command.
+    const result = spawnSync("bash", ["-x", "-c", 'git() { printf "%s\\0" "$changed"; }\n' + run], {
+      env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", changed: file }, encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr.includes("node --test " + copyTest), expected.length === 1, file);
+  }
+});
 
 test("#3450: a script test the checks job runs in full is left out, an uncovered one stays, and a removed one comes back", () => {
   const M = "scripts/tests/merge-gates.test.mjs", G = "scripts/tests/gui-test-map.test.mjs", R = "scripts/tests/route-contracts.test.mjs";
@@ -560,7 +585,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/desktop-surface-copy.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node

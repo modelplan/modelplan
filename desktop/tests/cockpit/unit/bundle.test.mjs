@@ -10,6 +10,33 @@ const project=fileURLToPath(new URL('../../../cockpit/',import.meta.url));
 // build.mjs compiles into a private directory: the shared .tmp/compiled is imported by parallel unit tests.
 const buildEnv={...process.env,MODELPLAN_COCKPIT_COMPILED:project+'.tmp/bundle-compiled'};
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+test('community ships the TE Deck layout and native hardware keeps only the two displays',()=>{
+  execFileSync(process.execPath,[project+'build.mjs'],{stdio:'pipe',env:buildEnv});
+  const root=project+'.tmp/community/';
+  const css=readFileSync(root+'cockpit.css','utf8');
+  const {surfaces}=JSON.parse(readFileSync(project+'../shared/te/layout/deck.layout.json','utf8'));
+  const deck=surfaces.find(surface=>surface.id==='range-lever');
+  const part=id=>deck.parts.find(item=>item.id===id);
+  const rule=selector=>{
+    const start=css.indexOf(selector+' {');
+    assert.notEqual(start,-1,selector);
+    return css.slice(start,css.indexOf('}',start));
+  };
+  const layout=rule('.te-deck[data-form=deck]');
+  assert.ok(layout.includes('width: '+deck.width+'px'));
+  assert.ok(layout.includes('height: '+deck.height+'px'));
+  for(const [selector,box] of [['.te-screen',part('lcd-main').bezel],['.te-dot',part('lcd-model').bezel],
+    ['.te-range',part('range-lever').rect],['.te-dial',part('knob').rect]]){
+    const style=rule(selector);
+    for(const [key,value] of Object.entries({left:box.x,top:box.y,width:box.w,height:box.h})){
+      assert.ok(style.includes(key+': '+value+'px'),selector+' '+key);
+    }
+  }
+  assert.match(rule('.te-deck > .te-key'),/position: absolute/);
+  assert.match(rule('.te-deck[data-hardware=native] > :not(.te-screen, .te-dot, .te-keyboard-help)'),/display: none/);
+  assert.doesNotMatch(css,/url\(|LicenseRef-ModelPlan-Visuals/);
+});
+
 test('both editions have reproducible bounded manifests; community excludes reserved assets',()=>{
   for(const edition of ['community','official']) {
     // A reused compilation directory must not ship a deleted source.

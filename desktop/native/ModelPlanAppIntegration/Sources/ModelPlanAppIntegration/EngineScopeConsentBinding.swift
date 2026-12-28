@@ -57,11 +57,6 @@ import ModelPlanWire
             case .rows(let reply, _): entry.acceptedRows(reply.envelope.data)
             case .grant(let grant):
                 entry.controller.receiveAcceptedGrant(grant)
-                // The first-run import follows the committed first-run consent with no further dialog; the
-                // engine runs it once and skips every tool that was not allowed. Other receipts never start it.
-                if entry.controller.takeCommittedFirstRunGrant(grant), let model = entry.historyImport {
-                    Task { @MainActor in await model.runAfterFirstRunConsent() }
-                }
             case .historyImport(let reply): entry.acceptedHistoryImport(reply.envelope.data)
             case .diagnostics(let reply): entry.controller.receiveAcceptedDiagnostics(reply.envelope.data)
             case .pluginInstall(let reply): entry.acceptedPluginResult(requestID: requestID, result: reply.envelope.data)
@@ -85,8 +80,8 @@ import ModelPlanWire
     private let isReady: @MainActor () -> Bool
     init(client: any EngineClient, ready: @escaping @MainActor () -> Bool) { self.client = client; isReady = ready }
     var ready: Bool { isReady() }
-    func start(days: Int, firstRun: Bool) async throws {
-        _ = try await client.historyImportStart(try WireHistoryImportStartParams(days: days, firstRun: firstRun), timeout: nil)
+    func start(days: Int) async throws {
+        _ = try await client.historyImportStart(try WireHistoryImportStartParams(days: days, firstRun: false), timeout: nil)
     }
     func status() async throws { _ = try await client.historyImportStatus(timeout: nil) }
     func cancel() async throws { _ = try await client.historyImportCancel(timeout: nil) }

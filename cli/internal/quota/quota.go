@@ -427,6 +427,8 @@ var defaultMinutes = map[string]int{"five_hour": 300, "weekly": 10080, "monthly"
 
 // Paths lets tests point every reader at a temporary tree.
 type Paths struct {
+	// Doctor can inspect cached readings and file metadata without opening credential stores.
+	diagnosticsOnly             bool
 	Admission                   *consent.Admission // immutable command input; live reader/publication fences remain live
 	CLIVersion                  string             // framework admission: minCli for the verified catalogue
 	Cache, CodexHome, LocalFile string
