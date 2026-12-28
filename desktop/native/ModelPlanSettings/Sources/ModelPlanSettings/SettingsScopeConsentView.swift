@@ -848,7 +848,8 @@ import ModelPlanWire
         let model = SubscriptionRowModel.build(
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
-            keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts, name: { Self.toolName($0) })
+            keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts,
+            unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools, name: { Self.toolName($0) })
         mountedKeyEntries = []
         // A row without its key can move into the collapsed list; that list opens once, so the row stays in view.
         let moved = removedKeyTools.intersection(model.notInstalled.map(\.tool))
@@ -875,8 +876,8 @@ import ModelPlanWire
             guard let self else { return }; self.notInstalledExpanded.toggle(); self.render()
         }
         var notices = fixNotices
-        // The tools that are found but not added offer the same press.
-        for row in model.added + model.detected where notices[row.id] == nil && row.offersRetry {
+        // The tools that are found but not added offer the same press. A held one says what it waits for, button or not.
+        for row in model.added + model.detected where notices[row.id] == nil && (row.offersRetry || controller.heldRetryTools.contains(row.tool)) {
             guard let notice = controller.retryNotice(tool: row.tool) else { continue }
             // The engine does not read a hidden subscription, so its row never says that a read follows.
             if notice.promisesRead && context.hiddenIDs.contains(row.id) { continue }
@@ -892,7 +893,11 @@ import ModelPlanWire
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) ?? (nil, nil) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },
             look: look, keyViewsChanged: { [weak self] in self?.rowActions.keyViewsChanged?() },
-            mayRead: { [controller] tool in controller.mayReadTool(tool) }))
+            mayRead: { [controller] tool in
+                // Before the permissions are checked, a failed or held row was one the engine may read.
+                controller.mayReadTool(tool) || controller.uncheckedFailedTools.contains(tool) ||
+                    (controller.facts == nil && controller.heldRetryTools.contains(tool))
+            }))
         rowsView = view
         addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true

@@ -83,6 +83,12 @@ public struct FirstRunTool: Sendable, Equatable {
     private var rowLastCauses: [String: RowsCode] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
+    /// #3344: the last reading's tools that failed before any account exists and that the engine may read.
+    private var failedWithoutAccount: [String] = []
+    /// Those tools while the permissions are not checked yet: `settingsTools` is empty then, and a "Retry" still shows.
+    public var uncheckedFailedTools: [String] { facts == nil ? failedWithoutAccount : [] }
+    /// #3344: the tools whose press the app still holds. Their rows stay, also with no permissions or readings.
+    public var heldRetryTools: [String] { retryNotices.filter { $0.value.notice.isHeld }.keys.sorted() }
     /// A result can arrive before the refresh reply reaches the row.
     private var lastQuotaAttempt: [String: Date] = [:]
     /// The display limit is local to the reply. A scheduled retry names its own deadline instead.
@@ -296,6 +302,11 @@ public struct FirstRunTool: Sendable, Equatable {
             lastQuotaAttempt[row.id] = row.accounts.flatMap { [$0.observedAt, $0.lastFailure?.at] }
                 .compactMap { $0.flatMap(RetryNotice.date) }.max()
         }
+        failedWithoutAccount = value.projection.rows.filter { row in
+            let failed = row.state == .failed || row.reason.code.rawValue == "never_read"
+            let mayRead = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            return row.kind == .tool && row.accounts.isEmpty && failed && mayRead
+        }.map(\.id)
         retryNotices = retryNotices.filter { tool, answer in
             guard rowStates[tool] != .fresh else { return false }
             guard let started = answer.notice.readingSince else { return true }
@@ -353,7 +364,10 @@ public struct FirstRunTool: Sendable, Equatable {
         lastIntentRequestID = nil; pluginToken = nil; pluginPhase = .idle; expectedPluginTool = nil; completedPluginRequestID = nil; pendingPluginResults = []
         activeRequestToken = nil; inspectionToken = nil; diagnosticsToken = nil; diagnosticsSummary = nil;diagnosticsPresentation=nil; notice = .none
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]; retryNotices = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]
+        // A held note is the app's own word about a press it still has, not something read: it stays until the app drops it.
+        retryNotices = retryNotices.filter { $0.value.notice.isHeld }
+        failedWithoutAccount = []; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {

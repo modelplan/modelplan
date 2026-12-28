@@ -569,6 +569,32 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
+    /// #3344: a held "Retry" keeps its tool listed with no permissions, readings or subscription, says what it waits for
+    /// and offers nothing.
+    @MainActor func testAHeldPressAloneKeepsTheToolListed() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-held-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: SettingsPageContext())
+        try await editor.store.update { $0.language = .english }
+        await editor.reload()
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        entry.controller.setRetryNotice(RetryNotice.waiting(.reader), tool: "codex")
+        let panel = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil)
+        let tools = try XCTUnwrap(panel.snapshot()["subscriptionTools"] as? [[String: Any]])
+        XCTAssertEqual(tools.compactMap { $0["id"] as? String }, ["codex"])
+        XCTAssertEqual(tools.first?["held"] as? Bool, true)
+        XCTAssertEqual(tools.first?["attached"] as? Bool, true)
+        XCTAssertEqual(tools.first?["notice"] as? String, "Not running; will send")
+        XCTAssertEqual(tools.first?["actions"] as? [String], [])
+        entry.controller.setRetryNotice(nil, tool: "codex")
+        XCTAssertEqual((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.count, 0)
+    }
+
     @MainActor func testReadingNoticeFollowsVisibilityAndConsentInBothLanguages() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-retry-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -734,6 +760,21 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let codex = try row("codex", page), cursor = try row("cursor", page)
         XCTAssertEqual(codex.status, "reading"); XCTAssertEqual(codex.consent, "allowed")
         XCTAssertEqual(cursor.status, "waiting"); XCTAssertTrue(cursor.asks)
+    }
+
+    @MainActor func testFirstRunAllowCannotFollowARestartToAnotherPath() async throws {
+        let client = PageClient(), (page, entry) = try await firstRunPage(client)
+        entry.acceptedFacts(try Self.facts([("kimi.account_usage.saved_login", "saved_login_api", "unset", false)]))
+        XCTAssertTrue(try row("kimi", page).asks)
+        page.perform(tool: "kimi", action: "allow", window: NSWindow())
+        // Replace the offer on the same main-actor turn, before the grant task starts.
+        entry.clearPrivateViews()
+        entry.acceptedFacts(try Self.facts([("kimi.account_usage.api_key", "api_key_api", "unset", true)]))
+        for _ in 0..<300 where !entry.controller.isQuotaNotSaved("kimi") { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(entry.controller.isQuotaNotSaved("kimi"))
+        XCTAssertTrue(try row("kimi", page).asks)
+        let grants = await client.grants
+        XCTAssertTrue(grants.isEmpty)
     }
 
     /// #2976: a press on "Allow reading" that the engine refuses is said on that tool's row, and only there, until a press

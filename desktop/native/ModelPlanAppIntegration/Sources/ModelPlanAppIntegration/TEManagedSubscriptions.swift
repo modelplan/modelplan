@@ -13,6 +13,8 @@ import ModelPlanWire
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
         let notice: String?
+        /// A held press alone keeps this row: nothing is known of the tool yet, so the panel shows its name and note.
+        let keptForPress: Bool
         let permissionNotice: Bool, notSaved: Bool
         var panelID: String {
             guard isDeclared else { return id }
@@ -33,6 +35,7 @@ import ModelPlanWire
             if let quotaConsent { result["quotaConsent"] = quotaConsent }
             if let notice { result["notice"] = notice }
             if notSaved { result["notSaved"] = true }
+            if keptForPress { result["held"] = true }
             if permissionNotice { result["permissionNotice"] = true }
             if detected && !attached { result["detected"] = true }
             // Only hiddenIDs stops reading. A connected row that is merely dismissed must not claim to be paused.
@@ -225,8 +228,10 @@ import ModelPlanWire
         let tools = controller.settingsTools
         let catalogue = Dictionary(grouping: tools, by: \.tool)
         var seen = Set<String>()
+        // #3344: a held press keeps its tool listed, also with no permissions or readings.
+        let held = controller.heldRetryTools
         let decided = controller.facts?.scopes.filter { $0.state != .unset || $0.cleanupPending }.map(\.tool) ?? []
-        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + decided + notices.values.map(\.tool)).filter {
+        let toolIDs = (members.map(\.tool) + tools.map(\.tool) + decided + held + notices.values.map(\.tool)).filter {
             !$0.isEmpty && seen.insert($0).inserted
         }
         let dismissed = Set(editor.snapshot?.preferences.te.dismissedSubscriptions ?? [])
@@ -253,7 +258,8 @@ import ModelPlanWire
                 let rowID = found?.id ?? toolID
                 let dismissalKey = found?.isUnstable == false ? rowID : toolID
                 let reading = (firstRun ? mayRead : !denied) && (found.map { $0.source == .fresh || $0.source == .stale } ?? mayRead)
-                let attached = !removed && (mayRead || found != nil || permissions.contains { $0.state != .unset || $0.cleanupPending })
+                let attached = !removed && (held.contains(toolID) || mayRead || found != nil || permissions.contains { $0.state != .unset || $0.cleanupPending })
+                let keptForPress = held.contains(toolID) && found == nil && tool == nil && permissions.isEmpty
                 let key = entry.readerKeys != nil && providers.contains(toolID)
                 let local = tool?.detected == true && tool?.routes.contains(where: Self.localQuotaRoutes.contains) == true
                 var routes: [String] = []
@@ -309,7 +315,7 @@ import ModelPlanWire
                 let canChangeVisibility = !declared && found?.isUnstable == false
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
                 let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
-                if declared { actions = [] }
+                if declared || keptForPress { actions = [] }
                 else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
                 else if canChangeVisibility || ((attached || tool?.detected == true) && status != "reading") { actions.append("dismiss") }
                 let observed = found?.observedAt
@@ -324,7 +330,7 @@ import ModelPlanWire
                 let permission = notices[rowID]?.message ?? (accounts.isEmpty ? notices.values.first { $0.tool == toolID }?.message : nil)
                     ?? (removal == .cleanupPending ? SettingsScopeConsentView.cleanupPendingLine : nil)
                 let notice = permission?.value(language) ??
-                    (actions.contains("retry") ? controller.retryNotice(tool: toolID)?.short.value(language) : nil)
+                    (actions.contains("retry") || (held.contains(toolID) && !denied) ? controller.retryNotice(tool: toolID)?.short.value(language) : nil)
                 return Row(id: rowID, tool: toolID, dismissalKey: dismissalKey, name: String(name.prefix(128)),
                            plan: String((found?.plan ?? "").prefix(128)),
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
@@ -333,7 +339,7 @@ import ModelPlanWire
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
-                           notice: notice, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID))
+                           notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID))
             }
         }.enumerated().sorted {
             let lhs = rank[$0.element.id, default: .max]
@@ -555,8 +561,15 @@ import ModelPlanWire
             if row.hidden { setVisibility(true, row: row, window: window) }
             else { setDismissed(false, row: row, window: window) }
         case "allow" where firstRun:
+            // The reader or its proposed path can change before the task runs. Only Retry follows a replacement.
+            let factsAtPress = controller.acceptedFactsCallbackToken
+            let pathAtPress = controller.quotaConsentScope(forTool: tool)?.scope
             Task {
                 await controller.allowQuota(forTool: tool) {
+                    guard let pathAtPress, controller.acceptedFactsCallbackToken == factsAtPress,
+                          controller.quotaConsentScope(forTool: tool)?.scope == pathAtPress else {
+                        throw ScopeConsentCommandFailure.intentMismatch
+                    }
                     if self.markedRemoved(tool) { try await self.editor.commit(TESurfaceEdit.removedSubscription(tool, false)) }
                 }
                 self.refresh?()

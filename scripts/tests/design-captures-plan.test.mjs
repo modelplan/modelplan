@@ -96,7 +96,7 @@ test("the 2404 scenarios run both opt-in captures from the head's harness and re
   const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
-  const retry = ["subscriptions-retry", "subscriptions-manager-retry"].flatMap((surface) =>
+  const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
   assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
@@ -678,6 +678,7 @@ test("the review scenarios require every finish, language and widget size (#3660
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
+    "te-quota-payg-spend": ["deck-quota-payg-alone", "deck-quota-payg-shared"],
     "te-widget-held-preview": ["before", "refreshed", "dropped"].map((state) => "widget-held-preview-" + state),
   };
   for (const [id, names] of Object.entries(states)) {
@@ -697,7 +698,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     }
     const sizes = widget ? ["-small", "-medium", "-large"] : [""];
     const expected = widget ? [] : ["manifest.json"];
-    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows") {
+    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows" || id === "te-quota-payg-spend") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
       expected.push("contact-sheet.html");
     }
@@ -723,6 +724,29 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const noon = "2026-12-24T12:00:00Z";
   const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
+  for (const variant of ["alone", "shared"]) {
+    const data = scene("quota-payg-" + variant);
+    const rows = data.projection.rows;
+    assert.equal(rows.length, variant === "alone" ? 1 : 4);
+    assert.equal(data.history.coverage, "local-history");
+    assert.equal(data.history.subscriptions.length, rows.length);
+    const key = rows.find(row => row.id === "gemini").accounts[0];
+    assert.equal(key.kind, "api");
+    assert.equal(key.quotaDisplay[0].payAsYouGo, true);
+    assert.equal(key.quotaDisplay[0].balance.amount.en, "¥12.50");
+    for (const row of rows) {
+      const account = row.accounts[0];
+      const member = data.subscriptions.find(item => item.subscriptionRef === account.subscriptionRef);
+      assert.deepEqual(member.accounts[0].account, account);
+      const { usage } = data.history.subscriptions.find(item => item.subscriptionRef === account.subscriptionRef);
+      for (const range of ["today", "recent7d"]) {
+        assert.equal(usage[range].state, "measured");
+        assert.equal(usage[range].unit, "total");
+        assert.ok(usage[range].tokens > 0);
+        if (account === key) assert.ok(usage[range].estimatedUsd > 0);
+      }
+    }
+  }
   // The page refuses a display that breaks its schema, and the capture then waits for a picture until it times out.
   const { conforms } = await import("../../desktop/cockpit/src/schema.ts");
   const { definitions } = await import("../../desktop/cockpit/generated/wire.ts");
