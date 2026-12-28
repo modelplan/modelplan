@@ -283,7 +283,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		// revocations below change what is admitted.
 		kept := map[string]uint64{}
 		for _, id := range grant.StopHistory {
-			if s.Scopes[id].Allowed || s.HistoryKept(id) || s.AllowsScope(id, Automatic) {
+			if s.Scopes[id].Allowed || s.HistoryStopped(id) || s.AllowsScope(id, Automatic) {
 				kept[id] = s.Generation + 1
 			}
 		}
@@ -394,12 +394,12 @@ type ScopeFact struct {
 	DefaultCheck   bool    `json:"defaultCheck"`
 	Keychain       *string `json:"keychain"`
 	CleanupPending bool    `json:"cleanupPending"`
-	HistoryKept    bool    `json:"historyKept,omitempty"`
+	HistoryStopped bool    `json:"historyStopped,omitempty"`
 }
 
-// HistoryKept reports a stopped history path whose saved usage is still on this Mac: it
-// was read, stopped without erasing, and not revoked since.
-func (s State) HistoryKept(id string) bool {
+// HistoryStopped reports a stop that preserved the capture epoch.
+// Only the usage stores can establish whether that epoch contains records.
+func (s State) HistoryStopped(id string) bool {
 	r, ok := s.Scopes[id]
 	return ok && !r.Allowed && r.HistoryKeptAt > s.Revoked[id]
 }
@@ -437,7 +437,7 @@ func (a Admission) ScopeFacts(detected map[string]bool) []ScopeFact {
 			v := "unset"
 			fact.Keychain = &v
 		}
-		fact.HistoryKept = a.state.HistoryKept(id)
+		fact.HistoryStopped = a.state.HistoryStopped(id)
 		if r, ok := a.state.Scopes[id]; ok {
 			fact.State = "denied"
 			if r.Allowed {

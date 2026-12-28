@@ -91,9 +91,11 @@ public struct CockpitShellLayout: Equatable, Sendable {
         rect.applying(.init(scaleX: scale, y: scale)).offsetBy(dx: 0, dy: frame.height - pageSize.height * scale)
     }
 
-    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil, readersOffText: [String: String]? = nil) -> CockpitShellState {
+    public func shellState(attached: Bool, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false,
+                           updateAvailable: Bool = false, scopeRevision: Int? = nil, glanceOffset: Int? = nil, readersOffText: [String: String]? = nil) -> CockpitShellState {
         .init(closed: false, attached: attached, forcedClosed: false,
-              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable, scopeRevision: scopeRevision, readersOffText: readersOffText)
+              tier: .tall, scope: scope, range: range, refreshing: refreshing, busy: busy, updateAvailable: updateAvailable,
+              scopeRevision: scopeRevision, glanceOffset: glanceOffset, readersOffText: readersOffText)
     }
     public func clamping(origin: CGPoint, usable: CGRect) -> CGRect {
         // D635: only the title strip is held on the display; the rest of the window may hang off its edges.
