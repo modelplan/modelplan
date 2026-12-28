@@ -294,13 +294,14 @@ export function fitEntry(lower: HTMLElement) {
     const figures = row.querySelectorAll<HTMLElement>('.te-entry-figure');
     const column = Number(why.dataset.column);
     const cells = [figures[column]!];
-    // "cheapest" can move to the cost if that figure has no reason of its own.
+    // The cheapest stronger label can move to the cost if that figure has no reason of its own.
     const cost = figures[1];
     if (column === 0 && !row.dataset.nearest && cost && !cost.hasAttribute('data-deciding')) cells.push(cost);
     why.hidden = false;
+    why.style.whiteSpace = 'nowrap';
     why.hidden = !cells.some(cell => {
       cell.append(why);
-      return cell.scrollWidth <= cell.clientWidth;
+      return why.getBoundingClientRect().right <= cell.getBoundingClientRect().right;
     });
   }
 }

@@ -1153,6 +1153,9 @@ import XCTest
         XCTAssertEqual(try actions("current"), normal.rows.map { .route(.glanceOpenMember($0.memberId)) })
         XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceMore(7)), "the others are on the Deck")
         XCTAssertEqual(try actions("no-tool"), [.addSubscription])
+        for scene in ["nothing-readable-none-has-information", "all-hidden", "some-hidden-rest-empty"] {
+            XCTAssertEqual(try actions(scene), [.manageSubscriptions], scene)
+        }
         XCTAssertEqual(try actions("consent-first-run"), try Self.shows("consent-first-run").0.rows.map { .reviewConsent(tool: $0.rowId) })
         XCTAssertEqual(try actions("reading"), [])
         XCTAssertEqual(try Self.shows("failed-cause-texts").0.note.en, "")
