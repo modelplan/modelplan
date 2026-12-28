@@ -1,0 +1,22 @@
+{
+  "id": "2404-te-window-frames",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/"
+  ],
+  "filter": "DesignCapture2404/testHostedDesignCapture2404WindowFrames",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "silver-light.png",
+    "silver-dark.png",
+    "black-light.png",
+    "black-dark.png",
+    "pressed.png",
+    "keyboard-focus.png",
+    "disabled.png"
+  ],
+  "verifier": null
+}

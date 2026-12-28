@@ -1044,18 +1044,21 @@ class Script(unittest.TestCase):
             self.assertGreater(w.FIRST_RUN_PLATE[1] * height, bottom + 2, own)
             self.assertLess(w.FIRST_RUN_PLATE[1] * height, bottom + gap - 2, own)
 
-    def first_run_closed(self, focuses):
-        """Close the page on a host where another application is in front. Cmd-W reaches only the focused window."""
+    def first_run_closed(self, focuses, lost=0):
+        """Close the page on a host where another application is in front. Cmd-W reaches only the focused window. The
+        first `lost` clicks do nothing."""
         page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
 
         class Host(FakeHost):
-            front = {"frontmostPid": 7, "focused": None}
+            front, clicks = {"frontmostPid": 7, "focused": None}, 0
 
             def helper(self, *arguments):
                 if arguments[0] == "front":
                     return self.front
                 if arguments[0] == "click" and focuses and w.inside([*arguments[1:], 0, 0], page["frame"]):
-                    self.front = {"frontmostPid": 42, "focused": {"title": page["title"]}}
+                    self.clicks += 1
+                    if self.clicks > lost:
+                        self.front = {"frontmostPid": 42, "focused": {"title": page["title"]}}
                 if arguments == ("key", "cmd-w") and self.front["frontmostPid"] == 42:
                     self.tree = {"windows": []}
                 return super().helper(*arguments)
@@ -1064,12 +1067,19 @@ class Script(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             walk = walker(host, Path(out), [])
             walk.close_first_run(5)
+        host.measures = walk.measures
         return host
 
     def test_closing_the_first_run_page_gives_it_the_focus_first(self):
         host = self.first_run_closed(focuses=True)
         self.assertEqual(host.tree, {"windows": []})
         self.assertEqual([c[0] for c in host.calls if c[0] in ("click", "key")], ["click", "key"])
+        self.assertEqual(host.measures["focusClicks:first-run-window"], 1)
+
+    def test_a_lost_first_click_is_clicked_again_and_counted(self):
+        host = self.first_run_closed(focuses=True, lost=2)
+        self.assertEqual([c[0] for c in host.calls if c[0] in ("click", "key")], ["click", "click", "click", "key"])
+        self.assertEqual(host.measures["focusClicks:first-run-window"], 3)
 
     def test_a_page_that_takes_no_focus_fails_before_the_key_is_typed(self):
         with self.assertRaisesRegex(w.WalkthroughError, "did not give it the keyboard focus"):

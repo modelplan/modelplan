@@ -116,7 +116,7 @@ test('the four surfaces use one menu definition and the former lists and labels 
   }
   assert.match(native(app + 'CommunityCockpitApplicationFactory.swift'), /SurfaceMenu\.deck\(moved: page\.isAwayFromMark\)/);
   assert.match(native(app + 'StaticDockPreviewHost.swift'), /SurfaceMenu\.widget\.items/);
-  assert.match(native(app + 'EngineDockMenuApplication.swift'), /SurfaceMenu\.status\(hasUpdate: update != nil\)/);
+  assert.match(native(app + 'EngineDockMenuApplication.swift'), /SurfaceMenu\.status\(hasUpdate: update != nil, recovery: lifecyclePaused \? recovery : nil\)/);
   const host = native(app + 'EngineDockMenuApplication.swift');
   assert.match(host, /let surface = SurfaceMenu\.application/);
   assert.match(host, /windowMinimizeItem = NSMenuItem\(.*keyEquivalent: "m"\)/);

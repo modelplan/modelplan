@@ -6,16 +6,17 @@ import ModelPlanSettings
 enum SurfaceMenu {
     case deck(moved: Bool)
     case widget
-    case status(hasUpdate: Bool)
+    case status(hasUpdate: Bool, recovery: SettingsText? = nil)
     case application
 
     enum Key {
-        case update, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
+        case update, recovery, refresh, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
         case showQuotaBar, settings, about, help, feedback, quit, separator
 
         var text: SettingsText? {
             switch self {
-            case .update, .separator: return nil
+            case .update, .recovery, .separator: return nil
+            case .refresh: return EngineRowsText.refresh
             case .openDeck: return EngineRowsText.openCockpit
             case .openGlance: return EngineRowsText.openGlance
             case .putBack: return EngineRowsText.putBack
@@ -41,8 +42,10 @@ enum SurfaceMenu {
             return [.size, .autoCollapse, .hideQuotaBar, .separator, .settings, .help]
         case .application:
             return [.about, .settings, .close, .separator, .quit]
-        case .status(let hasUpdate):
-            return (hasUpdate ? [.update, .separator] : []) + [
+        case .status(let hasUpdate, let recovery):
+            var rows: [Key] = hasUpdate ? [.update, .separator] : []
+            if recovery != nil { rows += [.recovery, .refresh, .separator] }
+            return rows + [
                 .openDeck, .openGlance, .showQuotaBar, .separator, .settings, .about, .help, .feedback, .separator, .quit
             ]
         }
@@ -53,6 +56,9 @@ enum SurfaceMenu {
                           update: DockMenuPresentationItem? = nil) -> [DockMenuPresentationItem] {
         keys.map { key in
             if key == .update, let update { return update }
+            if key == .recovery, case .status(_, let recovery) = self {
+                return .init(title: recovery?.value(language))
+            }
             let title = key.text?.value(language)
             if key == .quit {
                 return .init(title: title, keyEquivalent: "q", target: NSApplication.shared,

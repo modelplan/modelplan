@@ -60,6 +60,7 @@ enum EngineRowsText {
         return SettingsText(english + " · resets in " + en, chinese + " · " + zh + "后重置")
     }
     static let waiting = SettingsText("Waiting for readings", "等待读数")
+    static let refresh = SettingsText("Refresh", "刷新")
     static let paused = SettingsText("Readings paused", "读数已暂停")
     static let readingServiceUnavailable = SettingsText(
         "Readings unavailable. Check the reading service connection in Settings.",

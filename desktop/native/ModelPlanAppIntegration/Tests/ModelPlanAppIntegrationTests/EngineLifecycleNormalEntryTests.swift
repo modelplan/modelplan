@@ -505,6 +505,97 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(startupRequests, 0, "the lifecycle never dispatches its own startup reads")
     }
 
+    private func assertRecoveryMenu(_ menu: NSMenu, message: String, refresh: String, enabled: Bool,
+                                    ordinary: [String], file: StaticString = #filePath, line: UInt = #line) throws {
+        let items = menu.items
+        XCTAssertEqual(items.map { $0.isSeparatorItem ? "—" : $0.title }, [message, refresh, "—"] + ordinary,
+                       file: file, line: line)
+        let status = try XCTUnwrap(menu.item(withTitle: message), file: file, line: line)
+        XCTAssertFalse(status.isEnabled, file: file, line: line)
+        XCTAssertNil(status.action, file: file, line: line)
+        let commands = items.filter { $0.title == refresh }
+        XCTAssertEqual(commands.count, 1, file: file, line: line)
+        XCTAssertEqual(commands.first?.isEnabled, enabled, file: file, line: line)
+    }
+
+    private func hiddenQuotaBarMenuApp() async throws -> (EngineDockMenuApplication, LifecycleEngine) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
+        addTeardownBlock { @MainActor in await app.stopLifecycle() }
+        app.usesPackagedTEDeck = true
+        _ = try await completedOnboarding(app.foundationStore)
+        try await app.foundationStore.update { $0.showDock = false }
+        await app.settingsCoordinatorForChecks.reload()
+        return (app, engine)
+    }
+
+    func testTEStatusMenuRetriesAfterUnlockWithQuotaBarHidden() async throws {
+        let (app, engine) = try await hiddenQuotaBarMenuApp()
+        let locks = NotificationCenter()
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: locks,
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { false })
+        await until({ !app.lifecyclePaused }, "initial rows available")
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let ordinary = menu.items.map(\.title)
+        let ordinaryOrder = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
+        XCTAssertEqual(menu.item(withTitle: "Show Quota Bar")?.state, .off)
+        XCTAssertNil(menu.item(withTitle: "Refresh"))
+
+        locks.post(name: SystemEvents.screenLockedNotification, object: nil)
+        await until({ app.lifecycleState?.osGateOpen == false }, "locked")
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Refresh")).isEnabled)
+        try assertRecoveryMenu(menu, message: EngineRowsText.paused.value(.english), refresh: "Refresh",
+                               enabled: false, ordinary: ordinaryOrder)
+        locks.post(name: SystemEvents.screenUnlockedNotification, object: nil)
+        await until({ self.isWaitingForRows(app, session: "synthetic-2") }, "unlocked, waiting for new rows")
+        XCTAssertNotNil(menu.item(withTitle: EngineRowsText.waitingForFresh.value(.english)))
+        try assertRecoveryMenu(menu, message: EngineRowsText.waitingForFresh.value(.english), refresh: "Refresh",
+                               enabled: true, ordinary: ordinaryOrder)
+        let refresh = try XCTUnwrap(menu.item(withTitle: "Refresh"))
+        XCTAssertTrue(refresh.isEnabled)
+        menu.performActionForItem(at: menu.index(of: refresh))
+
+        await until({ app.lifecycleState?.delivery?.sessionID == "synthetic-3" }, "Refresh started the next attempt")
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "recovered")
+        XCTAssertEqual(menu.items.map(\.title), ordinary)
+    }
+
+    func testTEStatusMenuReportsFailedStartupAndRetriesInBothLanguages() async throws {
+        let (app, engine) = try await hiddenQuotaBarMenuApp()
+        await engine.failNextStart(.interrupted(.connectionLost))
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+                           displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { false })
+        await until({ app.lifecycleState?.reason == .engineUnavailable }, "the engine failed to start")
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let english = [
+            "Open Deck", "Open Glance", "Show Quota Bar", "—",
+            "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
+        ]
+        let chinese = [
+            "打开完整面板", "打开速览", "显示额度条", "—",
+            "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "—", "退出 ModelPlan",
+        ]
+        try assertRecoveryMenu(menu, message: EngineRowsText.suspended(.engineUnavailable).value(.english),
+                               refresh: "Refresh", enabled: true, ordinary: english)
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Settings…")).isEnabled)
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Quit ModelPlan")).isEnabled)
+
+        _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
+        try assertRecoveryMenu(menu, message: EngineRowsText.suspended(.engineUnavailable).value(.chinese),
+                               refresh: "刷新", enabled: true, ordinary: chinese)
+        await engine.deferInitialRows()
+        let refresh = try XCTUnwrap(menu.item(withTitle: "刷新"))
+        menu.performActionForItem(at: menu.index(of: refresh))
+        await until({ self.isWaitingForRows(app, session: "synthetic-1") }, "the first successful start is waiting for rows")
+        try assertRecoveryMenu(menu, message: EngineRowsText.waitingForFresh.value(.chinese),
+                               refresh: "刷新", enabled: true, ordinary: chinese)
+        try await engine.publishFresh()
+        await until({ !app.lifecyclePaused }, "recovered")
+        XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, chinese)
+    }
+
     func testAcceptedConsentStillWaitsForRows() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -834,7 +925,7 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertTrue(app.lifecyclePaused, "A new process without fresh rows must not reveal stale content")
         try await engine.publishOld()
         XCTAssertTrue(app.lifecyclePaused, "Late rows from the old session cannot reopen the Dock")
-        XCTAssertFalse(app.liveStatusMenu?.items.contains { $0.title == "Waiting for current readings. Refresh to retry." } ?? true)
+        XCTAssertNotNil(app.liveStatusMenu?.item(withTitle: "Waiting for current readings. Refresh to retry."))
         XCTAssertFalse(app.composition.dock.menu().items.contains { $0.title.contains("synthetic") }, "A paused Dock menu must not reconstruct the stale row")
         try await engine.publishFresh()
         for _ in 0..<100 where app.lifecyclePaused { try await Task.sleep(for: .milliseconds(10)) }
@@ -847,14 +938,18 @@ private actor LifecycleEngine: EngineClient {
         lockEvents.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertTrue(app.lifecyclePaused, "Unlock must not clear the no-display reason")
-        XCTAssertFalse(app.liveStatusMenu?.items.contains { $0.title == "Readings paused" } ?? true)
+        XCTAssertNotNil(app.liveStatusMenu?.item(withTitle: "Readings paused"))
+        XCTAssertFalse(try XCTUnwrap(app.liveStatusMenu?.item(withTitle: "Refresh")).isEnabled)
         let whileNoDisplay = await engine.counts()
         XCTAssertEqual(whileNoDisplay.0, 2)
         displayIDs = [1]
         local.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for _ in 0..<100 { if await engine.counts().0 >= 3 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(app.lifecyclePaused, "A restored display still waits for current rows")
-        app.refreshRows()
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let refresh = try XCTUnwrap(menu.item(withTitle: "Refresh"))
+        XCTAssertTrue(refresh.isEnabled)
+        menu.performActionForItem(at: menu.index(of: refresh))
         for _ in 0..<100 { if await engine.counts().0 >= 4 { break }; try await Task.sleep(for: .milliseconds(10)) }
         let afterRetry = await engine.counts()
         XCTAssertEqual(afterRetry.0, 4)

@@ -15,10 +15,14 @@ enum TEEntry: Equatable {
     case markClick
     /// Open Full Panel in a menu, the open shortcut and opening the running app again: these only ever open.
     case menuOpenDeck
+    /// A notification selects its page even when the Deck already shows another subscription.
+    case noticeDeck(TEDeckScope)
     case menuOpenGlance
     case deckOpenGlance
     /// The Glance's full panel key, or ⌘↩ in the Glance.
     case glanceToDeck
+    /// The overflow row stands at the index of the first omitted subscription.
+    case glanceMore(Int)
     /// A row of the Glance.
     case glanceOpenMember(String)
     /// The Glance was pulled down past the tear-off distance and let go.
@@ -57,7 +61,7 @@ enum TEEntry: Equatable {
 enum TEEntryOrigin: Equatable { case mark, widget }
 
 /// The Deck's selection; nil in a decision or an effect keeps the Deck's current one.
-enum TEDeckScope: Equatable { case all, subscription(String) }
+enum TEDeckScope: Equatable { case all, allFromGlance(Int), subscription(String) }
 
 /// What is open, seen from the display of the press.
 struct TEOpenSurfaces: Equatable {
@@ -149,7 +153,9 @@ enum TESurfaceRule {
             if covered { return raise(scope) }
             return open.content == scope ? .nothing : deck(scope, .unmoved)
         case .menuOpenDeck: return opening(nil, open)
+        case .noticeDeck(let scope): return opening(scope, open)
         case .glanceToDeck: return open.glance ? opening(.all, open) : nil
+        case .glanceMore(let offset): return open.glance ? opening(.allFromGlance(offset), open) : nil
         case .glanceOpenMember(let id): return open.glance ? opening(.subscription(id), open) : nil
         case .glanceTearOff: return open.glance ? deck(nil, .whereReleased) : nil
         case .deckOpenGlance:

@@ -784,23 +784,52 @@ struct StatusNoticePresentation {
     }
 
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
-    private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
+    private var pendingDesktopNotice: (WireDesktopNoticeForm, String, String?)?
 
-    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
-        pendingDesktopNotice = (form, subscription)
+    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String, locator: String? = nil) {
+        pendingDesktopNotice = (form, subscription, locator)
         revealDesktopNoticeIfReady()
     }
 
+    private func noticeScope(subscription: String, locator: String?) -> TEDeckScope {
+        guard let member = composition.accountMembers.members.first(where: { $0.id == subscription }),
+              member.isStable, member.subscriptionRef != nil || locator != nil,
+              locator == nil || (member.account.accountLocator ?? "") == locator,
+              member.account.lastFailure?.code != .notSignedIn,
+              !composition.isHidden(member.id), !composition.isHidden(member.rowID),
+              !member.row.invalid, member.row.state != .needsConsent, member.row.state != .needsKeychain,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired
+        else { return .all }
+        return .subscription(member.id)
+    }
+
     private func revealDesktopNoticeIfReady() {
-        guard let (form, subscription) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
-              lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
-        if form == .deck, composition.store.snapshot.rows == nil { return }
+        guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
+              let lifecycle = lifecycleState, settingsAvailable else { return }
+        if lifecyclePaused, form != .diagnostics {
+            // Only an overview can open without readings. Keep a named click until the
+            // current delivery arrives or the engine reports that it cannot read.
+            guard form == .deck, cockpitEntryEnabled, !onboardingUnresolved else { return }
+            switch lifecycle.presentation {
+            case .unavailable: break
+            case .recovering where subscription.isEmpty: break
+            default: return
+            }
+            pendingDesktopNotice = nil
+            presentConsole(rackEntrance: false, openPoint: nil, acted: actedNow(openPoint: nil), fromMenu: false)
+            selectTEDeckScope?(.all)
+            return
+        }
+        if form == .deck, !subscription.isEmpty {
+            let snapshot = composition.store.snapshot
+            guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
+                  composition.client.isCurrent(delivery) else { return }
+        }
         pendingDesktopNotice = nil
         switch form {
         case .deck:
-            guard let member = composition.accountMembers.members.first(where: { $0.subscriptionRef == subscription }),
-                  composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(member.id) != true else { return }
-            teEntry.handle(.widgetTile(member.id), display: teStatusDisplay)
+            let scope = subscription.isEmpty ? TEDeckScope.all : noticeScope(subscription: subscription, locator: locator)
+            teEntry.handle(.noticeDeck(scope), display: teStatusDisplay)
         case .glance:
             teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
         case .diagnostics:
@@ -1038,10 +1067,14 @@ struct StatusNoticePresentation {
         let acted = kept ?? actedNow(openPoint: openPoint)
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
+        presentConsole(rackEntrance: rackEntrance, openPoint: openPoint, acted: acted, fromMenu: kept != nil)
+    }
+
+    private func presentConsole(rackEntrance: Bool, openPoint: CGPoint?, acted: StatusItemAnchor.Acted, fromMenu: Bool) {
         cockpitOpenPoint = openPoint
         // A Deck whose close still runs is closed, as the entry rule counts it: this open aims at its own display.
         let showing = console?.isShowing == true && console?.isClosing != true
-        if console?.isDetached == true, !usesTEMenuBar, kept == nil || showing {
+        if console?.isDetached == true, !usesTEMenuBar, !fromMenu || showing {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
             // opened it. The TE Deck has a place on every display, so it opens on the display of the press (#2624).
             cockpitActed = nil
@@ -1417,6 +1450,14 @@ struct StatusNoticePresentation {
             allowDockPresentation()
             renderMenu()
             if setupActive || firstRunFlow?.interrupted == true { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
+        } else if previous.presentation != current.presentation, current.osGateOpen {
+            // A failure or another attempt can change the message while presentation stays paused.
+            renderMenu()
+        }
+        if case .unavailable = current.presentation, previous.presentation != current.presentation {
+            revealDesktopNoticeIfReady()
+        } else if current.presentation == .recovering, previous.presentation != .recovering {
+            revealDesktopNoticeIfReady()
         }
     }
 
@@ -2116,6 +2157,11 @@ struct StatusNoticePresentation {
         return page
     }
 
+    private var menuFailure: SettingsText? {
+        guard let state = lifecycleState, case .unavailable = state.presentation else { return nil }
+        return EngineRowsText.suspended(state.reason)
+    }
+
     private func teUpdateMenuItem(language: SettingsLanguage) -> DockMenuPresentationItem? {
         guard updateService != nil, let offeredVersion = settings.editor.context.availableUpdateVersion else { return nil }
         let version = SettingsAbout(appVersion: offeredVersion).version
@@ -2160,72 +2206,19 @@ struct StatusNoticePresentation {
         let menu = component.menu
         let canRetry = lifecyclePaused && dockPresentationGateOpen
         let helpError = helpMapUnavailable ? SettingsText("Help is unavailable. Try again when the Quota Bar is visible.", "帮助暂时打不开，请先显示额度条再试。").value(language) : nil
-        let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
+        let feedback = helpError ?? showFeedbackText(language)
+        let recovery = menuFailure ?? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused)
+        let normalDetail = feedback ?? (lifecyclePaused ? recovery.value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuTip).value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
         if cleared { LivePrivateMenus.scrub(menu) }
-        let available = !lifecyclePaused
         // HIG: "Quit AppName" and "About AppName" in a menu bar extra's menu.
-        let quitTitle = EngineRowsText.quit.value(language)
         for (key, item) in zip(SurfaceMenu.application.keys, applicationCommands.items) {
             if let title = key.text { item.title = title.value(language) }
         }
         applicationSettingsItem.isEnabled = settingsAvailable
         applicationSettingsItem.keyEquivalent = applicationSettingsItem.isEnabled ? "," : ""
-        let showAvailability = ShowQuotaWidgetRequest.availability(paused: terminating,
-            loaded: settings.editor.snapshot != nil, saving: settings.editor.isSaving || showRequestInFlight)
-        // Owner HIG decision (11-06): one checkable item with a constant title. The checkmark
-        // shows the stored switch (the same one as Settings); choosing it toggles show/hide.
-        // While Settings load or save the item stays put and is only disabled.
-        let widgetShown = settings.editor.snapshot?.preferences.showDock ?? false
-        let menuItems: [DockMenuPresentationItem]
-        if setupActive {
-            // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
-            menuItems = [
-                .init(title: (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuSettingUp).value(language)),
-                .init(title: (consentGateFailed ? FirstRunCopy.menuRetry : FirstRunCopy.menuContinue).value(language), accessibilityID: "status.continueSetup",
-                      action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
-                .init(title: nil),
-                .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),
-                .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
-            ]
-        } else {
-            let update = teUpdateMenuItem(language: language)
-            var actions: [SurfaceMenu.Key: () -> Void] = [
-                .about: { [weak self] in self?.showAbout() },
-                .feedback: { [weak self] in self?.openFeedback() }
-            ]
-            if (available || inLaunchPause) && cockpitEntryEnabled {
-                actions[.openDeck] = { [weak self] in
-                    guard let self, self.teStatusInputOwner == nil else { return }
-                    if self.usesTEMenuBar { self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay) }
-                    else { self.showConsoleMenu() }
-                }
-            }
-            if available && teGlance != nil && teEntry.canHandle(.menuOpenGlance, display: teStatusDisplay) {
-                actions[.openGlance] = { [weak self] in
-                    guard let self, self.teStatusInputOwner == nil else { return }
-                    self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
-                }
-            }
-            if showAvailability == .ready {
-                actions[.showQuotaBar] = { [weak self] in
-                    Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
-                }
-            }
-            if settingsAvailable {
-                actions[.settings] = { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } }
-            }
-            if available {
-                actions[.help] = { [weak self] in
-                    guard let self else { return }
-                    if self.usesTEMenuBar { self.showTEHelp() }
-                    else { self.showHelp(fromStatusMenu: true) }
-                }
-            }
-            menuItems = SurfaceMenu.status(hasUpdate: update != nil).items(
-                language: language, actions: actions, checked: [.showQuotaBar: widgetShown], update: update)
-        }
+        let menuItems = statusMenuItems(language: language, recovery: recovery, canRetry: canRetry)
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
@@ -2250,6 +2243,65 @@ struct StatusNoticePresentation {
         #if MODELPLAN_U6_DRIVE
         if let button = status?.button { driveGuard?.observeStatusButton(button) }
         #endif
+    }
+
+    private func statusMenuItems(language: SettingsLanguage, recovery: SettingsText,
+                                 canRetry: Bool) -> [DockMenuPresentationItem] {
+        let available = !lifecyclePaused
+        if setupActive {
+            // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
+            return [
+                .init(title: (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuSettingUp).value(language)),
+                .init(title: (consentGateFailed ? FirstRunCopy.menuRetry : FirstRunCopy.menuContinue).value(language), accessibilityID: "status.continueSetup",
+                      action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
+                .init(title: nil),
+                .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),
+                .init(title: EngineRowsText.quit.value(language), keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
+            ]
+        }
+        let showAvailability = ShowQuotaWidgetRequest.availability(paused: terminating,
+            loaded: settings.editor.snapshot != nil, saving: settings.editor.isSaving || showRequestInFlight)
+        // Owner HIG decision (11-06): one checkable item with a constant title. The checkmark
+        // shows the stored switch (the same one as Settings); choosing it toggles show/hide.
+        // While Settings load or save the item stays put and is only disabled.
+        let widgetShown = settings.editor.snapshot?.preferences.showDock ?? false
+        let update = teUpdateMenuItem(language: language)
+        var actions: [SurfaceMenu.Key: () -> Void] = [
+            .about: { [weak self] in self?.showAbout() },
+            .feedback: { [weak self] in self?.openFeedback() }
+        ]
+        if canRetry { actions[.refresh] = { [weak self] in self?.refreshRows() } }
+        if (available || inLaunchPause) && cockpitEntryEnabled {
+            actions[.openDeck] = { [weak self] in
+                guard let self, self.teStatusInputOwner == nil else { return }
+                if self.usesTEMenuBar { self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay) }
+                else { self.showConsoleMenu() }
+            }
+        }
+        if available && teGlance != nil && teEntry.canHandle(.menuOpenGlance, display: teStatusDisplay) {
+            actions[.openGlance] = { [weak self] in
+                guard let self, self.teStatusInputOwner == nil else { return }
+                self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
+            }
+        }
+        if showAvailability == .ready {
+            actions[.showQuotaBar] = { [weak self] in
+                Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
+            }
+        }
+        if settingsAvailable {
+            actions[.settings] = { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } }
+        }
+        if available {
+            actions[.help] = { [weak self] in
+                guard let self else { return }
+                if self.usesTEMenuBar { self.showTEHelp() }
+                else { self.showHelp(fromStatusMenu: true) }
+            }
+        }
+        return SurfaceMenu.status(hasUpdate: update != nil, recovery: lifecyclePaused ? recovery : nil).items(
+            language: language, actions: actions, checked: [.showQuotaBar: widgetShown], update: update)
+
     }
     private func applyMenuNotice(_ notice: DockNotice?, first: Bool) {
         let pulse: CABasicAnimation? = first ? CABasicAnimation(keyPath: "opacity") : nil

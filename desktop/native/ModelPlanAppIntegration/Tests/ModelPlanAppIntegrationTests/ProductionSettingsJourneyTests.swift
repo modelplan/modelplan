@@ -174,6 +174,45 @@ import ModelPlanDock
         XCTAssertEqual(port.grants, 1); XCTAssertEqual(port.keychainState, "allowed", "An unchecked choice is omitted, never deny/Forget")
         XCTAssertEqual(app.editor.connections.phase, .idle); XCTAssertNil(view.window)
     }
+    private struct PlacementTimeout: Error, CustomStringConvertible {
+        let description: String
+    }
+    private func waitForPlacement(in store: SettingsStore, after revision: UInt64,
+                                  edge: SettingsDockEdge, floating: Bool = false,
+                                  timeout: Duration = .seconds(5),
+                                  widget: () -> DockEdgePlacement?) async throws -> SettingsSnapshot {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            let saved = await store.snapshot()
+            if saved.revision > revision, saved.preferences.dockEdge == edge,
+               (saved.preferences.dockFloating == true) == floating,
+               let placement = widget(), String(describing: placement.edge) == edge.rawValue,
+               (placement.floating != nil) == floating {
+                return saved
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let position = floating ? "floating with the \(edge) edge" : "docked on the \(edge) edge"
+        throw PlacementTimeout(description: "Timed out waiting for a stored revision after \(revision) and the widget \(position)")
+    }
+    func testMissingPlacementSaveReportsWhatTimedOut() async throws {
+        let store = try store()
+        try await store.update { $0.dockEdge = .left }
+        let before = await store.snapshot()
+        // Both sides already show the requested edge, but the new save never arrives.
+        let layout = DockEdgeLayout(displayID: "fixture", edge: .left, expandedSize: .init(width: 80, height: 180),
+                                    sliverLength: 180, sliverThickness: 4, hoverRects: [])
+        let widget = DockEdgePlacement(displayID: "fixture", edge: .left, alongFraction: 0.5,
+                                       frame: .zero, sliverFrame: .zero, wakeFrame: .zero, layout: layout)
+        do {
+            _ = try await waitForPlacement(in: store, after: before.revision, edge: .left,
+                                           timeout: .milliseconds(50)) { widget }
+            XCTFail("A missing save must time out")
+        } catch let error as PlacementTimeout {
+            XCTAssertTrue(error.description.contains("stored revision after \(before.revision)"))
+            XCTAssertTrue(error.description.contains("widget docked on the left edge"))
+        }
+    }
     func testActualHostThroughSameFactoryKeepsObservedPlacementSynchronizedWithoutPersistingRecovery() async throws {
         let store = try store()
         try await store.update { $0.dockDisplayID = "missing"; $0.dockEdge = .right; $0.dockAlongFraction = 0.75 }
@@ -201,14 +240,21 @@ import ModelPlanDock
         XCTAssertEqual(try encoder.encode(after.preferences), try encoder.encode(before.preferences), "Observed recovery must never rewrite the saved preferred display/edge/fraction")
         XCTAssertNil(host.nativePanel)
         // Use the same commit port called by the production Dock's drag receipt.
-        XCTAssertNotNil(host.commitDisplayPlacement, "The real factory must wire the return path to the same editor")
+        let commit = try XCTUnwrap(host.commitDisplayPlacement, "The real factory must wire the return path to the same editor")
         host.setPresentationAllowed(true)
-        host.commitDisplayPlacement?("fixture", .left, 0.35)
-        for _ in 0..<1000 where app.editor.snapshot?.preferences.dockEdge != .left { await Task.yield() }
+        // Hold the real save past the old turn limit, then deliver it through the factory's port.
+        let delayedSave = Task { @MainActor in
+            for _ in 0...1000 { await Task.yield() }
+            guard !Task.isCancelled else { return }
+            commit("fixture", .left, 0.35)
+        }
+        defer { delayedSave.cancel() }
+        let saved = try await waitForPlacement(in: store, after: after.revision, edge: .left) {
+            host.edgePresentation?.placement
+        }
         let moved = try XCTUnwrap(host.edgePresentation?.placement)
         XCTAssertEqual(moved.edge, .left)
         XCTAssertNoThrow(try CommunityDockPlacementFacts.requireSynchronized(moved, recovering: false, application: app))
-        let saved = await store.snapshot()
         XCTAssertEqual(saved.preferences.dockEdge, .left)
         XCTAssertEqual(saved.preferences.dockAlongFraction, 0.35)
         let row = try XCTUnwrap(try SettingsCatalogue.rows(preferences: saved.preferences, context: app.editor.context).first { $0.key == .dockEdge })
@@ -329,13 +375,18 @@ import ModelPlanDock
         let drop = CGPoint(x: 600, y: 450)
         pointer = drop; handler.updateBackgroundMove(global: drop)
         let carried = try XCTUnwrap(host.edgePresentation?.paintedFrame)
+        let carriedEdge = try XCTUnwrap(host.edgePresentation?.placement?.edge)
+        let expectedEdge = try XCTUnwrap(SettingsDockEdge(rawValue: String(describing: carriedEdge)))
+        let beforeDrop = await store.snapshot()
         presence.mouseButtonDown = false; handler.endBackgroundMove(global: drop)
-        for _ in 0..<1000 where app.editor.snapshot?.preferences.dockFloating == nil { await Task.yield() }
+        let saved = try await waitForPlacement(in: store, after: beforeDrop.revision, edge: expectedEdge, floating: true) {
+            host.refreshPresence()
+            return host.edgePresentation?.placement
+        }
         host.refreshPresence()
         let rested = try XCTUnwrap(host.edgePresentation?.placement)
         XCTAssertEqual(rested.frame.minX, carried.minX, accuracy: 0.5)
         XCTAssertEqual(rested.frame.minY, carried.minY, accuracy: 0.5)
-        let saved = await store.snapshot()
         XCTAssertEqual(saved.preferences.dockFloating, true)
         XCTAssertEqual(try XCTUnwrap(saved.preferences.dockFloatingSpot).x, Double(carried.minX), accuracy: 0.5)
         let row = try XCTUnwrap(try SettingsCatalogue.rows(preferences: saved.preferences, context: app.editor.context).first { $0.key == .dockEdge })
@@ -413,9 +464,11 @@ import ModelPlanDock
         XCTAssertEqual(host.edgePresentation?.placement?.edge, .left,
             "The actual official factory must register a left destination, not just its starting edge")
         XCTAssertNotNil(host.dockView.registeredMoveOutlinePath, "The actual official hull has an exact move-outline path")
+        let beforeDrop = await store.snapshot()
         presence.mouseButtonDown = false; handler.endBackgroundMove(global: drop)
-        for _ in 0..<1000 where app.editor.snapshot?.preferences.dockEdge != .left { await Task.yield() }
-        let saved = await store.snapshot()
+        let saved = try await waitForPlacement(in: store, after: beforeDrop.revision, edge: .left) {
+            host.edgePresentation?.placement
+        }
         let moved = try XCTUnwrap(host.edgePresentation?.placement)
         XCTAssertEqual(saved.preferences.dockEdge, .left); XCTAssertEqual(moved.edge, .left)
         XCTAssertNoThrow(try CommunityDockPlacementFacts.requireSynchronized(moved, recovering: false, application: app))
