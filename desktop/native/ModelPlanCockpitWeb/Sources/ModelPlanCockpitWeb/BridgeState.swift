@@ -312,12 +312,17 @@ enum FlatReply {
       while i < a.count, a[i] == 45 || a[i] == 43 || a[i] == 46 || a[i] == 69 || a[i] == 101 || (48...57).contains(a[i]) { i += 1 }
       guard i > start, i - start <= 32 else { throw CockpitBridgeError.invalidMessage }
     }
-    func nested(_ depth: Int) throws {
-      guard depth <= nestedDepth, i - nestedStart <= nestedBytes else { throw CockpitBridgeError.limit }
+    func nested(_ depth: Int, frame: Bool = false) throws {
+      guard i - nestedStart <= nestedBytes else { throw CockpitBridgeError.limit }
       white()
       guard i < a.count else { throw CockpitBridgeError.invalidMessage }
+      let container = a[i] == 123 || a[i] == 91
+      // frame → knobLadder → stops → stop uses all four containers. Its angle and tier or label are scalars.
+      guard depth <= nestedDepth || (frame && depth == nestedDepth + 1 && !container) else {
+        throw CockpitBridgeError.limit
+      }
       if a[i] == 34 { _ = try string(); return }
-      guard a[i] == 123 || a[i] == 91 else { try scalar(); return }
+      guard container else { try scalar(); return }
       let object = a[i] == 123, close: UInt8 = object ? 125 : 93
       i += 1; white()
       if i < a.count, a[i] == close { i += 1; return }
@@ -333,7 +338,7 @@ enum FlatReply {
           guard i < a.count, a[i] == 58 else { throw CockpitBridgeError.invalidMessage }
           i += 1
         }
-        try nested(depth + 1)
+        try nested(depth + 1, frame: frame)
         white()
         guard i < a.count else { throw CockpitBridgeError.invalidMessage }
         let end = a[i]; i += 1
@@ -361,7 +366,7 @@ enum FlatReply {
         // `frame` (P2-22, `hardwareFrame`): a te-hardware v1 frame; acceptHardwareFrame checks its exact shape.
         let start = i
         nestedStart = i
-        try nested(1)
+        try nested(1, frame: key == "frame")
         guard i - start <= nestedBytes else { throw CockpitBridgeError.limit }
       } else if key == "events", i < a.count, a[i] == 91 {
         // D466 `newsLook {events:[{id,status[,atUnixMs]}]}`: one array of small objects; `accept` checks the exact shape.
