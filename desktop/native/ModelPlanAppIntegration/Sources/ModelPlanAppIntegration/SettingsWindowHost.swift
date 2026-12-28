@@ -323,15 +323,14 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }
             }
-            if let framePreview {
-                if case .userInitiated = origin { activate() }
-                guard current == request, canPresent() else { return }
-                surface?.hide()
-                framePreview.show(paneID: paneID)
-                if let subscriptionFocus { framePreview.reveal(subscriptionFocus) }
-                if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
-                return
-            }
+            // A missing layout cannot bring back the former window.
+            guard let framePreview else { return }
+            if case .userInitiated = origin { activate() }
+            guard current == request, canPresent() else { return }
+            framePreview.show(paneID: paneID)
+            if let subscriptionFocus { framePreview.reveal(subscriptionFocus) }
+            if case .userInitiated = origin { await Task.yield(); guard current == request else { return }; activate() }
+            return
         }
         framePreview?.hide()
         if surface == nil { surface = makeSurface(application.editor) }

@@ -51,6 +51,46 @@ const v17 = d => {
   }
 };
 
+function withFormerScore(d) {
+  v17(d);
+  const score = {
+    benchmarkVersion: 'example-v1', asOf: '2026-10-15', recommended: 'medium',
+    efforts: [
+      {effort: 'medium', ability: 42, cost: 0.5, time: 12},
+      {effort: 'high', ability: 48, cost: 1, time: 18},
+    ],
+  };
+  d.formerScores = {'astra-6.2': score};
+  return score;
+}
+
+test('an optional former score leaves the pending row and its current recommendation alone', async () => {
+  const old = await publication(v17);
+  const next = await publication(withFormerScore);
+  await verifyClientDigest(old);
+  await verifyClientDigest(next);
+  assert.equal(old.component.data.formerScores, undefined);
+  assert.deepEqual(next.component.data.models, old.component.data.models);
+  assert.equal(next.component.data.formerScores['astra-6.2'].recommended, 'medium');
+});
+
+test('former scores require a published model, a calendar day and a complete effort ladder', async () => {
+  for (const edit of [
+    (d, s) => { d.formerScores.unknown = s; },
+    (d, s) => { s.benchmarkVersion = ''; },
+    (d, s) => { s.asOf = '2026-02-30'; },
+    (d, s) => { s.recommended = 'low'; },
+    (d, s) => { s.efforts.push(s.efforts[0]); },
+    (d, s) => { delete s.efforts[0].time; },
+    (d, s) => { s.efforts[0].cost = -1; },
+    (d, s) => { s.efforts[0].ability = null; },
+    (d, s) => { s.extra = true; },
+  ]) {
+    const value = await publication(d => edit(d, withFormerScore(d)));
+    await assert.rejects(() => verifyClientDigest(value), error => !!error.validationIssues?.length);
+  }
+});
+
 test('a client-v1.7 digest verifies with abilityIndex abilities and the chain on every effort', async () => {
   const value = await publication(v17);
   await verifyClientDigest(value);
