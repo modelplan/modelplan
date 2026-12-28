@@ -1929,18 +1929,11 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	gatePath, lockPath := historyGatePaths(cache, antigravityTool)
-	if os.MkdirAll(filepath.Dir(lockPath), 0700) != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return ReadAntigravityCache(cache, a, now)
 	}
-	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
-		_ = os.Remove(lockPath)
-	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return ReadAntigravityCache(cache, a, now)
-	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	g := historyGate{SchemaVersion: 1}
 	if _, err := os.Lstat(gatePath); err == nil {
 		if !historyLoad(gatePath, &g, 4096) || g.SchemaVersion != 1 {

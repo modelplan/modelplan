@@ -64,6 +64,13 @@ func readZCode(fields zcodeFields) func(db *sql.DB, after int64, pending []int64
 }
 
 func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any) ([]dbRow, error) {
+	rows, _, err := readZCodePage(db, predicate, fields, args...)
+	return rows, err
+}
+
+// Advance by the last physical row, even when a malformed value prevents
+// decoding its usage. SQLite's LIMIT applies before the parser skips rows.
+func readZCodePage(db *sql.DB, predicate string, fields zcodeFields, args ...any) ([]dbRow, int64, error) {
 	join, session, dir, pid, title := "", "''", "''", "''", "''"
 	if fields >= zcodeSessionID {
 		session = "COALESCE(mu.session_id, '')"
@@ -122,16 +129,19 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 		FROM model_usage mu` + join + ` WHERE ` + predicate + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
 	rows, err := db.Query(q, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []dbRow
+	var last int64
 	for rows.Next() {
 		var r dbRow
 		var id string
 		var recordedProvider sql.NullString
 		var input, read, write, reported sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider, &r.turnStart) != nil {
+		err := rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider, &r.turnStart)
+		last = r.rowid
+		if err != nil {
 			continue
 		}
 		r.timed = true
@@ -153,7 +163,7 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 		r.key = "zcode:" + id
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, last, rows.Err()
 }
 
 // ZCode's provider inventory pins these request-time coding plan identities to
