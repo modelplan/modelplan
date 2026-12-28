@@ -519,12 +519,14 @@ public enum EngineDeadlineFacts {
             if row.reason.code == .usageNotReported, account.kind != .api {
                 reserve.append(.init(id: "usage-not-reported", kind: .footnote, label: "", value: text(row.reason.text)))
             }
+            let cause = cause(member, now: context.now)
+            let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain
             let cardState: DockCardReadingState
             if row.consent != .allowed && row.consent != .implicit && row.consent != .notRequired {
                 cardState = .error
             } else if row.state == .pending {
                 cardState = .loading
-            } else if row.state == .failed {
+            } else if failed {
                 cardState = account.valueState == .retained && account.observedAt != nil ? .errorLastGood : .error
             } else if row.state == .stale || account.valueState == .retained ||
                         (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
@@ -548,7 +550,6 @@ public enum EngineDeadlineFacts {
                 : nil
             // The engine words the cause and its one step (ADR 0002). A kept reading says its age with it.
             let language: SettingsLanguage = english ? .english : .chinese
-            let cause = cause(member, now: context.now)
             let needsKeychain = row.id == "claude" && row.state == .needsKeychain
             var reasonText = cause.reason.value(language)
             let keptAfterFailure = !needsKeychain && (row.state == .stale || account.valueState == .retained) &&
@@ -587,10 +588,10 @@ public enum EngineDeadlineFacts {
             let arrivedIDs = Set(memberEvents.filter { $0.arrivedAt(for: member.account) != nil }.map(\.id))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs.union(arrivedIDs), cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
+            if failed || keptAfterFailure { presentation.failureCause = cause }
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
-            // DOCK-3.8-53 (WP-15; was D87 slice 9's Settings link): any other named cause offers one more read.
-            else if keptAfterFailure || row.state == .failed || row.state == .needsAction {
+            else if presentation.allowsRetry && (keptAfterFailure || row.state == .failed || row.state == .needsAction) {
                 reasons[member.id]?.actionLabel = WidgetCardText.readAgain.value(language)
             }
         }

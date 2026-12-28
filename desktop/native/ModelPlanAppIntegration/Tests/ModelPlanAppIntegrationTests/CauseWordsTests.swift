@@ -34,6 +34,16 @@ import ModelPlanEngineStore
                                       "text": ["en": entry.text.en, "zh": entry.text.zh],
                                       "nextStep": ["en": entry.nextStep.en, "zh": entry.nextStep.zh]]
             for key in ["resetCards", "quotaDisplay"] { account.removeValue(forKey: key) }
+            if state == "needs_action" || state == "needs_keychain" {
+                account["credits"] = NSNull()
+                account["windows"] = [[
+                    "id": "weekly:604800:main:main", "role": "weekly", "durationSeconds": 604800,
+                    "label": ["en": "Weekly", "zh": "每周"], "limitKey": "weekly", "poolKey": "main",
+                    "resetMode": "fixed", "remainingPercent": 34, "current": false,
+                    "observedAt": "2026-11-15T23:00:00Z", "resetsAt": "2026-11-17T01:00:00Z",
+                    "validUntil": "2026-11-17T01:00:00Z"
+                ] as [String: Any]]
+            }
             row["id"] = tool; row["vendorKey"] = tool; row["order"] = index + 1; row["state"] = state
             row["name"] = names.indices.contains(index) ? ["en": names[index], "zh": names[index]] : ["en": "Tool \(index)", "zh": "工具 \(index)"]
             row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
@@ -51,13 +61,18 @@ import ModelPlanEngineStore
     }
 
     private func content(_ rows: WireRowsSnapshot, language: SettingsLanguage) async throws -> DockContent {
+        let provider = try await providerFor(rows, language: language)
+        return provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
+    }
+
+    private func providerFor(_ rows: WireRowsSnapshot, language: SettingsLanguage) async throws -> EngineDockContentProvider {
         let store = EngineStore(), source = EngineDockMenuProvider(store: store), provider = EngineDockContentProvider(source: source)
         provider.language = language == .english ? "en" : "zh-CN"
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 7, data: rows), delivery: context), invalidRowCount: 0))
-        return provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
+        return provider
     }
 
     func testTheHoverCardTheMenuAndSettingsSayWhatTheEngineSaysForEveryCause() async throws {
@@ -74,7 +89,8 @@ import ModelPlanEngineStore
                                    "\(tool) \(entry.code)")
                     XCTAssertEqual(card.nextStep, entry.cause.stepBesideReason?.value(language), "\(tool) \(entry.code)")
                     XCTAssertTrue(entry.nextStep.text.value(language).hasSuffix(card.nextStep), "\(tool) \(entry.code)")
-                    XCTAssertEqual(card.actionLabel, WidgetCardText.readAgain.value(language), "\(tool) \(entry.code)")
+                    let action = entry.class == "not_applicable" ? "" : WidgetCardText.readAgain.value(language)
+                    XCTAssertEqual(card.actionLabel, action, "\(tool) \(entry.code)")
                     let row = try XCTUnwrap(content.snapshot.subscriptions.first { $0.id == ref }, "\(tool) \(entry.code)")
                     XCTAssertEqual(row.cause, entry.cause, "\(tool) \(entry.code): the class travels with the row")
                 }
@@ -89,6 +105,39 @@ import ModelPlanEngineStore
                     }
                 }
                 XCTAssertFalse(menu.contains("generic words"), entry.code)
+            }
+        }
+    }
+
+    func testKeptActionAndKeychainCardsShowTheCauseClockAndStep() async throws {
+        for (tool, code, state, action) in [
+            ("gemini", "unsupported_client", "needs_action", "none"),
+            ("claude", "keychain_denied", "needs_keychain", "open_settings_keychain")
+        ] {
+            let entry = try XCTUnwrap(CauseWords.of(tool).first { $0.code == code })
+            let (rows, refs) = try Self.rows(entry, state: state,
+                reason: ["code": code, "class": entry.class, "text": ["en": entry.text.en, "zh": entry.text.zh]],
+                nextStep: ["action": action, "text": ["en": entry.nextStep.en, "zh": entry.nextStep.zh]])
+            let ref = refs[try XCTUnwrap(entry.tools.firstIndex(of: tool))]
+            for language in [SettingsLanguage.english, .chinese] {
+                let provider = try await providerFor(rows, language: language)
+                let wall = now
+                let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false,
+                                                 contentProvider: provider, usesTEWidget: true)
+                defer { host.close() }
+                let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: root) }
+                let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+                _ = try await store.update { $0.language = language }
+                let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
+                await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+                let card = try XCTUnwrap(host.cardContent(for: ref, at: wall))
+                let clock = TEWidgetTime.lastRead(wall.addingTimeInterval(-7200), now: wall, chinese: language == .chinese)
+                let title = "? " + entry.text.text.value(language) + (language == .english ? " · last ok " : " · 上次成功 ") + clock
+                XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, title, state)
+                XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, entry.cause.stepBesideReason?.value(language), state)
+                XCTAssertTrue(card.rows.contains { $0.kind == .quota && $0.value == "34%" }, state)
+                XCTAssertEqual(card.actionLabel, action == "none" ? "" : language == .english ? "Allow reading" : "允许读取")
             }
         }
     }
