@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/profile"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 )
@@ -123,6 +124,7 @@ var observedFiles = []string{
 	"amp.lock", "antigravity.lock", "copilot.lock", "zai.lock", "qwen-usage.lock", "blackbox.lock",
 	"native.lock.flock", "codexbar.lock.flock", "codex-account.lock.flock", "subscriptions.lock.flock",
 	"pace.lock.flock", "cycles.lock.flock", "speed.flock",
+	"qwen-usage.lock.flock", "history-opencode.lock.flock",
 }
 
 var observedVariable = regexp.MustCompile(`^(qwen-usage-v1-[0-9a-f]{64}\.json|\.(tmp|cycles|speed|advice|advice-error|history|qwen-usage|keys)-[0-9]+)$`)
@@ -205,6 +207,11 @@ func knownToolFile(dir, name string) bool {
 
 // historyRecord: the gate, lock and checkpoint of one local history reader (localusage).
 func historyRecord(tool, name string) bool {
+	if name == "history-"+tool+".lock.flock" {
+		// Qwen and OpenCode have their own lock names in observedFiles.
+		spec, ok := historysource.Lookup(tool)
+		return tool == "claude-projection" || ok && spec.Storage == "counts" && tool != "qwen"
+	}
 	hash, checkpoint := strings.CutPrefix(name, "history-v1-"+tool+"-")
 	return name == "history-"+tool+"-gate-v1.json" || name == "history-"+tool+".lock" || checkpoint && objectFile.MatchString(hash)
 }

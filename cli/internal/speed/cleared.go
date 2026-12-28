@@ -115,15 +115,22 @@ func MarkClearedDB(cache, tool string) error {
 	if _, ok := clearedDBs[tool]; !ok {
 		return nil
 	}
-	var rows int64
-	if p, ok := loadPerf(cache); ok {
-		for key, cursor := range p.Stores {
-			if strings.HasPrefix(key, toolid.LedgerSource(tool)+":") {
-				rows = max(rows, cursor.RowID)
-			}
-		}
-	} else {
+	// Cleanup needs the stored cursors, not a live view. Legacy schema 1
+	// caches can have cursors without a recording start.
+	var p PerfLedger
+	missing, err := readLedger(PerfPath(cache), maxFile, &p)
+	if err != nil || !missing && (p.SchemaVersion < 1 || p.SchemaVersion > LedgerSchema ||
+		p.SchemaVersion > 1 && p.Since.IsZero()) {
 		return errors.New("performance history unreadable; retry clear")
+	}
+	var rows int64
+	for key, cursor := range p.Stores {
+		if strings.HasPrefix(key, toolid.LedgerSource(tool)+":") {
+			if cursor.RowID < 0 {
+				return errors.New("performance history unreadable; retry clear")
+			}
+			rows = max(rows, cursor.RowID)
+		}
 	}
 	c := LoadCleared(cache)
 	if err := c.check(); err != nil {

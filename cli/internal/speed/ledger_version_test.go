@@ -42,6 +42,38 @@ func TestAuditSpeedUnreadableAndTooLarge(t *testing.T) {
 	}
 }
 
+func TestClearDBLegacyPerformanceWatermark(t *testing.T) {
+	cache := t.TempDir()
+	seedPerf(t, cache, t0)
+	path := PerfPath(cache)
+	legacy := `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42},"opencode:b":{"rowid":70}}}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := LoadPerf(cache); ok {
+		t.Fatal("a ledger without a start time is not live history")
+	}
+	if err := MarkClearedDB(cache, "zai"); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadCleared(cache).DBRows; len(got) != 1 || got["zai"] != 42 {
+		t.Fatalf("wrong clear watermark: %v", got)
+	}
+	before := mustRead(t, ClearedPath(cache))
+	for _, broken := range []string{
+		`{`, `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":"bad"}}}`,
+		`{"schemaVersion":1,"stores":{"zcode:a":{"rowid":-1}}}`,
+		`{"schemaVersion":2}`, `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z"}`,
+	} {
+		if err := os.WriteFile(path, []byte(broken), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := MarkClearedDB(cache, "zai"); err == nil || string(mustRead(t, ClearedPath(cache))) != string(before) {
+			t.Errorf("accepted broken ledger or changed boundary: %s", broken)
+		}
+	}
+}
+
 func TestAuditInvalidBoundary(t *testing.T) {
 	for _, bad := range []string{"{", `{"schemaVersion":1,"tools":{"codex":"bad"}}`, "directory"} {
 		f := newFixture(t)
