@@ -3,15 +3,20 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/keychain"
+	"github.com/modelplan/modelplan/cli/internal/netproxy"
 )
 
 var claudeTestNow = time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
@@ -625,5 +630,193 @@ func TestClaudeProfileWithdrawnBeforeReply(t *testing.T) {
 	}
 	if ref := lookupSubscription(p.Cache, "claude-oauth", "synthetic-account-001\x00synthetic-org-001"); ref != "" {
 		t.Fatal("withdrawn profile left a lasting reference")
+	}
+}
+
+func seedClaudeReference(t *testing.T, cache string, at time.Time) string {
+	t.Helper()
+	const identity = "synthetic-account-001\x00synthetic-org-001"
+	ref := assignSubscription(cache, "claude-oauth", identity, at)
+	if ref == "" {
+		t.Fatal("missing prior reference")
+	}
+	return ref
+}
+
+func TestClaudeHiddenDuringProfileWithBusyConsent(t *testing.T) {
+	p := claudeTestPaths(t)
+	productionConsent(t, "claude", true)
+	fence := consent.Capture().Fence()
+	grant := p.ReaderAccess.Grants["claude"]
+	grant.Publish = func(write func() error) error { return consent.Publish(fence, write) }
+	p.ReaderAccess.Grants["claude"] = grant
+	ref := seedClaudeReference(t, p.Cache, claudeTestNow.Add(-2*time.Hour))
+	status := 200
+	var paths []string
+	claudeTestServer(t, &status, &paths)
+	hidden := map[string]bool{}
+	ctx := WithHiddenAccounts(context.Background(), p.Cache, func() map[string]bool { return hidden })
+	transport := nativeClient.Transport
+	nativeClient.Transport = readerFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/oauth/profile" {
+			hidden[ref] = true
+			held, release := make(chan struct{}), make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- consent.Publish(fence, func() error {
+					close(held)
+					<-release
+					return nil
+				})
+			}()
+			select {
+			case <-held:
+				t.Cleanup(func() {
+					close(release)
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				})
+			case err := <-done:
+				t.Errorf("could not hold consent lock: %v", err)
+				return nil, err
+			}
+		}
+		return transport.RoundTrip(req)
+	})
+	err := refreshManaged(ctx, p, "claude", claudeTestNow)
+	if !slices.Equal(paths, []string{"/api/oauth/profile"}) {
+		t.Fatalf("requests for hidden account: %v", paths)
+	}
+	// Keep the other publication open through the final cache write as well.
+	if !errors.Is(err, consent.ErrBusy) {
+		t.Fatalf("expected the final publication to find the lock held: %v", err)
+	}
+	s, err := loadReaderState(p.Cache, "claude")
+	if err != nil || len(s.Entries) != 0 {
+		t.Fatalf("saved a reading for the hidden account: %+v, %v", s, err)
+	}
+}
+
+func TestClaudeProfileAnswerBeforeUsageTimeoutKeepsBackoff(t *testing.T) {
+	p := claudeTestPaths(t)
+	productionConsent(t, "claude", true)
+	const scope = consent.ScopeClaudeAccountUsageSavedLogin
+	clock := claudeTestNow
+	claudeClock = func() time.Time { return clock }
+	var answered time.Time
+	ctx := netproxy.WithAnswerObserver(context.Background(), func() { answered = clock })
+	var requests []string
+	client := nativeClient
+	t.Cleanup(func() { nativeClient = client })
+	nativeClient = &http.Client{Transport: readerFixtureRoundTripper(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.URL.Path)
+		clock = clock.Add(time.Second)
+		if req.URL.Path == "/api/oauth/usage" {
+			return nil, context.DeadlineExceeded
+		}
+		profile := claudeProfileJSON("synthetic-account-001", "synthetic-org-001")
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(profile))}, nil
+	})}
+	for _, wait := range []time.Duration{10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour} {
+		start := clock
+		requests = nil
+		if err := ExecuteScopeRefresh(ctx, p, scope, start); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(requests, []string{"/api/oauth/profile", "/api/oauth/usage"}) || !answered.Equal(start.Add(time.Second)) {
+			t.Fatalf("requests %v, answer at %v", requests, answered)
+		}
+		floor := start.Add(readerFloor)
+		next := start.Add(wait)
+		for _, signal := range []time.Time{answered, clock} {
+			p.NetworkAnsweredAt = signal
+			plan, err := PlanScopeRefresh(p, scope, floor)
+			if err != nil || plan.Early || !plan.At.Equal(next) || NativeDue(p, floor) {
+				t.Fatalf("answer at %v, want a %v wait after timeout, got %+v, %v", signal, wait, plan, err)
+			}
+		}
+		p.NetworkAnsweredAt = answered
+		if err := ExecuteScopeRefresh(ctx, p, scope, floor); err != nil || len(requests) != 2 {
+			t.Fatalf("early read: %v, %v", requests, err)
+		}
+		clock = next
+	}
+	p.NetworkAnsweredAt = clock.Add(-time.Minute)
+	plan, err := PlanScopeRefresh(p, scope, p.NetworkAnsweredAt)
+	if err != nil || !plan.Early || !NativeDue(p, p.NetworkAnsweredAt) {
+		t.Fatalf("later answer did not end the wait: %+v, %v", plan, err)
+	}
+}
+
+func TestClaudeMissingReferenceDuringConsentConflict(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same login", true: "changed login"}[changed], func(t *testing.T) {
+			f := newClaudeSwitch(t, claudeTestPaths(t))
+			t.Setenv("MODELPLAN_IDENTITY", "off")
+			old, _ := f.read(t, f.first)
+			if old.Account == nil || old.Account.Subscription != nil {
+				t.Fatal("expected an older reading without a reference")
+			}
+			t.Setenv("MODELPLAN_IDENTITY", "")
+			grant := f.paths.ReaderAccess.Grants["claude"]
+			if changed {
+				writeClaudeCredential(t, grant.Profiles[0].Root, claudeRenewedToken, f.first.Add(48*time.Hour))
+				f.profile = claudeProfileJSON("synthetic-account-002", "synthetic-org-001")
+			}
+			f.requests = nil
+			busy := true
+			grant.Publish = func(write func() error) error {
+				if busy && len(f.requests) == 1 {
+					busy = false
+					return consent.ErrBusy
+				}
+				return write()
+			}
+			f.paths.ReaderAccess.Grants["claude"] = grant
+			e, in := f.read(t, f.reread)
+			if busy || len(f.requests) != 1 || !strings.HasPrefix(f.requests[0], "/api/oauth/profile ") || e.Status != "unavailable" {
+				t.Fatalf("reference conflict: requests %v, status %s", f.requests, e.Status)
+			}
+			if e.LoginChanged != changed {
+				t.Fatalf("login change recorded as %v, want %v", e.LoginChanged, changed)
+			}
+			if changed {
+				if e.Account != nil || len(in.Accounts) != 0 {
+					t.Fatal("another login inherited the reading")
+				}
+			} else {
+				requireClaudeCard(t, in, 20, f.first)
+			}
+		})
+	}
+}
+
+func TestClaudeMissingReferenceStopsBeforeUsage(t *testing.T) {
+	p := claudeTestPaths(t)
+	status := 200
+	var paths []string
+	claudeTestServer(t, &status, &paths)
+	grant := p.ReaderAccess.Grants["claude"]
+	busy := true
+	grant.Publish = func(write func() error) error {
+		// A competing publication holds the lock when the profile returns.
+		if busy && slices.Equal(paths, []string{"/api/oauth/profile"}) {
+			busy = false
+			return consent.ErrBusy
+		}
+		return write()
+	}
+	p.ReaderAccess.Grants["claude"] = grant
+	if err := refreshManaged(context.Background(), p, "claude", claudeTestNow); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(paths, []string{"/api/oauth/profile"}) {
+		t.Fatalf("requests without a reference: %v", paths)
+	}
+	s, err := loadReaderState(p.Cache, "claude")
+	if err != nil || len(s.Entries) != 1 || s.Entries[0].Status != "unavailable" || s.Entries[0].Account != nil ||
+		s.Failures != 1 || !s.NextAttemptAt.Equal(claudeTestNow.Add(10*time.Minute)) {
+		t.Fatalf("expected only a failure and ordinary back-off: %+v, %v", s, err)
 	}
 }

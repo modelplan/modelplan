@@ -22,7 +22,11 @@ import (
 const someoneElse = "fedcba9876543210"
 
 func hiding(cache string, ids ...string) context.Context {
-	return WithHiddenAccounts(context.Background(), cache, func(id string) bool { return slices.Contains(ids, id) })
+	hidden := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		hidden[id] = true
+	}
+	return WithHiddenAccounts(context.Background(), cache, func() map[string]bool { return hidden })
 }
 
 // recordRequests notes the path of every request the readers send from now on. answer nil keeps the
@@ -482,6 +486,34 @@ func TestHiddenToolWithoutAnAccountNameIsNotRead(t *testing.T) {
 				t.Fatal("a shown tool is not read at once")
 			}
 		})
+	}
+}
+
+func TestKiroHiddenDuringInitializeSendsNoUsageRequest(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "")
+	bin, log := fakeKiro(t, kiroUsage)
+	t.Setenv("MODELPLAN_KIRO", bin)
+	p := nativePaths(t)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	productionConsent(t, "kiro", true)
+	// The fake records initialize before answering it. From then on the app hides Kiro.
+	ctx := WithHiddenAccounts(context.Background(), p.Cache, func() map[string]bool {
+		calls, _ := os.ReadFile(log)
+		return map[string]bool{"kiro#runtime_rpc": bytes.Contains(calls, []byte("\ninitialize\n"))}
+	})
+	at := time.Now().UTC()
+	if err := RefreshNativeProviders(ctx, p, at, []string{"kiro"}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := kiroCalls(t, log); len(calls) != 2 || calls[1] != "initialize" {
+		t.Fatalf("expected only initialize, got %v", calls)
+	}
+	onlyNamed(t, shownInput(p, "kiro", at), "")
+	if !readerAttemptDue(p.Cache, "kiro", at) {
+		t.Fatal("the handshake alone should not delay the next usage read")
 	}
 }
 

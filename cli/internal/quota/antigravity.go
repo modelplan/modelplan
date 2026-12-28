@@ -863,6 +863,10 @@ func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
 				if w.UsedPercent != nil && *w.UsedPercent == 100 {
 					used := 100.0
 					session[blocked].UsedPercent = &used
+					// Without a reset of its own, the derived zero lasts only until the week resets.
+					if session[blocked].ResetsAt == nil {
+						session[blocked].ResetsAt = w.ResetsAt
+					}
 					break
 				}
 			}

@@ -1,13 +1,14 @@
 package advise
 
 import (
+	"bytes"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/advicestate"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/resetmark"
@@ -39,15 +40,15 @@ type BriefMark struct {
 
 // Armed is an advised window waiting for its reset.
 type Armed struct {
-	Key     string    `json:"key"` // the advice event key
-	Type    string    `json:"type"`
-	Source  string    `json:"source"`
-	Plan    string    `json:"plan,omitempty"`
-	Window  string    `json:"window"`
-	ResetAt time.Time `json:"resetAt"`
-	// Legacy fields retained for advice files shared with older versions.
+	Key             string    `json:"key"` // the advice event key
+	Type            string    `json:"type"`
+	Source          string    `json:"source"`
+	Plan            string    `json:"plan,omitempty"`
+	Window          string    `json:"window"`
+	SubscriptionRef string    `json:"subscriptionRef,omitempty"`
+	ResetAt         time.Time `json:"resetAt"`
+	// The window's own reset when an announced reset was advised.
 	WindowResetAt *time.Time `json:"windowResetAt,omitempty"`
-	Remaining     *float64   `json:"remaining,omitempty"`
 	// From: the configuration in use when this window was first advised on in this cycle; after
 	// the reset the user is pointed back to it. Nil in state written before 0.5.18 (then ★).
 	From *Config `json:"from,omitempty"`
@@ -64,7 +65,7 @@ type Config struct {
 
 const seenFor = 8 * 24 * time.Hour
 
-func path(cache string) string { return filepath.Join(cache, "observed", "advice.json") }
+func path(cache string) string { return advicestate.Path(cache) }
 
 // Load never fails: a missing or unreadable file is an empty state.
 func Load(cache string) *State {
@@ -80,7 +81,17 @@ func Load(cache string) *State {
 		}
 		s.Briefs = on.Briefs
 		s.Quotas = on.Quotas
-		s.Armed = on.Armed
+		for _, a := range on.Armed {
+			if a.SubscriptionRef == "" {
+				s.changed = true
+				continue
+			}
+			s.Armed = append(s.Armed, a)
+		}
+		// Rewrite older files once to remove the unused announced balance.
+		if bytes.Contains(b, []byte(`"remaining":`)) {
+			s.changed = true
+		}
 	}
 	return s
 }
@@ -89,7 +100,12 @@ func Load(cache string) *State {
 const stateLockWait = time.Second
 
 // ErrStateBusy means another process held the advice-state lock for the full wait.
-var ErrStateBusy = errors.New("advice state busy")
+var ErrStateBusy = advicestate.ErrStateBusy
+
+// NeedsSave reports whether this state has changes to persist.
+func (s *State) NeedsSave() bool {
+	return s.changed
+}
 
 // Save writes only when something changed, merging with what another process (the status
 // line and the hook run side by side) wrote in the meantime. The read, merge and rename hold
@@ -102,8 +118,28 @@ func (s *State) Save(cache string, now time.Time) error {
 // A zero or negative wait still attempts the lock once without blocking. A state loaded before a
 // `modelplan reset` is dropped without an error: saving it would bring the erased marks back.
 func (s *State) SaveWithLockWait(cache string, now time.Time, wait time.Duration) error {
-	if !s.changed {
-		return nil
+	unlock, err := s.lockForSave(cache, wait)
+	if err != nil || unlock == nil {
+		return err
+	}
+	defer unlock()
+	return s.saveLocked(cache, now)
+}
+
+// WaitForSave waits for a pending save's lock without writing or holding it
+// across output. Save must still acquire the lock and check for resets again.
+func (s *State) WaitForSave(cache string) error {
+	unlock, err := s.lockForSave(cache, stateLockWait)
+	if unlock != nil {
+		unlock()
+	}
+	return err
+}
+
+// A nil unlock and nil error mean there is nothing to save.
+func (s *State) lockForSave(cache string, wait time.Duration) (func(), error) {
+	if !s.NeedsSave() {
+		return nil, nil
 	}
 	if wait < 0 {
 		wait = 0
@@ -111,19 +147,16 @@ func (s *State) SaveWithLockWait(cache string, now time.Time, wait time.Duration
 		wait = stateLockWait
 	}
 	if err := os.MkdirAll(filepath.Dir(path(cache)), 0o700); err != nil {
-		return err
+		return nil, err
 	}
-	unlock, err := lockState(path(cache), wait)
-	if err == nil {
-		defer unlock()
-	}
+	unlock, err := advicestate.Lock(path(cache), wait)
 	if resetmark.Count(path(cache)+".lock") != s.resets {
-		return nil
+		if unlock != nil {
+			unlock()
+		}
+		return nil, nil
 	}
-	if err != nil {
-		return err
-	}
-	return s.saveLocked(cache, now)
+	return unlock, err
 }
 
 // saveLocked merges what is on disk and writes; the caller holds the state lock.
@@ -182,25 +215,7 @@ func (s *State) saveLocked(cache string, now time.Time) error {
 	}
 	s.prune(now)
 	b, _ := json.MarshalIndent(s, "", "  ")
-	p := path(cache)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(p), ".advice-*")
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(b, '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), p)
-	}
-	if err != nil {
-		os.Remove(f.Name())
-	}
-	return err
+	return advicestate.Write(path(cache), b)
 }
 
 func (s *State) prune(now time.Time) {
@@ -246,16 +261,20 @@ func (s *State) prune(now time.Time) {
 // within half an hour at the recent rate). Everything else (exhausted, switch back, peak hours,
 // cards, public resets) is about the account or the world and is said once.
 func ConfigKey(e Event) string {
+	key := e.Key
+	if e.AnnouncedAt != nil && e.Public != nil && e.Type != AnnouncedSurplus {
+		key += "|" + e.Public.ID + "|" + string(e.Outlook)
+	}
 	switch e.Type {
 	case WindowTight, ResetSoonSurplus, AnnouncedSurplus:
 	default:
-		return e.Key
+		return key
 	}
 	risk := ""
 	if e.Type == WindowTight && (e.RemainingPercent != nil && *e.RemainingPercent <= 10 || e.RunsOutInMinutes != nil && *e.RunsOutInMinutes <= 30) {
 		risk = "critical"
 	}
-	return strings.Join([]string{e.Key, e.Model, e.Effort, risk}, "|")
+	return strings.Join([]string{key, e.Model, e.Effort, risk}, "|")
 }
 
 // Task-start briefs a thread can be due.
@@ -330,11 +349,15 @@ func (s *State) arm(es []Event) {
 		if e.At == nil || (e.Type != ResetSoonSurplus && e.Type != WindowTight && e.Type != WindowExhausted && e.Type != AnnouncedSurplus) {
 			continue
 		}
+		// Without a verified subscription, a later restart cannot prove whose hint it was.
+		if e.subscriptionRef == "" {
+			continue
+		}
 		found := false
 		var from *Config
 		for _, a := range s.Armed {
 			found = found || a.Key == e.Key
-			if from == nil && a.From != nil && a.Source == e.Source && a.Plan == e.Plan && a.Window == e.Window && a.ResetAt.Equal(*e.At) {
+			if from == nil && a.SubscriptionRef == e.subscriptionRef && a.From != nil && a.Source == e.Source && a.Plan == e.Plan && a.Window == e.Window && a.ResetAt.Equal(*e.At) {
 				from = a.From
 			}
 		}
@@ -344,12 +367,7 @@ func (s *State) arm(es []Event) {
 		if from == nil && e.Model != "" {
 			from = &Config{Model: e.Model, Effort: e.Effort, Fast: e.Fast != nil}
 		}
-		var left *float64
-		if e.Type == AnnouncedSurplus && e.RemainingPercent != nil {
-			v := *e.RemainingPercent
-			left = &v
-		}
-		s.Armed = append(s.Armed, Armed{Key: e.Key, Type: e.Type, Source: e.Source, Plan: e.Plan, Window: e.Window, ResetAt: *e.At, WindowResetAt: e.windowReset, Remaining: left, From: from})
+		s.Armed = append(s.Armed, Armed{Key: e.Key, Type: e.Type, Source: e.Source, Plan: e.Plan, Window: e.Window, SubscriptionRef: e.subscriptionRef, ResetAt: *e.At, WindowResetAt: e.windowReset, From: from})
 		s.changed = true
 	}
 }
@@ -389,7 +407,7 @@ func (s *State) switchBack(r quota.Report, d *digest.Digest, now time.Time, answ
 		if (a.Type == AnnouncedSurplus && !landed[i]) || now.Before(a.ResetAt) || now.Sub(a.ResetAt) > a.lasts() {
 			continue
 		}
-		k := strings.Join([]string{a.Source, a.Plan, a.Window}, "|")
+		k := strings.Join([]string{a.Source, a.Plan, a.Window, a.SubscriptionRef}, "|")
 		prev, seen := latest[k]
 		switch {
 		case !seen:
@@ -475,14 +493,19 @@ func (e Event) InStatusLine(now time.Time) bool {
 }
 
 func accountFor(r quota.Report, a *Armed) *quota.Account {
+	if a.SubscriptionRef == "" {
+		return nil
+	}
 	var acct *quota.Account
 	for i := range r.Accounts {
-		if r.Accounts[i].Source == a.Source && r.Accounts[i].Plan == a.Plan {
-			if acct != nil && a.Type == AnnouncedSurplus {
-				return nil // an old plan-wide key cannot distinguish two subscriptions
-			}
-			acct = &r.Accounts[i]
+		candidate := &r.Accounts[i]
+		if candidate.Source != a.Source || candidate.Plan != a.Plan || verifiedSubscriptionRef(candidate) != a.SubscriptionRef {
+			continue
 		}
+		if acct != nil {
+			return nil
+		}
+		acct = candidate
 	}
 	return acct
 }

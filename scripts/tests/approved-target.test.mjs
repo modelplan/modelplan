@@ -11,8 +11,14 @@ import test, { after, before } from "node:test";
 import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
+import { readCaptures } from "../design-captures-plan.mjs";
 import { summary } from "../data-sync.mjs";
-import { REVERT_BRANCH } from "../train/red.mjs";
+import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
+import { render as ownerReport, tellReports } from "../train/owner-evidence.mjs";
+import { renderBody as hostedReport } from "../merge-gates/post-merge.mjs";
+import { hostedIssue } from "../rerun-once.mjs";
+import { alertIssue, alertText } from "../ci-pool/deferrals.mjs";
+import { followupIssue } from "../pr-review/codex-loop.mjs";
 import { revertBody } from "../train/revert.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
@@ -224,6 +230,31 @@ test("#3406: a row may lose names of the closing tag of its note together with p
   ]) f.passes(label, { [TABLE]: after, ...code() });
 });
 
+test("#3583: the rejection explains which changes may travel with product code", (t) => {
+  const f = fixture(t);
+  const log = f.fails("changed words", { [TABLE]: table(edit(ROWS, "old", { en: "Old" })), ...code() });
+  assert.match(log, /remove its `code_differs` mark/);
+  assert.match(log, /remove names from the closing `\[differs: \.\.\.\]` tag/);
+  assert.match(log, /add or replace engine scene names in `scene`/);
+});
+
+test("#3141: a row may name another engine scene together with product code, and nothing else with it", (t) => {
+  const f = fixture(t, { files: { [TABLE]: table(edit(ROWS, "used", { scene: "normal" })) } });
+  const named = edit(edit(ROWS, "used", { scene: "used_up" }), "old", { scene: "old_week" });
+  f.passes("a new and another scene", { [TABLE]: table(named), ...code() });
+  f.passes("a list of scenes", { [TABLE]: table(edit(named, "old", { scene: ["old_week", "old"] })), ...code() });
+  f.passes("a scene and a mark that goes", { [TABLE]: table(without(edit(named, "calm", { scene: "calm" }), "calm")), ...code() });
+  for (const [why, rows] of [
+    ["a scene and a changed word", edit(named, "old", { en: "Old" })],
+    ["a scene and a new mark", edit(named, "old", { code_differs: "Code differs." })],
+    ["a lost scene", ROWS],
+    ["words in the place of a scene", edit(ROWS, "old", { scene: "Shows the old week" })],
+    ["no name", edit(ROWS, "old", { scene: null })],
+    ["an empty list", edit(ROWS, "old", { scene: [] })],
+    ["another new field", edit(named, "old", { action: "none" })],
+  ]) f.fails(why, { [TABLE]: table(rows), ...code() });
+});
+
 test("#3406: any other change of a tagged note fails", (t) => {
   const f = fixture(t, { files: { [TABLE]: table(TAGGED) } });
   const text = "Code writes another sentence.";
@@ -286,10 +317,17 @@ test("#3052: target files alone pass, however they change", (t) => {
     "desktop/tests/shared/states/quota-view.mjs": "view\n",
     "desktop/tests/cockpit/browser/quota-states.spec.mjs": "spec\n",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WidgetStateTableTests.swift": "test\n",
-    "desktop/native/tools/ci/design-capture-registry.json": "{}\n",
+    "desktop/native/tools/ci/design-captures.d/example.json": "{}\n",
     "desktop/official-visuals/cockpit-baselines/README.md": "pictures\n",
     "desktop/cockpit/README.md": "cockpit\n",
     "source-policy.json": "{}\n",
+  });
+});
+
+test("#3645: observation self-tests may travel with a state table change", (t) => {
+  fixture(t).passes("table and self-tests", {
+    [TABLE]: table(edit(ROWS, "old", { en: "13m ago" })),
+    "desktop/native/verification/ObservationSelfTests.swift": "test\n",
   });
 });
 
@@ -542,10 +580,47 @@ test("#3052: ISSUE_CHECK=off also covers a rule that does not load", (t) => {
 // The bodies as their generators write them.
 const PIN = /gh pr create --head "\$b" .* --body "([^"]+)"/.exec(read(".github/workflows/codexbar-pin.yml"))?.[1].replaceAll("$V", "0.40.0");
 const SHA = "a".repeat(40);
+
+test("#3981: every automated issue passes the PR gate's Done when check", async (t) => {
+  const run = { id: 1, path: ".github/workflows/train.yml", head_sha: SHA, head_branch: "main", event: "push", status: "completed" };
+  const latest = { sha: SHA, run: 1, keys: ["gui"] };
+  const deferred = [{ pr: 2, sha: SHA, run: 1 }];
+  const bodies = {
+    "red main": renderIncident({ green: SHA, red: SHA, latest: SHA, run: 1, attempt: 1, failed: [{ key: "gui", cls: "product" }] }, REPO),
+    "owner evidence": ownerReport({ latest, since: 0, candidates: [] }, REPO),
+    "hosted legs": hostedReport([{ sha: SHA, workflow: "ci", job: "mac", conclusion: "failure", run_id: 1 }], REPO),
+    "hosted retry": hostedIssue({ ...run, run_attempt: 2 }, "retry limit").body,
+    "nightly GUI": alertIssue(deferred, alertText(deferred), 1).body,
+    "review follow-up": followupIssue(REPO, 2, { claim: "Missing check", path: "file.js", commentId: 3, sev: "P2" }).body,
+  };
+  const gh = {
+    all: async () => [],
+    post: async (path, issue) => { if (path === "/issues") bodies.performance = issue.body; },
+  };
+  const judge = async () => ({ train: { reports: [{ key: "perf", conclusion: "failure", runner: "mac", attempt: 1 }] } });
+  await tellReports({ gh, order: [SHA], trains: [run], judge, repo: REPO });
+  assert.ok(bodies.performance);
+
+  const { doc, error } = parseWorkflowYaml(read(".github/workflows/route-selectors-weekly.yml"));
+  assert.ok(doc, error);
+  const step = doc.jobs.compare.steps.find((s) => s.run?.includes("gh issue create"));
+  const dir = mkdtempSync(join(tmpdir(), "weekly-issue-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "report.txt"), "Selector changed");
+  const mock = 'gh() { if [[ "$2" == create ]]; then cat "$RUNNER_TEMP/body.md"; fi; }';
+  bodies.weekly = execFileSync("bash", ["-c", mock + "\n" + step.run], {
+    env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CODE: "10", RUN_URL: "https://example.org/run" }, encoding: "utf8",
+  });
+
+  const rejected = Object.keys(bodies).filter((name) => !hasDoneWhen(bodies[name]));
+  assert.deepEqual(rejected, []);
+  assert.match(bodies["red main"], /## Done when\n+The repair is on main and the next train is green in the failed leg\./);
+});
+
 const GENERATED = [
   { ref: "data/sync-0.27.24-51789194923", bot: true, body: summary({ version: "0.27.24", previous: "0.27.10", changes: [{ name: "a.json", what: "2 values changed" }] }) },
   { ref: "deps/codexbar-v0.40.0", bot: true, body: PIN },
-  { ref: REVERT_BRANCH(12, SHA), bot: false, body: revertBody({ plan: { pr: 12, sha: SHA, red: SHA, green: SHA, run: 1, attempt: 2, legs: [] }, pull: { body: "Closes #5" }, incidentUrl: `https://github.com/${REPO}/issues/9`, why: "only merge", repo: REPO }) },
+  { ref: REVERT_BRANCH(12, SHA), bot: true, body: revertBody({ plan: { pr: 12, sha: SHA, red: SHA, green: SHA, run: 1, attempt: 2, legs: [] }, pull: { body: "Closes #5" }, incidentUrl: `https://github.com/${REPO}/issues/9`, why: "only merge", repo: REPO }) },
 ];
 
 test("#3052: the three generated pull requests pass without an issue; the same body on another branch is red", (t) => {
@@ -575,10 +650,62 @@ test("#3052: the three generated pull requests pass without an issue; the same b
   assert.equal(isExempt({ ref: "claude/work", own: true, bot: true }), false);
 });
 
+test("#3781: the author token's recorded train revert passes at its exact head only", (t) => {
+  const f = fixture(t);
+  const { ref, body } = GENERATED[2];
+  f.merge({ [ADR]: "new\n", ...code() }, {}, { from: `modelplan/${ref}` });
+  const head = f.git("rev-parse", "HEAD^2");
+  const base = f.git("rev-parse", "HEAD^1");
+  f.git("update-ref", "refs/remotes/origin/main", base);
+  const pr = { ...pull(7, body, "OPEN", { ref }), headRefOid: head };
+  const state = { green: SHA, red: SHA, latest: SHA, run: 1, attempt: 2,
+    attribution: { kind: "culprit", culprit: { pr: 12, sha: SHA } }, revertPr: 7, revertHead: head };
+  const incident = (over = {}) => ({
+    ...issue(9, { body: renderIncident({ ...state, ...over }, REPO), milestone: null }),
+    author: { __typename: "Bot", login: "github-actions" },
+  });
+  const events = [pullEvent(body, { ref }), { merge_group: { base_sha: base } }];
+  for (const event of events) {
+    serve(world({ pulls: [pr], issues: [incident()] }));
+    const accepted = f.step(event);
+    assert.equal(accepted.status, 0, accepted.log);
+    assert.match(accepted.log, /not asked, opened by a workflow of this repository/);
+    const off = f.step(event, { ISSUE_CHECK: "off" });
+    assert.equal(off.status, 0, off.log);
+    assert.match(off.log, /Approved target of #7: not asked, opened by a workflow of this repository/);
+    serve(world({ pulls: [{ ...pr, headRefOid: SHA }], issues: [incident()] }));
+    assert.equal(f.step(event).status, 1, "a later push requires the ordinary checks");
+    assert.match(f.step(event, { ISSUE_CHECK: "off" }).log, /changes the approved target/);
+    for (const invalid of [incident({ revertPr: 8 }), incident({ revertHead: SHA }), incident({ revertHead: null }),
+      { ...incident(), author: pr.author }]) {
+      serve(world({ pulls: [pr], issues: [invalid] }));
+      const rejected = f.step(event);
+      assert.equal(rejected.status, 1, rejected.log);
+      assert.match(rejected.log, /names no issue/);
+      assert.match(rejected.log, /changes the approved target/);
+    }
+  }
+});
+
+test("#3645: a person on a train revert branch still needs both checks", (t) => {
+  const f = fixture(t);
+  const from = { ref: REVERT_BRANCH(12, SHA), bot: false };
+  f.merge({ [ADR]: "new\n", ...code() }, {}, { from: `modelplan/${from.ref}` });
+  serve(world({ pulls: [pull(7, "Refs #5", "OPEN", from)] }));
+  const result = f.step(pullEvent("Refs #5", from));
+  assert.equal(result.status, 1, result.log);
+  assert.match(result.log, /names no issue/);
+  assert.match(result.log, /changes the approved target/);
+  const off = f.step(pullEvent("Refs #5", from), { ISSUE_CHECK: "off" });
+  assert.equal(off.status, 1, off.log);
+  assert.match(off.log, /changes the approved target/);
+  assert.doesNotMatch(off.log, /names no issue/);
+});
+
 test("#3052: the workflows still open their pull requests from the exempt branches", () => {
   assert.match(read(".github/workflows/data-sync.yml"), /branch="data\/sync-\$version-\$GITHUB_RUN_ID"/);
   assert.match(read(".github/workflows/codexbar-pin.yml"), /b="deps\/codexbar-v\$V"/);
-  assert.equal(isExempt({ ref: REVERT_BRANCH(12, SHA), own: true }), true);
+  assert.equal(isExempt({ ref: REVERT_BRANCH(12, SHA), own: true, bot: true }), true);
 });
 
 test("#3052: the current body counts, not the event's, and a closed pull request is not asked", (t) => {
@@ -714,6 +841,14 @@ test("#3052: an error on an issue that is only mentioned costs no other issue it
   g.green("the event's old issue", world({ issues: [issue(5), issue(9)], errors: [refused(9)] }), "Closes #9");
 });
 
+test("#3613: an incomplete issue does not hide a closed issue in the same merge group read", (t) => {
+  const f = queued(t);
+  const result = f.run(pair({ issues: [{ ...issue(5), blockedBy: null }, issue(6, { state: "CLOSED" })] }));
+  assert.match(result.log, /::warning [^\n]*an incomplete answer for #5/);
+  assert.match(result.log, /::error [^\n]*Pull request #8: Issue #6 is closed/);
+  assert.equal(result.status, 1, result.log);
+});
+
 test("#3052: an error on the issue a body names is a failed read of that issue", (t) => {
   const f = queued(t);
   const passed = f.run(pair({ errors: [refused(5)] }));
@@ -786,7 +921,7 @@ test("#3052: what counts as target and as product code", () => {
   // What only tests, lists or describes.
   for (const path of ["desktop/tests/cockpit/fixture.mjs", "desktop/native/ModelPlanSettings/Tests/A.swift", "desktop/native/ShellTests/A.swift",
     "desktop/native/ModelPlanCredentialAgent/tools/tests/a.py", "clients/swift/W/Tests/A.swift", "cli/internal/a_test.go",
-    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-capture-registry.json",
+    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-captures.d/example.json",
     "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift", "desktop/native/tools/ci/gui_test_selection.py",
     "desktop/native/tools/ci/native_test_partition.py", "desktop/native/tools/ci/test_native_test_partition.py",
     "desktop/official-visuals/cockpit-baselines/README.md", "desktop/cockpit/README.md", "desktop/README.md", "cli/README.md",
@@ -839,7 +974,7 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(mac([PICTURE, "desktop/official-visuals/theme.css"]), "mac=true", "other visuals still do");
   // #3032: the pull request Mac job (compile, tests, captures) starts on every pull request and decides for itself, so
   // its decision is read here, not the paths list of a trigger.
-  const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+  const registry = readCaptures();
   const job = (paths, over = {}) => decide({ pr: { draft: false, labels: [], body: "", ...over }, paths, registry, event: "pull_request" });
   for (const paths of [TARGETS, ...TARGETS.map((path) => [path])]) {
     for (const over of [{}, { labels: [{ name: "pictures" }] }, { draft: true, labels: [{ name: "pictures" }] }]) {

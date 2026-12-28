@@ -15,7 +15,19 @@ public struct EngineResetEventWording: Sendable {
         event.isResetCredit ? (english ? "Official extra reset" : "官方额外重置") : (english ? "Official limit reset" : "官方额度重置")
     }
 
-    public func title(_ event: EngineResetEvent, now: Date) -> String {
+    /// Keep the date and clock together on the wrapping card. Notifications use ordinary spaces.
+    func cardTitle(_ event: EngineResetEvent, arrivedAt: Date?, now: Date) -> String {
+        guard english, let since = arrivedAt else { return title(event, arrivedAt: arrivedAt, now: now) }
+        let at = time(since, now: now).replacingOccurrences(of: " ", with: "\u{00A0}")
+        return "Reset on this account since " + at
+    }
+
+    public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
+        // #3494: what this account's own reading shows, with or without a public confirmation, and only about this account.
+        if let since = arrivedAt {
+            let at = time(since, now: now)
+            return english ? "Reset on this account since \(at)" : "本账号 \(at) 起已重置"
+        }
         if event.status == "confirmed" {
             // b8-owner-73: the time the confirmation arrived, in plain words ("20:40 收到确认"); the state is the line's own tag.
             let at = event.confirmedAt ?? event.publishedAt
@@ -42,16 +54,16 @@ public struct EngineResetEventWording: Sendable {
         }
     }
 
-    /// D466: the card's second line for a confirmed banked reset: when it was issued and where it went. The reset only
-    /// adds to the Reserve; no window was reset.
+    /// D466: the card's second line for a confirmed banked reset: when it was issued. The reset only adds
+    /// a spare reset; no window was reset.
     public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
         let at = pastTime(event.confirmedAt ?? event.publishedAt, now: now)
-        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 reset, now in Reserve" : at + " 发放，你多了 1 次重置，已在储备里"
+        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 spare reset" : at + " 发放，可用重置次数 +1"
     }
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.
     public func bankedUnverifiedDetail() -> String {
-        english ? "Confirmed publicly · this Mac has not read the new count yet" : "官方已确认 · 本机尚未读到新增次数"
+        ""
     }
 
     /// b8-owner-73: the card's second line, said once. An announcement counts down to its deadline; a confirmation says what
@@ -67,8 +79,10 @@ public struct EngineResetEventWording: Sendable {
     public enum Reading: Sendable, Equatable {
         /// The reading is current and shows no change yet.
         case notSeen
-        /// The reading is current and shows the change (a new weekly period, a larger reserve count).
+        /// The reading is current and shows the change (the engine's arrival, a larger reserve count).
         case observed
+        /// The reading is current, and the engine cannot say whether the reset has arrived.
+        case cannotTell
         /// The reading is out of date, so a change cannot be told either way.
         case stale
         /// The account cannot be read now.
@@ -76,16 +90,18 @@ public struct EngineResetEventWording: Sendable {
     }
 
     public func detail(_ event: EngineResetEvent, reading: Reading, now: Date) -> String {
-        if event.status == "confirmed" {
+        // #3494: an arrival is said with or without a confirmation, and then there is no deadline left to wait for.
+        if event.status == "confirmed" || reading == .observed {
             switch reading {
-            case .unreadable: return english ? "This Mac cannot read the account; the change is to be checked" : "本机读不到，账户变化待核对"
+            case .unreadable: return english ? "This Mac cannot read the account; the change is to be checked" : "本机读不到，账号变化待核对"
+            case .cannotTell: return ""
             case .stale: return english ? "This Mac's reading is out of date; the change is to be checked" : "本机读数过期，变化待核对"
             case .observed:
                 if event.isResetCredit { return bankedConfirmedDetail(event, now: now) }
                 return english ? "This Mac now reads the new weekly period" : "本机已读到新的每周周期"
             case .notSeen:
                 if event.isResetCredit { return bankedUnverifiedDetail() }
-                return english ? "This Mac's weekly limit has not shown a reset yet" : "本机每周额度尚未见重置"
+                return english ? "This Mac's weekly limit has not shown a reset yet" : "本机读到的每周额度还没重置"
             }
         }
         guard let through = event.scheduledThrough else { return "" }
@@ -110,7 +126,7 @@ public struct EngineResetEventWording: Sendable {
         return english ? "Your balance is the local reading" : "余量以本机读数为准"
     }
 
-    /// One notification, on confirmation only.
+    /// One notification for the whole row, on confirmation.
     public func notification(_ event: EngineResetEvent, rose: Bool) -> (title: String, body: String) {
         let title = event.isResetCredit ? (english ? "Codex banked resets confirmed" : "Codex 额外重置已确认")
                                         : (english ? "Codex limit reset confirmed" : "Codex 额度重置已确认")
@@ -133,7 +149,7 @@ public struct EngineResetEventWording: Sendable {
     }
     /// Today: "今天 00:29" / "Today 00:29"; another day: the day and the clock. Forecast times in the future on the
     /// same day keep the plain clock ("预计 13:04–15:00 之间").
-    private func time(_ date: Date, now: Date) -> String {
+    func time(_ date: Date, now: Date) -> String {
         calendar.isDate(date, inSameDayAs: now) ? clock(date) : day(date) + " " + clock(date)
     }
     /// "今天 16:00" / "明天 16:00" / "12月5日 16:00" (English: Today / Tomorrow / Dec 5).

@@ -19,14 +19,16 @@ const CapabilitySurfacesV1 = "surfacesV1"
 
 type SurfacesConfig struct {
 	State appserver.Backend
+	// GlanceOpened records a look for the scheduler after the query passes validation.
+	GlanceOpened func()
 	// Peaks reads the published peak windows from the verified local cache; nil means none are known.
 	Peaks func(context.Context, appserver.View, time.Time) ([]wire.CockpitPeak, error)
-	// Spent reads today's estimated spend by subscription from the admitted local usage records; nil means none is known.
-	Spent func(context.Context, appserver.View, time.Time) (map[string]float64, error)
+	// Spent reads today's and seven days' estimated spend by subscription from the admitted local usage records; nil means none is known.
+	Spent func(context.Context, appserver.View, time.Time) (map[string]float64, map[string]float64, error)
 	Now   func() time.Time
 }
 
-// SurfacesHandler answers from the current view. It starts no reader and stores nothing.
+// SurfacesHandler answers from the current view and can signal a look to the scheduler.
 func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 	if config.State == nil {
 		return appserver.Handler{}, protocol(wire.CodeInternal)
@@ -47,6 +49,9 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 		if view.Stamp != stamp {
 			return appserver.Reply{}, protocol(wire.CodeConsentChanged)
 		}
+		if p.GlanceOpened != nil && *p.GlanceOpened && p.At == nil && config.GlanceOpened != nil {
+			config.GlanceOpened()
+		}
 		in := surfaces.Input{Projection: view.Projection, Params: p, Zone: zone, Now: config.Now()}
 		// Only a client that opted into reset events gets them; no surfaces client declares the third-party fallback.
 		if view.ResetEvents != nil && appserver.ResetEventsEnabled(ctx) {
@@ -61,7 +66,7 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 			}
 		}
 		if config.Spent != nil {
-			if in.SpentToday, err = config.Spent(ctx, view, in.Now); err != nil {
+			if in.SpentToday, in.SpentSevenDays, err = config.Spent(ctx, view, in.Now); err != nil {
 				return appserver.Reply{}, err
 			}
 		}
@@ -70,7 +75,7 @@ func SurfacesHandler(config SurfacesConfig) (appserver.Handler, error) {
 		}
 		scopes := append([]string{}, view.Scopes...)
 		sort.Strings(scopes)
-		return appserver.Reply{Stamp: stamp, Scopes: scopes, Data: surfaces.Build(in)}, nil
+		return appserver.Reply{Stamp: stamp, Scopes: scopes, Data: surfaces.BuildQuery(in)}, nil
 	}}, nil
 }
 
@@ -83,7 +88,7 @@ func surfacesParams(raw json.RawMessage) (p wire.SurfacesQueryParams, zone *time
 	}
 	var presence map[string]json.RawMessage
 	null := func(key string) bool { return bytes.Equal(bytes.TrimSpace(presence[key]), []byte("null")) }
-	if json.Unmarshal(raw, &presence) != nil || null("seen") || null("at") {
+	if json.Unmarshal(raw, &presence) != nil || null("seen") || null("glanceOpened") || null("at") {
 		return p, nil, invalid
 	}
 	lists := [][]string{p.Order, p.Hidden}

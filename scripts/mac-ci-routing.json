@@ -8,7 +8,7 @@
       "via": "trusted-mac",
       "os": "macos-latest",
       "reason": "GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted",
-      "snapshot": "0468d4e956a80603"
+      "snapshot": "e9d23be328788d7f"
     },
     {
       "workflow": "desktop.yml",
@@ -17,7 +17,7 @@
       "via": "trusted-mac",
       "os": "macos-latest",
       "reason": "ownerGui classes cannot pass on a hosted Mac (signature, Keychain or a system permission of the signed app)",
-      "snapshot": "2bbabfa728b8f70d"
+      "snapshot": "ab456200e1737141"
     },
     {
       "workflow": "desktop.yml",

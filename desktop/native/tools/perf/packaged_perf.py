@@ -25,10 +25,11 @@ import shutil
 import signal
 import subprocess
 import sys
-import tarfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "verification/walkthrough"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "distribution"))
+import source_cli  # noqa: E402
 import packaged_fixtures as fixtures  # noqa: E402
 import walkthrough as walk  # noqa: E402
 from perf_report import REQUIRED, stats  # noqa: E402
@@ -43,6 +44,7 @@ FAILURES_BEFORE_REFRESH = 4
 MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every 30 seconds.
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
+RETRY = re.compile(r"\[retry\] (pressed reason=[a-z-]+|request|reply|failed)\b")
 READER = re.compile(r"\breader tool=codex (state=.*)$")
 
 
@@ -50,25 +52,11 @@ class MeasurementError(Exception):
     """A value could not be measured; the message is printed as the reason."""
 
 
-# Engine archives
-
 def build_archives(subject: Path, out: Path) -> None:
-    out.mkdir(parents=True, exist_ok=False)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=subject, text=True).strip()
-    version = json.loads((subject / "codex/cli-pin.json").read_text())["version"] + "+perf." + commit[:12]
-    checksums = []
-    for arch in ("arm64", "amd64"):
-        folder = out / f"modelplan_darwin_{arch}"
-        folder.mkdir()
-        subprocess.run(["go", "build", "-trimpath", "-ldflags", "-X main.version=" + version,
-                        "-o", str(folder.resolve() / "modelplan"), "./cmd/modelplan"], cwd=subject / "cli", check=True,
-                       env={**os.environ, "GOOS": "darwin", "GOARCH": arch, "CGO_ENABLED": "0"})
-        shutil.copyfile(subject / "cli/THIRD-PARTY-NOTICES.md", folder / "THIRD-PARTY-NOTICES.md")
-        archive = out / f"{folder.name}.tar.gz"
-        with tarfile.open(archive, "w:gz") as writer:
-            writer.add(folder, arcname=folder.name)
-        checksums.append(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}")
-    (out / "checksums.txt").write_text("\n".join(checksums) + "\n")
+    sha = os.environ.get("SUBJECT_SHA")
+    if sha is None:
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=subject, text=True).strip()
+    source_cli.build_archives(subject, sha, out, perf=True)
 
 
 # Process sampling
@@ -162,7 +150,9 @@ def fresh_at(lines: list[str]) -> float | None:
 def after_press(asked: int, lines: list[str]) -> str:
     """What followed a press that brought no reading: it tells a press that asked nothing from a read that failed (#3344)."""
     states = [match[1] for match in map(READER.search, lines) if match]
-    return f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
+    result = f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
+    stages = [match[1] for match in map(RETRY.search, lines) if match]
+    return result + "; Retry: " + (", ".join(stages[-5:]) or "no action logged")
 
 
 def saw_fresh(lines: list[str], tool: str) -> bool:
@@ -239,22 +229,8 @@ class Session:
             time.sleep(0.05)
 
     def finish_first_run(self) -> None:
-        ui = self.ui
-        ui.op_await({"target": "ax:firstRun.done", "timeout": 60})
-        ui.op_awaitAbsent({"target": "ax:firstRun.doneReason", "timeout": 30})
-        ui.op_park({})
-        ui.op_when({"present": "ax:firstRun.login", "then": [{"op": "press", "by": "id", "value": "firstRun.login"}]})
-        ui.op_when({"present": "ax:scope.firstRun.pickOne",
-                    "then": [{"op": "click", "target": "ax^:scope.firstRun.tool."}, {"op": "wait", "seconds": 0.5}]})
-        ui.op_press({"by": "id", "value": "firstRun.done"})
-        ui.op_awaitAbsent({"target": "ax:firstRun.done", "timeout": 20})
-        ui.op_park({})
-        try:
-            ui.op_await({"target": "ax:tour.skipInvite", "timeout": 20})
-            ui.op_press({"by": "id", "value": "tour.skipInvite"})
-        except walk.WalkthroughError:
-            pass  # A build without the invitation has nothing to skip.
-        ui.op_park({})
+        """The stand-in readers are allowed before the launch, so the page only has to be closed."""
+        self.ui.close_first_run(60)
 
     def open_retry(self) -> str:
         """Find the failed row's Retry button on the Subscriptions page in Settings."""

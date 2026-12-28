@@ -130,6 +130,32 @@ test('a model seen only in local counts is a used model on the comparison page, 
   }
 });
 
+test('D391 All keeps subscription-free Qwen counts alongside Codex, except for hidden or forgotten sources', async t => {
+  const { engineProviders } = await import('../fidelity/fixtures.mjs');
+  const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const { setHiddenMembers } = await import('../../../cockpit/.tmp/compiled/src/members.js');
+  const now = Date.parse('2026-11-04T12:00:00Z');
+  const data = engineProviders()['codex-comparison'].display;
+  const reader = engineProviders()['qwen-local-counts'].display;
+  const [source] = reader.history.localCounts;
+  const [model] = reader.details.publication.models;
+  data.projection.rows.push(...reader.projection.rows);
+  data.details.publishedModels.push(model);
+  data.history = reader.history;
+  const rows = quotaRows(data, now);
+  const ids = all => modelKeys(data, rows, 'today', now, all).map(key => key.model.id);
+  const codex = ids(false);
+  assert.ok(codex.length);
+  assert.deepEqual(ids(true), [...codex, model.id]);
+
+  t.after(() => setHiddenMembers([]));
+  setHiddenMembers([source.source]);
+  assert.deepEqual(ids(true), codex);
+  setHiddenMembers([]);
+  data.history.localCounts = [{ ...source, subscriptionRef: 'fedcba9876543210' }];
+  assert.deepEqual(ids(true), codex);
+});
+
 test('a local count with a full model list marks no model as unused', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows, modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
@@ -267,6 +293,85 @@ const countScene = async () => {
   return { data, rows, source, published, count, usage, detail };
 };
 
+test('#4055 a sole unverified account sees tool-wide counts in Usage and Models in every range', async () => {
+  const { data, rows, source } = await countScene();
+  const now = new Date(2026, 10, 4, 12).getTime();
+  const afterMidnight = new Date(2026, 10, 5, 0, 1).getTime();
+  const [selected] = rows;
+  selected.account.subscriptionRef = null;
+  selected.id = 'fixture';
+  data.subscriptions = [];
+  data.history.subscriptions = [];
+  source.subscriptionRef = null;
+  const blank = () => '';
+  for (const [range, key, tokens] of [['today', 'today', 42], ['7d', 'recent7d', 72], ['30d', 'recent30d', 93]]) {
+    source[key] = { measure: 'reader-total', tokens, models: [{ model: 'unknown', tokens }] };
+    for (const [locale, label] of [['en', 'all use on this Mac'], ['zh-CN', '本机全部用量']]) {
+      const page = usageHTML(data, rows, rows, selected, [], now, now, range, locale, blank, blank, () => 'SHARE');
+      assert.ok(page.top.includes(label));
+      assert.match(page.top, new RegExp('data-reading-value="' + tokens + '"'));
+      assert.doesNotMatch(page.top, /unknown|SHARE|\$/);
+      assert.doesNotMatch(page.lower, new RegExp(tokens + ' token'));
+      const renderModels = instant => createModelsPage().render({ screenPage: 3, detected: [], local: name => name.en }, {
+        model: { data }, now: instant, range, appearance: { locale }, rows, selected, models: [], preview: null,
+      });
+      const models = renderModels(now);
+      assert.ok(models.top.includes(label));
+      assert.ok(models.top.includes(String(tokens)));
+      const retained = renderModels(afterMidnight).top;
+      if (range === 'today') {
+        assert.ok(!retained.includes(label));
+        assert.ok(!retained.includes(String(tokens)));
+        continue;
+      }
+      const usage = usageHTML(data, rows, rows, selected, [], afterMidnight, now, range, locale, blank, blank, blank);
+      const date = locale === 'en' ? 'As of Nov 4' : '截至 11月4日';
+      assert.ok(usage.lower.includes(date), range);
+      assert.ok(retained.includes(label), range);
+      assert.ok(retained.includes(String(tokens)), range);
+      assert.ok(retained.includes(date), range);
+    }
+  }
+  source.today = { measure: '', tokens: null, models: [] };
+  assert.deepEqual(localCountWindows(data, rows, selected, 'today'), []);
+});
+
+test('#4055 a second account keeps tool-wide counts in All even when only one account is visible', async () => {
+  const { data, rows, source, count, usage } = await countScene();
+  count(0, 42);
+  const [first] = rows;
+  assert.match(usage('en', first).lower, /42 token/);
+  assert.doesNotMatch(usage('en', first).top, /all use on this Mac/);
+  source.subscriptionRef = null;
+  const second = { ...first, id: 'second', account: { ...first.account, subscriptionRef: null } };
+  first.row.accounts.push(second.account);
+  for (const selected of [first, second]) {
+    assert.deepEqual(localCountWindows(data, [selected], selected, 'today'), []);
+    assert.doesNotMatch(usage('en', selected).top, /data-reading-value="42"/);
+  }
+  assert.match(usage('en', undefined).top, /data-reading-value="42"/);
+});
+
+test('#4055 a tool count stays outside measured subscription usage, cost and shares', async () => {
+  const { data, rows, source, count, usage, published } = await countScene();
+  const { quotaUsageView } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage-data.js');
+  const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const [selected] = rows;
+  source.subscriptionRef = null;
+  count(40, 2);
+  const measured = { state: 'measured', tokens: 15, unit: 'output', estimatedUsd: 0.5 };
+  data.history.subscriptions = [{ subscriptionRef: selected.id, sources: [], usage: { today: measured } }];
+  const page = usage('en', selected);
+  assert.match(page.top, /all use on this Mac/);
+  assert.doesNotMatch(page.top, /Counted Model|Share |\$/);
+  assert.match(page.lower, /15 output tokens/);
+  assert.doesNotMatch(page.lower, /57 output tokens/);
+  const { values } = quotaUsageView(data, rows, true, 'today');
+  assert.deepEqual(values.get(selected.id), { tokens: 15, unit: 'output', usd: 0.5 });
+  const keys = modelKeys(data, rows, 'today', Date.parse('2026-11-04T12:00:00Z'), false);
+  assert.ok(!keys.some(key => key.model.id === published.id));
+});
+
 test('a selected subscription totals its own count and says when models are not listed', async () => {
   const { rows, count, usage } = await countScene();
   count(12_600, 400_000);
@@ -308,5 +413,9 @@ test('a page that lists a local count draws no share', async () => {
   rows.push({ ...rows[0], id: other, account: { ...rows[0].account, subscriptionRef: other } });
   assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">Share /);
   data.history.localCounts = [];
+  // Removing the local count leaves the first subscription without a reading.
+  assert.doesNotMatch(usage('en', undefined).top, /te-usage-caption">Share /);
+  const zero = { ...measured, tokens: 0 };
+  data.history.subscriptions.push({ subscriptionRef: rows[0].id, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
   assert.match(usage('en', undefined).top, /te-usage-caption">Share /);
 });

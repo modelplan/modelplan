@@ -58,11 +58,28 @@ public enum TECancelSource: String, CaseIterable, Sendable {
   case escape
 }
 
-/// The five effort levels of the tier knob, in knob order.
-public enum TEEffortLevel: Int, CaseIterable, Comparable, Sendable {
-  case low = 0, medium, high, xhigh, max
+/// Only the five printed levels have a lamp and a label target. Other stops belong to one model's ladder.
+public enum TEEffortLevel: CaseIterable, Comparable, Hashable, Sendable {
+  case low, medium, high, xhigh, max
+  case unmarked(index: Int, label: String, angle: Double)
 
-  public static func < (a: TEEffortLevel, b: TEEffortLevel) -> Bool { a.rawValue < b.rawValue }
+  public static let allCases: [TEEffortLevel] = [.low, .medium, .high, .xhigh, .max]
+
+  public init?(rawValue: Int) {
+    guard Self.allCases.indices.contains(rawValue) else { return nil }
+    self = Self.allCases[rawValue]
+  }
+
+  /// Printed scale index, or the model's ladder index for an unmarked level.
+  public var rawValue: Int {
+    if case .unmarked(let index, _, _) = self { return index }
+    return Self.allCases.firstIndex(of: self)!
+  }
+
+  public static func < (a: TEEffortLevel, b: TEEffortLevel) -> Bool {
+    let knob = TEControlParameters.d26.knob
+    return knob.angle(of: a) < knob.angle(of: b)
+  }
 
   /// The printed scale label and the fidelity-trace value.
   public var code: String {
@@ -72,6 +89,7 @@ public enum TEEffortLevel: Int, CaseIterable, Comparable, Sendable {
     case .high: return "H"
     case .xhigh: return "XH"
     case .max: return "MAX"
+    case .unmarked(_, let label, _): return label
     }
   }
 
@@ -82,7 +100,8 @@ public enum TEEffortLevel: Int, CaseIterable, Comparable, Sendable {
 
   /// The level n steps away, clamped to L…MAX.
   public func moved(by n: Int) -> TEEffortLevel {
-    TEEffortLevel(rawValue: Swift.min(TEEffortLevel.max.rawValue, Swift.max(0, rawValue + n)))!
+    if case .unmarked = self { return self }
+    return TEEffortLevel(rawValue: Swift.min(TEEffortLevel.max.rawValue, Swift.max(0, rawValue + n)))!
   }
 }
 

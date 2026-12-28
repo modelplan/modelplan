@@ -64,7 +64,7 @@ test("(b) wiring: a dispatch, a rerun and a reserved candidate keep every leg", 
   const { jobs } = doc("train.yml");
   assert.equal(jobs.plan.needs, undefined, "no job in front of plan: a skipped one would skip every leg");
   assert.deepEqual(silentlySkipped(jobs), []);
-  assert.equal(jobs.plan.steps.length, 1);
+  assert.deepEqual(jobs.plan.steps.map((s) => s.name), ["Record the train commit", "Ordinary train skips hosted performance"]);
   assert.equal(jobs["native-headless"].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
   assert.equal(doc("train.yml").on.push, undefined);
   assert.equal(jobs["shadow-scope"], undefined);
@@ -93,6 +93,11 @@ test("(a) wiring: only a scheduled run waits; a failed check runs the job; a rel
   assert.deepEqual(perf["train-idle"].permissions, { contents: "read", actions: "read" });
   assert.equal(perf["reader-perf-macos"].if, "${{ !cancelled() && (github.event_name != 'schedule' || needs.train-idle.outputs.busy != 'true') }}");
   assert.equal(perf["packaged-app"].if, perf["reader-perf-macos"].if, "the packaged job yields the hosted Macs too");
+  // #3163: one hosted Mac at a time, so a dispatch cannot take three of the five from the merge queue
+  for (const job of ["reader-perf-macos", "packaged-app"]) {
+    assert.deepEqual(perf[job].concurrency, { group: "reader-perf-hosted-mac", queue: "max", "cancel-in-progress": false });
+    assert.equal(perf[job].needs, "train-idle", "a job run again repeats no other");
+  }
   const walk = doc("test-build-walkthrough.yml").jobs;
   for (const jobs of [perf, walk]) assert.deepEqual(silentlySkipped(jobs), []);
   assert.equal(walk.resolve.needs, undefined);

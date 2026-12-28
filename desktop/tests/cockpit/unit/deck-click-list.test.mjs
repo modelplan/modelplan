@@ -13,11 +13,7 @@ const matches = (row, scene) => new RegExp('^(?:' + row.scenes + ')$').test(scen
 /** Actions a part of the hull has in the native Deck, and the list's name for that part. */
 const hull = { close: 'key-close', all: 'key-all', next: 'key-next', alerts: 'key-alert', model3: 'key-model-more', page3: 'key-page-models', dial: 'knob-cap', effort: 'tier-L-lamp' };
 /** Actions the native Deck never shows. */
-const exempt = {
-  expand: 'Glance only: the key that opens the Deck',
-  'glance-open': 'Glance only: a row of its list',
-  'consent-to-deck': 'Glance only: the disclosure hands over to the Deck',
-};
+const exempt = {};
 
 test('every action of the TE page has a click-list row or a stated exemption', () => {
   const source = readdirSync(skin, { recursive: true }).filter(name => name.endsWith('.ts'))

@@ -172,9 +172,13 @@ func TestAdviceErrorRecordLockIsHeld(t *testing.T) {
 func TestHeldDataLockStopsTheReset(t *testing.T) {
 	for _, name := range dataLocks {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			// t.Setenv does not go with t.Parallel, so this uses the lock step on its own plan.
-			data := filepath.Join(t.TempDir(), "modelplan")
+			// Apply takes the profile's reader lock even for a data-only plan.
+			// Give each case its own settings folder so only its data lock can block it.
+			h := home(t)
+			if err := os.MkdirAll(filepath.Dir(consent.Path()), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			data := filepath.Join(h, dataDir(t, h))
 			state, lock := put(t, data, "state.json"), filepath.Join(data, "observed", name)
 			if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
 				t.Fatal(err)

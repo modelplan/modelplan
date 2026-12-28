@@ -20,16 +20,7 @@ import { escapeHTML as html } from './tape.js';
 const icons = ['M1 2h12v2H1zm0 4h9v2H1zm0 4h6v2H1z', 'M1 8h3v5H1zm5-3h3v8H6zm5-4h3v12h-3z',
   'M2 7h4l5-5m-5 5l5 5m-2-10h3v3m-3 7h3V9', 'M2 11l3-5 3 3 4-7M2 11h.5m3-5h.5m3 3h.5m4-7h.5',
   'M2 3l5 5 5-5M2 11h10', 'M3 5l4 4 4-4', ''];
-// Prototype compact keys: an outlined window (14 pt, 1.2 stroke) with a filled part. 7: the Deck is open elsewhere, the title bar;
-// 8: 展开 / Expand, a small window inside.
-const windowMarks: Record<number, string> = {
-  7: '<rect x="1" y="2" width="12" height="2.6" fill="currentColor"/>',
-  8: '<rect x="2.8" y="3.8" width="5" height="4" fill="currentColor"/>',
-};
-export const icon = (index: number) => windowMarks[index] ?
-  `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-    <rect x="1" y="2" width="12" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/>${windowMarks[index]}
-  </svg>` : index === 6 ?
+export const icon = (index: number) => index === 6 ?
   `<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
     <rect x="4" y="2" width="8" height="12" rx="1" fill="currentColor"/>
     <path d="M8 4.6v4.6M8 11v.6" stroke="var(--te-alert-ink)" stroke-width="1.6" stroke-linecap="round"/>
@@ -47,8 +38,43 @@ const detents = [
   ['MAX', 120, 'max', 542, 501.1, 29.7, true],
 ] as const;
 
-export function dialAngle(effort: string | null | undefined) {
-  return detents.find(([, , id]) => id === effort)?.[1] ?? 0;
+const markAngle = (effort: string) => detents.find(([, , id]) => id === effort)?.[1];
+
+export function scaleAngle(angle: number) {
+  return Math.max(detents[0][1], Math.min(detents[detents.length - 1][1], angle));
+}
+
+// Keep the printed marks fixed. Divide the space between them in ladder order,
+// using the ends of the scale for unmarked tiers before or after the marks.
+export function ladderAngles(efforts: readonly string[]) {
+  const angles = efforts.map(effort => markAngle(effort) ?? NaN);
+  const first = angles.findIndex(Number.isFinite);
+  if (first < 0) return []; // With no marks the dial is disabled.
+
+  // Beyond an occupied end, keep distinct drag steps while the needle stays at the stop.
+  const last = angles.length - 1;
+  let lastMark = last;
+  while (!Number.isFinite(angles[lastMark])) lastMark--;
+  const { detentDeg } = teParams.knobAddendum.values;
+  if (first > 0) angles[0] = Math.min(detents[0][1], angles[first] - first * detentDeg);
+  if (lastMark < last) angles[last] = Math.max(detents[detents.length - 1][1], angles[lastMark] + (last - lastMark) * detentDeg);
+
+  let left = 0;
+  for (let right = 1; right <= last; right++) {
+    if (!Number.isFinite(angles[right])) continue;
+    const step = (angles[right] - angles[left]) / (right - left);
+    for (let i = left + 1; i < right; i++) angles[i] = angles[left] + step * (i - left);
+    left = right;
+  }
+  return angles;
+}
+
+export function dialAngle(effort: string | null | undefined, ladder?: ModelKey['ladder']) {
+  if (!effort) return 0;
+  const mark = markAngle(effort);
+  if (mark !== undefined) return mark;
+  const index = ladder?.efforts.indexOf(effort) ?? -1;
+  return ladder && index >= 0 ? scaleAngle(ladderAngles(ladder.efforts)[index] ?? 0) : 0;
 }
 
 export function buildControls(c: TE) {
@@ -64,14 +90,14 @@ export function buildControls(c: TE) {
       aria-label="${label}"></button>`).join('');
   c.root.className = 'te-deck private-content';
   c.root.dataset.role = 'te-deck';
-  c.root.dataset.form = c.form;
+  c.root.dataset.form = 'deck';
   c.root.style.transformOrigin = '50% 0';
   c.root.innerHTML = `<div class="te-chassis" aria-hidden="true"></div><div class="te-face" aria-hidden="true"></div>
     <i class="te-brand" data-grid aria-hidden="true"></i>
     <svg class="te-wordmark" width="120" height="24" aria-label="ModelPlan"><text data-role="wordmark" x="0" y="20">ModelPlan</text></svg>
     <div class="te-range" data-grid role="group">${rangeInk()}<i class="te-range-thumb" aria-hidden="true"><i class="te-range-lit">${rangeInk()}</i></i>${COCKPIT_RANGES.map(key => c.button('te-range-key', key)).join('')}<i class="te-range-ghost" aria-hidden="true"></i></div>
     ${c.button('te-close', 'close')}${c.button('te-all', 'all')}
-    ${c.glance ? '' : Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
+    ${Array.from({length: PAGE_SIZE}, (_, index) => c.button('te-subscription', String(index), 'te-sub')).join('')}
     ${c.button('te-next', 'next')}${c.button('te-alert', 'alerts')}
     <div class="te-screen" data-grid data-role="te-screen"></div>
     <div class="te-pages">${tePageNames.en.map((_, index) => c.button('te-page-key', 'page' + index)).join('')}</div>
@@ -83,8 +109,7 @@ export function buildControls(c: TE) {
       <svg class="te-dial-scale" width="580" height="528">${dialLabels}</svg>
       ${dialLamps}
     </div>
-    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"></button>${dialKeys}
-    ${c.glance ? c.button('te-expand', 'expand') : ''}`;
+    <button class="te-dial" data-grid data-role="te-dial" data-act="dial" type="button"></button>${dialKeys}`;
 }
 
 /** The dial, its detent scale and the finish of the deck; returns the effort shown on the dial. */
@@ -95,7 +120,7 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   const displayedEffort = (!c.holdingDial ? c.preview : null) ?? key?.base ?? null;
   const detent = detents.findIndex(([, , tier]) => tier === displayedEffort);
   const face = c.root.querySelector<HTMLElement>('.te-dial-face')!;
-  face.style.setProperty('--te-detent', (dial.disabled ? 0 : detents[detent]?.[1] ?? 0) + 'deg');
+  face.style.setProperty('--te-detent', (dial.disabled ? 0 : dialAngle(displayedEffort, key?.ladder)) + 'deg');
   c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
     label.classList.toggle('current', index === detent);
     label.classList.toggle('observed', detents[index][2] === key?.current);
@@ -124,10 +149,10 @@ export function paintFinish(c: TE) {
 
 export function synchronizeActivityLamps(c: TE) {
   if (!c.active || c.root.dataset.reduceMotion === 'true') return;
-  // Both web forms join the native widget's wall-clock cycle, including after returning from occlusion.
+  // The page joins the native widget's wall-clock cycle, including after returning from occlusion.
   const now = Date.now(), timeline = document.timeline.currentTime;
   if (typeof timeline !== 'number') return;
-  for (const lamp of c.root.querySelectorAll('.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-glance-run-dot')) {
+  for (const lamp of c.root.querySelectorAll('.te-sub[data-running=true][aria-pressed=false] .te-running-lamp')) {
     for (const animation of lamp.getAnimations()) {
       const duration = animation.effect?.getTiming().duration;
       if (typeof duration === 'number' && duration > 0) animation.startTime = timeline - now % duration;

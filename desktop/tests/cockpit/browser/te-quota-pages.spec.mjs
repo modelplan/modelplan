@@ -31,13 +31,27 @@ async function open(page, scenario, theme, locale, edit, form = 'deck') {
 
 test.use({ timezoneId: 'UTC' });
 
+test('#3165 Quota All highlights the dash for the focused numbered key', async ({ page }) => {
+  await open(page, 'normal', 'day', 'en');
+  const rows = page.locator('.te-quota-home-row[data-lcd-key]');
+  const ticks = rows.locator(role('quota-home-tick'));
+  await expect(rows.first()).toBeVisible();
+  await expect(ticks).toHaveCount(await rows.count());
+  const key = page.locator('[data-role=te-subscription][data-act="0"]');
+  const tick = page.locator('[data-lcd-key="0"]').locator(role('quota-home-tick'));
+  await expect(tick).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await key.focus();
+  await expect(tick).toHaveCSS('background-color', 'rgb(240, 240, 236)');
+  await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
 test('Q-10, #2990: a selected failure keeps the last valid numbers in grey, as All does', async ({ page }) => {
   await open(page, 'read-failed', 'day', 'zh-CN');
   const claude = page.locator('.te-quota-home-row').filter({ hasText: 'Claude Code' });
   await expect(claude.locator(role('reading-number'))).toHaveCount(2);
   await page.keyboard.press('2');
   await expect(page.locator('.te-lower')).toContainText('没有读取权限');
-  await expect(page.locator('.te-lower')).toContainText('上面是那时读到的数，已经变灰');
+  await expect(page.locator('.te-lower')).toContainText('灰色数字是上次读到的');
   await expect(page.locator('.te-top .te-home-single.stale').locator(role('reading-number'))).toHaveCount(2);
   await expect(page.locator('.te-top [data-reading-value]')).toHaveCount(0);
 });
@@ -98,7 +112,7 @@ for (const [from, to] of [['en', 'zh-CN'], ['zh-CN', 'en']]) {
 
   test(`CKP-10 a reset mark note follows the language from ${from} to ${to}`, async ({ page }) => {
     // The sentence is the lane label, the word for a reset and the word for where it came from.
-    const words = { en: 'Codex · Reset · publication', 'zh-CN': 'Codex · 重置 · 公告汇编' };
+    const words = { en: 'Codex · Reset · publication', 'zh-CN': 'Codex · 重置 · 公告汇总' };
     const at = new Date(now + 3_600_000).toISOString();
     const { receive, settings } = await open(page, 'normal', 'day', from, data => ({ ...data, details: { ...data.details,
       resetEvents: [{ version: 1, id: 'note-language', rowId: 'codex', provider: 'openai', status: 'announced', kind: 'direct_reset',
@@ -158,7 +172,7 @@ test('S-08 failed subscriptions can be hidden and restored', async ({ page }) =>
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'dismiss' });
   expect(await show({ ...cursor, dismissed: true, actions: ['restore'] })).toBe(true);
   await expect(row).toHaveAttribute('data-hidden', 'true');
-  await expect(row).toContainText('隐藏 · 不读');
+  await expect(row).toContainText('已隐藏 · 已停止读取');
   await row.getByRole('button', { name: '显示 Cursor' }).click();
   expect(await page.evaluate(() => window.sent)).toContainEqual({ action: 'manage', key: 'cursor', value: 'restore' });
 });
@@ -173,7 +187,7 @@ test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', as
     await expect(five.locator('.te-warning')).toHaveCount(scenario === 'warning' ? 1 : 0);
     if (scenario === 'unknown-reset') {
       await expect(five).toContainText('时间未知');
-      await expect(five).not.toContainText('恢复');
+      await expect(five).not.toContainText(/恢复(?!时间)/);
       await expect(five.locator('.needle')).toHaveCount(0);
     }
   }

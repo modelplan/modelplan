@@ -21,11 +21,11 @@ import ModelPlanWire
         var now: @MainActor () -> Date
         var addSubscription: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
+        var deckPlace: @MainActor () -> CGPoint? = { nil }
     }
 
-    /// The word on the second key today (`expand` in desktop/cockpit/src/strings/te/common.ts). D935 renames it, with #2635
-    /// for every place that writes it.
-    static func panelWord(chinese: Bool) -> String { chinese ? "展开" : "Expand" }
+    /// D935: the same word whether the Deck is open or closed.
+    static func panelWord(chinese: Bool) -> String { chinese ? "完整面板" : "Full panel" }
 
     let environment: Environment
     var route: ((TEEntry) -> Void)?
@@ -97,13 +97,18 @@ import ModelPlanWire
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
         for row in surface.rows where !row.memberId.isEmpty { names[row.memberId] = chinese ? row.name.zh : row.name.en }
-        let alerts = environment.alerts(names, now, chinese)
+        var alerts = environment.alerts(names, now, chinese)
+        if let opened {
+            alerts.hasNewerAlerts = !Set(alerts.ids).isSubset(of: opened.ids)
+                || (alerts.update != nil && alerts.update != opened.update)
+        }
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
                                 unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
         interaction.show(next.elements.compactMap { element in
             element.action.map { TEGlanceInteraction.Control(target: element.target, action: $0) }
         })
+        next.deckPlace = environment.deckPlace()
         next.hovered = interaction.hovered
         next.pressed = interaction.pressed
         next.focused = interaction.focused
@@ -198,6 +203,8 @@ import ModelPlanWire
         for element in next?.elements ?? [] {
             if let tooltip = element.tooltip, !tooltip.isEmpty { tips[addToolTip(element.frame, owner: self, userData: nil)] = tooltip }
         }
+        // A conclusion without a subject has no control, so no element carries its tooltip.
+        if let words = next?.conclusionTip { tips[addToolTip(TEGlanceFace.summaryFrame, owner: self, userData: nil)] = words }
         NSAccessibility.post(element: self, notification: .layoutChanged)
     }
 

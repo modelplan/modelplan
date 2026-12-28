@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 export const REFERENCE_FILE = fileURLToPath(new URL('./snapshot/source.json', import.meta.url));
 export const DIR_ENV = 'TE_PROTO_DIR';
+export const EVIDENCE_NOTE = 'Prototype evidence for pages without a state table. For design review, use the state table, approved pictures and params.json in that order (docs/design-reference.md).';
 const HASH = /^[0-9a-f]{64}$/;
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 

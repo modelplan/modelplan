@@ -527,6 +527,7 @@ export type WireCockpitUsageBinding = {
   readonly "pricedTokens": number;
   readonly "reason"?: "signed_out_at_read" | "two_accounts" | "before_cutoff" | "imported_without_session";
   readonly "sessions": number;
+  readonly "slots"?: ReadonlyArray<number>;
   readonly "source": string;
   readonly "state": "bound" | "unbound" | "ambiguous";
   readonly "subscriptionRef": string | null;
@@ -720,6 +721,12 @@ export type WireQuotaAvailabilityNotice = {
   readonly "showWithAvailable"?: boolean;
 };
 
+export type WireQuotaBalance = {
+  readonly "amount": WireText;
+  readonly "label": WireText;
+  readonly "read": WireText;
+};
+
 export type WireQuotaCell = {
   readonly "scoped"?: boolean;
   readonly "windowId"?: string;
@@ -728,6 +735,7 @@ export type WireQuotaCell = {
 export type WireQuotaDisplay = {
   readonly "availabilityNotice"?: WireQuotaAvailabilityNotice;
   readonly "available": boolean;
+  readonly "balance"?: WireQuotaBalance;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
   readonly "from"?: string;
   readonly "headline"?: WireQuotaHeadline;
@@ -872,6 +880,7 @@ export type WireWindow = {
   readonly "id": string;
   readonly "label": WireText;
   readonly "limitKey": string;
+  readonly "mcpRemaining"?: number | null;
   readonly "modelScope"?: WireModelScope;
   readonly "nextChangeAt"?: string;
   readonly "observedAt": string | null;
@@ -3578,6 +3587,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "minimum": 0,
         "type": "integer"
       },
+      "slots": {
+        "items": {
+          "type": "integer"
+        },
+        "maxItems": 24,
+        "type": "array"
+      },
       "source": {
         "type": "string"
       },
@@ -4688,6 +4704,26 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "QuotaBalance": {
+    "additionalProperties": false,
+    "properties": {
+      "amount": {
+        "$ref": "#/$defs/Text"
+      },
+      "label": {
+        "$ref": "#/$defs/Text"
+      },
+      "read": {
+        "$ref": "#/$defs/Text"
+      }
+    },
+    "required": [
+      "label",
+      "amount",
+      "read"
+    ],
+    "type": "object"
+  },
   "QuotaCell": {
     "additionalProperties": false,
     "properties": {
@@ -4709,6 +4745,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "available": {
         "type": "boolean"
+      },
+      "balance": {
+        "$ref": "#/$defs/QuotaBalance"
       },
       "cells": {
         "items": {
@@ -5582,6 +5621,17 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "limitKey": {
         "type": "string"
+      },
+      "mcpRemaining": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "minimum": 0
       },
       "modelScope": {
         "$ref": "#/$defs/ModelScope"
