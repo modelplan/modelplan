@@ -49,7 +49,7 @@ export function jobRows(rows) {
 export function decide({ pr, paths, registry, event }) {
   const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
   const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
-  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length }))
+  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length, labels: pr.labels }))
     return { mac: false, captures: false, why: "no changed file can affect the Mac build or its tests (the web cockpit has its Linux checks), or only the approved target changed (#3052), and no capture is declared" };
   if (event === "pull_request" && pr.draft && !(pictures && (native || declares(pr.body))))
     return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change or a declared capture does)" };
@@ -112,8 +112,10 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   if (pr.base.ref === "main") return git("merge-base", "origin/main", sha).trim();
 
   const membership = await readStackMembership({ gh, repo, pr });
-  const [parent, upper] = membership.stack?.members ?? [];
-  if (membership.state !== "success" || upper?.number !== Number(number) || parent.sha !== pr.base.sha) {
+  const members = membership.stack?.members ?? [];
+  const index = members.findIndex(m => m.number === Number(number));
+  const parent = members[index - 1];
+  if (membership.state !== "success" || !parent || parent.sha !== pr.base.sha) {
     throw new Error(`PR #${number}: ${membership.why ?? "base is not main: retarget it to main, then re-run this run"}`);
   }
 

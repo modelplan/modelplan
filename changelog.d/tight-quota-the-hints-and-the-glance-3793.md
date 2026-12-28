@@ -1,0 +1,1 @@
+Quota hints and the Glance now show a nearby announced reset for tight or used-up quotas. Advice compares recent usage with the announced deadline and explains that the reset may depend on account coverage.

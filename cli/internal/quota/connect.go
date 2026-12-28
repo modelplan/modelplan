@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/advicestate"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
@@ -212,6 +213,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
 	saved := savedManualKeyProviders(p.Cache)
+	if saved != nil {
+		saved[toolid.OpenCodeGo] = openCodeGoManualPresence(p.Cache, admission, saved[toolid.OpenCodeGo])
+	}
 	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
 		if _, configured := by[provider]; !configured && saved[provider] != "" {
 			by[provider] = Selection{Provider: provider, Backend: BackendNative, Origin: "manual-key"}
@@ -276,14 +280,16 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 			if saved[x.Provider] == ManualKeyMigrationNeeded {
 				x.Read = "saved key migration needed"
 			}
-			if x.KeyEnv != "" {
+			if x.Provider == toolid.OpenCodeGo && hiddenOpenCodeGoProjection(p) != nil {
+				x.KeySet = true
+			} else if x.KeyEnv != "" {
 				// Only whether a source is there; the value stays where it is.
 				// PRIV-05a: OpenCode Go's key variable is looked at only under the key scope (D529).
 				envSource := x.Provider != "opencodego" || openCodeGoKeyScopeAllowed(policy, mode)
 				x.KeySet = envSource && os.Getenv(x.KeyEnv) != "" || saved[x.Provider] != ""
 				if x.Provider == "opencodego" && !x.KeySet && policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
-					x.KeySet = openCodeGoStorePresent()
+					x.KeySet = p.openCodeGoStorePresent()
 				}
 			}
 			switch {
@@ -514,6 +520,16 @@ func waitForCleanupLocks(wait time.Duration, locks ...func() (func(), bool)) (fu
 	}
 }
 
+func forgetAdvice(p Paths, tool string) error {
+	if tool != toolid.Codex && tool != toolid.Claude {
+		return nil
+	}
+	if err := p.eraseGuard.Check(); err != nil {
+		return err
+	}
+	return advicestate.Forget(p.Cache, tool, cleanupLockWait)
+}
+
 func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope string) error {
 	admission, err := consent.ReaderLockWait()
 	if err != nil {
@@ -539,7 +555,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		if tool == "codex" {
 			forgetCodexRollouts()
 		}
-		return nil
+		return forgetAdvice(p, tool)
 	}
 	locks := []string{"native.lock", "codexbar.lock", "cycles.lock", "pace.lock"}
 	if tool == "codex" {
@@ -706,7 +722,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	return nil
+	return forgetAdvice(p, tool)
 }
 
 // Caller holds the reader and native locks. Preserve the other Z.ai scope and the

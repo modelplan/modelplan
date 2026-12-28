@@ -15,12 +15,6 @@ type Capability struct {
 	Limitation string  `json:"limitation,omitempty"`
 }
 
-// Presence describes the provisional command and path checks, in detector order.
-type Presence struct {
-	Order    int      `json:"order"`
-	Commands []string `json:"commands"`
-	Paths    []string `json:"paths"`
-}
 type LocalizedText struct {
 	EN string `json:"en"`
 	ZH string `json:"zh"`
@@ -30,7 +24,6 @@ type ProviderDescriptor struct {
 	SessionDisplay     bool                  `json:"sessionDisplay"`
 	FirstRunTitle      bool                  `json:"firstRunTitle"`
 	DisplayAliases     map[string]string     `json:"displayAliases,omitempty"`
-	FirstRunPresence   *Presence             `json:"firstRunPresence,omitempty"`
 	FirstRunDisclosure *LocalizedText        `json:"firstRunDisclosure,omitempty"`
 	ReadDisclosure     *LocalizedText        `json:"readDisclosure,omitempty"`
 	Regions            []string              `json:"regions"`
