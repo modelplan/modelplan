@@ -85,7 +85,7 @@ type accountSnap struct {
 	// Only from consecutive reads under this snapshot's own account and grant.
 	ResetReadings   []ResetReading        `json:"resetReadings,omitempty"`
 	loginCurrent    func() bool           // In-memory publication fence for a saved sign-in.
-	bindingConflict bool                  // The attempted read named another account, even if it has no local reference yet.
+	bindingConflict bool                  // The attempted read ruled out the previous subscription.
 	Admission       *consent.CaptureStamp `json:"admission,omitempty"`
 	SchemaVersion   int                   `json:"schemaVersion"`
 	ObservedAt      time.Time             `json:"observedAt"`
@@ -1222,6 +1222,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		failed := &accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: status, Error: reason, ErrorCode: code, Route: route}
 		if resp != nil {
 			failed.loginCurrent = resp.loginCurrent
+			failed.bindingConflict = resp.noSubscription
 			if resp.identity != "" {
 				ref := lookupSubscription(cache, "codex-account", resp.identity)
 				failed.bindingConflict = ref == "" || ref != previous.binding().evidence.Ref
@@ -1338,6 +1339,7 @@ type rlResponse struct {
 	RateLimits           *rlSnapshot            `json:"rateLimits"`
 	RateLimitsByLimitID  map[string]*rlSnapshot `json:"rateLimitsByLimitId"`
 	identity             string                 // from account/read; never cached
+	noSubscription       bool                   // account/read explicitly reported null or an API key
 	withheld             bool                   // the account is hidden: no usage was asked for
 	models               []string               // model/list: model ids only; empty when unanswered
 	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
@@ -1481,13 +1483,13 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	}
 	hidden := hiddenAccountsOf(ctx)
 	hasExclusions := hidden != nil && len(hidden.hidden()) > 0
-	identity := ""
+	identity, noSubscription := "", false
 	// Establish the identity before the limits request. Hidden accounts must
 	// still be screened before any usage is requested.
 	if hasExclusions || !IdentityOff() {
 		raw, err := codexAccountRead(send, wait)
 		if err == nil {
-			identity = codexIdentity(raw)
+			identity, noSubscription = codexIdentity(raw)
 		}
 		if hidden != nil {
 			// An error, or an answer that names no account: either may be the hidden one.
@@ -1495,7 +1497,7 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 				if err == nil {
 					err = codeError("rpc_error", "rpc_error")
 				}
-				return nil, err
+				return &rlResponse{noSubscription: noSubscription}, err
 			}
 			if hidden.codex(identity) {
 				return &rlResponse{identity: identity, withheld: true}, nil
@@ -1504,8 +1506,9 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	}
 	// An account observed before a failed request can disprove continuity.
 	// Only matching reads on both sides can verify a successful request.
+	observed := &rlResponse{identity: identity, noSubscription: noSubscription}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
-		return &rlResponse{identity: identity}, codeError("closed", "closed")
+		return observed, codeError("closed", "closed")
 	}
 	rpcMessage = ""
 	raw, err := wait(2)
@@ -1523,13 +1526,13 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 		}
 		rpcMessage = ""
 		if snap == nil {
-			return &rlResponse{identity: identity}, err
+			return observed, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
 	} else if blackboxAnswer(ctx, "codex.rpc_rate_limits", 0, "application/json", raw); json.Unmarshal(raw, &r) != nil {
 		// An answer whose fields this reader cannot decode: the CLI speaks another protocol
 		// version (review macrevb-1316-2), so it is schema_changed and another CLI may be tried.
-		return &rlResponse{identity: identity}, codexProtocolError{codeError("schema_changed", "schema_changed")}
+		return observed, codexProtocolError{codeError("schema_changed", "schema_changed")}
 	}
 	if IdentityOff() {
 		return &r, nil
@@ -1537,7 +1540,7 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	// Only bind limits to an account observed on both sides of the request.
 	if identity != "" {
 		if raw, err := codexAccountRead(send, wait); err == nil {
-			if codexIdentity(raw) != identity {
+			if after, _ := codexIdentity(raw); after != identity {
 				return nil, errCodexAccountChanged
 			}
 			r.identity = identity
@@ -1630,19 +1633,29 @@ func askCodexModels(send func(any) error, wait func(int) (json.RawMessage, error
 	}
 }
 
-// codexIdentity: the signed-in ChatGPT account (its e-mail, as Codex reports it), "" for an API
-// key login or none.
-func codexIdentity(raw json.RawMessage) string {
+// codexIdentity distinguishes an explicit non-subscription from an unreadable
+// or incomplete account reply. Neither supplies a ChatGPT email.
+func codexIdentity(raw json.RawMessage) (email string, noSubscription bool) {
 	var a struct {
-		Account *struct {
-			Type  string `json:"type"`
-			Email string `json:"email"`
-		} `json:"account"`
+		Account json.RawMessage `json:"account"`
 	}
-	if json.Unmarshal(raw, &a) != nil || a.Account == nil || a.Account.Type == "apiKey" {
-		return ""
+	if json.Unmarshal(raw, &a) != nil || len(a.Account) == 0 {
+		return "", false
 	}
-	return strings.ToLower(strings.TrimSpace(a.Account.Email))
+	if string(a.Account) == "null" {
+		return "", true
+	}
+	var account struct {
+		Type  string `json:"type"`
+		Email string `json:"email"`
+	}
+	if json.Unmarshal(a.Account, &account) != nil {
+		return "", false
+	}
+	if account.Type == "apiKey" {
+		return "", true
+	}
+	return strings.ToLower(strings.TrimSpace(account.Email)), false
 }
 
 func snapFrom(r *rlResponse, now time.Time) *accountSnap {

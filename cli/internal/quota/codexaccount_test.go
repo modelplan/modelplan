@@ -812,6 +812,64 @@ func TestCodexConsentWithdrawnBeforePluginsRetryStartsNothingMore(t *testing.T) 
 	}
 }
 
+func TestCodexSessionBindingAfterAccountReadAndQuotaFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		keep        bool
+	}{
+		{"signed out", `{"id":3,"result":{"account":null}}`, false},
+		{"API key", `{"id":3,"result":{"account":{"type":"apiKey"}}}`, false},
+		{"identity error", `{"id":3,"error":{"code":-32000,"message":"synthetic"}}`, true},
+		{"identity timeout", `{"id":3,"error":{"code":-32000,"message":"timeout"}}`, true},
+		{"missing account field", `{"id":3,"result":{}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			cache := t.TempDir()
+			t.Setenv("CODEX_HOME", t.TempDir())
+			writeCodexAuth(t, CodexHome(), map[string]any{})
+			ctx := context.Background()
+			good, _ := fakeCodex(t, acctResponse)
+			if err := RefreshCodexAccount(ctx, cache, good, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			ref := CodexSubscription(cache, acctNow)
+			if ref == "" {
+				t.Fatal("missing initial account")
+			}
+			bad := codexStub(t, filepath.Join(t.TempDir(), "codex"), "", codexInitOK,
+				`{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":"invalid"}}}}`, "")
+			script, err := os.ReadFile(bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := strings.Replace(string(script), `{"id":3,"result":{"account":null}}`, tc.reply, 1)
+			if err := os.WriteFile(bad, []byte(reply), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			at := acctNow.Add(time.Hour)
+			if err := RefreshCodexAccount(ctx, cache, bad, at); err == nil || loadAccount(cache).ErrorCode != "schema_changed" {
+				t.Fatal("expected failed quota read")
+			}
+			got, since := CodexSessionBinding(cache, at)
+			if tc.keep && (got != ref || !since.Equal(acctNow)) || !tc.keep && (got != "" || !since.IsZero()) {
+				t.Errorf("during failure: account %q since %v", got, since)
+			}
+			at = at.Add(time.Hour)
+			if err := RefreshCodexAccount(ctx, cache, good, at); err != nil {
+				t.Fatal(err)
+			}
+			wantSince := at
+			if tc.keep {
+				wantSince = acctNow
+			}
+			if got, since := CodexSessionBinding(cache, at); got != ref || !since.Equal(wantSince) {
+				t.Errorf("after recovery: account %q since %v, want %q since %v", got, since, ref, wantSince)
+			}
+		})
+	}
+}
+
 func TestCodexSessionBindingAcrossFailedReading(t *testing.T) {
 	isolateHome(t)
 	cache := t.TempDir()
