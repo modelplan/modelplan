@@ -1,0 +1,1 @@
+Claude usage timeouts now keep their increasing retry delays even when the profile request succeeds first. If a busy consent lock delays saving the account reference, the last reading for the same login keeps its original timestamp.

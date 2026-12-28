@@ -87,7 +87,12 @@ func glanceRowIDs(t *testing.T) []string {
 	out := []string{}
 	refs := readGlanceRefs(t)
 	for _, row := range table {
-		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool { return r.ID == row.ID && slices.Equal(r.Scene, row.Scene) }) {
+		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool {
+			if r.ID != row.ID || !slices.Equal(r.Scene, row.Scene) {
+				return false
+			}
+			return r.ID != "tight-announced-reset" || (slices.Equal(r.Scene, sceneNames{"tight_announced"}) && len(r.Gaps) == 0)
+		}) {
 			t.Errorf("%s: table scene %q does not match the shared reference", row.ID, row.Scene)
 		}
 		out = append(out, row.ID)

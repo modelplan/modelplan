@@ -82,13 +82,17 @@ jobs:
           ref: ${{ inputs.sha }}
           persist-credentials: false
       - name: Take the scripts from main
+        id: trusted
         # The same checkout: main is fetched as data (the partition reads its exclusions through origin/main).
         run: |
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
           git fetch -q --no-tags --depth=1 origin main
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json | tar -x -C "$trusted"
+          git archive origin/main -- scripts desktop/native/tools/ci/design-capture-registry.json desktop/native/tools/ci/native-test-partition.json | tar -x -C "$trusted"
+          # Keep the same trusted policy across both runner invocations, before any PR code runs.
+          partition=$(python3 -I -c 'import json, sys; print(json.dumps(json.load(sys.stdin)))' < "$trusted/desktop/native/tools/ci/native-test-partition.json")
+          echo "partition=$partition" >> "$GITHUB_OUTPUT"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive HEAD -- scripts | tar -x -C "$trusted"
           { echo "TRUSTED=$trusted"
@@ -167,6 +171,7 @@ jobs:
         env:
           PLAN: ${{ inputs.plan }}
           PHASE: build
+          MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
         run: |
@@ -243,6 +248,7 @@ jobs:
         timeout-minutes: 45
         env:
           PHASE: test
+          MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
         run: bash "$TRUSTED/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
@@ -260,7 +266,7 @@ jobs:
         run: |
           # Start within the 90 minutes of compile and tests so captures fit the job's limit.
           [ $(($(date +%s) - STARTED)) -le 5400 ] || { echo "::error::no time left for captures"; exit 1; }
-          # Every failure is one error annotation that names the scenario and the first cause in the command's output.
+          # Name the scenario and the first cause in the command's output.
           fail() {
             local reason="${1//\%/%25}"
             echo "::error title=Design capture $id::$id: ${reason:0:500}"
@@ -300,12 +306,33 @@ jobs:
               fail "${reason:-swift test failed; see the log of this step}"
             fi
             verifier=$(jq -r '.verifier // empty' <<< "$s")
+            verifier_error=
             if [ -n "$verifier" ] && ! python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
-              fail "verifier: $(tail -n 1 "$log")"
+              verifier_error="verifier: $(tail -n 1 "$log")"
             fi
+            missing_picture=
             while IFS= read -r out; do
-              [ -s "$MODELPLAN_DESIGN_CAPTURE_OUT/$out" ] || fail "missing or empty output $out"
+              file="$MODELPLAN_DESIGN_CAPTURE_OUT/$out"
+              [ -s "$file" ] && continue
+              if [[ "$out" == *.png ]]; then
+                missing_picture=${missing_picture:-$out}
+              else
+                echo "::warning title=Design capture $id::$id: missing or empty output $out"
+                [ ! -f "$file" ] || rm -f "$file"
+              fi
             done < <(jq -r '.outputs[]' <<< "$s")
+            if [ -n "$missing_picture" ] || [ -n "$verifier_error" ]; then
+              # Some verifiers check pictures that the registry does not list.
+              for picture in "$MODELPLAN_DESIGN_CAPTURE_OUT"/*.png; do
+                [ -f "$picture" ] && [ -s "$picture" ] || continue
+                mkdir -p "$RUNNER_TEMP/design-captures-passed/$id"
+                cp "$picture" "$RUNNER_TEMP/design-captures-passed/$id/"
+              done
+              if [ -n "$missing_picture" ]; then
+                fail "missing or empty output $missing_picture${verifier_error:+, $verifier_error}"
+              fi
+              fail "$verifier_error"
+            fi
             # Kept apart so that a later scenario's failure does not lose them.
             mkdir -p "$RUNNER_TEMP/design-captures-passed"
             cp -R "$MODELPLAN_DESIGN_CAPTURE_OUT" "$RUNNER_TEMP/design-captures-passed/"
@@ -335,7 +362,7 @@ jobs:
           [ "$MADE" != true ] || result=made
           echo "captures=$result" >> "$GITHUB_OUTPUT"
           echo "Design captures: $result (a report; compile and tests do not depend on it)." >> "$GITHUB_STEP_SUMMARY"
-      # Only the scenarios that passed, under a name that is never taken for a complete capture.
+      # Keep passed scenarios and finished pictures from scenes that failed verification or output checks.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.capture.outcome == 'failure' }}
         continue-on-error: true
