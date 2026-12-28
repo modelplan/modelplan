@@ -69,6 +69,66 @@ func TestZCodeSignInUnderDataBaseDir(t *testing.T) {
 	assertNoZCodeSecret(t, cache, r, diags)
 }
 
+// #3346 review: the persisted last stamp belongs to the data directory it was read from. A
+// mid-write setting.json under a different ZCODE_DATA_BASE_DIR must not inherit the previous
+// directory's account generation (and with it its cached quota).
+func TestZCodeDataBaseDirIsolatesCachedStamp(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("Z_AI_API_KEY", "")
+	baseA, baseB := t.TempDir(), t.TempDir()
+	writeZCodeLogin(t, baseA, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true, jwt: zcodeTestJWT(time.Now().Add(time.Hour))})
+	dirB := writeZCodeLogin(t, baseB, zcodeFixture{family: "zai", kind: "individual-coding-plan", accountKey: true, jwt: zcodeTestJWT(time.Now().Add(time.Hour))})
+	if err := os.WriteFile(filepath.Join(dirB, "setting.json"), []byte(`{"providerFamilyDomain":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newZCodeServer(t, zcodeQuotaBody, 200, "api.z.ai")
+	grantZCodeKeychain(t, "allow")
+	at := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	cache := t.TempDir()
+
+	t.Setenv("ZCODE_DATA_BASE_DIR", baseA)
+	if err := ExecuteScopeRefresh(context.Background(), ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture()), consent.ScopeZaiAccountUsageSavedLogin, at); err != nil {
+		t.Fatalf("refresh A: %v", err)
+	}
+	dirA := ZCodeLoginDir("")
+	stampA := zcodeLoginStamp(cache, dirA)
+	if stampA == "" {
+		t.Fatal("fixture: no stamp for directory A")
+	}
+	rA, _, _ := zcodeReport(t, cache, at)
+	if a := zcodeAccount(rA); a == nil || len(a.Windows) == 0 {
+		t.Fatal("fixture: no reading for directory A")
+	}
+
+	// Restart with directory B whose setting.json is caught mid-write.
+	lcRestart()
+	t.Setenv("ZCODE_DATA_BASE_DIR", baseB)
+	if got := zcodeLoginStamp(cache, dirB); got != "" {
+		t.Fatalf("mid-write directory B inherited directory A's stamp: %q", got)
+	}
+	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
+	if p.ZCodeLoginRoute != "login_stamp_unkeyed" {
+		t.Fatalf("route = %q, want login_stamp_unkeyed", p.ZCodeLoginRoute)
+	}
+	if _, granted := p.ReaderAccessGrant("zai"); granted {
+		t.Fatal("directory B was admitted with directory A's generation")
+	}
+	r, _, _ := zcodeReport(t, cache, at.Add(time.Minute))
+	if a := zcodeAccount(r); a != nil && len(a.Windows) > 0 {
+		t.Fatalf("directory B shows directory A's quota: %+v", a)
+	}
+
+	// The same mid-write in directory A itself still keeps A's last stamp.
+	t.Setenv("ZCODE_DATA_BASE_DIR", baseA)
+	if err := os.WriteFile(filepath.Join(dirA, "setting.json"), []byte(`{"providerFamilyDomain":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lcRestart()
+	if got := zcodeLoginStamp(cache, dirA); got != stampA {
+		t.Fatalf("same-directory mid-write lost the last stamp: %q, want %q", got, stampA)
+	}
+}
+
 // The provider file under ZCODE_DATA_BASE_DIR is read by the default Coding Plan key route.
 func TestZCodeProviderConfigUnderDataBaseDir(t *testing.T) {
 	isolateHome(t)
