@@ -173,24 +173,30 @@ import ModelPlanWire
         guard preview.terminationReason == .exit, preview.terminationStatus == 0 else { exit(1) }
         print(SettingsText("This deletes ModelPlan’s settings, permissions, history, caches and pasted API keys, including its Keychain items. There is no undo.",
                            "这会删除 ModelPlan 的设置、授权、历史记录、缓存和粘贴的 API 密钥，包括钥匙串中的项目。无法撤销。").value(language))
-        let confirmation = "reset"
+        let confirmation = AppResetConfirmation.word
         print(SettingsText("Quit ModelPlan first. Type \(confirmation) to continue.", "请先退出 ModelPlan。输入 \(confirmation) 继续。").value(language))
-        guard readLine() == confirmation else { return }
-        if let id = Bundle.main.bundleIdentifier,
-           NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != getpid() }) {
-            fail(.init("Quit ModelPlan first.", "请先退出 ModelPlan。"))
+        let result = await AppResetConfirmation.run(input: readLine(), language: language) {
+            guard await ReaderKeyVault.installed().resetKeys() else {
+                fail(.init("Keychain reset incomplete. Use the signed app and unlock the login Keychain, then retry.",
+                           "钥匙串重置未完成。请使用已签名的应用并解锁登录钥匙串后重试。"))
+            }
+            // Replace this process so the helper's running-app check still protects other instances.
+            let command: [String] = [helper, "app-reset-files", "--confirm"]
+            var arguments: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) }
+            arguments.append(nil)
+            guard arguments.dropLast().allSatisfy({ $0 != nil }) else { exit(1) }
+            _ = execv(helper, arguments)
+            fail(.init("Could not start the file reset.", "无法启动文件重置。"))
         }
-        guard await ReaderKeyVault.installed().resetKeys() else {
-            fail(.init("Keychain reset incomplete. Use the signed app and unlock the login Keychain, then retry.",
-                       "钥匙串重置未完成。请使用已签名的应用并解锁登录钥匙串后重试。"))
+        switch result {
+        case .cancelled(let message):
+            print(message)
+        case .appOpen(let message):
+            fputs(message + "\n", stderr)
+            exit(1)
+        case .confirmed:
+            break
         }
-        // Replace this process so the helper's running-app check still protects other instances.
-        let command: [String] = [helper, "app-reset-files", "--confirm"]
-        var arguments: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) }
-        arguments.append(nil)
-        guard arguments.dropLast().allSatisfy({ $0 != nil }) else { exit(1) }
-        _ = execv(helper, arguments)
-        fail(.init("Could not start the file reset.", "无法启动文件重置。"))
     }
 
     @MainActor private static func runEngineRows() {

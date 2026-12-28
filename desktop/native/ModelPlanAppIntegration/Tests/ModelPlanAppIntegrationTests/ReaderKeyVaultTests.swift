@@ -189,6 +189,44 @@ private actor VaultEngine: EngineClient {
 }
 
 @MainActor final class ReaderKeyVaultTests: XCTestCase {
+    func testAppResetRefusesRunningLegacyAppBeforeDeletingKeysOrFiles() async throws {
+        try await checkPreservedReset(input: "reset", language: .english,
+                                      expected: .appOpen("Quit ModelPlan first."))
+    }
+
+    func testAppResetReportsCancellationInEnglishAndChineseAndPreservesKeysAndFiles() async throws {
+        for input in ["Reset", "", nil] {
+            try await checkPreservedReset(input: input, language: .english,
+                                          expected: .cancelled("Reset cancelled. Nothing changed."))
+            try await checkPreservedReset(input: input, language: .chinese,
+                                          expected: .cancelled("已取消重置。未做任何更改。"))
+        }
+    }
+
+    private func checkPreservedReset(input: String?, language: SettingsLanguage,
+                                     expected: AppResetConfirmation) async throws {
+        let items = MemoryItems(Journal(), [spare: keyA])
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let files = FileManager.default
+        let settings = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("settings".utf8).write(to: settings)
+        defer { try? files.removeItem(at: settings) }
+
+        let result = await AppResetConfirmation.run(
+            input: input, language: language, currentID: "ai.modelplan.app", processID: 10,
+            running: { id in
+                if id == "ai.modelplan.app" { return [10] }
+                if id == "org.modelplan.community.swift.scaffold" && input == "reset" { return [20] }
+                return []
+            },
+            confirmed: {
+                if await vault.resetKeys() { try? files.removeItem(at: settings) }
+            })
+        XCTAssertEqual(result, expected)
+        XCTAssertEqual(items.key(spare), keyA)
+        XCTAssertEqual(try Data(contentsOf: settings), Data("settings".utf8))
+    }
+
     func testAppResetDeletesBothNamesWithoutReadingKeysOrNeedingRecords() async {
         let accounts = ReaderKeyProvider.allCases.flatMap { [$0.rawValue, $0.rawValue + ".replacement"] }
         let items = MemoryItems(Journal(), Dictionary(uniqueKeysWithValues: accounts.map { ($0, keyA) }))
