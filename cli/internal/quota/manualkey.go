@@ -242,7 +242,8 @@ func savedManualKeyProviders(dir string) map[string]string {
 // alone so a later store-only read can use that fact without opening the file.
 var openCodeGoAbsentRevisions sync.Map // cache directory -> file revision
 
-func openCodeGoManualPresence(dir string, admission consent.Admission, status string) string {
+func (p Paths) openCodeGoManualPresence(admission consent.Admission, status string) string {
+	dir := p.Cache
 	if dir == "" || status == manualKeySaved {
 		return status
 	}
@@ -262,8 +263,9 @@ func openCodeGoManualPresence(dir string, admission consent.Admission, status st
 		return ""
 	}
 	state, mode := consent.Current()
-	if state.Fence() != admission.Fence() || !openCodeGoKeyScopeAllowed(admission.State(), admission.Mode()) ||
-		!openCodeGoKeyScopeAllowed(state, mode) {
+	const scope = consent.ScopeOpenCodeGoAccountUsageAPIKey
+	if p.diagnosticsOnly || state.Fence() != admission.Fence() || !admission.State().AllowsScope(scope, admission.Mode()) ||
+		!state.AllowsScope(scope, mode) {
 		// A store grant cannot establish absence from ambiguous counters.
 		if state.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode) {
 			return ManualKeyMigrationNeeded

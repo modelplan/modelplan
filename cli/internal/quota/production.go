@@ -116,7 +116,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		if n.Managed != nil {
 			// An explicitly selected environment-key route must remain an environment-
 			// key route. Otherwise a present supported login is admitted locally.
-			if record.KeyEnv != "" {
+			if record.KeyEnv != "" || id == toolid.Kimi && state.AllowsScope(consent.ScopeKimiAccountUsageAPIKey, mode) && KimiKeyEnv() != "" {
 				continue
 			}
 			for _, profile := range n.Profiles() {

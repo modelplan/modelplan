@@ -6135,6 +6135,7 @@
             "cursor.account_usage.saved_login",
             "copilot.runtime_usage",
             "kimi.account_usage.saved_login",
+            "kimi.account_usage.api_key",
             "grok.account_usage.saved_login",
             "kiro.runtime_usage",
             "antigravity.runtime_usage",

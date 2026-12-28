@@ -789,6 +789,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		}
 		listPresent = true
 		have := map[string]bool{}
+		scopedSpent := map[string]bool{}
 		totals := map[string]Window{}
 		for _, w := range ws {
 			have[strings.ToLower(w.Limit)] = true
@@ -847,17 +848,12 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) {
 				continue
 			}
-			// A scoped entry can mark an existing window even without its own measurement.
-			for i := range ws {
-				if spent && ws[i].Kind == "weekly" && strings.EqualFold(ws[i].Limit, name) {
-					markSpent(&ws[i])
-				}
+			// A marker can precede or follow the measurement, including a flat window.
+			if spent {
+				scopedSpent[strings.ToLower(name)] = true
 			}
 			if v.Percent == nil || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
 				continue
-			}
-			if spent {
-				markSpent(&window)
 			}
 			have[strings.ToLower(name)] = true
 			if idSlug != "" {
@@ -865,6 +861,11 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			}
 			window.Limit, window.ScopeName, window.ModelIDs = name, name, claudeScopeModels(name)
 			ws = append(ws, window)
+		}
+		for i := range ws {
+			if ws[i].Kind == "weekly" && scopedSpent[strings.ToLower(ws[i].Limit)] {
+				markSpent(&ws[i])
+			}
 		}
 		// Prefer a measured list total for its own window. Keep legacy windows
 		// for pools the list omits, including distinct model-scoped limits.
