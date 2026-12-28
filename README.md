@@ -101,7 +101,7 @@ Each rocket is a model at its ★ recommended effort. The higher it flies, the m
 
 1. [Download the Mac beta](https://modelplan.ai/download) and drag **ModelPlan** to Applications.
 2. Open it. The app is signed with a Developer ID and notarized by Apple, so there are no system settings to change. ModelPlan tells you when an update is available, and you choose when to install it.
-3. It lists the coding tools it finds on your Mac. Uncheck any you don't want it to read; you can change this later in Settings.
+3. The first launch lists the subscriptions it finds on your Mac and asks about each one. Allow the ones you want; you can change this later in Settings.
 
 <details>
 <summary><b>Use it in your terminal or coding agent</b></summary>
@@ -133,7 +133,7 @@ Questions are welcome in [Discussions](https://github.com/modelplan/modelplan/di
 ## Privacy
 
 - **We never receive your usage.** Quota, usage and settings are stored on your Mac. There are two exceptions, both your choice: the GitHub feedback form includes versions, enabled tools and error codes, and the agent plugins tell your coding agent how much quota is left.
-- **You decide what it reads.** Uncheck a tool and ModelPlan won't read it. Credentials go only to that tool's own vendor.
+- **You decide what it reads.** On a new Mac, ModelPlan reads nothing until you allow it, one tool at a time. Credentials go only to that tool's own vendor.
 - **No account, no telemetry.**
 - **Advice only.** It never switches your model or effort.
 
