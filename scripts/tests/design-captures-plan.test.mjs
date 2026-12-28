@@ -677,6 +677,8 @@ test("the review scenarios require every finish, language and widget size (#3660
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
+    "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single",
+      "quota-counted-used-glance-four", "quota-counted-used-glance-eight"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
     "te-quota-payg-spend": ["deck-quota-payg-alone", "deck-quota-payg-shared"],
@@ -717,6 +719,23 @@ test("the review scenarios require every finish, language and widget size (#3660
   }
 });
 
+test("both counted-used Glance captures use the engine's warning, spent and kept readings (#3229)", () => {
+  const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8")).scenes;
+  for (const [size, count] of [["four", 4], ["eight", 8]]) {
+    const scene = scenes.find(s => s.name === "glance_used_" + size);
+    assert.equal(scene.basis, "used");
+    const rows = scene.surfaces.glance.rows;
+    assert.equal(rows.length, count);
+    const cells = rows.flatMap(row => [row.short, row.long].filter(Boolean));
+    assert.ok(cells.some(cell => cell.mark === "warning" && cell.emphasis === "value"));
+    assert.ok(cells.some(cell => cell.value.en === "100" && cell.bar.lit === 0));
+    assert.ok(rows.some(row => row.emphasis === "none" && row.short?.bar.lit > 0));
+    for (const cell of cells) {
+      assert.equal(cell.bar.lit, Math.ceil((100 - Number(cell.value.en)) * 12 / 100));
+    }
+  }
+});
+
 test("the review fixtures carry the engine readings that the Deck needs (#3660)", async () => {
   const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
@@ -751,12 +770,19 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   // The page refuses a display that breaks its schema, and the capture then waits for a picture until it times out.
   const { conforms } = await import("../../desktop/cockpit/src/schema.ts");
   const { definitions } = await import("../../desktop/cockpit/generated/wire.ts");
-  const names = [...new Set(harness.match(/"(quota-all|rows)-[a-z-]+"/g).map((name) => name.slice(1, -1))), "held-preview", "extreme", "none"];
+  const names = [...new Set(harness.match(/"(quota-all|rows)-[a-z-]+"/g).map((name) => name.slice(1, -1))), "quota-counted-used", "held-preview", "extreme", "none"];
   assert.ok(names.length >= 11, names.join());
   for (const name of names) {
     const page = JSON.parse(JSON.stringify(scene(name)));
     assert.ok(conforms(page, { $ref: "#/$defs/CockpitData" }, definitions), `${name}: the page refuses this data`);
   }
+  const counted = accounts("quota-counted-used");
+  assert.deepEqual(counted.map(account => account.windows.map(window => window.remainingPercent)), [[80, 100, 0], [62, 48], [75, 60]]);
+  assert.equal(counted[0].windows[2].poolKey, "models");
+  assert.equal(counted[0].quotaDisplay[0].windows[2].state, "used_up");
+  assert.equal(counted[1].quotaDisplay[0].windows[1].state, "runs_out");
+  assert.equal(counted[2].valueState, "retained");
+  assert.equal(counted[2].quotaDisplay[0].state, "stale");
   const countdowns = accounts("quota-all-named-countdown").map((account) => account.windows[2]);
   assert.deepEqual(countdowns.map((window) => [window.remainingPercent, (Date.parse(window.resetsAt) - Date.parse(noon)) / 3600000]), [[0, 2], [0, 92]]);
   assert.equal(countdowns[1].limitKey, "mcp");
