@@ -121,7 +121,8 @@ import WebKit
         let footer = NSTextField(wrappingLabelWithString: "")
         footer.font = .systemFont(ofSize: 11, weight: .medium)
         footer.textColor = .secondaryLabelColor
-        footer.frame = NSRect(x: 20, y: browser.frame.maxY + 16, width: surface.width - 40, height: 32)
+        let footerTop: CGFloat = browser.frame.maxY + 16
+        footer.frame = NSRect(x: 20, y: footerTop, width: surface.width - 40, height: 32)
         frame.addSubview(footer)
         self.footer = footer
     }
