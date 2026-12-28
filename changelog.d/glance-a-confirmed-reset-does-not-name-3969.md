@@ -1,0 +1,1 @@
+Glance now names the subscription with the latest confirmed extra reset. Select its name to open it on the Deck. When connected subscriptions have no readable quota, Glance offers a link to Subscriptions.

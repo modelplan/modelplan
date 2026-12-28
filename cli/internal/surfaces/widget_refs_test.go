@@ -116,7 +116,74 @@ func widgetScenes(t *testing.T) map[string]scene {
 	event.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "arrived", ArrivedAt: in(-10 * time.Minute)}}
 	scenes["reset-on-account"] = scene{Name: "reset-on-account", Projection: p, ResetEvents: []rows.ResetEvent{event},
 		Surfaces: at(p, now, told(event))}
+	for _, status := range []string{"announced", "confirmed"} {
+		s := arrivedResetScene(status)
+		scenes[s.Name] = s
+	}
 	return scenes
+}
+
+// The table's noon is local time in the Shanghai zone used by at.
+func arrivedResetScene(status string) scene {
+	arrival := time.Date(2026, 12, 25, 4, 0, 0, 0, time.UTC)
+	read := arrival.Add(time.Minute)
+	ref := "0000000000000001"
+	weekly := week(80, 0)
+	weekly.ObservedAt = &read
+	weekly.ResetsAt = ptr(arrival.Add(7 * day))
+	p := rows.Build(rows.Input{
+		Now:       read,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "codex", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "codex", State: rows.ConsentAllowed}},
+		Profiles: []rows.ProfileState{{ToolID: "codex", ProfileKey: ref, LatestAttempt: rows.AttemptResultSucceeded,
+			AttemptedAt: &read, ObservedAt: &read, WithinFreshness: true, FreshUntil: ptr(read.Add(30 * time.Minute))}},
+		Accounts: []rows.AccountInput{{ToolID: "codex", ProfileKey: ref, Route: rows.RouteSavedLoginAPI,
+			SubscriptionRef: &ref, PlanID: "pro", Windows: []rows.WindowInput{weekly}}},
+	})
+	event := announcedReset("codex", arrival.Sub(now))
+	event.PublishedAt = arrival.Add(-hour)
+	event.Arrivals = []rows.ResetArrival{{SubscriptionRef: ref, State: "arrived", ArrivedAt: &arrival}}
+	if status == "confirmed" {
+		event.Status = status
+		event.ConfirmedAt = &arrival
+	}
+	return scene{Name: "arrived-" + status, Projection: p, ResetEvents: []rows.ResetEvent{event},
+		Surfaces: at(p, read, told(event))}
+}
+
+func arrivedResetCard(s scene) bool {
+	if len(s.ResetEvents) != 1 {
+		return false
+	}
+	event := s.ResetEvents[0]
+	if event.Kind != "direct_reset" || s.Name != "arrived-"+event.Status {
+		return false
+	}
+	switch event.Status {
+	case "announced":
+		if event.ConfirmedAt != nil {
+			return false
+		}
+	case "confirmed":
+		if event.ConfirmedAt == nil {
+			return false
+		}
+	default:
+		return false
+	}
+	weekly := func(w wire.SurfaceWindow) bool {
+		return w.Name == text("周", "Week") && w.Value != (rows.Text{}) && w.Detail != (rows.Text{})
+	}
+	return slices.ContainsFunc(event.Arrivals, func(a rows.ResetArrival) bool {
+		if a.State != "arrived" || a.ArrivedAt == nil || a.SubscriptionRef == "" ||
+			event.Schedule == nil || !a.ArrivedAt.Equal(event.Schedule.From) {
+			return false
+		}
+		return slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+			return r.RowID == event.RowID && r.MemberID == a.SubscriptionRef && r.Card != nil &&
+				r.Card.Name == r.Name && slices.ContainsFunc(r.Card.Windows, weekly)
+		})
+	})
 }
 
 // widgetFacts lists what each checked row needs. The strip's words are read from the table.
@@ -275,7 +342,8 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 				return s.State == text("读不到额度", "quota can't be read") && s.NextStep == text("重新登录 Gemini 后再读", "Sign in to Gemini again")
 			}),
 			speech("paid use", func(s wire.SurfaceSpeech) bool {
-				return s.State == text("按量付费", "pay as you go") && s.Value == (rows.Text{})
+				// In spent_today, tag 1 has no balance. The wallet (tag 2) says the same words.
+				return s.Tag == same("1") && s.State == text("按量付费", "pay as you go") && s.Value == (rows.Text{})
 			})},
 		"a11y-key-and-add": {tile("the add action", func(r wire.SurfaceRow) bool {
 			return r.Kind == wire.SurfaceRowAdd && r.Spoken == text("接入订阅", "Add a subscription")
@@ -339,6 +407,7 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"card-confirmed-reset": {card("a confirmed reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return reads(c.ResetEvent, said("card-confirmed-reset"))
 		})},
+		"card-arrived-reset": {fact("a direct reset with its public status, account arrival and current week", arrivedResetCard)},
 		"card-reset-on-account": {fact("a timed arrival for the account on the card", func(s scene) bool {
 			return slices.ContainsFunc(s.ResetEvents, func(e rows.ResetEvent) bool {
 				return e.Kind == "direct_reset" && slices.ContainsFunc(e.Arrivals, func(a rows.ResetArrival) bool {
@@ -439,7 +508,13 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 }
 
 func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
-	for _, problem := range widgetProblems(readWidgetTable(t), nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
+	table := readWidgetTable(t)
+	for _, row := range table {
+		if row.ID == "card-arrived-reset" && !slices.Equal(row.Scenes, []string{"arrived-announced", "arrived-confirmed"}) {
+			t.Errorf("%s: expected both public statuses, got %v", row.ID, row.Scenes)
+		}
+	}
+	for _, problem := range widgetProblems(table, nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
 	}
 }
@@ -558,6 +633,8 @@ func TestWidgetSingleFactChangesAreRefused(t *testing.T) {
 		change   func(*wire.SurfaceRow)
 	}{
 		{"a11y-cell-states", "spent_today", func(r *wire.SurfaceRow) { r.Speech.State = rows.Text{} }},
+		{"card-arrived-reset", "arrived-announced", func(r *wire.SurfaceRow) { r.Card.Windows[0].Detail = rows.Text{} }},
+		{"card-arrived-reset", "arrived-confirmed", func(r *wire.SurfaceRow) { r.Card.Windows[0].Value = rows.Text{} }},
 		{"card-failed-must-act-kept", "login_kept", func(r *wire.SurfaceRow) { r.Card.Cause = rows.Text{} }},
 		{"card-failed-must-act-no-reading", "login_lost", func(r *wire.SurfaceRow) { r.Card.LastOK = rows.Text{} }},
 		{"card-permission-system", "system_permission", func(r *wire.SurfaceRow) { r.Card.NextStep = rows.Text{} }},

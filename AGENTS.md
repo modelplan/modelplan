@@ -26,7 +26,9 @@ Public clients render published verdicts. Method explanations and source weights
 
 ## Implementation and verification
 
-`node scripts/preflight.mjs` (D481) is the quick local look before a push; commit your work first. It runs, one at a time, only the cheap checks relevant to your diff against `origin/main` (source policy, changelog fragments, the whole cockpit unit suite when `desktop/`, `schema/` or `testdata/` changed, related script tests, Go vet/test when Go is installed, and, when their inputs change, the provider literal inventory, the native test partition check, the workflow policy tests and the label rules; a missing local tool is a recorded skip) and refuses to run with uncommitted changes. Swift is not checked on Linux. TE visual PRs can add the opt-in `--te-proto-diff` step (prototype vs build report, [desktop/cockpit/README.md](desktop/cockpit/README.md)).
+Before every push run `node scripts/preflight.mjs` and fix all findings. Never run the whole browser suite locally. The branch stays on its chosen base, and main is not merged again only to stay current.
+
+Commit first. Preflight (D481) refuses uncommitted changes and checks the diff against `origin/main` in a detached snapshot. It runs relevant checks, including the cockpit unit suite for changes under `desktop/`, `schema/` or `testdata/`, selected WebKit specs, related script tests and Go package checks. Independent Node test files run with bounded concurrency. A missing tool, timeout or incomplete check prevents a pass stamp. Swift is not checked on Linux. TE visual PRs can add the opt-in `--te-proto-diff` step (prototype vs build report, [desktop/cockpit/README.md](desktop/cockpit/README.md)).
 
 A draft gets native pictures from the label `pictures`: the author of a change that draws something native sets it in their last turn, once no conflict is left ([docs/design-captures.md](docs/design-captures.md#pictures-of-a-draft)).
 

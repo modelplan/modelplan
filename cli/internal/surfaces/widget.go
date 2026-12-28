@@ -352,7 +352,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 			break
 		}
 	}
-	c.ResetEvent = b.confirmedReset([]member{m})
+	_, c.ResetEvent = b.confirmedReset([]member{m})
 	if _, next := b.nextAnnouncement([]member{m}); c.ResetEvent == (rows.Text{}) && !next.at.IsZero() {
 		when := b.announcedTime(next)
 		when.ZH = strings.TrimPrefix(when.ZH, "周")

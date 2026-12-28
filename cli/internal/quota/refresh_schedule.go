@@ -83,10 +83,17 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		return plan, nil
 	}
 	admission := admissionFor(p)
-	if !admission.State().AllowsScope(scope, admission.Mode()) {
+	grants, mode := admission.State(), admission.Mode()
+	if !grants.AllowsScope(scope, mode) {
 		return plan, nil
 	}
 	if !zaiScopeMatches(p, scope) {
+		return plan, nil
+	}
+	// Refresh-all includes both grants. Only the selected route may reserve
+	// the shared slot, even if the credential changed since scheduling.
+	if (definition.Tool == toolid.OpenCodeGo || definition.Tool == toolid.Kimi) && definition.Class != consent.Local &&
+		!adapterAllowsScopeRefresh(p, definition.Tool, scope, grants, mode) {
 		return plan, nil
 	}
 	switch definition.Class {
