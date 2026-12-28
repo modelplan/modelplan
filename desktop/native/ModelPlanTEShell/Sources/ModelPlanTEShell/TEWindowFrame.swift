@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT
 #if canImport(AppKit)
 import AppKit
-import Metal
 import ModelPlanShellInterface
 
 /// Shared body and navigation for a native TE window. Hosts provide their own pane content.
 @MainActor public final class TEWindowFrame: NSView {
-  /// The app supplies the same checked variable font as the Deck. Standalone shell tools have no app bundle.
-  public static var latinFont: (CGFloat, NSFont.Weight) -> NSFont = { .systemFont(ofSize: $0, weight: $1) }
   public enum Finish: String, CaseIterable, Sendable { case silver, black }
   public enum KeyStyle: Sendable { case light, grey, primary }
 
@@ -22,52 +19,24 @@ import ModelPlanShellInterface
   public let finish: Finish
   let surface: TELayout.Surface
   private let palette: TEWindowPalette
-  private var pressedSection: String?
-  /// Nil with the system look, which draws no plate and needs nothing from the reserved bundle.
-  private let renderer: TEShellRenderer?
-  private let template: TEShellScene?
-  private let drawn: Bool
-  private let plate = NSImageView()
-  private let windowTitle = TEWindowLabel(labelWithString: "")
   /// The one status line, under the page and outside what scrolls; there only while it says something (#3151).
   private let statusLine = NSTextField(wrappingLabelWithString: "")
   public private(set) var statusText: String?
   private let navigation: [TELayout.Part]
   public private(set) var navigationKeys: [NSButton] = []
-  private(set) var materialRenderCount = 0
-  private(set) var materialError: Error?
-  private var cachedPlate: PlateKey?
-  private struct PlateKey: Equatable {
-    let width, height, scale: Double
-    let selection: String?
-    let pressed: String?
-  }
 
   public override var isFlipped: Bool { true }
 
-  public init(surface: TELayout.Surface, finish: Finish, device: MTLDevice? = MTLCreateSystemDefaultDevice(),
-              navigationTitles: [String: String] = [:]) throws {
+  public init(surface: TELayout.Surface, finish: Finish, navigationTitles: [String: String] = [:]) {
     self.surface = surface
     self.finish = finish
     palette = TEWindowPalette(finish: finish)
-    let drawn = TEWindowLook.isDrawn
-    self.drawn = drawn
-    if drawn {
-      renderer = try TEShellRenderer(device: device)
-      template = try TEShellScene.bundled(finish.rawValue)
-    } else {
-      renderer = nil
-      template = nil
-    }
     navigation = surface.parts.filter { $0.kind == .key && $0.section == "navigation" }
       .sorted { ($0.focusIndex ?? Int.max) < ($1.focusIndex ?? Int.max) }
     selectedSection = navigation.first?.id
     super.init(frame: NSRect(x: 0, y: 0, width: surface.width, height: surface.height))
     wantsLayer = true
     layer?.masksToBounds = true
-    plate.imageScaling = .scaleAxesIndependently
-    plate.setAccessibilityElement(false)
-    if drawn { addSubview(plate) }
     let clip = TEWindowTopClipView()
     clip.drawsBackground = false
     bodyScroll.contentView = clip
@@ -78,15 +47,14 @@ import ModelPlanShellInterface
     bodyScroll.autohidesScrollers = true
     bodyScroll.scrollerStyle = .overlay
     addSubview(bodyScroll)
-    windowTitle.alignment = .center
-    windowTitle.textColor = palette.title
-    windowTitle.setAccessibilityElement(false) // The window itself exposes the title.
-    if drawn { addSubview(windowTitle) }
     statusLine.isHidden = true
     statusLine.setAccessibilityIdentifier("settings.status")
     addSubview(statusLine)
     for part in navigation {
-      let button = sectionKey(part.id, title: navigationTitles[part.id] ?? part.id)
+      let button = NSButton(title: navigationTitles[part.id] ?? part.id, target: self, action: #selector(selectKey(_:)))
+      button.setButtonType(.pushOnPushOff)
+      button.bezelStyle = .recessed
+      button.alignment = .left
       button.identifier = NSUserInterfaceItemIdentifier(part.id)
       button.setAccessibilityIdentifier(part.id)
       if let last = navigationKeys.last { last.nextKeyView = button }
@@ -97,35 +65,10 @@ import ModelPlanShellInterface
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
-  /// The drawn key prints its legend on the plate; the system one is a standard button that stays pushed in.
-  private func sectionKey(_ id: String, title: String) -> NSButton {
-    guard drawn else {
-      let button = NSButton(title: title, target: self, action: #selector(selectKey(_:)))
-      button.setButtonType(.pushOnPushOff)
-      button.bezelStyle = .recessed
-      button.alignment = .left
-      return button
-    }
-    let button = TEWindowSectionKey(title: title, palette: palette, target: self, action: #selector(selectKey(_:)))
-    button.onHighlight = { [weak self] down in
-      guard let self else { return }
-      let newValue = down ? id : nil
-      guard self.pressedSection != newValue else { return }
-      self.pressedSection = newValue
-      self.needsLayout = true
-    }
-    return button
-  }
-
-  /// The strip the drawn title bar takes off the top of the content; a system title bar is not part of the content.
+  /// The layout measures from the top of the window, above the system content area.
   private var titlebarHeight: Double { surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0 }
-  public var headerHeight: CGFloat { drawn ? CGFloat(titlebarHeight) : 0 }
-  /// How far the system look moves everything up, into the strip it does not draw.
-  private var lift: Double { drawn ? 0 : titlebarHeight }
-  private var minimumContentSize: NSSize { NSSize(width: surface.width, height: surface.height - lift) }
-  private var windowStyle: NSWindow.StyleMask {
-    drawn ? [.titled, .closable, .miniaturizable, .fullSizeContentView] : [.titled, .closable, .miniaturizable]
-  }
+  private var minimumContentSize: NSSize { NSSize(width: surface.width, height: surface.height - titlebarHeight) }
+  private let windowStyle: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
 
   public func makeWindow(title: String, above widgetLevel: NSWindow.Level? = nil) -> NSWindow {
     let window = TEFrameWindow(contentRect: NSRect(origin: .zero, size: minimumContentSize), styleMask: windowStyle,
@@ -139,35 +82,12 @@ import ModelPlanShellInterface
     window.contentView = self
     window.styleMask = windowStyle
     window.appearance = palette.appearance
-    if drawn {
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .hidden
-      window.backgroundColor = .clear
-      window.isOpaque = false
-    }
     window.isReleasedWhenClosed = false
     window.standardWindowButton(.zoomButton)?.isEnabled = false
     window.contentMinSize = minimumContentSize
     window.setContentSize(window.contentMinSize)
     window.initialFirstResponder = navigationKeys.first
-    setTitle(title, in: window)
-    positionTrafficLights()
-  }
-
-  public func setTitle(_ title: String, in window: NSWindow) {
     window.title = title
-    setLegend(title)
-  }
-
-  public func setLegend(_ title: String) {
-    // #3274: a system title bar shows the window's own title, so the page's name goes there.
-    if !drawn { window?.title = title }
-    let t = WindowDesign.Typography.self
-    let legend = TEWindowDrawing.text(title, size: t.titleSize, weight: t.titleWeight, color: palette.title)
-    let style = NSMutableParagraphStyle()
-    style.alignment = .center
-    legend.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: legend.length))
-    windowTitle.attributedStringValue = legend
   }
 
   public static func noticeText(_ text: String) -> NSAttributedString {
@@ -216,11 +136,10 @@ import ModelPlanShellInterface
 
   private func fitWindow(animate: Bool) {
     guard let window, window.contentView === self, let requestedBodyHeight else { return }
-    let header = headerHeight
     let display = (window.screen ?? NSScreen.main)?.visibleFrame
     let tallest = maximumContentHeight
       ?? display.map { window.contentRect(forFrameRect: $0).height } ?? .greatestFiniteMagnitude
-    let wholeHeight = max(minimumContentSize.height, min(requestedBodyHeight + header + statusRoom, tallest))
+    let wholeHeight = max(minimumContentSize.height, min(requestedBodyHeight + statusRoom, tallest))
     let shown = window.contentRect(forFrameRect: window.frame).height
     guard abs(bounds.height - wholeHeight) > 0.5 || abs(shown - wholeHeight) > 0.5 else { return }
     let content = NSRect(x: 0, y: 0, width: surface.width, height: wholeHeight)
@@ -251,25 +170,15 @@ import ModelPlanShellInterface
   @objc private func selectKey(_ sender: NSButton) {
     guard let id = sender.identifier?.rawValue else { return }
     selectSection(id)
-    if !drawn { sender.state = .on } // A press on the selected key would let it out again.
+    sender.state = .on // A press on the selected key would let it out again.
     onSelectSection?(id)
-  }
-
-  public override func viewDidChangeBackingProperties() {
-    super.viewDidChangeBackingProperties()
-    needsLayout = true
   }
 
   public override func layout() {
     super.layout()
-    let top = headerHeight
-    typealias T = WindowDesign.Typography
-    windowTitle.frame = NSRect(x: T.titleInset, y: T.titleTop, width: max(0, bounds.width - 2 * T.titleInset),
-                               height: T.titleHeight)
-    positionTrafficLights()
     let navWidth = navigationWidth
     let room = statusRoom
-    bodyScroll.frame = NSRect(x: navWidth, y: top, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - top - room))
+    bodyScroll.frame = NSRect(x: navWidth, y: 0, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - room))
     if room > 0 {
       statusLine.frame = NSRect(x: navWidth + CGFloat(WindowDesign.Page.padLeft), y: bounds.height - room,
                                 width: statusSize.width, height: statusSize.height)
@@ -278,84 +187,16 @@ import ModelPlanShellInterface
     if bodyView.frame.size != body || bodyView.frame.origin != .zero { bodyView.frame = NSRect(origin: .zero, size: body) }
     for (key, part) in zip(navigationKeys, navigation) {
       let r = part.rect
-      key.frame = NSRect(x: r.x, y: r.y - lift, width: r.w, height: r.h)
-      if !drawn { key.state = part.id == selectedSection ? .on : .off }
+      key.frame = NSRect(x: r.x, y: r.y - titlebarHeight, width: r.w, height: r.h)
+      key.state = part.id == selectedSection ? .on : .off
       key.setAccessibilityValue(part.id == selectedSection ? 1 : 0)
     }
-    guard drawn else { return }
-    let key = PlateKey(width: bounds.width, height: bounds.height, scale: Double(window?.backingScaleFactor ?? 2),
-                       selection: selectedSection, pressed: pressedSection)
-    if key != cachedPlate, key.width > 0, key.height > 0 {
-      cachedPlate = key
-      do {
-        try renderPlate(key)
-        materialError = nil
-      } catch {
-        materialError = error
-      }
-    }
-  }
-
-  private func positionTrafficLights() {
-    guard drawn, let window, let close = window.standardWindowButton(.closeButton), let parent = close.superview else { return }
-    let first = convert(close.frame, from: parent)
-    let offset = NSPoint(x: WindowDesign.Traffic.left - first.minX, y: WindowDesign.Traffic.centerY - first.midY)
-    guard offset != .zero else { return }
-    for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-      guard let button = window.standardWindowButton(kind), let container = button.superview else { continue }
-      let current = convert(button.frame, from: container)
-      button.frame = convert(current.offsetBy(dx: offset.x, dy: offset.y), to: container)
-    }
-  }
-
-  private func renderPlate(_ key: PlateKey) throws {
-    guard let renderer, let template else { return }
-    let pad = 64.0
-    let size = [key.width, key.height]
-    let canvas = size.map { $0 + 2 * pad }
-    var uniforms = template.uniforms
-    uniforms["uCanvas"] = canvas
-    uniforms["uOrigin"] = [pad, pad]
-    uniforms["uDevice"] = size
-    uniforms["uPlateR"] = [WindowDesign.Plate.radius]
-    uniforms["uKnob"] = [-1000, -1000, 0, 0]
-    uniforms["uThumb"] = [0, 0, 0, 0]
-    let keys = navigation.prefix(TEShellUniforms.partSlots)
-    let screens = surface.parts.filter { $0.kind == .lcd }.prefix(TEShellUniforms.partSlots - keys.count)
-    func box(_ part: TELayout.Part) -> [Double] {
-      let r = part.rect
-      return [r.x, r.y, r.w, r.h]
-    }
-    uniforms["uNB"] = [Double(keys.count)]
-    uniforms["uB"] = keys.flatMap(box)
-    uniforms["uBP"] = keys.flatMap { part in
-      [WindowDesign.Key.radius, 0, part.id == key.selection ? 1 : 0, part.id == key.pressed ? WindowDesign.Key.pressDepth : 0]
-    }
-    uniforms["uNW"] = [Double(screens.count)]
-    uniforms["uW"] = screens.flatMap(box)
-    uniforms["uWP"] = Array(repeating: [9.0, 3, 7, 4], count: screens.count).flatMap { $0 }
-    let scene = TEShellScene(theme: template.theme, source: template.source, browser: template.browser, size: size,
-                             pixels: canvas.map { Int(($0 * key.scale).rounded()) }, dpr: key.scale,
-                             uniforms: uniforms, params: try template.params(of: "window"))
-    let selectionLamps = surface.parts.filter {
-      $0.kind == .lamp && key.selection != nil && $0.parent == key.selection
-    }
-    let animator = TEShellAnimator(clock: TEManualClock())
-    animator.reduceMotion = true
-    animator.setLamps(Dictionary(uniqueKeysWithValues: selectionLamps.map { ($0.id, .orange) }))
-    let bitmap = try renderer.render(scene, frame: animator.nextFrame() ?? .rest, layout: surface)
-    plate.image = NSImage(data: try bitmap.pngData())
-    plate.frame = NSRect(x: -pad, y: -pad, width: canvas[0], height: canvas[1])
-    materialRenderCount += 1
   }
 
   public static func makeKey(_ title: String, style: KeyStyle, finish: Finish) -> NSButton {
-    guard TEWindowLook.isDrawn else {
-      let button = NSButton(title: title, target: nil, action: nil)
-      if style == .primary { button.keyEquivalent = "\r" }
-      return button
-    }
-    return TEWindowActionKey(title: title, style: style, palette: TEWindowPalette(finish: finish))
+    let button = NSButton(title: title, target: nil, action: nil)
+    if style == .primary { button.keyEquivalent = "\r" }
+    return button
   }
 
   public static func makeReadout(_ text: String, empty: Bool = false, finish: Finish) -> TEWindowReadout {
@@ -363,13 +204,10 @@ import ModelPlanShellInterface
   }
 
   public static func makePopup(_ options: [String], selected: Int, finish: Finish) -> NSPopUpButton {
-    guard TEWindowLook.isDrawn else {
-      let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-      popup.addItems(withTitles: options)
-      popup.selectItem(at: selected)
-      return popup
-    }
-    return TEWindowPopupKey(options: options, selected: selected, palette: TEWindowPalette(finish: finish))
+    let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+    popup.addItems(withTitles: options)
+    popup.selectItem(at: selected)
+    return popup
   }
 }
 

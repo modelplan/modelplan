@@ -422,6 +422,9 @@ class WidgetTargets(unittest.TestCase):
         self.assertIsNone(w.resolve(tree, target))
         window.update(title="设置", children=[key])
         self.assertIs(w.resolve(tree, target), key)
+        window.update(title="Subscriptions", children=[dict(key, id="section-general"), key])
+        self.assertIs(w.resolve(tree, target), key)
+        self.assertIsNone(w.resolve(tree, "subscriptions-window"))
 
     def test_te_top_key_resolves_widget_window_and_tiles_in_order(self):
         tree = {"windows": [widget()]}
@@ -1039,6 +1042,8 @@ class Script(unittest.TestCase):
         english, chinese = re.search(r'makeWindow\(title: english \? "([^"]+)" : "([^"]+)"', preview).groups()
         self.assertIn(english, w.SURFACE_TITLES["settings-window"])
         self.assertIn(chinese, w.SURFACE_TITLES["settings-window"])
+        self.assertIn("section-general", keys)
+        self.assertIn('window.title = Self.names(english: english)[id]', preview)
         zh, en = re.search(r'let manageKey = TEWindowFrame.makeKey\(t\("([^"]+)", "([^"]+)"', section).groups()
         for language, title in (("en", en), ("zh-Hans", zh)):
             steps = {s["id"]: s for s in d.select_steps(self.STEPS, DogfoodSeed.SEED, language)}

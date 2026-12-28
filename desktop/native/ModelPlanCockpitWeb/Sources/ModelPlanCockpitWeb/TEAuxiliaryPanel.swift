@@ -61,7 +61,7 @@ import WebKit
             window.makeKeyAndOrderFront(nil)
             return true
         }
-        guard let frame = try? TEWindowFrame(surface: surface, finish: finish(for: state)) else { return false }
+        let frame = TEWindowFrame(surface: surface, finish: finish(for: state))
         let destination = URL(string: "modelplan-cockpit://bundle/index.html?skin=te&panel=subscriptions&chrome=host&pageId=\(UUID())")!
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -103,7 +103,7 @@ import WebKit
         frame.addSubview(key)
         addKey = key
         let footer = NSTextField(wrappingLabelWithString: "")
-        footer.font = TEWindowFrame.latinFont(11, .medium)
+        footer.font = .systemFont(ofSize: 11, weight: .medium)
         footer.textColor = .secondaryLabelColor
         footer.frame = NSRect(x: 20, y: glassRect.maxY + 16, width: surface.width - 40, height: 32)
         frame.addSubview(footer)
@@ -114,7 +114,7 @@ import WebKit
     public static func addKeyTitle(chinese: Bool) -> String { chinese ? "接入…" : "Add…" }
 
     private func refreshChrome() {
-        if let frame, let window, window.title != title { frame.setTitle(title, in: window) }
+        if let window, window.title != title { window.title = title }
         addKey?.title = adding ? (chinese ? "返回" : "Back") : Self.addKeyTitle(chinese: chinese)
         addKey?.isEnabled = pageAcceptedState && !changingMode
         footer?.stringValue = chinese
@@ -139,8 +139,8 @@ import WebKit
         state["systemWindowControls"] = true
         self.state = state
         let finish = finish(for: state)
-        if let window, let browser, frame?.finish != finish,
-           let next = try? TEWindowFrame(surface: surface, finish: finish) {
+        if let window, let browser, frame?.finish != finish {
+            let next = TEWindowFrame(surface: surface, finish: finish)
             let addWasFocused = window.firstResponder === addKey
             next.install(in: window, title: title)
             mount(next, browser: browser)

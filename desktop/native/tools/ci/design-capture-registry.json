@@ -17,7 +17,6 @@
       "path": "desktop/native/ModelPlanTEShell/Sources/",
       "scenarios": [
         "2487-te-deck",
-        "2404-te-window-frames",
         "3151-te-settings-window",
         "3593-te-kiro-format",
         "3028-te-mcp-allowance",
@@ -655,24 +654,6 @@
         "subscriptions-manager-retry-held-silver-zh.png",
         "subscriptions-manager-retry-held-black-en.png",
         "subscriptions-manager-retry-held-black-zh.png"
-      ],
-      "verifier": null
-    },
-    "2404-te-window-frames": {
-      "filter": "DesignCapture2404/testHostedDesignCapture2404WindowFrames",
-      "harnessFiles": [
-        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift"
-      ],
-      "swiftFlags": [],
-      "npmBuild": false,
-      "outputs": [
-        "silver-light.png",
-        "silver-dark.png",
-        "black-light.png",
-        "black-dark.png",
-        "pressed.png",
-        "keyboard-focus.png",
-        "disabled.png"
       ],
       "verifier": null
     },
@@ -1757,25 +1738,7 @@
         "settings-subs-zai-removed-silver-en-US.png",
         "settings-subs-zai-removed-silver-zh-CN.png",
         "settings-subs-zai-removed-black-en-US.png",
-        "settings-subs-zai-removed-black-zh-CN.png",
-        "system-general-silver-en-US.png",
-        "system-appearance-silver-en-US.png",
-        "system-widget-silver-en-US.png",
-        "system-subs-silver-en-US.png",
-        "system-models-silver-en-US.png",
-        "system-privacy-silver-en-US.png",
-        "system-diag-silver-en-US.png",
-        "system-about-silver-en-US.png",
-        "system-notify-silver-en-US.png",
-        "system-general-black-en-US.png",
-        "system-appearance-black-en-US.png",
-        "system-widget-black-en-US.png",
-        "system-subs-black-en-US.png",
-        "system-models-black-en-US.png",
-        "system-privacy-black-en-US.png",
-        "system-diag-black-en-US.png",
-        "system-about-black-en-US.png",
-        "system-notify-black-en-US.png"
+        "settings-subs-zai-removed-black-zh-CN.png"
       ],
       "verifier": null
     },
