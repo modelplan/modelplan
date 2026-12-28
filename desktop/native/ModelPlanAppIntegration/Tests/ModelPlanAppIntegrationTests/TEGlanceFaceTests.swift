@@ -1151,7 +1151,7 @@ import XCTest
         }
         let normal = try Self.shows("current").0
         XCTAssertEqual(try actions("current"), normal.rows.map { .route(.glanceOpenMember($0.memberId)) })
-        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceToDeck), "the others are on the Deck")
+        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceMore(7)), "the others are on the Deck")
         XCTAssertEqual(try actions("no-tool"), [.addSubscription])
         XCTAssertEqual(try actions("consent-first-run"), try Self.shows("consent-first-run").0.rows.map { .reviewConsent(tool: $0.rowId) })
         XCTAssertEqual(try actions("reading"), [])
