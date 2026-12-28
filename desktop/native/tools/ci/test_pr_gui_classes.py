@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """#3053: the GUI classes of the pull request's own Mac job: which are picked, and that nothing unreadable is green."""
 import datetime
+import importlib.util
 import json
 import os
 import shutil
@@ -355,8 +356,8 @@ class JobStepTests(Repo):
                       "WidgetTests": ["testA", "testB"], "WindowTests": "testA", **{f"Filler{i}Tests": "testA" for i in range(1, 7)},
                       **{f"Plain{i}Tests": "testA" for i in range(1, 6)}}
 
-    def run_step(self, base=None, cap="60", idle="90", **plan):
-        head = self.commit()
+    def run_step(self, base=None, cap="60", idle="90", workflow=None, **plan):
+        head = self.commit() if workflow is None else workflow["env"]["HEAD"]
         (self.stub / "plan.json").write_text(json.dumps({"listed": self.suite, **plan}))
         (self.stub / "calls").write_text("")
         output = self.tmp / "output"
@@ -364,7 +365,11 @@ class JobStepTests(Repo):
         env = {"PATH": f"{self.stub}:{os.environ['PATH']}", "STUB_DIR": str(self.stub), "RUNNER_TEMP": str(self.tmp),
                "GITHUB_OUTPUT": str(output), "SCRATCH": "s", "GUI_SECONDS": cap, "GUI_IDLE_SECONDS": idle, "HEAD": head,
                "BASE": self.base if base is None else base}
-        done = subprocess.run(["bash", f"{TOOLS}/pr-gui-classes.sh"], cwd=self.root, env=env, capture_output=True, text=True)
+        command = ["bash", f"{TOOLS}/pr-gui-classes.sh"]
+        if workflow is not None:
+            env.update(workflow["env"])
+            command = ["bash", "-eo", "pipefail", "-c", workflow["run"]]
+        done = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
         self.calls = (self.stub / "calls").read_text().splitlines()
         return done.returncode, output.read_text().strip().removeprefix("line="), done.stdout + done.stderr
 
@@ -380,6 +385,37 @@ class JobStepTests(Repo):
         self.assertEqual(status, 0, out)
         self.assertRegex(line, r"^GUI classes: 1 ran, 16 left out; passed in \d+ s$")
         self.assertIn(r"--filter ^ModelPlanAppIntegrationTests\.(BetaTests)/", self.calls[1])
+
+    @unittest.skipUnless(importlib.util.find_spec("yaml"), "workflow parsing requires PyYAML")
+    def test_the_workflow_runs_the_original_class_after_head_moves(self):
+        import yaml
+        path = selection.ROOT / ".github/workflows/mac-compile-pr-job.yml"
+        steps = yaml.safe_load(path.read_text())["jobs"]["build"]["steps"]
+        gui = next(step for step in steps if step.get("id") == "gui")
+        self.write("docs/a.md", "unrelated\n")
+        unrelated = self.commit()
+        self.git("reset", "--hard", self.base)
+        self.change_beta()
+        merged = self.commit()
+        self.git("reset", "--soft", unrelated)
+        self.assertEqual(self.git("diff", "--name-only", merged), "")
+        self.assertEqual(selection.select_types(self.base, unrelated, self.root), ("none", []))
+        values = {
+            "${{ steps.live.outputs.base }}": self.base,
+            "${{ steps.merge.outputs.merged }}": merged,
+            "${{ steps.merge.outputs.main }}": self.base,
+        }
+        env = {name: values[value] for name, value in gui["env"].items()}
+        workflow = {"env": env, "run": gui["run"]}
+        status, line, out = self.run_step(workflow=workflow)
+        self.assertEqual(status, 0, out)
+        self.assertIn("GUI classes: 1 ran", line)
+        self.assertIn(r"--filter ^ModelPlanAppIntegrationTests\.(BetaTests)/", self.calls[1])
+        self.write(partition.LEFT_OUT_PATH, json.dumps({"schemaVersion": 1, "skips": {"BetaTests/testB": "skip"}, "buildFlags": {}}))
+        self.git("update-ref", "refs/remotes/origin/main", self.commit())
+        status, line, out = self.run_step(workflow=workflow, skips={"BetaTests": "unexpected skip"})
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("BetaTests/testB (unexpected skip)", out)
 
     def test_a_failed_class_is_red_and_still_counted(self):
         self.change_beta()
