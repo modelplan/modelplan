@@ -35,6 +35,13 @@ function largeLCD(wells, count) {
 
 // The strip, shadows and CPU fallbacks also work without Metal or a scene bundle.
 function appKit(hull) {
+  // Facing of each outward normal in drawing coordinates, clockwise from the top.
+  const [x, y] = hull.uniforms.uLight;
+  const fade = hull.params['edge.rimTransition'], min = hull.params['edge.rimMin'];
+  const rimGain = [-y, x, y, -x].map(facing => {
+    const t = Math.max(0, Math.min(1, (facing + fade) / (2 * fade)));
+    return min + (1 - min) * t * t * (3 - 2 * t);
+  });
   const fields = { top: 'Top', middle: 'Middle', bottom: 'Bottom', glass: 'Glass', grip: 'TrackEdge', rim: 'Rim' };
   const lines = [
     '// SPDX-License-Identifier: ' + license,
@@ -46,6 +53,7 @@ function appKit(hull) {
     '  }',
     '  public let top, middle, bottom, glass, grip, rim, grey: NSColor',
     '  public let key, contact, ambient: Shadow',
+    `  public static let rimGain: [CGFloat] = [${rimGain.join(', ')}]`,
     `  public static let pressedFace: CGFloat = ${hull.pressedOverlay.face}`,
     `  public static let pressedLip: CGFloat = ${hull.pressedOverlay.lip}`,
     `  public static let pressedDepth: CGFloat = ${hull.pressedOverlay.depth}`,

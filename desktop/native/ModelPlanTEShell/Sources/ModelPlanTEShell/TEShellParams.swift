@@ -43,6 +43,7 @@ public extension TEOuterShadowPanel.Cast {
     func layer(_ cast: TEAluminium.Shadow) -> Layer {
       Layer(x: cast.x, y: cast.y, sigma: cast.sigma, opacity: Float(cast.alpha))
     }
-    return Self(contact: layer(metal.contact), ambient: layer(metal.ambient))
+    let rim = TEAluminium.rimGain.map { metal.rim.withAlphaComponent(metal.rim.alphaComponent * $0) }
+    return Self(contact: layer(metal.contact), ambient: layer(metal.ambient), rim: rim)
   }
 }

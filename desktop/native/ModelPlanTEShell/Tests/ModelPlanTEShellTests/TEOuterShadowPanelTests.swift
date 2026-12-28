@@ -33,6 +33,18 @@ final class TEOuterShadowPanelTests: XCTestCase {
       XCTAssertEqual(shadow.casts.map(\.shadowOffset), pair.offset)
       XCTAssertEqual(shadow.casts[0].shadowPath?.boundingBoxOfPath, body)
       XCTAssertEqual(shadow.casts[1].shadowPath?.boundingBoxOfPath, body)
+      // A one-point stroke centred on the contour leaves half a point outside.
+      XCTAssertEqual(shadow.rim.count, 4)
+      for edge in shadow.rim {
+        XCTAssertEqual(edge.lineWidth, 1)
+        XCTAssertNotNil(edge.strokeColor)
+        XCTAssertNil(edge.fillColor)
+      }
+      let top = try XCTUnwrap(shadow.rim.first)
+      XCTAssertEqual(try XCTUnwrap(top.path).boundingBoxOfPath.maxY, body.maxY, accuracy: 0.001)
+      let alpha = try XCTUnwrap(top.strokeColor).alpha
+      XCTAssertEqual(alpha, pair.cast == .window(dark: true) ? 0.75 : 0.46, accuracy: 0.001)
+      XCTAssertEqual(try XCTUnwrap(shadow.rim[2].strokeColor).alpha, 0.72 * alpha, accuracy: 0.001)
       let outside = try XCTUnwrap(shadow.outsideBody.path)
       XCTAssertFalse(outside.contains(CGPoint(x: body.midX, y: body.midY), using: .evenOdd), "nothing under the body")
       XCTAssertTrue(outside.contains(CGPoint(x: body.midX, y: body.minY - 4), using: .evenOdd))

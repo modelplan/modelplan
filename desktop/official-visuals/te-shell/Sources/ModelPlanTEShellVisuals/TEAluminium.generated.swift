@@ -8,6 +8,7 @@ public struct TEAluminium: Sendable {
   }
   public let top, middle, bottom, glass, grip, rim, grey: NSColor
   public let key, contact, ambient: Shadow
+  public static let rimGain: [CGFloat] = [1, 0.72508928, 0.72, 0.99491072]
   public static let pressedFace: CGFloat = 0.38
   public static let pressedLip: CGFloat = 0.35
   public static let pressedDepth: CGFloat = 4

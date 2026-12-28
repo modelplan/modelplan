@@ -17,8 +17,8 @@ for the keys and separate contact and soft shadows under the knob. The five labe
 and the other ticks are 0.65 pt wide. The experimental moving Deck light rotates directions and offsets
 relative to rest. The docked widget continues past the attached side so that side has no cut or corners.
 
-The native window clips the drawing's exterior hairline along straight sides. Its rim colour contributes
-at partially covered corners. The plate tests compare exposed colour at nine matching positions and
+The floating shadow panel draws the exterior hairline outside the body clip. Its four sides use the
+shader's rim colour and directional gains, meeting halfway around each corner. The plate tests compare exposed colour at nine matching positions and
 check the mean separately. Pixel references use the new ramps, grain and casts at the original probe sizes.
 
 Under the [ModelPlan Official Visuals License 1.0](../LICENSE.md), not MIT. The lighting maths partly derives from oyn

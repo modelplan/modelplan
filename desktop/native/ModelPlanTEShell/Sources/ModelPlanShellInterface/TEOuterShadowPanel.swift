@@ -15,11 +15,17 @@ import QuartzCore
       }
     }
     let pair: [Layer]
-    public init(contact: Layer, ambient: Layer) { pair = [contact, ambient] }
+    let rim: [NSColor]
+    public init(contact: Layer, ambient: Layer, rim: [NSColor] = []) {
+      precondition(rim.isEmpty || rim.count == 4)
+      pair = [contact, ambient]
+      self.rim = rim
+    }
     /// Include the lower shadow's displacement and three standard deviations.
     public var margin: CGFloat { ceil(pair.map { max(abs($0.x), abs($0.y)) + 3 * $0.sigma }.max() ?? 0) }
   }
 
+  public let rim = (0..<4).map { _ in CAShapeLayer() }
   public let casts = [CALayer(), CALayer()]
   /// Everything but the body: a body with clear parts never shows its own shadow through them.
   public let outsideBody = CAShapeLayer()
@@ -39,6 +45,12 @@ import QuartzCore
     composite.mask = outsideBody
     view.layer?.addSublayer(composite)
     casts.forEach { $0.shadowColor = NSColor.black.cgColor; composite.addSublayer($0) }
+    // The outside mask keeps the outer half of the stroke: one pixel at 2x.
+    for edge in rim {
+      edge.fillColor = nil
+      edge.lineWidth = 1
+      composite.addSublayer(edge)
+    }
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -127,6 +139,21 @@ import QuartzCore
     composite.frame = bounds
     outsideBody.frame = bounds
     outsideBody.path = outside
+    // In AppKit y points up. Split the contour halfway round each corner so each
+    // straight run receives the same directional gain as the corresponding Metal rim.
+    let r = min(radius, min(body.width, body.height) / 2)
+    let box = body.insetBy(dx: r, dy: r)
+    let corners = [CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY),
+                   CGPoint(x: box.maxX, y: box.minY), CGPoint(x: box.minX, y: box.minY)]
+    for (i, edge) in rim.enumerated() {
+      let angle = CGFloat(1 - i) * .pi / 2
+      let path = CGMutablePath()
+      path.addArc(center: corners[i], radius: r, startAngle: angle + .pi / 4, endAngle: angle, clockwise: true)
+      path.addArc(center: corners[(i + 1) % corners.count], radius: r, startAngle: angle, endAngle: angle - .pi / 4, clockwise: true)
+      edge.frame = bounds
+      edge.path = path
+      edge.strokeColor = cast.rim.isEmpty ? nil : cast.rim[i].cgColor
+    }
     for (layer, shadow) in zip(casts, cast.pair) {
       layer.frame = bounds
       layer.shadowPath = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
