@@ -60,8 +60,7 @@ public struct ResourceTimerHandle {
         visibility = next
         let delay = schedule.update(next, now: clock())
         if !next.pluginEnabled {
-            // The last sample time stays (only a time, no reading), so switching off and on never samples sooner
-            // than the cadence allows (60 s while nothing is visible).
+            // Keep only the last sample time so switching off and on still respects the visible cadence.
             history.removeAll(); readout.reset(); gate.reset(); face = nil; shown = nil
         }
         arm(delay)
