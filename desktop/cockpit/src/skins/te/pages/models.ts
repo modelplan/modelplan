@@ -34,11 +34,18 @@ export function createModelsPage(): ModelsPage {
       unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
       const scoped = v.selected ? [v.selected] : v.rows;
       const locale = v.appearance.locale;
-      const counts = v.selected && sameLocalDay(new Date(v.now), new Date(countedDay(v.model?.data.calculatedOn))) ?
-        localCountWindows(v.model?.data, scoped, v.selected, c.tapeHome ?? v.range)
+      const range = c.tapeHome ?? v.range;
+      const delivery = countedDay(v.model?.data.calculatedOn);
+      const currentDay = sameLocalDay(new Date(v.now), new Date(delivery));
+      const retained = range !== 'today' && !currentDay && Number.isFinite(delivery);
+      const asOf = retained ? teUsageWords[locale].asOf.replace('{date}',
+        new Date(delivery).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
+      const counts = v.selected && (currentDay || retained) ?
+        localCountWindows(v.model?.data, scoped, v.selected, range)
           .filter(({ source }) => source.subscriptionRef === null) : [];
       const toolUse = counts.map(({ source, window }) => [
         teUsageWords[locale].toolWide, usageNumber(window.tokens!).join('') + ' ' + localCountUnit(window.measure, locale),
+        asOf,
         source.availability === 'partial' ? teUsageWords[locale].incomplete : '',
       ].filter(Boolean).join(' · ')).join(' · ');
       const read = historyRead(v.model?.data, scoped);

@@ -296,6 +296,7 @@ const countScene = async () => {
 test('#4055 a sole unverified account sees tool-wide counts in Usage and Models in every range', async () => {
   const { data, rows, source } = await countScene();
   const now = new Date(2026, 10, 4, 12).getTime();
+  const afterMidnight = new Date(2026, 10, 5, 0, 1).getTime();
   const [selected] = rows;
   selected.account.subscriptionRef = null;
   selected.id = 'fixture';
@@ -311,11 +312,24 @@ test('#4055 a sole unverified account sees tool-wide counts in Usage and Models 
       assert.match(page.top, new RegExp('data-reading-value="' + tokens + '"'));
       assert.doesNotMatch(page.top, /unknown|SHARE|\$/);
       assert.doesNotMatch(page.lower, new RegExp(tokens + ' token'));
-      const models = createModelsPage().render({ screenPage: 3, detected: [], local: name => name.en }, {
-        model: { data }, now, range, appearance: { locale }, rows, selected, models: [], preview: null,
+      const renderModels = instant => createModelsPage().render({ screenPage: 3, detected: [], local: name => name.en }, {
+        model: { data }, now: instant, range, appearance: { locale }, rows, selected, models: [], preview: null,
       });
+      const models = renderModels(now);
       assert.ok(models.top.includes(label));
       assert.ok(models.top.includes(String(tokens)));
+      const retained = renderModels(afterMidnight).top;
+      if (range === 'today') {
+        assert.ok(!retained.includes(label));
+        assert.ok(!retained.includes(String(tokens)));
+        continue;
+      }
+      const usage = usageHTML(data, rows, rows, selected, [], afterMidnight, now, range, locale, blank, blank, blank);
+      const date = locale === 'en' ? 'As of Nov 4' : '截至 11月4日';
+      assert.ok(usage.lower.includes(date), range);
+      assert.ok(retained.includes(label), range);
+      assert.ok(retained.includes(String(tokens)), range);
+      assert.ok(retained.includes(date), range);
     }
   }
   source.today = { measure: '', tokens: null, models: [] };
