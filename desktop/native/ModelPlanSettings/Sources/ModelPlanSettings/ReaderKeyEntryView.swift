@@ -202,7 +202,7 @@ import AppKit
     var look: (any SettingsHostedLook)? { didSet { for view in entries + Array(inlineEntries.values) { view.look = look } } }
     /// The host re-renders its rows when an inline entry's saved-key presence changes.
     var onPresenceChange: (() -> Void)?
-    /// A row's entry removed its key (#3404: the host keeps that entry where it can be seen).
+    /// A row's entry removed its key (#3404: the host keeps the result where it can be seen).
     var onKeyRemoved: ((ReaderKeyProvider) -> Void)?
 
     init(backend: ReaderKeyBackend, language: SettingsLanguage) {
@@ -234,6 +234,15 @@ import AppKit
         inlineEntries[provider] = view
         let model = view.entry; Task { @MainActor in await model.load() }
         return view
+    }
+    func removalNote(for provider: ReaderKeyProvider) -> NSView? {
+        guard let message = inlineEntries[provider]?.entry.message, message == ReaderKeyOutcome.removed.message else { return nil }
+        // The live result stays in the key area, even while its stack detaches hidden views.
+        let label = SettingsHostedLabel(wrappingLabelWithString: message.value(language))
+        label.setAccessibilityIdentifier("readerkey." + provider.rawValue + ".result")
+        label.font = .systemFont(ofSize: 12)
+        look?.dress(label, .note)
+        return label
     }
     /// macrev2/macrevd-795-1: after each accepted reading the inline entries ask the engine again, so the
     /// "another key" line follows a detected key that appeared, changed or went away.

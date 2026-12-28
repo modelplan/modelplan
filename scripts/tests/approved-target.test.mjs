@@ -11,6 +11,7 @@ import test, { after, before } from "node:test";
 import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
+import { readCaptures } from "../design-captures-plan.mjs";
 import { summary } from "../data-sync.mjs";
 import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
 import { render as ownerReport, tellReports } from "../train/owner-evidence.mjs";
@@ -316,7 +317,7 @@ test("#3052: target files alone pass, however they change", (t) => {
     "desktop/tests/shared/states/quota-view.mjs": "view\n",
     "desktop/tests/cockpit/browser/quota-states.spec.mjs": "spec\n",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WidgetStateTableTests.swift": "test\n",
-    "desktop/native/tools/ci/design-capture-registry.json": "{}\n",
+    "desktop/native/tools/ci/design-captures.d/example.json": "{}\n",
     "desktop/official-visuals/cockpit-baselines/README.md": "pictures\n",
     "desktop/cockpit/README.md": "cockpit\n",
     "source-policy.json": "{}\n",
@@ -669,8 +670,12 @@ test("#3781: the author token's recorded train revert passes at its exact head o
     const accepted = f.step(event);
     assert.equal(accepted.status, 0, accepted.log);
     assert.match(accepted.log, /not asked, opened by a workflow of this repository/);
+    const off = f.step(event, { ISSUE_CHECK: "off" });
+    assert.equal(off.status, 0, off.log);
+    assert.match(off.log, /Approved target of #7: not asked, opened by a workflow of this repository/);
     serve(world({ pulls: [{ ...pr, headRefOid: SHA }], issues: [incident()] }));
     assert.equal(f.step(event).status, 1, "a later push requires the ordinary checks");
+    assert.match(f.step(event, { ISSUE_CHECK: "off" }).log, /changes the approved target/);
     for (const invalid of [incident({ revertPr: 8 }), incident({ revertHead: SHA }), incident({ revertHead: null }),
       { ...incident(), author: pr.author }]) {
       serve(world({ pulls: [pr], issues: [invalid] }));
@@ -691,6 +696,10 @@ test("#3645: a person on a train revert branch still needs both checks", (t) => 
   assert.equal(result.status, 1, result.log);
   assert.match(result.log, /names no issue/);
   assert.match(result.log, /changes the approved target/);
+  const off = f.step(pullEvent("Refs #5", from), { ISSUE_CHECK: "off" });
+  assert.equal(off.status, 1, off.log);
+  assert.match(off.log, /changes the approved target/);
+  assert.doesNotMatch(off.log, /names no issue/);
 });
 
 test("#3052: the workflows still open their pull requests from the exempt branches", () => {
@@ -832,6 +841,14 @@ test("#3052: an error on an issue that is only mentioned costs no other issue it
   g.green("the event's old issue", world({ issues: [issue(5), issue(9)], errors: [refused(9)] }), "Closes #9");
 });
 
+test("#3613: an incomplete issue does not hide a closed issue in the same merge group read", (t) => {
+  const f = queued(t);
+  const result = f.run(pair({ issues: [{ ...issue(5), blockedBy: null }, issue(6, { state: "CLOSED" })] }));
+  assert.match(result.log, /::warning [^\n]*an incomplete answer for #5/);
+  assert.match(result.log, /::error [^\n]*Pull request #8: Issue #6 is closed/);
+  assert.equal(result.status, 1, result.log);
+});
+
 test("#3052: an error on the issue a body names is a failed read of that issue", (t) => {
   const f = queued(t);
   const passed = f.run(pair({ errors: [refused(5)] }));
@@ -904,7 +921,7 @@ test("#3052: what counts as target and as product code", () => {
   // What only tests, lists or describes.
   for (const path of ["desktop/tests/cockpit/fixture.mjs", "desktop/native/ModelPlanSettings/Tests/A.swift", "desktop/native/ShellTests/A.swift",
     "desktop/native/ModelPlanCredentialAgent/tools/tests/a.py", "clients/swift/W/Tests/A.swift", "cli/internal/a_test.go",
-    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-capture-registry.json",
+    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-captures.d/example.json",
     "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift", "desktop/native/tools/ci/gui_test_selection.py",
     "desktop/native/tools/ci/native_test_partition.py", "desktop/native/tools/ci/test_native_test_partition.py",
     "desktop/official-visuals/cockpit-baselines/README.md", "desktop/cockpit/README.md", "desktop/README.md", "cli/README.md",
@@ -957,7 +974,7 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(mac([PICTURE, "desktop/official-visuals/theme.css"]), "mac=true", "other visuals still do");
   // #3032: the pull request Mac job (compile, tests, captures) starts on every pull request and decides for itself, so
   // its decision is read here, not the paths list of a trigger.
-  const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+  const registry = readCaptures();
   const job = (paths, over = {}) => decide({ pr: { draft: false, labels: [], body: "", ...over }, paths, registry, event: "pull_request" });
   for (const paths of [TARGETS, ...TARGETS.map((path) => [path])]) {
     for (const over of [{}, { labels: [{ name: "pictures" }] }, { draft: true, labels: [{ name: "pictures" }] }]) {

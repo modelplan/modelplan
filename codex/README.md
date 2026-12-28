@@ -19,7 +19,7 @@ Set `MODELPLAN_PLUGIN_CLI=off` in Codex's environment before launch to disable d
 
 In the desktop app, open the hook icon next to the input. In the CLI, use `/hooks`. Review and allow UserPromptSubmit from `modelplan-codex@modelplan`. The first prompt can start the download. Once it finishes, start a new conversation for the task-start brief. Ask “Check ModelPlan setup” to see the CLI and last hook result.
 
-The brief gives Codex the model lineup and effort ladder. Quota notices go to you as new events occur. The optional SessionStart and PreToolUse hooks restore a relevant notice after compaction or resume and warn before spawning subagents. Set `MODELPLAN_TASK_BRIEF=off` to silence the brief alone. The plugin leaves model, effort, Fast and credit redemption to you.
+The brief gives Codex the model lineup and effort ladder. When you send a message, the prompt hook shows any new quota notice. The optional SessionStart hook repeats a relevant notice after compaction or resume. The optional PreToolUse hook warns about low quota before Codex spawns a subagent. Set `MODELPLAN_TASK_BRIEF=off` to silence the brief alone. The plugin leaves model, effort, Fast and credit redemption to you.
 
 The CLI reads local session quota and can ask Codex for account windows using Codex's own login. Set `MODELPLAN_CODEX_ACCOUNT=off` to use logs alone or `MODELPLAN_HISTORY=off` to stop recording local history.
 

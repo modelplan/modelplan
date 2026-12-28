@@ -341,7 +341,7 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 			if h.Effort != "" {
 				head = append(head, h.Effort)
 			}
-			if (h.FastMode != nil && *h.FastMode) || h.ServiceTier == "fast" {
+			if h.IsFast() {
 				head = append(head, "⚡fast")
 			}
 			if h.Attribution == "recent-thread" && (h.Model != "" || h.Effort != "") {

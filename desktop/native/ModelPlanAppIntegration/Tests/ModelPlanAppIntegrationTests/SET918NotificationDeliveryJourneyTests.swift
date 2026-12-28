@@ -25,6 +25,9 @@ import XCTest
     func testConnectionLossAcrossQuotaResetDeliversOnceForSameAccount() async throws {
         try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:true,disconnect:true)
     }
+    func testConsentAdvanceDuringRestartStartsNewQuotaBaseline() async throws {
+        try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:true,disconnect:true,advanceConsent:true)
+    }
     func testFailedReadingAcrossQuotaResetDeliversOnceForSameAccount() async throws {
         try await S4QuotaJourney.quotaResetDelivery(capture:capture,kindOn:true,failedReading:true)
     }
