@@ -316,7 +316,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	}
 	presence := map[string]bool{}
 	antigravityRuntime, _ := consent.Definition(consent.ScopeAntigravityRuntimeUsage)
-	env := detect.Local()
+	env := p.DetectionEnv()
 	env.OpenCodeStoreFilesOnly = true
 	deepseekKey := ManualKeyPresence(p.Cache, deepseekVendor)
 	pending := !env.DeepSeekKeySet && deepseekKey == ManualKeyMigrationNeeded
@@ -765,12 +765,20 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	state, mode := admission.State(), admission.Mode()
 	keyScope, storeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	keyEnv := openCodeGoKeyEnv(p)
-	saved := ManualKeyPresence(p.Cache, "opencodego")
-	keyPresent := saved != ""
-	if openCodeGoKeyScopeAllowed(state, mode) {
-		keyPresent = keyPresent || os.Getenv(keyEnv) != ""
-	} else if keyEnv == opencodegoReader.KeyEnv {
-		keyPresent = keyPresent || detect.Local().OpenCodeKeySet
+	var saved string
+	var keyPresent, storePresent bool
+	if e := hiddenOpenCodeGoProjection(p); e != nil {
+		storePresent = e.Admission != nil && e.Admission.Scope == storeScope
+		keyPresent = !storePresent
+	} else {
+		saved = ManualKeyPresence(p.Cache, "opencodego")
+		keyPresent = saved != ""
+		if openCodeGoKeyScopeAllowed(state, mode) {
+			keyPresent = keyPresent || os.Getenv(keyEnv) != ""
+		} else if keyEnv == opencodegoReader.KeyEnv {
+			keyPresent = keyPresent || detect.Local().OpenCodeKeySet
+		}
+		storePresent = p.openCodeGoStorePresent()
 	}
 	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
 	// A possible saved key is enough to offer consent. After a grant, the
@@ -780,7 +788,7 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	} else if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
 		key.Presence = "unknown"
 	}
-	store := routeDiagnostic(admission, "stored-key", storeScope, p.openCodeGoStorePresent())
+	store := routeDiagnostic(admission, "stored-key", storeScope, storePresent)
 	if mode == consent.Passive && store.Consent != "denied" {
 		store.Admitted, store.Reason = false, "privacy_passive"
 	}

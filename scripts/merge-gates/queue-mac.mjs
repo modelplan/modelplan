@@ -25,6 +25,7 @@
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
+import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryStop, isSharedRun, SHARED_SCOPE_JOB,
   SHARED_SCOPE_WORKFLOW } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
@@ -321,7 +322,7 @@ export function queueSmokeLayout(runs, sha, now = Date.now()) {
 // desktop.yml's MAC_PATHS (a test keeps them equal): a change here needs the native smoke in its merge group. The evaluator
 // and the lander hold only scripts/ of main, so neither reads the workflow.
 export const MAC_PATHS = /^(desktop\/(native|cockpit|official-visuals|third-party)\/|desktop\/package(-lock)?\.json$|clients\/swift\/|codex\/cli-pin\.json$|schema\/app-cli\/|testdata\/contract-v1\/|cli\/go\.(mod|sum)$|cli\/internal\/(snapshot|digest|desktopcontract|contracttest)\/|(^|\/)Package\.(swift|resolved)$|\.github\/workflows\/(desktop|trusted-mac)\.yml$)/;
-export const touchesSmokeScope = (paths) => paths.some((path) => !path.endsWith(".md") && MAC_PATHS.test(path));
+export const touchesSmokeScope = (paths) => paths.some((path) => !path.endsWith(".md") && !distributionTest(path) && MAC_PATHS.test(path));
 
 // Scope decisions cannot exempt result jobs when the trusted queue diff includes producer changes. The native smoke
 // follows this candidate's own diff, so the trusted path policy judges candidatePaths: the paths changed since the

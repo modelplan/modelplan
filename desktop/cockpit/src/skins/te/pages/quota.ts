@@ -368,6 +368,12 @@ const neverReadMark = () => '<span class="te-value te-secondary" data-role="neve
 
 const rowsInView = 4;
 
+function quotaPlan(c: TE, row: QuotaRow, now: number) {
+  const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
+  const billing = row.account?.kind === 'api' && !row.display.balance ? c.text('payAsYouGo') : '';
+  return observe(c, row, now) || billing || plan;
+}
+
 function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const words = teHomeQuotaWords[c.appearance.locale];
   const expiry = reserve?.expiries[0];
@@ -392,9 +398,11 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
     <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(deadline)}</small></span></div>`);
   // #3289: a pay-as-you-go wallet, current or kept; the engine writes every word.
   const wallet = row.display.balance;
+  const billing = wallet && (c.readingIndicator || !quotaPlan(c, row, now).includes(c.text('payAsYouGo')))
+    ? `<small>${html(c.text('payAsYouGo'))}</small>` : '';
   if (wallet) rows.unshift(`<div class="te-home-window-row" data-role="quota-home-balance" role="row">
     <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${html(c.local(wallet.label))}</b></span>
-    <span class="te-value te-payg-value" role="cell"><span class="te-reading-clip"><b>${html(c.local(wallet.amount))}</b></span></span>
+    <span class="te-value te-payg-value" role="cell"><span class="te-reading-clip"><b>${html(c.local(wallet.amount))}</b></span>${billing}</span>
     <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(c.local(wallet.read))}</small></span></div>`);
   return rows;
 }
@@ -535,7 +543,7 @@ export function createQuotaPage(): TEPage {
       const status = selected && !reading ? observation(c, selected, v.now) : undefined;
       const time = status?.time ?? '';
       const lead = reading ? teEdgeWords[c.appearance.locale].busy :
-        status?.lead || (!time && selected?.account?.plan.name ? c.local(selected.account.plan.name) : '');
+        status?.lead || (!time && selected ? quotaPlan(c, selected, v.now) : '');
       const label = lead + time;
       const counted = countedDay(v.model?.data.calculatedOn);
       const rows = () => quotaRows(c, v.selected, v.visible, v.now, sameLocalDay(new Date(v.now), new Date(counted)), counted);
