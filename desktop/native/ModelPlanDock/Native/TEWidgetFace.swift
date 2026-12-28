@@ -158,29 +158,12 @@ import ModelPlanTEShell
         }
     }
 
-    /// The unlit top lamp is a small lens, pale on the silver widget and smoked on the black one: a dark rim round a
-    /// face that catches the light, and a lit lip under it. Only unread items and the open Deck light it.
+    /// The rocket key stays dark on either body. Use the Deck's black key highlight and a faint lower lip.
     private func drawUnlitLens(_ lamp: CGRect) {
-        func tone(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> NSColor {
-            NSColor(srgbRed: red / 255, green: green / 255, blue: blue / 255, alpha: 1)
-        }
-        let rimWidth: CGFloat = dark ? 0.45 : 0.5
-        NSColor(white: 1, alpha: dark ? 0.19 : 0.35).setFill()
-        NSBezierPath(ovalIn: lamp.offsetBy(dx: 0, dy: rimWidth)).fill()
-        let colours = dark ? [tone(92, 94, 98), tone(92, 94, 98), tone(53, 55, 59), tone(36, 37, 41)]
-                           : [tone(163, 164, 166), tone(151, 152, 154), tone(151, 152, 154)]
-        let stops: [CGFloat] = dark ? [0, 0.08, 0.5, 1] : [0, 0.7, 1]
-        let centre = CGPoint(x: lamp.minX + lamp.width * (dark ? 0.36 : 0.5), y: lamp.minY + lamp.height * (dark ? 0.27 : 0.6))
-        let reach = hypot(max(centre.x - lamp.minX, lamp.maxX - centre.x), max(centre.y - lamp.minY, lamp.maxY - centre.y))
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(ovalIn: lamp).addClip()
-        NSGradient(colors: colours, atLocations: stops, colorSpace: .sRGB)?.draw(
-            fromCenter: centre, radius: 0, toCenter: centre, radius: reach, options: [.drawsAfterEndingLocation])
-        NSGraphicsContext.restoreGraphicsState()
-        (dark ? tone(20, 21, 24) : NSColor(white: 0, alpha: 0.55)).setStroke()
-        let rim = NSBezierPath(ovalIn: lamp.insetBy(dx: rimWidth / 2, dy: rimWidth / 2))
-        rim.lineWidth = rimWidth
-        rim.stroke()
+        metal.lip.withAlphaComponent(metal.lip.alphaComponent * 0.12).setFill()
+        NSBezierPath(ovalIn: lamp.offsetBy(dx: 0, dy: 0.5)).fill()
+        metal.blackLit.setFill()
+        NSBezierPath(ovalIn: lamp).fill()
     }
 
     var markedSubscriptionID: String? {

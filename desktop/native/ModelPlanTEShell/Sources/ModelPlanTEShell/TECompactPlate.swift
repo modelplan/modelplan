@@ -75,10 +75,10 @@ import AppKit
       wells += box(glass)
       profiles += try profile("uWP", in: template) { $0[2] == 7 && $0[3] == 4 }
     }
-    // Frozen prototype: square glass, two-point lip, display material, edge-to-edge cell.
+    // Square, flush glass with no recessed wall.
     for cell in request.cells.prefix(TEShellUniforms.partSlots - profiles.count / 4) {
       wells += box(cell)
-      profiles += [0, 2, 7, 1]
+      profiles += [0, 0, 7, 1]
     }
     uniforms["uNW"] = [Double(profiles.count / 4)]
     uniforms["uW"] = wells

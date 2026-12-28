@@ -6,7 +6,7 @@ public struct TEAluminium: Sendable {
   public struct Shadow: Sendable {
     public let x, y, sigma, alpha: CGFloat
   }
-  public let top, middle, bottom, glass, grip, rim, grey: NSColor
+  public let top, middle, bottom, glass, grip, rim, blackLit, lip, grey: NSColor
   public let key, contact, ambient: Shadow
   public static let rimGain: [CGFloat] = [1, 0.72508928, 0.72, 0.99491072]
   public static let pressedFace: CGFloat = 0.38
@@ -20,6 +20,8 @@ public struct TEAluminium: Sendable {
     glass: NSColor(srgbRed: 10 / 255, green: 10 / 255, blue: 11 / 255, alpha: 1),
     grip: NSColor(srgbRed: 143 / 255, green: 145 / 255, blue: 148 / 255, alpha: 1),
     rim: NSColor(srgbRed: 62 / 255, green: 64 / 255, blue: 68 / 255, alpha: 0.46),
+    blackLit: NSColor(srgbRed: 62 / 255, green: 63 / 255, blue: 67 / 255, alpha: 1),
+    lip: NSColor(srgbRed: 255 / 255, green: 255 / 255, blue: 255 / 255, alpha: 0.75),
     grey: NSColor(srgbRed: 88.5 / 255, green: 89.5 / 255, blue: 93.5 / 255, alpha: 1),
     key: Shadow(x: 0.75, y: 1.5, sigma: 1.5, alpha: 0.2),
     contact: Shadow(x: 0.5, y: 1, sigma: 2.5, alpha: 0.16), ambient: Shadow(x: 3.5, y: 8, sigma: 13, alpha: 0.26))
@@ -30,6 +32,8 @@ public struct TEAluminium: Sendable {
     glass: NSColor(srgbRed: 6 / 255, green: 6 / 255, blue: 7 / 255, alpha: 1),
     grip: NSColor(srgbRed: 12 / 255, green: 12 / 255, blue: 13 / 255, alpha: 1),
     rim: NSColor(srgbRed: 0 / 255, green: 0 / 255, blue: 0 / 255, alpha: 0.75),
+    blackLit: NSColor(srgbRed: 48 / 255, green: 49 / 255, blue: 53 / 255, alpha: 1),
+    lip: NSColor(srgbRed: 138 / 255, green: 140 / 255, blue: 145 / 255, alpha: 0.4),
     grey: NSColor(srgbRed: 77 / 255, green: 78 / 255, blue: 82 / 255, alpha: 1),
     key: Shadow(x: 0.75, y: 1.5, sigma: 1.5, alpha: 0.42),
     contact: Shadow(x: 0.5, y: 1, sigma: 2.5, alpha: 0.38), ambient: Shadow(x: 3.5, y: 8, sigma: 13, alpha: 0.5))

@@ -38,15 +38,15 @@ public enum TEShellVisuals {
     "travel.grey",
     "travel.model",
     "travel.other",
-    "cell.fall0",
-    "cell.fall1",
-    "cell.base",
-    "cell.lit",
-    "cell.fall",
-    "cell.glow",
-    "cell.gasket",
-    "cell.gasketAt",
-    "cell.glassAt",
+    "shadow.ring.alpha",
+    "shadow.cap.alpha",
+    "shadow.contact.alpha",
+    "tick.majorStart",
+    "tick.majorEnd",
+    "tick.minorStart",
+    "tick.minorEnd",
+    "screen.outerShade",
+    "grain.scale1x",
     "lcd.glassSheen",
     "window.lit",
     "window.shade",
@@ -157,15 +157,6 @@ public enum TEShellVisuals {
     "blank.opacity",
     "well.shade",
     "shadow.key.alpha",
-    "shadow.ring.alpha",
-    "shadow.cap.alpha",
-    "shadow.contact.alpha",
-    "tick.majorStart",
-    "tick.majorEnd",
-    "tick.minorStart",
-    "tick.minorEnd",
-    "screen.outerShade",
-    "grain.scale1x",
   ]
 
   /// Metal Shading Language source; compiled at run time with fast math off.
@@ -410,7 +401,7 @@ static float partShade(thread Ctx& C, float2 p) {
     float r = min(v.x, min(h.x, h.y)) + lip;
     if (ring) {
       float2 offset = float2(P[81], P[82]);
-      transmission *= 1. - P[132] * castShade(C, q, h + lip, r, offset, P[83], 1. - P[84] * uKnob.w);
+      transmission *= 1. - P[13] * castShade(C, q, h + lip, r, offset, P[83], 1. - P[84] * uKnob.w);
     } else transmission *= 1. - keyShade(C, q, h + lip, r, recTravel(C, v));
   }
   return transmission;
@@ -436,13 +427,13 @@ static float3 knobRing(thread Ctx& C, float2 q, float rho, float2 rad, float gra
   float3 c = mix3(RGB(uRingTop), RGB(uRingBottom), saturate(.5 + q.y / 67.4)) + grain / 255.;
   float bevel = saturate((P[97] - depth) * 2.);
   c = mix3(c, f > 0. ? RGB(uCutLit) : RGB(uCutShade), bevel * (f > 0. ? f * P[119] * P[98] : -f * P[99]));
-  if (rho > min(P[135], P[137]) - 1. / uDpr) {
+  if (rho > min(P[16], P[18]) - 1. / uDpr) {
     float pitch = 12. * 0.017453292519943295;
     float a = atan2(q.x, -q.y), n = floor(a / pitch + .5);
     bool major = abs(n) <= 10. && gmod(abs(n), 5.) < .5;
     float halfW = .5 * (major ? P[92] : P[93]);
     float across = (a - n * pitch) * rho;
-    float span = cover89(C, rho - (major ? P[135] : P[137])) * cover89(C, (major ? P[136] : P[138]) - rho);
+    float span = cover89(C, rho - (major ? P[16] : P[18])) * cover89(C, (major ? P[17] : P[19]) - rho);
     float groove = cover89(C, halfW - abs(across));
     float facing = facing89(C, float2(-rad.y, rad.x)), e = (facing > 0. ? -across : across) - halfW;
     float wall = cover89(C, P[95] - e) - cover89(C, -e);
@@ -451,8 +442,8 @@ static float3 knobRing(thread Ctx& C, float2 q, float rho, float2 rad, float gra
   }
   float height = 1. - P[91] * uKnob.w;
   float2 cast = float2(P[85], P[86]), contact = float2(P[88], P[89]);
-  c *= 1. - P[133] * castShade(C, q, float2(23.25), 23.25, cast, P[87], height);
-  c *= 1. - P[134] * castShade(C, q, float2(23.25), 23.25, contact, P[90], height);
+  c *= 1. - P[14] * castShade(C, q, float2(23.25), 23.25, cast, P[87], height);
+  c *= 1. - P[15] * castShade(C, q, float2(23.25), 23.25, contact, P[90], height);
   return mix3(RGB(uRingSeam), c, cover89(C, depth));
 }
 static float3 knobCap(thread Ctx& C, float2 q, float rho, float2 rad, float grain) {
@@ -473,7 +464,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
   float dW = rbox(lp, hW, cornerW);
   float cover = clamp(.5 - dW / aaW, 0., 1.);
   if (cover <= 0.) return float4(0.);
-  float grain = blast(C, p) * (uDpr == 1. ? P[140] : 1.);
+  float grain = blast(C, p) * (uDpr == 1. ? P[21] : 1.);
   float3 col = float3(0.);
   // The mouth this pixel is in and the raised part that lies over it, each found once. Mouths do not overlap one
   // another, nor do parts, and no part lies on a screen.
@@ -519,22 +510,15 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     float2 cW = rW(C, w.xy + w.zw * .5); float2 h = w.zw * .5 * uRecK; float corner = min(wp.x * uRecK, min(h.x, h.y));
     float2 q = world - cW; float sd = wellSd;
     int fm = int(wp.z); float gi = wp.w;
-    if (gi > 0. && sd > 0.) {
+    if (gi >= 1.5 && sd > 0.) {
       float facing = facing89(C, edgeDir(q, h, corner));
       float lip = saturate(1.4 - abs(2. * sd / uRecK - .7));
       hull = mix3(hull, RGB(uLip), lip * max(-facing, 0.) * P[126]);
-      hull *= 1. - lip * max(facing, 0.) * P[139];
+      hull *= 1. - lip * max(facing, 0.) * P[20];
     }
     if (gi > 0. && gi < 1.5) {
-      // Read-out cell: the glass runs from side to side; a short lip steps down from the rib at each end.
-      // The ribs span the short edge of the widget in either orientation.
-      bool horizontal = uDevice.x > uDevice.y;
-      float across = horizontal ? q.x : q.y;
-      float ty = ((horizontal ? h.x : h.y) - abs(across)) / uRecK;
-      float lit = shade89(C, horizontal ? float2(sign(across), 0.) : float2(0., sign(across))), f = smoothstep(P[13], P[14], ty);
-      float3 lip = hull * (P[15] + P[16] * lit - P[17] * f) + float3(lit * P[18] * (1. - f));
-      float3 gasket = mix3(lip, float3(P[19]), cover89(C, ty - P[20]));
-      col = mix3(hull, mix3(gasket, RGB(uGlass), cover89(C, ty - P[21])), cover89(C, -sd / uRecK));
+      // Full-bleed glass. Only pixel coverage blends it with the bare aluminium between cells.
+      col = mix3(hull, RGB(uGlass), cover89(C, -sd / uRecK));
     } else if (gi > 0. && gi < 3.5 && uMxFlush > 0) {
       // Small screen: printed black surround on the glass plane, flush with the plate. Only the joint is drawn: the plate
       // edge that looks into the lamp is lit, the other lies in shadow and the edge of the glass takes the light instead.

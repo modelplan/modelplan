@@ -350,6 +350,42 @@ final class TEDeckAluminiumTests: XCTestCase {
           cells: (0..<4).map { CGRect(x: 0, y: 26 + (side + 2) * $0, width: side, height: side) })
   }
 
+  @MainActor
+  func testWidgetGlassReachesBothEndsOfEachCell() throws {
+    let r = try renderer()
+    for dark in [false, true] {
+      let request = widgetPlate(dark: dark, dockedTo: nil)
+      let image = try TECompactPlate.render(request, using: r)
+      for cell in request.cells {
+        let glass = mean(image, [20, Int(cell.midY * 2), 60, 1])
+        for y in [Int(cell.minY * 2), Int(cell.maxY * 2) - 1] {
+          XCTAssertEqual(mean(image, [20, y, 60, 1]), glass, "glass at row \(y), dark=\(dark)")
+        }
+      }
+    }
+  }
+
+  @MainActor
+  func testWidgetSeparatorsKeepEveryRowOfBareAluminium() throws {
+    let r = try renderer()
+    for dark in [false, true] {
+      let request = widgetPlate(dark: dark, dockedTo: nil)
+      let image = try TECompactPlate.render(request, using: r)
+      let bare = TECompactPlate.Request(surface: request.surface, size: request.size, radius: request.radius,
+                                        dark: dark, scale: request.scale, keys: request.keys, glass: nil, cells: [])
+      let plate = try TECompactPlate.render(bare, using: r)
+      for (above, below) in zip(request.cells, request.cells.dropFirst()) {
+        for y in Int(above.maxY * 2)..<Int(below.minY * 2) {
+          let row = [20, y, 60, 1]
+          // Allow sub-level rounding at the boundary of the antialiasing footprint.
+          for (shown, expected) in zip(mean(image, row), mean(plate, row)) {
+            XCTAssertEqual(shown, expected, accuracy: 0.1, "separator at row \(y), dark=\(dark)")
+          }
+        }
+      }
+    }
+  }
+
   /// #4036, original 2x patches. CPU references include the new seam, cut and reflected lip.
   @MainActor
   func testGlanceAndTheWidgetMatchTheApprovedMaterial() throws {

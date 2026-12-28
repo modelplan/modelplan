@@ -165,7 +165,7 @@ import XCTest
         }
     }
 
-    /// Read at 2x, where the lens's rim, face and lip each have pixels of their own.
+    /// Read at 2x, where the dark face and its lower lip have separate pixels.
     func testWidgetTopLampOffIsASmallLensOnBothBodies() throws {
         let reading = try workingReading()
         let view = DockInstrumentView(frame: .zero)
@@ -189,15 +189,10 @@ import XCTest
                 try XCTUnwrap(bitmap.colorAt(x: Int((key.maxX - fromRight) * 2), y: Int((key.minY + fromTop) * 2))?
                     .usingColorSpace(.sRGB)).greenComponent
             }
-            let cap = try green(12, 9), rim = try green(7.25, 7.75), face = try green(7.25, dark ? 9.75 : 9.25)
+            let cap = try green(12, 9), face = try green(7.25, 9.25)
             let lip = try green(7.25, 10.75)
-            XCTAssertLessThan(rim, cap - 0.02, "a dark rim, dark=\(dark)")
-            XCTAssertGreaterThan(lip, cap + 0.06, "a lit lower lip, dark=\(dark)")
-            if dark {
-                XCTAssertLessThan(face, cap - 0.02, "the smoked face is darker than the cap")
-            } else {
-                XCTAssertGreaterThan(face, cap + 0.15, "the face is pale on silver")
-            }
+            XCTAssertLessThan(face, cap - 0.05, "the unlit lens stays dark on the rocket key, dark=\(dark)")
+            XCTAssertGreaterThan(lip, try green(12, 10.75), "the lower lip catches light, dark=\(dark)")
         }
     }
 
