@@ -77,6 +77,11 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, observe: RowL
       entries.push(line(selected.id + ':' + id, names.get(id) ?? unlisted.get(id) ?? id, selected, value,
         !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id));
     for (const { source, window } of localEntries) {
+      if (source.subscriptionRef === null) {
+        entries.push(localRow(source.source, nameHTML(rowName(selected), 'b') + nameHTML(words.toolWide, 'small'),
+          window, source.availability === 'partial', window.tokens ?? 0));
+        continue;
+      }
       // Unreadable names have no row (#2113); without a readable one the tool's own row keeps the count.
       const named = window.models;
       for (const entry of named.length ? named : [{ model: '', tokens: window.tokens ?? 0 }])

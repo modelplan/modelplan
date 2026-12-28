@@ -47,15 +47,22 @@ export function usageNumber(tokens: number) {
 /** `used`: use was observed although the figure shown is zero (input without output), so it is not an unused range. */
 export type QuotaUsage = { tokens: number; unit: 'total' | 'output' | 'input-output'; usd: number | null; used?: true; localObserved?: boolean; partial?: boolean };
 
-// Source-wide count observations use a verified current display binding only.
-// They carry no session ownership or complete-range claim.
+// A tool-wide count belongs to no session or subscription. Only a sole account may show it alongside its own figures.
 export function localCountWindows(data: WireCockpitData | undefined, rows: readonly QuotaRow[], selected: QuotaRow | undefined, range: CockpitRange) {
   const refs = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id).map(row => row.id));
   const verified = new Set(data?.subscriptions.map(sub => sub.subscriptionRef));
   const key = range === 'today' ? 'today' : range === '7d' ? 'recent7d' : 'recent30d';
   const sources = data?.history?.coverage === 'local-history' ? data.history.localCounts : undefined;
+  // The selected list has already been narrowed. Check the original tool row, including hidden accounts.
+  const tool = selected?.row?.id;
+  const accounts = data?.projection?.rows.filter(row => row.id === tool).flatMap(row => row.accounts);
+  const soleTool = selected?.account && !selected.consent && accounts?.length === 1 &&
+    !data?.subscriptions.some(sub => sub.subscriptionRef !== selected.account?.subscriptionRef &&
+      sub.accounts?.some(account => account.tool === tool));
+  const toolSources: readonly string[] = soleTool ?
+    providerCatalogue.providers.find(provider => provider.id === tool)?.countSources ?? [] : [];
   return (sources ?? []).filter(source => source.availability === 'ok' || source.availability === 'partial')
-    .filter(source => source.subscriptionRef === null ? !selected :
+    .filter(source => source.subscriptionRef === null ? !selected || toolSources.includes(source.source) :
       refs.has(source.subscriptionRef) && verified.has(source.subscriptionRef) && (!selected || selected.id === source.subscriptionRef))
     .map(source => ({ source, window: source[key] }))
     .filter(({ window }) => window.tokens !== null &&

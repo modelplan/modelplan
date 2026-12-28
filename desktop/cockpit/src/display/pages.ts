@@ -9,8 +9,9 @@ import { tapeInputs } from './events.js';
 import { projectModelChart, projectModels, type ModelOptions } from './model-facts.js';
 import type { ModelKey } from './models.js';
 import type { QuotaRow } from './quota.js';
-import { countedDay, projectUsage } from './usage.js';
-import { historyWaiting, providerHistoryNotice } from './usage-data.js';
+import { countedDay, projectUsage, sameLocalDay } from './usage.js';
+import { historyWaiting, localCountUnit, localCountWindows, providerHistoryNotice, usageNumber } from './usage-data.js';
+import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
 import { projectHomeUsage } from './home-usage.js';
 import { summaryText } from './messages.js';
@@ -53,7 +54,19 @@ export function displayPages(data?: WireCockpitData) {
         range, v.now, v.chartModels ?? v.models, waiting.tools);
       const notice = v.models.length ? undefined : providerHistoryNotice(data, v.selected, v.appearance.locale) ??
         (chart.keys.length ? undefined : waiting.notice || undefined);
-      return { ...chart, waiting, notice };
+      const locale = v.appearance.locale;
+      const currentDay = sameLocalDay(new Date(v.now), new Date(deliveredAt));
+      const retained = range !== 'today' && !currentDay && Number.isFinite(deliveredAt);
+      const asOf = retained ? teUsageWords[locale].asOf.replace('{date}',
+        new Date(deliveredAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
+      const counts = v.selected && (currentDay || retained) ?
+        localCountWindows(data, [v.selected], v.selected, range).filter(({ source }) => source.subscriptionRef === null) : [];
+      const toolUse = counts.map(({ source, window }) => [
+        teUsageWords[locale].toolWide, usageNumber(window.tokens!).join('') + ' ' + localCountUnit(window.measure, locale),
+        asOf,
+        source.availability === 'partial' ? teUsageWords[locale].incomplete : '',
+      ].filter(Boolean).join(' · ')).join(' · ');
+      return { ...chart, waiting, notice, toolUse };
     },
     alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;

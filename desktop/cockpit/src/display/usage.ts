@@ -407,7 +407,8 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     reported.every(subscription => subscription.usage?.[shownRange]?.state === 'measured');
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
-  const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
+  const own = selected && !hasTotals && localEntries.length === 1 && localEntries[0]!.source.subscriptionRef ?
+    localEntries[0]!.window : undefined;
   const rangeLabel = start && !selected ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
   // Over unconfirmed records alone the title says that nothing is confirmed, rather than leave their bars unexplained.
   const noneConfirmed = split && !!unbound.tokens && !total.tokens && !own;

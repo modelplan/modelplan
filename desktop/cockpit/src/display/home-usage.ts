@@ -26,7 +26,8 @@ export function projectHomeUsage(data: WireCockpitData | undefined, rows: readon
     let model = keys.at(0);
     if (usage.localObserved) {
       // Only name a leader that even the entire unnamed remainder could not beat or tie.
-      const window = localCountWindows(data, [row], row, range)[0]?.window;
+      const window = localCountWindows(data, [row], row, range)
+        .find(({ source }) => source.subscriptionRef === row.id)?.window;
       const published = publishedModelLookup(data?.details);
       const named = window?.models.filter(entry => published.has(entry.model)) ?? [];
       const top = named.reduce((best, entry) => entry.tokens > (best?.tokens ?? 0) ? entry : best, named[0]);

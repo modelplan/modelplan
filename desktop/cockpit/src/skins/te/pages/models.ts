@@ -32,17 +32,18 @@ export function createModelsPage(): ModelsPage {
       // The knob unfolds the lit model. Held or dragged, it stays unfolded also at the current level: to compare by
       // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
       unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
-      const { keys, facts: projected, waiting, notice } = pagesFor(v.model).chart(v, c.tapeHome ?? c.range, c.detected);
+      const { keys, facts: projected, waiting, notice, toolUse } = pagesFor(v.model).chart(v, c.tapeHome ?? v.range, c.detected);
       const facts = { ...projected, unfolded };
       const { read } = facts;
       // The offer to allow history stands in the chart's place; a plain sentence gives way to the chart of what is offered.
       const settingsOffer = historySettingsOffer(notice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"');
       // Other tools' models keep their chart; the waiting tools are named in the strip under it.
-      const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${historyNoticeHTML(waiting)}</p>` : '';
+      const beside = toolUse && keys.length ? `<p class="te-muted te-map-waiting" title="${html(toolUse)}">${html(toolUse)}</p>` :
+        waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${historyNoticeHTML(waiting)}</p>` : '';
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
       const strongest = !v.modelKey && !wireframe && !settingsOffer ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
       const key = keys.find(entry => entry.model.id === (v.modelKey?.model.id ?? strongest)) ?? v.modelKey;
-      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key ? undefined : notice, c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
+      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key ? undefined : toolUse || notice, c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && keys.find(entry => entry.model.id === c.modelComparison && entry !== key);
       const comparison = key && other && !unscored ? compareModels(c, key, other, read) : undefined;
