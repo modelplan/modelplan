@@ -248,12 +248,14 @@ extension CockpitWindowController {
   }
   public func updateScope(_ key:String) {
     guard key != scope, CockpitMemberScopes.isValidKey(key) else { return }
+    glanceOffset = nil
     scope=key; publishAppearance()
   }
-  public func selectScopeFromApp(_ key: String) {
+  public func selectScopeFromApp(_ key: String, glanceOffset: Int? = nil) {
     guard usesTE else { updateScope(key); return }
     guard CockpitMemberScopes.isValidKey(key) else { return }
     scope = key
+    self.glanceOffset = key == "all" ? glanceOffset : nil
     scopeRevision = (scopeRevision ?? 0) + 1
     publishAppearance()
   }
@@ -334,7 +336,8 @@ extension CockpitWindowController {
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
-                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision, readersOffText: readersOffText)
+                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable,
+                              scopeRevision: scopeRevision, glanceOffset: glanceOffset, readersOffText: readersOffText)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.

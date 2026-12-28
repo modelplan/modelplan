@@ -285,11 +285,14 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	longName := func(t rows.Text) rows.Text { return text("{name} "+t.ZH, "{name} "+t.EN) }
 	hidden, someHidden := words("all-hidden", ""), words("some-hidden-rest-empty", "")
 	noTool, readersOff, reading := words("no-tool", ""), words("readers-off", ""), words("reading", "")
-	addRow := func(name string, want rows.Text, get func(wire.SurfaceRow) rows.Text) glanceFact {
+	link := func(kind wire.SurfaceRowKind, name string, want rows.Text, get func(wire.SurfaceRow) rows.Text) glanceFact {
 		return fact(name, func(s scene) bool {
 			g := glance(s)
-			return len(g.Rows) == 1 && g.Rows[0].Kind == wire.SurfaceRowAdd && get(g.Rows[0]) == want
+			return len(g.Rows) == 1 && g.Rows[0].Kind == kind && get(g.Rows[0]) == want
 		})
+	}
+	addRow := func(name string, want rows.Text, get func(wire.SurfaceRow) rows.Text) glanceFact {
+		return link(wire.SurfaceRowAdd, name, want, get)
 	}
 	legend := words("peak-known-one", "", "工作日 10–18", "{t}", "weekdays 10–18", "{t}")[0]
 
@@ -528,11 +531,11 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			return len(s.Hidden) == 1 && len(listed(s)) == 1 && !rowOf(s, "claude") &&
 				!slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool { return strings.Contains(got.EN, "Claude") })
 		})},
-		"all-hidden":             {said("the all-hidden words", hidden[0]), said("the way to restore one", hidden[1]), noStrip, noRows, addRow("the restore action", hidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
-		"some-hidden-rest-empty": {said("the nothing-to-show words", someHidden[0]), said("the hidden words", someHidden[1]), noRows, noStrip, addRow("the subscriptions action", someHidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
+		"all-hidden":             {said("the all-hidden words", hidden[0]), said("the way to restore one", hidden[1]), noStrip, noRows, link(wire.SurfaceRowSubscriptions, "the restore action", hidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
+		"some-hidden-rest-empty": {said("the nothing-to-show words", someHidden[0]), said("the hidden words", someHidden[1]), noRows, noStrip, link(wire.SurfaceRowSubscriptions, "the subscriptions action", someHidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
 		"nothing-readable-none-has-information": {
 			said("the nothing-to-show words", words("nothing-readable-none-has-information", "")[0]), noRows, noStrip,
-			addRow("the action opens Subscriptions", text("订阅管理", "Subscriptions"), func(r wire.SurfaceRow) rows.Text { return r.Name }),
+			link(wire.SurfaceRowSubscriptions, "the action opens Subscriptions", text("订阅管理", "Subscriptions"), func(r wire.SurfaceRow) rows.Text { return r.Name }),
 		},
 		"no-tool": {
 			addRow("the way to add a tool", noTool[0], func(r wire.SurfaceRow) rows.Text { return r.Name }),

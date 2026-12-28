@@ -7,6 +7,7 @@ import AppKit
   /// A docked widget names the side that touches the screen edge: the body goes on there without an edge or corners.
   public enum Surface: Equatable {
     case glance
+    case card
     case widget(dockedTo: CGRectEdge?)
   }
   struct Request: Equatable {
@@ -56,7 +57,7 @@ import AppKit
     uniforms["uOrigin"] = [0, 0]
     uniforms["uPlateR"] = [Double(request.radius)]
     if case .widget(let edge?) = request.surface { uniforms["uDock"] = Self.step(to: edge) }
-    // Neither surface has a knob: park it out of reach.
+    // Compact surfaces have no knob: park it out of reach.
     uniforms["uKnob"] = [-10_000, -10_000, 0, 0]
     let displayCount = request.cells.count + (request.glass == nil ? 0 : 1)
     let keys = request.keys.prefix(max(0, TEShellUniforms.partSlots - displayCount))
@@ -74,17 +75,20 @@ import AppKit
       wells += box(glass)
       profiles += try profile("uWP", in: template) { $0[2] == 7 && $0[3] == 4 }
     }
-    // Frozen prototype: square glass, two-point lip, display material, edge-to-edge cell.
-    for cell in request.cells.prefix(TEShellUniforms.partSlots - profiles.count / 4) {
+    // Square, flush glass with no recessed wall.
+    let cells = Array(request.cells.prefix(TEShellUniforms.partSlots - profiles.count / 4))
+    for (index, cell) in cells.enumerated() {
       wells += box(cell)
-      profiles += [0, 2, 7, 1]
+      var ends = 0
+      if case .widget = request.surface { ends = (index == 0 ? 1 : 0) + (index == cells.count - 1 ? 2 : 0) }
+      profiles += [0, Double(ends), 7, 1]
     }
     uniforms["uNW"] = [Double(profiles.count / 4)]
     uniforms["uW"] = wells
     uniforms["uWP"] = profiles
     let scene = TEShellScene(theme: name, source: template.source, browser: template.browser, size: size,
                             pixels: size.map { Int(($0 * scale).rounded()) }, dpr: scale,
-                            uniforms: uniforms, params: try template.params(of: request.surface == .glance ? "glance" : "widget"))
+                            uniforms: uniforms, params: template.params)
     return try renderer.render(scene)
   }
 

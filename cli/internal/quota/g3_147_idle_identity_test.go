@@ -73,7 +73,7 @@ func TestG3147ManagedReaderSourcesHaveOneOrder(t *testing.T) {
 		ReaderAccess: &ReaderAccess{Grants: map[string]ReaderGrant{}}}
 	var managed []string
 	for _, provider := range nativeProviderIDs() {
-		if nativeReaders[provider].Managed == nil {
+		if nativeFor(provider).Managed == nil {
 			continue
 		}
 		if _, pending := PolicyPending(provider); pending {

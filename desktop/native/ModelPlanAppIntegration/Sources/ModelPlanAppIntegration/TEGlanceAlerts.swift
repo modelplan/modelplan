@@ -25,6 +25,7 @@ struct TEGlanceAlerts: Equatable {
     let ids: [String]
     let update: UUID?
     let chinese: Bool
+    var hasNewerAlerts = false
 
     var count: Int { ids.count + (update == nil ? 0 : 1) }
     /// The alerts without a line of their own; with the rows they add up to the heading.
@@ -38,6 +39,7 @@ struct TEGlanceAlerts: Equatable {
     }
     /// What the Alerts key does while the list is open.
     var hint: String {
+        if hasNewerAlerts { return chinese ? "再按一次收起" : "Press again to close" }
         if count == 0 { return chinese ? "再按「提醒」收起" : "press Alerts again to close" }
         return chinese ? "再按「提醒」= 全部已读" : "press Alerts again = all read"
     }

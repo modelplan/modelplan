@@ -27,10 +27,10 @@ export const ALLOW = Object.freeze({
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
+  "train.yml:native-owner": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
   "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
@@ -410,7 +410,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540, #3250: a normal main train requests six hosted Macs with no headless owner slot, an owner_gui train four", () => {
+test("#2540, #3250, #3757: a normal main train requests five hosted Macs with no headless owner slot, an owner_gui train four", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const count = (inventory, ownerGui = false) => {
   const starts = [];
@@ -428,9 +428,9 @@ test("#2540, #3250: a normal main train requests six hosted Macs with no headles
       if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
           /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
       // #3250: the native leg takes a hosted Mac unless the run was dispatched with owner_gui.
-      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text)) {
-        assert.match(job.text, /^      os: \$\{\{ inputs\.owner_gui && 'macos-latest' \|\| 'macos-15' \}\}$/m);
-        if (!ownerGui) starts.push(name);
+      if (!prefix && /^      task: native-hosted-gui$/m.test(job.text)) {
+        assert.match(job.text, /^      os: macos-15$/m);
+        starts.push(name);
       }
     }
   };
@@ -440,7 +440,7 @@ test("#2540, #3250: a normal main train requests six hosted Macs with no headles
   const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native-headless"].sort();
   for (const inventory of ["", "off", "on"]) {
-    assert.deepEqual(count(inventory), [...four, "native", "perf-hosted"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
+    assert.deepEqual(count(inventory), [...four, "native"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
     assert.deepEqual(count(inventory, true), four, "owner_gui: the owner GUI Mac runs native and perf: " + inventory);
   }
 });

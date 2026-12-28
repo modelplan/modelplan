@@ -216,6 +216,33 @@ final class HintTests: XCTestCase {
             XCTAssertEqual(try hints.nextOffer(placeable: [.ignition, .drag], at: 0.6)?.kind, .drag)
         }
     }
+    func testRemovedTourKeepsSeenHintsAndGrantsNoMinimalCockpitHints() throws {
+        for seen in [Set<FirstUseHintKind>(), [.shutter, .field]] {
+            let flags = String(decoding: try JSONEncoder().encode(seen), as: UTF8.self)
+            let stored = #"{"seen":\#(flags),"opens":2,"reveals":0,"tour":{"phase":"done","step":4,"completed":[1,2,3,4],"interruptions":0}}"#
+            let preferences = try JSONDecoder().decode(FirstUseHintPreferences.self, from: Data(stored.utf8))
+            XCTAssertEqual(preferences.seen, seen)
+            var context = HintContext(cockpitOpen: UUID())
+            context.captureReady = true
+            context.v1MinimalHints = true
+            var minimal = FirstUseHints(preferences: preferences)
+            try minimal.updateContext(context, at: 0)
+            try minimal.beginDwell(.field, at: 0)
+            minimal.request(.shutter)
+            XCTAssertNil(try minimal.nextOffer(placeable: [.shutter, .field], at: 0.5))
+            XCTAssertEqual(minimal.preferences.seen, seen)
+
+            context.v1MinimalHints = false
+            var field = FirstUseHints(preferences: preferences)
+            try field.updateContext(context, at: 0)
+            try field.beginDwell(.field, at: 0)
+            XCTAssertNil(try field.nextOffer(placeable: [.field], at: 0.49))
+            XCTAssertEqual(try field.nextOffer(placeable: [.field], at: 0.5)?.kind, seen.isEmpty ? .field : nil)
+            var shutter = FirstUseHints(preferences: preferences)
+            try shutter.updateContext(context, at: 0)
+            XCTAssertEqual(try shutter.nextOffer(placeable: [.shutter], at: 0)?.kind, seen.isEmpty ? .shutter : nil)
+        }
+    }
     func testStorageContainsKnownFlagsAndBoundedCounters() throws {
         let p = FirstUseHintPreferences(seen: Set(FirstUseHintKind.allCases), opens: Int.max, reveals: Int.max)
         let data = try JSONEncoder().encode(p), dictionary = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

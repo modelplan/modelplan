@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 )
 
 // HistoryCounts retain each emitter's native buckets; input/cache/reasoning may
@@ -220,7 +222,15 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3, antigravityTool: 0}
+var historyDepths = func() map[string]int {
+	depths := make(map[string]int)
+	for _, spec := range historysource.All() {
+		if spec.Storage == "counts" {
+			depths[spec.ID] = spec.CountDepth
+		}
+	}
+	return depths
+}()
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.

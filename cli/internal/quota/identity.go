@@ -354,10 +354,73 @@ func CodexSubscription(cache string, now time.Time) string {
 // CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
 func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 	s, ok := codexAccountBinding(cache)
-	if !ok || s.status != "ok" || now.Sub(s.observed) > accountKeep || IdentityOff() {
+	if !ok || s.evidence.Ref == "" || IdentityOff() {
 		return "", time.Time{}
 	}
-	return s.ref, s.since
+	admission := consent.Capture()
+	e := s.current(admission, CodexLoginGeneration(CodexHome()), now)
+	return e.Ref, e.Since
+}
+
+func (b codexBinding) current(admission consent.Admission, generation string, now time.Time) codexSessionEvidence {
+	e := b.evidence
+	if IdentityOff() || b.withheld || e.Ref == "" || e.Observed.IsZero() || e.Since.IsZero() ||
+		e.Since.After(e.Observed) || e.Observed.After(now) || now.Sub(e.Observed) >= accountKeep {
+		return codexSessionEvidence{}
+	}
+	if b.ref != "" && b.ref != e.Ref {
+		return codexSessionEvidence{}
+	}
+	allowed, _, revoked, _ := admission.ScopeGrant(consent.ScopeCodexRuntimeUsage)
+	if !allowed {
+		return codexSessionEvidence{}
+	}
+	// A legacy runtime success may identify its own account, but cannot
+	// establish continuity across a failure or a newer grant.
+	if b.status == "ok" && b.generation == "" && generation == codexLoginAbsent && b.route != "oauth" {
+		if revoked == 0 && (b.admission == nil || codexStampAllowed(admission.State(), b.admission)) {
+			return e
+		}
+	}
+	if generation == "" || b.generation != generation || e.Generation != generation {
+		return codexSessionEvidence{}
+	}
+	if b.status != "ok" && !b.retainsEvidence() {
+		return codexSessionEvidence{}
+	}
+	if !codexCaptureAllowed(admission, &accountSnap{Route: b.route, Admission: b.admission}) ||
+		!codexCaptureAllowed(admission, &accountSnap{Admission: e.Admission}) {
+		return codexSessionEvidence{}
+	}
+	return e
+}
+
+func (b codexBinding) retainsEvidence() bool {
+	return b.status == "error" && b.generation != codexLoginAbsent &&
+		(b.code == "schema_changed" || transientFailure(b.code))
+}
+
+func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission consent.Admission, now time.Time) {
+	if IdentityOff() || s.Withheld || s.bindingConflict {
+		return
+	}
+	prior := previous.binding().current(admission, s.LoginGeneration, now)
+	attempt := s.binding()
+	if s.Status == "ok" {
+		if s.SubscriptionRef != "" {
+			since := s.ObservedAt
+			if prior.Ref == s.SubscriptionRef && prior.Generation == s.LoginGeneration &&
+				attempt.current(admission, s.LoginGeneration, now).Ref != "" {
+				since = prior.Since
+			}
+			s.SessionBindingSince = &since
+		}
+		return
+	}
+	attempt.evidence = prior
+	if attempt.current(admission, s.LoginGeneration, now).Ref != "" {
+		s.FailedReadBinding = &prior
+	}
 }
 
 func (s *accountSnap) sessionBindingStart() time.Time {
@@ -454,7 +517,7 @@ func zcodeSignInBinding(cache, home string, admission consent.Admission, claudeG
 	if r, decided := state.Tools["zai"]; decided && (!r.Allowed || zaiRecordHoldsRoute(r, refused, pasted)) {
 		return zcodeAccountBinding{}
 	}
-	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
+	if env := os.Getenv(nativeFor("zai").KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
 		return zcodeAccountBinding{}
 	}
 	stamp := zcodeMemoStamp(cache, ZCodeLoginDir(home))

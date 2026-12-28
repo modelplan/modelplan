@@ -120,8 +120,13 @@ def resolve_all(tree, target):
         bar = (tree.get("extras") or {}).get("children") or []
         return [bar[0]] if bar else []
     if target in SURFACE_TITLES:
-        return [window for window in tree.get("windows", [])
-                if window.get("role") == "AXWindow" and window.get("title") in SURFACE_TITLES[target]]
+        windows = [window for window in tree.get("windows", []) if window.get("role") == "AXWindow"]
+        # The system title is the selected page, even on reopening. The sidebar identifies Settings.
+        def has_sidebar(window):
+            return any(node.get("id") == "section-general" for node, _ in walk(window))
+        if target == "settings-window":
+            return [window for window in windows if window.get("title") in SURFACE_TITLES[target] or has_sidebar(window)]
+        return [window for window in windows if window.get("title") in SURFACE_TITLES[target] and not has_sidebar(window)]
     if target.startswith("window-of:"):
         test = matcher(target[len("window-of:"):])
         found = []
@@ -824,11 +829,21 @@ class Walkthrough:
 
     def op_focusWindow(self, action):
         """Click a place of one of the app's windows that has no control, then wait until that window has the keyboard
-        focus. A window that opened by itself is in front but does not have it: a key typed then goes to another app."""
-        self.op_clickIn(action)
-        self.await_front(lambda facts: facts.get("frontmostPid") == self.pid
-                         and (facts.get("focused") or {}).get("title") in SURFACE_TITLES[action["target"]],
-                         "a click in %s did not give it the keyboard focus" % action["target"])
+        focus. A window that opened by itself is in front but does not have it: a key typed then goes to another app.
+        A click right after the launch can be lost, so a second or third one is tried, as a person would; the step's
+        measures say how many it took."""
+        def focused(facts):
+            return (facts.get("frontmostPid") == self.pid
+                    and (facts.get("focused") or {}).get("title") in SURFACE_TITLES[action["target"]])
+        for clicks in range(1, 4):
+            self.op_clickIn(action)
+            self.measures["focusClicks:%s" % action["target"]] = clicks
+            try:
+                self.await_front(focused, "%d clicks in %s did not give it the keyboard focus" % (clicks, action["target"]), 4)
+                return
+            except WalkthroughError:
+                if clicks == 3:
+                    raise
 
     def close_first_run(self, timeout):
         """Close the first-run page of a fresh profile. It allows nothing; the profile's own grants stand."""

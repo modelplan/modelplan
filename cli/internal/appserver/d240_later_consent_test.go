@@ -105,7 +105,7 @@ func TestD240AutomaticHistoryGrantOpensNoRuntimeOrAccountScope(t *testing.T) {
 					t.Errorf("%s is admitted for a refresh after the automatic history grant", d.ID)
 				}
 			}
-			for _, scope := range liveRefreshScopes(state, admission.Mode()) {
+			for _, scope := range liveRefreshScopes(paths(admission), state, admission.Mode()) {
 				if d, _ := consent.Definition(scope); d.Tool == tool {
 					t.Errorf("%s is scheduled after the automatic history grant", scope)
 				}

@@ -20,7 +20,7 @@ export type LiveAppearance = Appearance;
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
-export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
+export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly glanceOffset?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
 export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
@@ -147,7 +147,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   // The hidden list also names a tool by its id: the Subscriptions window's Hide for an entry with no member key.
   const validHidden=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&(validScope(k)||typeof k==='string'&&/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(k)))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
-  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','readersOffText'];
+  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','glanceOffset','readersOffText'];
   const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
     (v.range===undefined || isCockpitRange(v.range)) &&
     (v.refreshing===undefined || typeof v.refreshing==='boolean') &&
@@ -156,6 +156,8 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
       [v.readersOffText.en,v.readersOffText.zh].every(text=>typeof text==='string' && text.length>0 && text.length<=256))) &&
     (v.updateAvailable===undefined || typeof v.updateAvailable==='boolean') &&
     (v.scopeRevision===undefined || (typeof v.scopeRevision==='number' && Number.isSafeInteger(v.scopeRevision) && v.scopeRevision>0)) &&
+    (v.glanceOffset===undefined || (v.scope==='all' && v.scopeRevision!==undefined && typeof v.glanceOffset==='number' &&
+      Number.isSafeInteger(v.glanceOffset) && v.glanceOffset>=0)) &&
     (v.profile==='open' || v.profile==='closed') && typeof v.attached==='boolean' &&
     typeof v.forcedClosed==='boolean' && v.tier==='tall' && validScope(v.scope);
   switch(m.type) {
@@ -308,7 +310,9 @@ export class CockpitBridge {
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {
-        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
+        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),
+          ...(m.glanceOffset!==undefined?{glanceOffset:m.glanceOffset}:{}),
+          ...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
         try {this.view.shell(shell);} catch {return this.no('shell.view');}
         this.shellState=shell;this.sequence=BigInt(m.sequence);return true;
       }

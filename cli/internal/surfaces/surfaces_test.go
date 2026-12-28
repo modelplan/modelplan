@@ -39,6 +39,7 @@ type sub struct {
 	age        time.Duration
 	failed     string
 	balance    *float64
+	keepUntil  *time.Time
 	reserve    int
 	lapses     *time.Time // when the first banked reset lapses
 	running    bool
@@ -129,7 +130,7 @@ func project(subs ...sub) rows.Projection {
 		}
 		if s.balance != nil {
 			account.Route = rows.RouteAPIKeyAPI
-			account.Credits = &rows.CreditsInput{Balance: s.balance, Unit: "money", Currency: "USD", ObservedAt: observed}
+			account.Credits = &rows.CreditsInput{Balance: s.balance, Unit: "money", Currency: "USD", ObservedAt: observed, KeepUntil: s.keepUntil}
 		}
 		if s.reserve > 0 {
 			account.ResetCards = &rows.ResetCards{State: rows.ResetCardPartial, Count: &s.reserve, Truncated: true,
@@ -352,6 +353,7 @@ func noticeScenes() []noticeScene {
 func TestScenesMatchTheGoldenFile(t *testing.T) {
 	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
 		"scenes": scenes(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"walletExpiry":         BuildQuery(walletExpiryInput()),
 		"glanceExpiryPictures": expiryPictures()}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -682,6 +684,50 @@ func TestRetainedWindowAvailabilityFollowsEngine(t *testing.T) {
 func expiryReply() wire.Surfaces {
 	p := project(sub{tool: "codex", windows: []rows.WindowInput{five(42, time.Minute)}}, claudeOK)
 	return BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
+}
+
+func walletExpiryInput() Input {
+	kept := wallet
+	kept.age = 23 * hour
+	// The production quota adapter supplies the retention ceiling to rows.
+	kept.keepUntil = in(day - kept.age)
+	return Input{Projection: project(kept), Now: now, Zone: time.UTC, Params: params()}
+}
+
+func TestGlanceWalletExpiresWhileWaitingForAnAnswer(t *testing.T) {
+	input := walletExpiryInput()
+	reply := BuildQuery(input)
+	before := reply.Glance.Rows[0]
+	if before.Value.EN != "$18.46" || !strings.Contains(before.Spoken.EN, "$18.46") {
+		t.Fatalf("missing kept wallet: %+v", before)
+	}
+	deadline := now.Add(hour)
+	check := func(row wire.SurfaceRow) {
+		t.Helper()
+		if row.Value != same("—") || strings.Contains(fmt.Sprint(row.Spoken, row.SpokenPlain, row.Tooltip), "18.46") {
+			t.Errorf("expired balance still present: %+v", row)
+		}
+	}
+	input.Now = deadline
+	check(BuildQuery(input).Glance.Rows[0])
+	for _, expiry := range reply.GlanceExpiries {
+		if expiry.At.Equal(deadline) {
+			check(expiry.Glance.Rows[0])
+			return
+		}
+	}
+	t.Errorf("no replacement picture at %s", deadline)
+}
+
+func TestGlanceSubscriptionsHasItsOwnAction(t *testing.T) {
+	p := project(sub{tool: "codex", never: true, failed: string(rows.CodeNetwork)}, sub{tool: "claude", consent: rows.ConsentUnset})
+	row := at(p, now).Glance.Rows[0]
+	if row.Name.EN != "Subscriptions" || row.Kind != wire.SurfaceRowSubscriptions {
+		t.Fatalf("Subscriptions must open management: %+v", row)
+	}
+	if add := at(project(), now).Glance.Rows[0]; add.Kind != wire.SurfaceRowAdd {
+		t.Fatalf("new tool must still offer add: %+v", add)
+	}
 }
 
 func TestGlanceExpiryWhileWaitingForAnAnswer(t *testing.T) {

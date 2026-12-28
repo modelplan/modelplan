@@ -107,43 +107,30 @@ import ModelPlanTEShell
     @objc private func removeImported() { Task { [model] in await model.remove() } }
 }
 
-/// The import's progress: a sunk bar that fills, or the system's progress bar. Without a count yet it stays empty.
+/// The import's progress stays empty until a count arrives.
 @MainActor final class TEImportProgress: NSView {
-    private let finish: TEWindowFrame.Finish
-    private var systemBar: NSProgressIndicator?
+    private let systemBar = NSProgressIndicator()
     var fraction: Double? {
         didSet {
             setAccessibilityValue(fraction.map { $0 as NSNumber })
-            systemBar?.doubleValue = fraction ?? 0
+            systemBar.doubleValue = fraction ?? 0
             needsDisplay = true
         }
     }
     init(finish: TEWindowFrame.Finish) {
-        self.finish = finish
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
-        if !TEWindowLook.isDrawn {
-            let bar = NSProgressIndicator()
-            bar.style = .bar
-            bar.isIndeterminate = false
-            bar.minValue = 0
-            bar.maxValue = 1
-            bar.controlSize = .small
-            bar.autoresizingMask = [.width, .height]
-            bar.setAccessibilityElement(false) // This view carries the value.
-            addSubview(bar)
-            systemBar = bar
-        }
+        let bar = systemBar
+        bar.style = .bar
+        bar.isIndeterminate = false
+        bar.minValue = 0
+        bar.maxValue = 1
+        bar.controlSize = .small
+        bar.autoresizingMask = [.width, .height]
+        bar.setAccessibilityElement(false) // This view carries the value.
+        addSubview(bar)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
     override var intrinsicContentSize: NSSize { NSSize(width: 72, height: 8) }
-    override func draw(_ dirtyRect: NSRect) {
-        guard systemBar == nil else { return }
-        TEWindowFrame.drawHostedField(in: bounds, finish: finish)
-        guard let fraction else { return }
-        TEWindowFrame.hostedColor(.name, finish: finish).setFill()
-        let inner = bounds.insetBy(dx: 2, dy: 2)
-        NSRect(x: inner.minX, y: inner.minY, width: inner.width * min(1, max(0, fraction)), height: inner.height).fill()
-    }
 }
