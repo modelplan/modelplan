@@ -73,6 +73,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var layout: CockpitShellLayout?
   var scope = "all"
   var scopeRevision: Int?
+  var glanceOffset: Int?
   /// CKP-SHELL-50: the app's range; not private data, so a privacy clear keeps it.
   var range: CockpitRange = .initial
   let input = CockpitWindowInput()
