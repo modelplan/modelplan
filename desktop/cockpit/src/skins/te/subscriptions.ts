@@ -23,6 +23,7 @@ type Tool = {
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; held?: boolean; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
+  savedInKeychain?: boolean;
   /** #2976, first-run page only: the last press on "Allow reading" for this tool was not saved. */
   notSaved?: boolean;
   permissionNotice?: boolean;
@@ -78,6 +79,7 @@ export function validSubscriptions(value: Record<string, unknown>, open = false)
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       (tool.hidden === undefined || typeof tool.hidden === 'boolean') &&
       (tool.keyRefused === undefined || typeof tool.keyRefused === 'boolean') &&
+      (tool.savedInKeychain === undefined || typeof tool.savedInKeychain === 'boolean') &&
       (tool.detected === undefined || typeof tool.detected === 'boolean') &&
       (tool.notSaved === undefined || typeof tool.notSaved === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
@@ -133,9 +135,8 @@ export function subscriptionPanel(post: (message: string) => void) {
     const dismissed = tools.filter(entry => !entry.attached && entry.dismissed);
     const available = tools.filter(entry => !entry.dismissed && !isDeclared(entry));
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
-    const keyDetails = state.savesInKeychain ? words.secureKeychain : words.secure;
-    const routeDetails = (tool: Tool, mode: Route | undefined) =>
-      mode === 'key' ? keyDetails : tool.location || words.signIn;
+    const routeDetails = (tool: Tool, mode: Route | undefined, inKeychain = state.savesInKeychain) =>
+      mode === 'key' ? (inKeychain ? words.secureKeychain : words.secure) : tool.location || words.signIn;
     const host = state.systemWindowControls === true;
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
@@ -173,7 +174,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       retry: words.shortRetry, key: words.key };
     // The opened row, shared by connected and found rows.
     const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
-      ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
+      ${definition(words.reads, routeDetails(tool, currentRoute, tool.savedInKeychain))}${definition(words.keeps, words.storage)}
       ${tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
       ${definition(words.last, tool.last || words.dash)}
       ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}

@@ -34,8 +34,21 @@ test('Add key and subscription details name the storage used for pasted keys in 
         assert.ok(!body.includes(savesInKeychain ? file : keychain), body);
       }
     }
+    const panel = subscriptionPanel(() => {});
+    const saved = { ...tool, attached: true, status: 'stopped', savedInKeychain: false };
+    const state = { subscriptionTools: [saved], subscriptionFocus: saved.id, savesInKeychain: true };
+    assert.equal(validSubscriptions(state), true);
+    const details = panel.render(state, locale).body;
+    assert.ok(details.includes(file), details);
+    assert.ok(!details.includes(keychain), details);
+    panel.setAdding(true);
+    panel.activate({ dataset: { subAction: 'pick', subId: saved.id } });
+    const add = panel.render(state, locale).body;
+    assert.ok(add.includes(keychain), add);
+    assert.ok(!add.includes(file), add);
   }
   assert.equal(validSubscriptions({ savesInKeychain: 'false' }), false);
+  assert.equal(validSubscriptions({ subscriptionTools: [{ ...tool, savedInKeychain: 'false' }] }), false);
 });
 
 test('the shared fixture covers both refusals of a saved key', () => {

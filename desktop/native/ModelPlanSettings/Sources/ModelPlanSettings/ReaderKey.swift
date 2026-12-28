@@ -147,6 +147,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
 @MainActor public protocol ReaderKeyBackend: AnyObject {
     /// Where this backend saves a newly pasted key.
     var savesInKeychain: Bool { get }
+    /// The last recorded location of this provider's saved key, if any.
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool?
     func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply
@@ -167,6 +169,7 @@ public struct ReaderKeyReply: Equatable, Sendable {
 
 public extension ReaderKeyBackend {
     var savesInKeychain: Bool { false }
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 

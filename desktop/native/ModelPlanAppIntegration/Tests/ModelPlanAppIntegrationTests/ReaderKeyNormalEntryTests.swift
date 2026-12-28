@@ -223,10 +223,27 @@ private actor KeyEngine: EngineClient {
         let (file, _, _) = try teSubscriptions(facts: facts, root: root)
         XCTAssertEqual(file.snapshot()["savesInKeychain"] as? Bool, false)
         for keepsKeys in [false, true] {
-            let vault = ReaderKeyVault(items: SystemReaderKeyItems(), keepsKeys: keepsKeys)
+            let vault = makeMemoryReaderKeyVault(keepsKeys: keepsKeys)
             let (manager, _, _) = try teSubscriptions(facts: facts, root: root, vault: vault)
             XCTAssertEqual(manager.snapshot()["savesInKeychain"] as? Bool, keepsKeys)
         }
+    }
+
+    func testTESubscriptionsKeepsTheRecordedFileLocationWhenReadingIsDenied() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-file-key-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = makeMemoryReaderKeyVault(keepsKeys: true)
+        let (manager, entry, client) = try teSubscriptions(facts: zcodeFacts(key: .denied, history: .unset), root: root, vault: vault)
+        let backend = try XCTUnwrap(entry.readerKeys)
+        // Seed the stand-in engine with the file record left by the earlier build. Status sees a present
+        // key, so the vault never looks for an unrecorded item.
+        let params = try WireReaderKeyParams(provider: .zai, region: .global, key: fakeKey)
+        _ = try await client.readerKey(.set, params, timeout: nil)
+        let status = await backend.status(.zai)
+        XCTAssertTrue(status.present)
+        XCTAssertFalse(status.inKeychain)
+        XCTAssertEqual(manager.snapshot()["savesInKeychain"] as? Bool, true)
+        XCTAssertEqual(try zcodeRow(manager)["savedInKeychain"] as? Bool, false)
     }
 
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
