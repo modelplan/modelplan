@@ -545,6 +545,7 @@
       "area": "settings",
       "paths": [
         "desktop/native/ModelPlanSettings/Sources/**",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift",
         "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{SettingsApplication,SettingsWindowHost,SettingsNotificationAuthorization,TENotificationsSection,SettingsFramePreview,TEGeneralSection,TEAboutSection,TESubscriptionsSection,TEPrivacySection}.swift"
       ],
       "classes": {
@@ -560,8 +561,10 @@
           "SET926CacheHintsJourneyTests",
           "SET926SystemFallbackJourneyTests",
           "SettingsEntryJourneyTests",
+          "SettingsFrameWindowServerTests",
           "StatusHelpMenuTests",
           "TEGeneralSectionTests",
+          "TEManagedSubscriptionsTests",
           "TENotificationsSectionTests",
           "WidgetControlsSettingsJourneyTests"
         ],
@@ -595,7 +598,8 @@
           "SET926CacheHintsJourneyTests",
           "SettingsFrameWindowServerTests",
           "SettingsRecoveryNoticeTests",
-          "TEGeneralSectionTests"
+          "TEGeneralSectionTests",
+          "TEManagedSubscriptionsTests"
         ],
         "settings": [
           "AppDialogTests",

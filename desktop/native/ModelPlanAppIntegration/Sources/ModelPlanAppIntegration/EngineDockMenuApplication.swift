@@ -877,32 +877,16 @@ struct StatusNoticePresentation {
     public func presentSettings(paneID: String? = nil) async { await settingsHost.present(paneID: paneID) }
     /// b8-owner-55 (D549): the cockpit's empty state: Settings › Subscriptions, then the row or section the page named
     /// (`supported`, `detected` or a detected tool's id), highlighted.
-    /// #2976: a tool whose quota waits for consent opens its own consent on the first-run page instead.
+    /// A management link keeps the selected account, including a tool with a pending consent request.
     public func presentSettingsRow(_ key: String) async {
-        if waitsForQuotaConsent(key), let firstRunFlow { await firstRunFlow.openFirstRun(tool: key); return }
         await settingsHost.present(paneID: "subscriptions", origin: .userInitiated,
-                                   teSubscriptionsAllowed: key != "supported" && key != "detected", subscriptionFocus: key)
+                                   subscriptionFocus: key)
     }
-    private func waitsForQuotaConsent(_ tool: String) -> Bool {
-        let consent = scopeConsentEntry.controller
-        return consent.quotaConsentScope(forTool: tool) != nil && !consent.isQuotaReading(tool)
-    }
-    /// The widget shows its empty station while no tool is read. That is the first run's page as long as a tool waits for
-    /// consent or none was found; with a tool already allowed, the reason is in Settings.
     func openEmptyWidgetTarget() {
-        if !openConsentFromEmptySurface() { settingsHost.action() }
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
     }
-    /// The one row of an empty Glance, by the same rule; otherwise it adds a subscription in Settings.
     func openEmptyGlanceTarget() {
-        if !openConsentFromEmptySurface() { Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } }
-    }
-    private func openConsentFromEmptySurface() -> Bool {
-        let consent = scopeConsentEntry.controller
-        let tools = consent.settingsTools.map(\.tool)
-        guard let firstRunFlow, consent.facts != nil,
-              tools.contains(where: waitsForQuotaConsent) || !tools.contains(where: consent.isQuotaReading) else { return false }
-        Task { await firstRunFlow.openFirstRun() }
-        return true
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
     }
     /// G3-46: a squeezed status item has no visible icon anchor. The cockpit uses the notch edge
     /// on the status item's display for that fallback (D378).

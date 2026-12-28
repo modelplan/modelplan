@@ -165,20 +165,30 @@ import XCTest
             model: model(paused("kiro", "Kiro", lastCause: "not_signed_in")), language: .english, mark: { _ in NSView() },
             toolName: { _ in .init("", "") }, lockedReason: { _ in .init("Unverified", "未验证") }, canMutate: true, canSave: true,
             canResetOrder: false, fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [:], handlers: handlers,
-            highlightedID: nil, look: PlainHostedLook(), mayRead: { _ in true }))
-        let toggle = try button(view, "subscriptions.visible.kiro")
+            highlightedID: nil, expandedDetails: ["kiro"], look: PlainHostedLook(), mayRead: { _ in true }))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 432, height: 500), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderFront(nil)
+        defer { window.close() }
+        let toggle = try XCTUnwrap(find(view, "subscriptions.visible.kiro") as? NSSwitch)
         XCTAssertTrue(toggle.isEnabled, "a tool that was never read can be switched off")
         XCTAssertEqual(toggle.state, .on, "it is being read")
-        toggle.invoke?()
+        XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
         try button(view, "subscriptions.switchOff.kiro").invoke?()
         try button(view, "subscriptions.causeFix.kiro").invoke?()
         _ = try button(view, "subscriptions.fix.kiro")
         XCTAssertEqual(stopped, ["kiro", "kiro"])
         XCTAssertEqual(pressed, [.explain])
         XCTAssertEqual(shown, [], "there is no subscription to show or hide")
-        for id in ["subscriptions.added.note", "subscriptions.states.kiro", "subscriptions.status.kiro"] {
+        for id in ["subscriptions.added.note", "subscriptions.status.kiro"] {
             let line = try XCTUnwrap(find(view, id) as? SettingsHostedLabel, id)
             XCTAssertTrue(line.printsLikeWindow, id + " is printed as the window prints its rows")
+        }
+        for part in ReaderCapability.allCases {
+            let cell = try XCTUnwrap(find(view, "subscriptions.cap." + part.rawValue + ".kiro"))
+            XCTAssertTrue(cell.accessibilityLabel()?.contains(part.title.english) == true)
         }
     }
 

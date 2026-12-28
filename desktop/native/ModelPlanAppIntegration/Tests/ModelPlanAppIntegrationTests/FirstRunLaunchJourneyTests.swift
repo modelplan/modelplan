@@ -65,9 +65,10 @@ private actor LaunchEngine: EngineClient {
 /// In place of the first-run window: what the launch shows, hides and focuses.
 @MainActor private final class FirstRunProbe: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing, FirstRunFocusing {
     var shows = 0, hides = 0, raises = 0, focus: String?
+    var shownPanes: [String?] = []
     var onClosed: (@MainActor () -> Void)?
     func prepare() async {}
-    func show(paneID: String?) { shows += 1 }
+    func show(paneID: String?) { shows += 1; shownPanes.append(paneID) }
     func hide() { hides += 1 }
     func raiseToFront() { raises += 1 }
 }
@@ -392,9 +393,8 @@ private actor GateProbe {
         try await wait { !app.pendingFirstWidget }
     }
 
-    /// The Deck and Glance name the tool (`settingsRow`), the widget's empty station has none to name. Each opens the
-    /// consent page; none of them allows anything.
-    func testEveryEmptySurfaceLeadsToTheConsentPage() async throws {
+    /// A management link after launch opens the same Settings page without granting a path.
+    func testEveryEmptySurfaceLeadsToSubscriptions() async throws {
         let launch = try await make(emptyRows: true, state: "denied")
         let app = launch.app, page = launch.page
         await app.beginSetupAtLaunch()
@@ -403,15 +403,14 @@ private actor GateProbe {
         page.onClosed?()
         let shown = page.shows
         await app.presentSettingsRow("codex")
-        XCTAssertEqual(page.shows, shown + 1); XCTAssertEqual(page.focus, "codex", "it opens on that tool")
-        page.onClosed?()
+        XCTAssertEqual(launch.settings.shownPanes, ["subscriptions"], "Deck")
         try XCTUnwrap(app.composition.dock.showConsent)()
-        try await wait { page.shows == shown + 2 }
-        XCTAssertNil(page.focus)
-        page.onClosed?()
+        try await wait { launch.settings.shows == 2 }
+        XCTAssertEqual(launch.settings.shownPanes.last!, "subscriptions", "Widget")
         app.openEmptyGlanceTarget()
-        try await wait { page.shows == shown + 3 }
-        XCTAssertEqual(launch.settings.shows, 0)
+        try await wait { launch.settings.shows == 3 }
+        XCTAssertEqual(launch.settings.shownPanes.last!, "subscriptions", "Glance")
+        XCTAssertEqual(page.shows, shown)
         let grants = await launch.engine.recordedGrants()
         XCTAssertTrue(grants.isEmpty)
     }

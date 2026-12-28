@@ -48,6 +48,63 @@ import ModelPlanWire
     private var notInstalledExpanded = false
     /// b8-owner-56: rows whose reading details (diagnosis, Copy diagnostics, Report issue) are open.
     private var expandedDetails: Set<String> = []
+    private var availableExpanded = false
+    private var management: [String: SubscriptionManagement] = [:]
+
+    /// Actions are resolved again against accepted facts when pressed.
+    public struct SubscriptionManagement {
+        public let tool: String
+        public let details: [String]
+        public let actions: [String]
+        public let notice: String?
+        public let needsInspection: Bool
+        public let removed: Bool
+        public let pending: Bool
+        public let request: UUID?
+        public let perform: @MainActor (String, NSWindow) -> Void
+
+        public init(tool: String, details: [String], actions: [String], notice: String?,
+                    needsInspection: Bool, removed: Bool, pending: Bool, request: UUID?,
+                    perform: @escaping @MainActor (String, NSWindow) -> Void) {
+            self.tool = tool
+            self.details = details
+            self.actions = actions
+            self.notice = notice
+            self.needsInspection = needsInspection
+            self.removed = removed
+            self.pending = pending
+            self.request = request
+            self.perform = perform
+        }
+    }
+
+    public func setManagement(_ items: [String: SubscriptionManagement]) {
+        if items.count == management.count && items.allSatisfy({ id, item in
+            guard let old = management[id] else { return false }
+            return old.tool == item.tool && old.details == item.details && old.actions == item.actions &&
+                old.notice == item.notice && old.needsInspection == item.needsInspection &&
+                old.removed == item.removed && old.request == item.request
+        }) { return }
+        management = items
+        render()
+    }
+
+    public func toggleAvailableTools() {
+        availableExpanded.toggle()
+        notInstalledExpanded = availableExpanded
+        render()
+        if availableExpanded {
+            scrollToAvailableTools()
+        }
+    }
+
+    private func scrollToAvailableTools() {
+        layoutSubtreeIfNeeded()
+        rowsView?.scrollToIdentifier("subscriptions.detected.heading")
+        if rowsView?.configuration.model.detected.isEmpty == true {
+            rowsView?.scrollToIdentifier("subscriptions.notInstalled.toggle")
+        }
+    }
     private var fixNotices: [String: SettingsText] = [:]
     private var highlightedRowID: String?
     /// The row whose ⌥↑ / ⌥↓ move is in flight: the keyboard selection returns to it after the list is redrawn.
@@ -91,13 +148,31 @@ import ModelPlanWire
     /// D87 slice 9: a widget card's reason links here. Mark the subscription's row for a few seconds and scroll to it.
     public func revealSubscriptionRow(_ id: String) {
         guard compactTools else { return }
-        highlightedRowID = id; render()
-        layoutSubtreeIfNeeded(); rowsView?.scrollToRow(id)
+        guard let model = rowsView?.configuration.model,
+              let row = model.row(id: id) ?? model.row(forTool: id) else {
+            rowsView?.scrollToIdentifier("subscriptions.added.note")
+            return
+        }
+        let id = row.id
+        if row.section != .added { availableExpanded = true }
+        if row.section == .notInstalled { notInstalledExpanded = true }
+        expandedDetails.insert(id)
+        highlightedRowID = id
+        render()
+        scrollToSubscription(id)
+        DispatchQueue.main.async { [weak self] in self?.scrollToSubscription(id) }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(4))
             guard let self, self.highlightedRowID == id else { return }
-            self.highlightedRowID = nil; self.render()
+            self.highlightedRowID = nil
+            self.rowsView?.rowViews[id]?.layer?.backgroundColor = nil
         }
+    }
+
+    private func scrollToSubscription(_ id: String) {
+        guard highlightedRowID == id else { return }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        rowsView?.scrollToRow(id)
     }
     /// b8-owner-55 (D549): the cockpit's empty state opens Settings › Subscriptions here. `supported` expands the supported,
     /// not installed list; `detected` scrolls to the detected, not added section; a tool id marks that tool's row for a few
@@ -106,9 +181,12 @@ import ModelPlanWire
         guard compactTools else { return }
         switch key {
         case "supported":
+            availableExpanded = true
             if !notInstalledExpanded { notInstalledExpanded = true; render() }
             layoutSubtreeIfNeeded(); rowsView?.scrollToIdentifier("subscriptions.notInstalled.toggle")
         case "detected":
+            availableExpanded = true
+            render()
             layoutSubtreeIfNeeded(); rowsView?.scrollToIdentifier("subscriptions.detected.heading")
         default:
             revealSubscriptionRow(key)
@@ -844,12 +922,20 @@ import ModelPlanWire
     }
     /// D87 slice 6/7: build the row model from the host's context and the controller's accepted facts, and show it.
     private func renderSubscriptionRows(_ context: SubscriptionRowsContext) {
-        if let facts = controller.facts { renderConfirmation(facts) }
+        if let facts = controller.facts, !management.values.contains(where: { $0.actions.contains("confirm") }) { renderConfirmation(facts) }
         let model = SubscriptionRowModel.build(
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
             keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts,
             unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools, name: { Self.toolName($0) })
+            .includingManagement(management)
+        for (id, item) in management where item.pending || item.needsInspection {
+            if item.pending { expandedDetails.insert(id) }
+            if model.row(id: id)?.section != .added {
+                availableExpanded = true
+                notInstalledExpanded = true
+            }
+        }
         mountedKeyEntries = []
         // A row without its key can move into the collapsed list; that list opens once, so the row stays in view.
         let moved = removedKeyTools.intersection(model.notInstalled.map(\.tool))
@@ -861,12 +947,24 @@ import ModelPlanWire
         handlers.fix = { [weak self] row in self?.performFix(row.withCapabilityFix) }
         handlers.addKey = { [weak self] row in self?.openKeyEntry(row) }
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
-        handlers.add = { [weak self] tool in _ = self?.controller.requestToolChoice(tool, on: true) }
+        handlers.add = { [weak self] tool in
+            guard let self else { return }
+            if let item = self.management[tool], let window = self.window, item.actions.contains("allow") {
+                item.perform("allow", window)
+            } else if self.management[tool] == nil {
+                _ = self.controller.requestToolChoice(tool, on: true)
+            }
+        }
         handlers.stopReading = { [weak self] tool in _ = self?.controller.requestToolRevoke(tool) }
         handlers.toggleDetails = { [weak self] id in
             guard let self else { return }
             if !self.expandedDetails.insert(id).inserted { self.expandedDetails.remove(id) }
             self.render()
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+            self.rowsView?.scrollToRow(id)
+            if let key = self.rowsView?.buttons.first(where: { $0.accessibilityIdentifier() == "subscriptions.details." + id }) {
+                self.window?.makeFirstResponder(key)
+            }
         }
         handlers.reportIssue = { [weak self] tool in
             if let report = self?.rowActions.reportIssue { report(tool) }
@@ -878,6 +976,7 @@ import ModelPlanWire
         var notices = fixNotices
         // The tools that are found but not added offer the same press. A held one says what it waits for, button or not.
         for row in model.added + model.detected where notices[row.id] == nil && (row.offersRetry || controller.heldRetryTools.contains(row.tool)) {
+            if management[row.id]?.actions.contains("restore") == true { continue }
             guard let notice = controller.retryNotice(tool: row.tool) else { continue }
             // The engine does not read a hidden subscription, so its row never says that a read follows.
             if notice.promisesRead && context.hiddenIDs.contains(row.id) { continue }
@@ -889,6 +988,16 @@ import ModelPlanWire
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
             fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: notices, handlers: handlers, highlightedID: highlightedRowID,
+            management: management, availableExpanded: availableExpanded,
+            inspect: { [weak self] in Task { await self?.controller.inspectConsent() } },
+            canInspect: controller.canInspect,
+            paths: { [weak self] in
+                self?.setPathDetailsExpanded(true)
+                self?.layoutSubtreeIfNeeded()
+                if let paths = self?.arrangedSubviews.first(where: { $0.accessibilityIdentifier() == "scope.row.paths" }) {
+                    paths.scrollToVisible(paths.bounds)
+                }
+            },
             expandedDetails: expandedDetails,
             keyEntry: { [weak self] row in self?.rowKeyEntry(row) ?? (nil, nil) },
             aliasField: { [weak self] row in self?.rowActions.aliasField?(row.id) },
@@ -920,7 +1029,9 @@ import ModelPlanWire
     private func openKeyEntry(_ row: SubscriptionRow) {
         guard readerKeys != nil, let provider = ReaderKeyProvider(rawValue: row.tool) else { return }
         fixNotices[row.id] = nil
-        keyEntryOpen.insert(row.tool); render()
+        keyEntryOpen.insert(row.tool)
+        expandedDetails.insert(row.id)
+        render()
         readerKeySection()?.inlineEntry(for: provider).focusField()
     }
     /// One press, one fix. Every target is either handled here, by the host, or shown disabled.

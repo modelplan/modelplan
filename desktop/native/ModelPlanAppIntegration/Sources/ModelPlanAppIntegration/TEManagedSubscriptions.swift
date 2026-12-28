@@ -128,7 +128,79 @@ import ModelPlanWire
     }
     var refresh: (() -> Void)?
     var openOriginal: ((String) -> Void)?
+    private var observer: UUID?
+    private var editorObserver: UUID?
+
+    func attachToSettings() {
+        guard observer == nil else { return }
+        observer = entry.controller.observe { [weak self] in self?.factsChanged() }
+        editorObserver = editor.observeChanges { [weak self] in self?.refresh?() }
+        refresh = { [weak self] in self?.refreshSettings() }
+        refreshSettings()
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let observer { entry.controller.removeObserver(observer) }
+            if let editorObserver { editor.removeChangeObserver(editorObserver) }
+        }
+    }
+
+    private func refreshSettings() {
+        let view = entry.view
+        view.rowActions.retry = entry.controller.onRetryTool
+        view.rowActions.checkUpdate = editor.context.capabilities.updateServiceAvailable ? checkForUpdates : nil
+        var items: [String: SettingsScopeConsentView.SubscriptionManagement] = [:]
+        for row in rows() {
+            let removal = removal(for: row.tool)
+            let checking = notices.values.contains { $0.tool == row.tool && $0.state != .failed }
+            let blocked = checking || scopes(row.tool).contains(where: \.cleanupPending)
+            let removed = removal == .removed && !notices.values.contains { $0.tool == row.tool }
+            var actions = row.actions
+            if blocked { actions.removeAll { $0 != "paths" } }
+            if checkForUpdates == nil { actions.removeAll { $0 == "update" } }
+            let account = editor.context.subscriptions.first { $0.id == row.id }?.name.value(language)
+            let location = row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
+            let storage = row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
+            let refused = row.keyRefused ? ReaderCauseTable.entry(code: "saved_key_refused", tool: row.tool)?.reason.value(language) : nil
+            let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
+            let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
+            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, refused, row.reasonLabel, lastRead, history]
+                .compactMap { $0 }.filter { !$0.isEmpty } + row.routeFacts
+            var request: UUID?
+            if case .confirmation(let value) = entry.controller.phase {
+                let intent = value.intent
+                let ids = intent.allowIDs + intent.denyIDs + intent.forgetIDs + intent.stopHistoryIDs
+                if scopes(row.tool).contains(where: { ids.contains($0.scope) }) { request = value.id }
+            }
+            let pending = request != nil
+            if pending { actions = ["cancel"] }
+            if pending && self.pending?.id == row.id {
+                actions.insert("confirm", at: 0)
+                if self.pending?.action == "history" {
+                    details.append(text("Reads local session history on this Mac for Usage and the 7/30-day views",
+                                        "读取本机的会话历史，用于用量页和 7/30 天视图"))
+                }
+            }
+            let notice = blocked && row.notice == nil ? SettingsScopeConsentView.cleanupPendingLine.value(language) :
+                row.dismissed && !row.permissionNotice ? nil : row.notice
+            items[row.id] = .init(tool: row.tool, details: details, actions: actions, notice: notice,
+                                  needsInspection: blocked, removed: removed, pending: pending, request: request) { [weak self] action, window in
+                guard let self else { return }
+                if action == "cancel", let request {
+                    self.entry.controller.cancelConfirmation(id: request)
+                } else if action == "confirm", let request, self.pending?.confirmation == request {
+                    self.pending = nil
+                    Task { await self.confirm(request, rowID: row.id, window: window, canSend: window.isKeyWindow) }
+                } else if action != "confirm" && action != "cancel" {
+                    self.perform(tool: row.id, action: action, window: window)
+                }
+            }
+        }
+        view.setManagement(items)
+    }
     var checkForUpdates: (() -> Void)?
+    var openPermissions: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     init(entry: ScopeConsentEntry, editor: SettingsEditor, focus: String?, firstRun: Bool = false) {
         self.entry = entry
@@ -291,9 +363,10 @@ import ModelPlanWire
                 var actions: [String] = []
                 if found?.isUnstable == false && !declared { actions += ["move", "alias"] }
                 if controller.canMutate {
-                    if (status == "waiting" || status == "stopped") && !mayRead && (firstRun ? asked != nil : local) && removal != .cleanupPending { actions.append("allow") }
+                    if (status == "waiting" || status == "stopped" || (!firstRun && !attached)) && !mayRead &&
+                        (firstRun ? asked != nil : local) && removal != .cleanupPending { actions.append("allow") }
                     let foundKey = ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.offersFoundKey($0) == true } ?? false
-                    if key && (foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
+                    if key && (removed || foundKey || !admitted.contains(where: { $0.route == .apiKeyApi }) || fixCause == "key_missing" || fixCause == "file_linked" || keyRefused) {
                         actions.append("key")
                     }
                     if controller.undecidedHistoryScope(forTool: toolID) != nil { actions.append("history") }
@@ -317,6 +390,9 @@ import ModelPlanWire
                 let isHidden = canChangeVisibility && hidden.contains(rowID)
                 let isDismissed = !declared && (isHidden || dismissed.contains(dismissalKey))
                 if declared || keptForPress { actions = [] }
+                else if removed && !notices.values.contains(where: { $0.tool == toolID }) {
+                    actions = actions.filter { ["allow", "key", "paths"].contains($0) }
+                }
                 else if isDismissed { actions = actions.filter { $0 == "move" || $0 == "alias" } + ["restore"] }
                 else if canChangeVisibility || ((attached || tool?.detected == true) && status != "reading") { actions.append("dismiss") }
                 let observed = found?.observedAt
@@ -553,6 +629,8 @@ import ModelPlanWire
         }
         // A press that arrives when no grant can be sent any more still gets an answer on its row.
         guard row.actions.contains(action) || firstRun && !controller.canMutate && action == "allow" && row.status == "waiting" else { return }
+        guard firstRun || action == "paths" || (!scopes(tool).contains(where: \.cleanupPending) &&
+              !notices.values.contains(where: { $0.tool == tool && $0.state != .failed })) else { return }
         notices[id] = nil
         cancel()
         switch action {
@@ -579,7 +657,11 @@ import ModelPlanWire
             }
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
-            guard !eligible.isEmpty else { openOriginal?(tool); return }
+            guard !eligible.isEmpty else {
+                if let openOriginal { openOriginal(tool) }
+                else { entry.view.setPathDetailsExpanded(true) }
+                return
+            }
             guard window.attachedSheet == nil,
                   let confirmation = controller.requestDeckQuota(forTool: tool, disclosedSources: eligible) else { return }
             let prompt = NSAlert()
@@ -623,7 +705,8 @@ import ModelPlanWire
             let confirmation = controller.requestToolRevoke(tool)
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "paths":
-            openOriginal?(tool)
+            if let openOriginal { openOriginal(tool) }
+            else { entry.view.setPathDetailsExpanded(true) }
         case "remove":
             // Every consent scope of the tool goes in one confirmation; the sheet below is the only way to confirm it.
             guard window.attachedSheet == nil,
@@ -647,7 +730,7 @@ import ModelPlanWire
             guard backend.offersFoundKey(provider) else { showKeyEntry(provider, backend: backend, refused: row.keyRefused, window: window); break }
             showFoundKey(provider, backend: backend, window: window)
         case "permissions":
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { openPermissions(url) }
         case "retry": controller.onRetryTool?(tool)
         case "update": checkForUpdates?()
         default: break
@@ -743,11 +826,17 @@ import ModelPlanWire
         }
     }
 
+    private func storageDescription(_ keychain: Bool) -> String {
+        keychain ? text("The API key is kept in the macOS Keychain and used only for quota", "密钥存在 macOS 钥匙串，只用来问额度")
+            : text("The API key is kept in a restricted local file and used only for quota", "密钥存于本机受限文件，只用来问额度")
+    }
+
     /// `refused` (#2986): the provider refused the saved key, so the sheet says so and offers Replace and Remove.
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
-        alert.informativeText = refused ? ReaderCauseTable.savedKeyRefused.value(language) : provider.help.value(language)
+        let reason = refused ? ReaderCauseTable.savedKeyRefused.value(language) : provider.help.value(language)
+        alert.informativeText = reason + "\n\n" + storageDescription(backend.savesInKeychain)
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.frame = NSRect(x: 0, y: 0, width: 280, height: provider.hasRegion ? 54 : 24)

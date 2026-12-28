@@ -5,8 +5,54 @@ import ModelPlanCockpitWeb
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanSettings
+import ModelPlanShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
+
+/// Use the real Settings page with the same synthetic engine and permission facts as the readback tests.
+@MainActor final class SubscriptionPage {
+    let preview: SettingsFramePreview
+    var window: NSWindow { preview.hostWindow }
+
+    init(_ manager: TEManagedSubscriptions, entry: ScopeConsentEntry, update: (() -> Void)? = nil) throws {
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        preview = try SettingsFramePreview(editor: manager.editor, presence: presence, consentEntry: entry)
+        preview.management = manager
+        preview.checkForUpdates = update
+        preview.show(paneID: "subscriptions")
+        window.makeKeyAndOrderFront(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    func close() {
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        preview.hide()
+    }
+
+    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func find(_ id: String) -> NSView? {
+        guard let content = window.contentView else { return nil }
+        return views(content).first { $0.accessibilityIdentifier() == id && !$0.isHiddenOrHasHiddenAncestor }
+    }
+    func button(_ id: String) throws -> NSButton { try XCTUnwrap(find("subscriptions." + id) as? NSButton, id) }
+    func press(_ id: String) throws {
+        let control = try button(id)
+        XCTAssertTrue(control.isEnabled, id)
+        control.performClick(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+    func words(_ id: String) throws -> [String] {
+        let row = try XCTUnwrap(find("subscriptions.row." + id), id)
+        return views(row).compactMap { ($0 as? NSTextField)?.stringValue }
+    }
+    func wait(_ condition: () async -> Bool) async throws {
+        for _ in 0..<200 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The Settings row did not reach its expected state")
+    }
+}
 
 final class TEManagedSubscriptionsTests: XCTestCase {
     final class KeyWindow: NSWindow {
@@ -95,6 +141,180 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             panel.perform(tool: id, action: "revoke", window: window)
             let next = try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
             XCTAssertNil(next["notice"])
+        }
+    }
+
+    @MainActor func testPageChecksCleanupUntilAcceptedFactsAndReconnectsWithFreshConsent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, entry, client) = try await Self.manager(.denied, directory: root, cleanupPending: true)
+        try await manager.editor.commit(TESurfaceEdit.removedSubscription("codex", true))
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        let id = "0000000000000011"
+        XCTAssertTrue(try page.words(id).contains(SettingsScopeConsentView.cleanupPendingLine.english))
+        try page.press("details." + id)
+        XCTAssertNil(page.find("subscriptions.allow." + id))
+        XCTAssertNil(page.find("subscriptions.remove." + id))
+        try page.press("inspect." + id)
+        try await page.wait { await client.checks == 1 }
+        XCTAssertTrue(try page.words(id).contains(SettingsScopeConsentView.cleanupPendingLine.english))
+        let (_, clean, _) = try await Self.manager(.denied)
+        entry.acceptedFacts(try XCTUnwrap(clean.controller.facts))
+        XCTAssertNil(page.find("subscriptions.inspect." + id))
+        try page.press("connect")
+        page.preview.reveal(id)
+        try page.press("allow." + id)
+        let sheet = try XCTUnwrap(page.window.attachedSheet)
+        guard case .confirmation(let staged) = entry.controller.phase else { return XCTFail("Expected fresh consent") }
+        XCTAssertEqual(staged.intent.allowIDs, ["codex.runtime_usage"])
+        page.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        let grants = await client.grantRequests
+        XCTAssertTrue(grants.isEmpty)
+        XCTAssertEqual(manager.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
+    }
+
+    @MainActor func testPageStopFailureKeepsPermissionNoticeAndRetry() async throws {
+        let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
+        for error in [refused, .interrupted(.notSent), .interrupted(.outcomeUnknown)] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let (manager, entry, client) = try await Self.manager(.allowed, error: error, directory: root, checkError: nil)
+            defer { client.finishInspection() }
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            let id = "0000000000000011"
+            try page.press("details." + id)
+            try page.press("revoke." + id)
+            XCTAssertNotNil(page.find("subscriptions.confirm." + id))
+            try page.press("confirm." + id)
+            try await page.wait { (try? Self.row(manager)["notice"]) != nil }
+            let notice = try XCTUnwrap(try Self.row(manager)["notice"] as? String)
+            XCTAssertTrue(try page.words(id).contains(notice))
+            let grants = await client.grantRequests
+            XCTAssertEqual(grants.map(\.deny), [["codex.runtime_usage"]])
+            if notice.contains("Checking") {
+                XCTAssertNil(page.find("subscriptions.revoke." + id))
+                XCTAssertNotNil(page.find("subscriptions.inspect." + id))
+            } else {
+                XCTAssertNotNil(page.find("subscriptions.revoke." + id))
+            }
+        }
+    }
+
+    @MainActor func testPageShortcutsAndUnavailableUpdater() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let (manager, entry, _) = try await Self.manager(.allowed, language: language)
+            var retries: [String] = []
+            var updates = 0
+            var opened: [URL] = []
+            entry.controller.onRetryTool = { retries.append($0) }
+            manager.openPermissions = { opened.append($0) }
+            let page = try SubscriptionPage(manager, entry: entry, update: { updates += 1 })
+            defer { page.close() }
+            let id = "0000000000000011"
+            func fail(_ cause: String, updater: Bool = true) {
+                var context = manager.editor.context
+                context.capabilities.updateServiceAvailable = updater
+                context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .unavailable,
+                                               causeCode: cause, tool: "codex", readRoute: .runtimeRpc)]
+                manager.editor.update(context: context)
+            }
+            fail("file_unreadable")
+            try page.press("permissions." + id)
+            XCTAssertEqual(opened.map(\.absoluteString), ["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"])
+            XCTAssertNil(page.find("subscriptions.retry." + id))
+            for cause in ["schema_changed", "parse_error", "update_required"] {
+                fail(cause, updater: false)
+                XCTAssertNil(page.find("subscriptions.update." + id))
+                XCTAssertNil(page.find("subscriptions.retry." + id))
+                fail(cause)
+                try page.press("update." + id)
+            }
+            XCTAssertEqual(updates, 3)
+            for cause in ["network", "timeout", "not_signed_in", "login_expired"] {
+                fail(cause)
+                try page.press("retry." + id)
+                XCTAssertFalse(try page.words(id).isEmpty)
+            }
+            XCTAssertEqual(retries, Array(repeating: "codex", count: 4))
+            fail("saved_key_refused")
+            XCTAssertNil(page.find("subscriptions.retry." + id))
+        }
+    }
+
+    @MainActor func testPageShowsOnlyEligibleRemovalAndSeparateHistory() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let (manager, entry, client) = try await Self.manager(.allowed, language: language)
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            let id = "0000000000000011"
+            try page.press("details." + id)
+            XCTAssertEqual(try page.button("remove." + id).title, language == .english ? "Remove…" : "移除…")
+            var context = manager.editor.context
+            context.subscriptions.append(.init(id: "second", name: .init("Another account", "另一个账户"), source: .fresh, tool: "codex"))
+            manager.editor.update(context: context)
+            XCTAssertNil(page.find("subscriptions.remove." + id))
+            page.preview.reveal("second")
+            XCTAssertNil(page.find("subscriptions.remove.second"))
+            context.subscriptions.append(.init(id: "declared:plan", name: .init("Team / EU", "Team / EU"),
+                                               source: .fresh, tool: "declared:plan"))
+            manager.editor.update(context: context)
+            page.preview.reveal("declared:plan")
+            XCTAssertTrue(try page.words("declared:plan").contains("Team / EU"))
+            for action in ["remove", "allow", "revoke", "key"] {
+                XCTAssertNil(page.find("subscriptions." + action + ".declared:plan"))
+            }
+            let history = try WireConsentScope(scope: "antigravity.local_history", tool: "antigravity", route: .localSqlite,
+                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+            let quota = try WireConsentScope(scope: "antigravity.runtime_usage", tool: "antigravity", route: .runtimeRpc,
+                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+            entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [history, quota]))
+            page.preview.reveal("antigravity")
+            XCTAssertTrue(try page.words("antigravity").contains(language == .english ? "OPTIONAL SOURCES" : "可选读取项"))
+            try page.press("history.antigravity")
+            guard case .confirmation(let confirmation) = entry.controller.phase else { return XCTFail("Missing history request") }
+            XCTAssertEqual(confirmation.intent.allowIDs, [history.scope])
+            try page.press("cancel.antigravity")
+            let count = await client.grantCount()
+            XCTAssertEqual(count, 0)
+        }
+    }
+
+    @MainActor func testPageShowsRetryAlongsideCauseAndKeepsHiddenRowsInOrder() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let (manager, entry, _) = try await Self.manager(.allowed, language: language, directory: root)
+            let id = "0000000000000011"
+            var context = manager.editor.context
+            context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), plan: "Pro", source: .unavailable,
+                                           causeCode: "not_signed_in", tool: "codex", readRoute: .runtimeRpc)]
+            manager.editor.update(context: context)
+            entry.controller.onRetryTool = { _ in }
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            let status = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
+            let reason = status.stringValue
+            XCTAssertFalse(reason.isEmpty)
+            try page.press("retry." + id)
+            entry.controller.setRetryNotice(.unanswered, tool: "codex")
+            let words = try page.words(id)
+            XCTAssertTrue(words.contains(reason))
+            XCTAssertTrue(words.contains(RetryNotice.unanswered.short.value(language)))
+            XCTAssertTrue(words.contains("Pro"))
+            let notice = try XCTUnwrap(page.find("subscriptions.notice." + id))
+            let row = try XCTUnwrap(page.find("subscriptions.row." + id))
+            XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(notice.convert(notice.bounds, to: row)))
+            try page.press("details." + id)
+            try page.press("dismiss." + id)
+            try await page.wait { manager.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id) == true }
+            XCTAssertEqual((page.find("subscriptions.visible." + id) as? NSSwitch)?.state, .off)
+            XCTAssertNil(page.find("subscriptions.notice." + id))
+            XCTAssertNil(page.find("subscriptions.retry." + id))
+            try page.press("restore." + id)
+            try await page.wait { manager.editor.snapshot?.preferences.subscriptions.hiddenIDs.isEmpty == true }
+            XCTAssertEqual((page.find("subscriptions.visible." + id) as? NSSwitch)?.state, .on)
         }
     }
 
@@ -503,8 +723,6 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     #endif
 
     @MainActor func testDecliningAnUnreadStoreKeyReportsTheChoice() async throws {
-        let window = Self.window()
-        defer { window.close() }
         let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
         for (error, expected) in [(refused, "Your choice was not saved. Try again."),
                                   (.interrupted(.outcomeUnknown), "Not sure yet whether your choice was saved. Checking.")] {
@@ -520,8 +738,19 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             entry.acceptedFacts(try WireConsentFacts(readerRoutes: [route], consentTextVersion: 17, scopes: [history, scope]))
             var spoken: [String] = []
             panel.announce = { _, message in spoken.append(message) }
-            panel.perform(tool: "opencodego", action: "store-decline", window: window)
-            panel.perform(tool: "opencodego", action: "confirm-store-decline", window: window)
+            let page = try SubscriptionPage(panel, entry: entry)
+            defer { page.close() }
+            page.preview.reveal("opencodego")
+            try page.press("paths.opencodego")
+            XCTAssertNotNil(page.find("scope.allow." + key))
+            XCTAssertNotNil(page.find("scope.forget." + history.scope))
+            try page.press("store-consent.opencodego")
+            XCTAssertNotNil(page.find("subscriptions.confirm.opencodego"))
+            try page.press("cancel.opencodego")
+            let before = await client.grantCount()
+            XCTAssertEqual(before, 0)
+            try page.press("store-decline.opencodego")
+            try page.press("confirm.opencodego")
             for _ in 0..<100 where spoken.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(try Self.row(panel)["notice"] as? String, expected)
             XCTAssertEqual(spoken, ["OpenCode Go. " + expected])
@@ -591,7 +820,13 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         XCTAssertEqual(tools.first?["attached"] as? Bool, true)
         XCTAssertEqual(tools.first?["notice"] as? String, "Not running; will send")
         XCTAssertEqual(tools.first?["actions"] as? [String], [])
+        let page = try SubscriptionPage(panel, entry: entry)
+        defer { page.close() }
+        XCTAssertTrue(try page.words("codex").contains("Not running; will send"))
+        XCTAssertNil(page.find("subscriptions.retry.codex"))
+        XCTAssertNil(page.find("subscriptions.status.codex"))
         entry.controller.setRetryNotice(nil, tool: "codex")
+        XCTAssertNil(page.find("subscriptions.row.codex"))
         XCTAssertEqual((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.count, 0)
     }
 
@@ -631,12 +866,20 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             try await editor.store.update { $0.language = language; $0.subscriptions.hiddenIDs = [] }
             await editor.reload()
             entry.controller.receiveAcceptedFacts(on)
-            entry.controller.onRetryTool?(tool)
+            let page = try SubscriptionPage(panel, entry: entry)
+            defer { page.close() }
+            try page.press("retry." + tool)
+            page.preview.reveal(tool)
+            XCTAssertTrue(try page.words(tool).contains(answer.short.value(language)))
+            let time = try XCTUnwrap(row()["last"] as? String)
+            XCTAssertTrue(try page.words(tool).contains((language == .english ? "Last read " : "上次读到 ") + time))
             XCTAssertEqual(try row()["notice"] as? String, answer.short.value(language))
             XCTAssertFalse(try XCTUnwrap(row()["last"] as? String).isEmpty)
             try await editor.store.update { $0.subscriptions.hiddenIDs = [tool] }
             await editor.reload()
             XCTAssertNil(try row()["notice"])
+            XCTAssertNil(page.find("subscriptions.notice." + tool))
+            XCTAssertFalse(try page.words(tool).contains(where: { $0.contains(time) }))
             try await editor.store.update { $0.subscriptions.hiddenIDs = [] }
             await editor.reload()
             entry.controller.onRetryTool?(tool)
@@ -653,7 +896,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                                                   (.chinese, true, "订阅", "暂停读取")] {
             for history in [true, false] {
                 let body = TEManagedSubscriptions.removalAlert(name: "Codex", language: language, hasLocalHistory: history).informativeText
-                XCTAssertTrue(body.contains(page + " › " + TEAuxiliaryPanel.addKeyTitle(chinese: chinese)), body)
+                XCTAssertTrue(body.contains(page + " › " + TESubscriptionsSection.addKeyTitle(chinese: chinese)), body)
                 XCTAssertTrue(body.contains(pauses), body)
             }
         }
