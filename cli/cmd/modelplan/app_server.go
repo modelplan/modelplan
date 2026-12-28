@@ -100,7 +100,14 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		p.Admission, p.CodexIndex = &a, &codexIndex // the appserver hands in the ticket it took before a
 		return p
 	}
-	detectTools := func() detect.Report { return detection(st) }
+	var scheduler *appserver.RefreshScheduler
+	detectTools := func() detect.Report {
+		p := quota.Paths{Cache: st.Dir}
+		if scheduler != nil {
+			p.ProjectionHidden = scheduler.HiddenMember
+		}
+		return detectionWithEnv(st, p.DetectionEnv())
+	}
 	// D238: tool ids only; a read-only engine keeps the ledger in memory.
 	seen := detect.NewSeenLedger(filepath.Join(st.Dir, "detected-tools.json"), options.ReadOnly)
 	loadResetPublication := func() (*digest.Digest, store.State, error) {
@@ -120,7 +127,6 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
-	var scheduler *appserver.RefreshScheduler
 	// D559: while the publication is stale or its last sync failed, reset events reported by the
 	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
 	aihot := aihotfallback.New("modelplan-cli/" + version)

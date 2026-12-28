@@ -840,20 +840,18 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		// Claude: kept raw, so an odd shape never rejects the line.
 		ForkedFrom json.RawMessage `json:"forkedFrom"`
 		Payload    struct {
-			ThreadSettings *struct {
-				ServiceTier *string `json:"service_tier"`
-			} `json:"thread_settings"`
-			ThreadID             string           `json:"thread_id"`
-			ForkedFrom           string           `json:"forked_from_id"`
-			HistoryBase          json.RawMessage  `json:"history_base"`
-			Source               json.RawMessage  `json:"source"`
-			Type                 string           `json:"type"`
-			ID                   string           `json:"id"`
-			Model                string           `json:"model"`
-			CompactionResponseID string           `json:"compaction_response_id"`
-			ThreadUsage          map[string]int64 `json:"thread_token_usage"`
-			ResponseID           string           `json:"response_id"`
-			Usage                map[string]int64 `json:"usage"`
+			ThreadSettings       *CodexThreadSettings `json:"thread_settings"`
+			ThreadID             string               `json:"thread_id"`
+			ForkedFrom           string               `json:"forked_from_id"`
+			HistoryBase          json.RawMessage      `json:"history_base"`
+			Source               json.RawMessage      `json:"source"`
+			Type                 string               `json:"type"`
+			ID                   string               `json:"id"`
+			Model                string               `json:"model"`
+			CompactionResponseID string               `json:"compaction_response_id"`
+			ThreadUsage          map[string]int64     `json:"thread_token_usage"`
+			ResponseID           string               `json:"response_id"`
+			Usage                map[string]int64     `json:"usage"`
 			Info                 *struct {
 				Last  map[string]int64 `json:"last_token_usage"`
 				Total map[string]int64 `json:"total_token_usage"`

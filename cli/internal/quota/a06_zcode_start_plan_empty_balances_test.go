@@ -26,6 +26,24 @@ var zcodeEmptyBalances = map[string]string{
 	"success no array": `{"code":200,"data":{"plans":[]}}`,
 }
 
+func TestIssue3906StartPlanExpiredGrant(t *testing.T) {
+	var r zcodeBillingResponse
+	if err := json.Unmarshal([]byte(`{"code":200,"data":{"balances":[
+		{"show_name":"Model","period":"daily","total_units":100,"used_units":100,"expires_at":1800000000},
+		{"show_name":"Model","period":"daily","total_units":100,"used_units":25,"period_end":1800086400}
+	]}}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	e := parseZCodeBilling(r, time.Unix(1800000000, 0))
+	if len(e.Windows) != 1 || e.Windows[0].UsedPercent == nil {
+		t.Fatal(e)
+	}
+	w := e.Windows[0]
+	if *w.UsedPercent != 25 || w.ResetsAt == nil || w.ResetsAt.Unix() != 1800086400 || w.WindowMinutes != 1440 {
+		t.Errorf("used = %v, reset = %v, minutes = %d", *w.UsedPercent, w.ResetsAt, w.WindowMinutes)
+	}
+}
+
 func TestParseZCodeBillingNoUsableBalancesIsAFailureNotAReading(t *testing.T) {
 	now := time.Now().UTC()
 	for name, body := range zcodeEmptyBalances {

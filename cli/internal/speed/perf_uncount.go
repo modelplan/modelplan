@@ -8,7 +8,7 @@ import (
 // A request counted from a tool's database can turn out to be another source's: an OpenCode claude-agent row names
 // its Claude Code session in a session_part that may be written after the row was read (opencode_link_test.go). While the
 // Claude history is admitted its transcript counts the request, so the ledger takes it out of every aggregate addDBRow put it in, once
-// (the cursor's Seen entry is the proof it was counted, and is dropped with it). Only the live ledger is touched, and
+// (the cursor's Seen entry is the proof it was counted, and is dropped with it). The long ledger follows the day row, and
 // only an aggregate that still holds the request's own figures: an hour compacted past its model, or a row already
 // below the request, is left as it is, never driven negative. Older requests, whose Seen entry is gone, stay as saved.
 
@@ -44,6 +44,10 @@ func (l *PerfLedger) subDBRow(source, parser string, r dbRow) bool {
 			x.Parser == parser && x.Eligibility == EligibilityV1 && sameEpoch(x.GrantEpoch, epoch) {
 			if x.ObservedRequests >= 1 && x.ObservedOutputTokens >= q.out {
 				removed = true
+				l.removedDays = append(l.removedDays, Daily{
+					Day: x.Day, Source: x.Source, Model: x.Model,
+					ObservedRequests: 1, ObservedOutputTokens: q.out, TokenKinds: q.TokenKinds,
+				})
 				x.ObservedRequests--
 				x.ObservedOutputTokens -= q.out
 				x.TokenKinds.sub(q.TokenKinds)
