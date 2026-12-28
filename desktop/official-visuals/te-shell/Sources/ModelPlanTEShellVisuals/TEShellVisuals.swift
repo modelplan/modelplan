@@ -165,6 +165,7 @@ public enum TEShellVisuals {
     "tick.minorStart",
     "tick.minorEnd",
     "screen.outerShade",
+    "grain.scale1x",
   ]
 
   /// Metal Shading Language source; compiled at run time with fast math off.
@@ -472,7 +473,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
   float dW = rbox(lp, hW, cornerW);
   float cover = clamp(.5 - dW / aaW, 0., 1.);
   if (cover <= 0.) return float4(0.);
-  float grain = blast(C, p);
+  float grain = blast(C, p) * (uDpr == 1. ? P[140] : 1.);
   float3 col = float3(0.);
   // The mouth this pixel is in and the raised part that lies over it, each found once. Mouths do not overlap one
   // another, nor do parts, and no part lies on a screen.

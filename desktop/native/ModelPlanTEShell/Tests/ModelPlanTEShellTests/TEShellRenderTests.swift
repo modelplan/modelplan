@@ -112,7 +112,9 @@ final class TEShellRenderTests: XCTestCase {
     // Device pixels: x, y, side, then the approved value of silver and of black.
     let patches: [Double: [(box: [Int], approved: [Double])]] = [
       2: [([136, 676, 24], [3.335, 1.575]), ([1240, 1150, 24], [3.194, 1.517])],
-      1: [([108, 404, 24], [3.190, 1.511]), ([620, 572, 14], [3.053, 1.393])],
+      // CPU reference at 1x: scale the unit grain by the approved picture’s 1.96 / 3.24
+      // before applying each finish’s sigma, rounding RGB to bytes and detrending as below.
+      1: [([108, 404, 24], [1.948, 0.946]), ([620, 572, 14], [1.877, 0.859])],
     ]
     for (finish, theme) in ["silver", "black"].enumerated() {
       let scene = try TEShellScene.bundled(theme)

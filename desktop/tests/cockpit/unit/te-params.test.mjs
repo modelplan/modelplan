@@ -74,6 +74,8 @@ test('both Metal scenes carry the aluminium hull and name the study it came from
     // Retain the provenance of the geometry when replacing the finish.
     assert.equal(scene.hull.deckSHA256, '47f2e3656747a82c2cfdea94b0bd0b4f11b01f54886ee7d1829e2e98aab963b5');
     assert.deepEqual(scene.uniforms.uLight, [-0.42, -0.907]);
+    // The approved silver picture at 1x and 2x sets the contrast ratio for both finishes.
+    assert.equal(scene.params['grain.scale1x'], 1.96 / 3.24);
     assert.equal(scene.params['grain.sigma'], theme === 'silver' ? 3.24 : 1.5);
     for (const [name, value] of Object.entries({ ...hull.uniforms, ...finish.uniforms })) assert.deepEqual(scene.uniforms[name], value, theme + ' ' + name);
     for (const [name, value] of Object.entries({ ...hull.params, ...finish.params })) assert.equal(scene.params[name], value, theme + ' ' + name);
@@ -177,6 +179,10 @@ test('the shader reads every parameter, including both knob casts, and no retire
   const source = shader.split('shaderSource = #"""')[1];
   const read = new Set([...source.matchAll(/\bP\[(\d+)\]/g)].map(match => Number(match[1])));
   assert.deepEqual(read, new Set(names.keys()));
+  const scale = names.indexOf('grain.scale1x');
+  assert.ok(shaderFunction(shader, 'recorderScene').includes(
+    'float grain = blast(C, p) * (uDpr == 1. ? P[' + scale + '] : 1.);'
+  ), 'scale the common grain sample only at 1x');
   for (const name of names) assert.doesNotMatch(name, /^(pocket\.cast|cast\.|slot\.(contact|soft)|knob\.(cast|seat)|studio\.|lampMove\.)/);
   for (const [part, casts] of [['knobRing', ['cap', 'contact']], ['partShade', ['ring']], ['keyShade', ['key']]]) {
     for (const cast of casts) for (const field of ['x', 'y', 'alpha', 'sigma']) {

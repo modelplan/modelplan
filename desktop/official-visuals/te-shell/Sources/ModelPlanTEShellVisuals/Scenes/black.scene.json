@@ -680,6 +680,7 @@
   "lcd.seal": 0.8,
   "lcd.print": 2.8,
   "pocket.slot": 2,
+  "grain.scale1x": 0.6049382716049382,
   "lcd.sealLevel": 5,
   "lcd.printLevel": 0.037,
   "lcd.printMix": 0.75,

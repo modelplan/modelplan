@@ -85,6 +85,8 @@ export function buildMetalScenes(shared, prototypeSHA256) {
     'lcd.seal': SEAL89,
     'lcd.print': PRINT89,
     'pocket.slot': SLOT89,
+    // Approved silver picture, bare plate deviation at 1x divided by its native 2x deviation.
+    'grain.scale1x': 1.96 / 3.24,
   };
   assert.ok(Object.values(sharedValues).every(Number.isFinite), 'missing TE scene parameter');
   const outer = section16Radius(shared.lcdRadii, shared.shaderConstants);
