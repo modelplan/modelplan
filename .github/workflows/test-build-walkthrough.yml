@@ -69,7 +69,7 @@ jobs:
     # variants provide the packaged D766 evidence for both finishes and languages.
     name: walkthrough (${{ matrix.leg }})
     needs: resolve
-    if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) && github.ref != 'refs/heads/codex/walkthrough-second-start-facts-4080' }}
+    if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -110,39 +110,32 @@ jobs:
             language: en
             prefix: walkthrough-keychain
     steps:
-      - &checkout_workflow
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - &checkout_subject
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           path: subject
           persist-credentials: false
-      - &setup_go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: subject/cli/go.mod
           cache: false
-      - &setup_node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - &cache_helper
-        name: Cache the approved credential helper archive
+      - name: Cache the approved credential helper archive
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/modelplan-fetch-cache
           key: credential-helper-${{ hashFiles('subject/desktop/native/credential-agent-artifact-pin.json') }}
-      - &fetch_helper
-        name: Fetch the approved credential helper
+      - name: Fetch the approved credential helper
         working-directory: subject
         env:
           MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
-      - &package_app
-        name: Package the ref with the cockpit entry open
+      - name: Package the ref with the cockpit entry open
         working-directory: subject
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
@@ -157,62 +150,31 @@ jobs:
           app=$(bash "$GITHUB_WORKSPACE/desktop/native/verification/walkthrough/one-app.sh" "$RUNNER_TEMP/subject-build")
           python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/check_cli_pin_consistency.py" --repo . --app "$app" --source-sha "$SHA"
           echo "APP=$app" >> "$GITHUB_ENV"
-      - &build_input
-        name: Build the input helper
+      - name: Build the input helper
         run: swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
       - name: Walk the app
-        env: &walk_env
+        env:
           SHA: ${{ needs.resolve.outputs.sha }}
           PROFILE: ${{ matrix.profile }}
           LANGUAGE: ${{ matrix.language }}
           FINISH: ${{ matrix.finish }}
-        run: &walk_command |
+        run: |
           dir=desktop/native/verification/walkthrough
           finish=()
           if [ -n "$FINISH" ]; then finish=(--finish "$FINISH"); fi
           python3 "$dir/walkthrough.py" --app "$APP" --out "$RUNNER_TEMP/walkthrough" --home "$RUNNER_TEMP/profile" \
             --helper "$RUNNER_TEMP/walkthrough_input" --steps "$dir/steps.json" --profile "desktop/tests/shared/used-profiles/walkthrough/$PROFILE.json" \
             --language "$LANGUAGE" "${finish[@]}" --source-sha "$SHA"
-      - &summarise
-        name: Summarise
+      - name: Summarise
         if: always()
         run: cat "$RUNNER_TEMP/walkthrough/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
-      - &upload_walk
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}
           path: ${{ runner.temp }}/walkthrough/
           if-no-files-found: warn
           retention-days: 7
-  synthetic-experiment:
-    # #4080: share the exact build, walk and upload steps on this dispatch alone.
-    name: walkthrough (${{ matrix.leg }})
-    needs: resolve
-    if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/walkthrough-second-start-facts-4080' }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    strategy:
-      matrix:
-        include:
-          - leg: synthetic
-            profile: synthetic
-            language: en
-            prefix: walkthrough
-    steps:
-      - *checkout_workflow
-      - *checkout_subject
-      - *setup_go
-      - *setup_node
-      - *cache_helper
-      - *fetch_helper
-      - *package_app
-      - *build_input
-      - name: Walk the synthetic profile
-        env: *walk_env
-        run: *walk_command
-      - *summarise
-      - *upload_walk
   notch-geometry:
     # Two displays and a notch cannot be real on a hosted Mac, so every owner-build pass runs the synthetic
     # notch and multi-display geometry tests of the build's own commit beside the walk (WALKTHROUGH.md "Dogfood
@@ -221,7 +183,7 @@ jobs:
     needs: resolve
     runs-on: macos-15
     timeout-minutes: 30
-    if: ${{ needs.resolve.outputs.busy != 'true' && github.ref != 'refs/heads/codex/walkthrough-second-start-facts-4080' }}
+    if: ${{ needs.resolve.outputs.busy != 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
