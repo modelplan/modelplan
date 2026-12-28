@@ -47,6 +47,8 @@ func TestWrapperScriptIntoAppBundleIsRefused(t *testing.T) {
 		"cd into Contents":               "#!/bin/sh\ncd /Applications/Kiro.app/Contents && exec ./MacOS/kiro \"$@\"\n",
 		"letter case":                    "#!/bin/sh\nexec /applications/kiro.APP/contents/MacOS/kiro \"$@\"\n",
 		"through a link":                 "#!/bin/sh\nexec " + linked + " \"$@\"\n",
+		"beside the wrapper":             "#!/bin/sh\nexec \"$(dirname \"$0\")/kiro-real\" \"$@\"\n",
+		"unquoted sibling":               "#!/bin/sh\nexec $(dirname \"$0\")/kiro-real \"$@\"\n",
 		"through a $HOME link":           "#!/bin/sh\nexec \"$HOME/opt/kiro\" \"$@\"\n",
 		"spaced link in double quotes":   "#!/bin/sh\nexec \"" + spaced + "\" \"$@\"\n",
 		"spaced link in single quotes":   "#!/bin/sh\nexec '" + spaced + "' \"$@\"\n",
@@ -60,6 +62,9 @@ func TestWrapperScriptIntoAppBundleIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			wrapper := filepath.Join(dir, "kiro-cli")
+			if err := os.Symlink(inner, filepath.Join(dir, "kiro-real")); err != nil {
+				t.Fatal(err)
+			}
 			putExecutable(t, wrapper, body)
 			t.Setenv("PATH", dir)
 			if p, err := Lookup(home, "kiro-cli"); p != "" || !errors.Is(err, ErrInsideAppBundle) {
@@ -89,6 +94,7 @@ func TestScriptsOutsideAppBundlesStillRun(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	root := t.TempDir()
+	putExecutable(t, filepath.Join(root, "tool-real"), "#!/bin/sh\nexit 0\n")
 	old := ownBundle
 	t.Cleanup(func() { ownBundle = old })
 	ownBundle = func() string {
@@ -99,6 +105,7 @@ func TestScriptsOutsideAppBundlesStillRun(t *testing.T) {
 	putExecutable(t, codexApp, "#!/bin/sh\nexec "+mention+"\n")
 	for name, p := range map[string]string{
 		"plain wrapper":        "#!/bin/sh\nexec /usr/bin/true \"$@\"\n",
+		"sibling wrapper":      "#!/bin/sh\nexec \"$(dirname \"$0\")/tool-real\" \"$@\"\n",
 		"pnpm shim":            "#!/bin/sh\nbasedir=$(dirname \"$0\")\nexec node \"$basedir/../pkg/cli.js\" \"$@\"\n",
 		"own bundle":           "#!/bin/sh\nexec \"$HOME/Applications/ModelPlan.app/Contents/MacOS/modelplan\" \"$@\"\n",
 		"words, no split path": "#!/bin/sh\n# starts Kiro.app/ from Contents/MacOS\ndir=$(dirname \"$0\")\necho \"contents of $dir\"\nexec \"$dir/true\" \"$@\" 2>/dev/null || exec /usr/bin/true\n",
@@ -109,6 +116,9 @@ func TestScriptsOutsideAppBundlesStillRun(t *testing.T) {
 	} {
 		file := filepath.Join(root, strings.ReplaceAll(name, " ", "-"))
 		putExecutable(t, file, p)
+		if name == "sibling wrapper" && judgeScript(file) != scriptClean {
+			t.Error("standalone sibling should be clean")
+		}
 		if InsideOtherApp(file) {
 			t.Errorf("%s refused", name)
 		}
@@ -130,6 +140,9 @@ func TestUnjudgedScriptRunsOnlyWhenTheUserAsks(t *testing.T) {
 		"bundle in a variable":     "#!/bin/sh\nAPP=/Applications/Kiro.app\nexec \"$APP/Contents/MacOS/kiro\" \"$@\"\n",
 		"braced variable":          "#!/bin/sh\nexec \"${KIRO_APP}/Contents/MacOS/kiro\" \"$@\"\n",
 		"command substitution":     "#!/bin/sh\nexec \"$(mdfind kiro)/Contents/MacOS/kiro\" \"$@\"\n",
+		"missing sibling":          "#!/bin/sh\nexec \"$(dirname \"$0\")/missing\" \"$@\"\n",
+		"computed sibling":         "#!/bin/sh\nexec \"$(dirname \"$0\")/$target\" \"$@\"\n",
+		"computed command":         "#!/bin/sh\nexec \"$(find-tool)/real\" \"$@\"\n",
 		"path under the bundle":    "#!/bin/sh\nD=Contents/MacOS\nexec \"/Applications/Kiro.app/$D/kiro\" \"$@\"\n",
 		"split into two variables": "#!/bin/sh\nAPP=/Applications/Kiro.app\nBIN=Contents/MacOS/kiro\nexec \"$APP/$BIN\" \"$@\"\n",
 		"split with braces":        "#!/bin/bash\nAPP=\"/Applications/Kiro.app/\"\nBIN=./Contents/MacOS/kiro\nexec ${APP}${BIN}\n",

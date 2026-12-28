@@ -56,7 +56,8 @@ func fixtureDigest() *digest.Digest {
 
 func claude(effort string, used float64, resetIn time.Duration, windowMin int) quota.Account {
 	a := quota.Account{Source: "claude-code", ObservedAt: now.Add(-time.Minute), Harness: &quota.Harness{Model: "claude-opus-5-5", Effort: effort},
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: at(resetIn), WindowMinutes: windowMin, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}}}
+		Subscription: &quota.Binding{Status: "verified", Ref: "account-a"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: at(resetIn), WindowMinutes: windowMin, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}}}
 	quota.Evaluate(&a, now)
 	return a
 }
@@ -120,7 +121,8 @@ func TestSurplusSoonStepsUpAndArmsSwitchBack(t *testing.T) {
 func claudeAt(effort string, t time.Time) quota.Account {
 	r := t.Add(280 * time.Minute)
 	a := quota.Account{Source: "claude-code", ObservedAt: t, Harness: &quota.Harness{Model: "claude-opus-5-5", Effort: effort},
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(3), ResetsAt: &r, WindowMinutes: 300, ResetMode: "fixed", ObservedAt: t}}}
+		Subscription: &quota.Binding{Status: "verified", Ref: "account-a"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(3), ResetsAt: &r, WindowMinutes: 300, ResetMode: "fixed", ObservedAt: t}}}
 	quota.Evaluate(&a, t)
 	return a
 }
@@ -167,8 +169,9 @@ func TestTightStepsDown(t *testing.T) {
 func TestExhaustedSuggestsCardThenAllowanceBack(t *testing.T) {
 	s := Load(t.TempDir())
 	a := quota.Account{Source: "user", Plan: "zhipu-cn-pro", ObservedAt: now.Add(-time.Minute),
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(100), ResetsAt: at(time.Hour), ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}},
-		Cards:   []quota.Card{{Kind: "five_hour", Count: n(2), ExpiresAt: at(30 * time.Hour)}}}
+		Subscription: &quota.Binding{Status: "verified", Ref: "account-a"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(100), ResetsAt: at(time.Hour), ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}},
+		Cards:        []quota.Card{{Kind: "five_hour", Count: n(2), ExpiresAt: at(30 * time.Hour)}}}
 	quota.Evaluate(&a, now)
 	es := derive(t, s, nil, a)
 	if types(es)[0] != WindowExhausted || es[0].Suggest.Action != "use_card" || es[1].Type != CardsExpiring {
@@ -245,7 +248,7 @@ func TestStateSeenAndMerge(t *testing.T) {
 	a.MarkSeen(es, now)
 	// Another process armed a window meanwhile; saving must keep both.
 	b := Load(dir)
-	b.arm([]Event{{Type: WindowTight, Key: "other", Source: "codex", Window: "weekly", At: at(time.Hour)}})
+	b.arm([]Event{{Type: WindowTight, Key: "other", Source: "codex", Window: "weekly", At: at(time.Hour), subscriptionRef: "account-a"}})
 	if err := b.Save(dir, now); err != nil {
 		t.Fatal(err)
 	}
@@ -305,9 +308,9 @@ func TestSwitchBackOncePerWindow(t *testing.T) {
 	s := Load(t.TempDir())
 	r1, r2 := now.Add(-30*time.Minute), now.Add(-10*time.Minute)
 	s.arm([]Event{
-		{Type: ResetSoonSurplus, Key: "a", Source: "claude-code", Window: "five_hour", At: &r1},
-		{Type: WindowTight, Key: "b", Source: "claude-code", Window: "five_hour", At: &r2},
-		{Type: ResetSoonSurplus, Key: "c", Source: "claude-code", Window: "five_hour", At: &r2},
+		{Type: ResetSoonSurplus, Key: "a", Source: "claude-code", Window: "five_hour", At: &r1, subscriptionRef: "account-a"},
+		{Type: WindowTight, Key: "b", Source: "claude-code", Window: "five_hour", At: &r2, subscriptionRef: "account-a"},
+		{Type: ResetSoonSurplus, Key: "c", Source: "claude-code", Window: "five_hour", At: &r2, subscriptionRef: "account-a"},
 	})
 	es := s.switchBack(quota.Report{Accounts: []quota.Account{claudeAt("high", now)}}, fixtureDigest(), now, nil)
 	if len(es) != 1 || !es[0].At.Equal(r2) || es[0].Suggest.Effort != "medium" {

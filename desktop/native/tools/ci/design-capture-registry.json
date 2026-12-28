@@ -9,7 +9,8 @@
         "2417-settings-alerts",
         "3151-te-settings-window",
         "3593-te-kiro-format",
-        "3621-te-remove-subscription"
+        "3621-te-remove-subscription",
+        "3344-te-retry-waiting"
       ]
     },
     {
@@ -23,6 +24,7 @@
         "3313-te-cause-words",
         "3576-te-quota-status",
         "3582-te-quota-rows",
+        "te-quota-payg-spend",
         "3515-te-reset-arrival-card",
         "3515-te-reset-arrival-deck",
         "3515-te-reset-arrival-card-states",
@@ -39,6 +41,7 @@
         "3313-te-cause-words",
         "3576-te-quota-status",
         "3582-te-quota-rows",
+        "te-quota-payg-spend",
         "3515-te-reset-arrival-deck",
         "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
@@ -51,12 +54,14 @@
         "2487-te-usage",
         "2487-te-where",
         "2525-te-models",
+        "3987-te-models-off-dock",
         "2487-te-alerts",
         "3593-te-kiro-format",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "3576-te-quota-status",
         "3582-te-quota-rows",
+        "te-quota-payg-spend",
         "3515-te-reset-arrival-deck",
         "3664-te-alerts-keychain-busy",
         "3691-te-no-usage-source"
@@ -506,6 +511,35 @@
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
+    "3987-te-models-off-dock": {
+      "filter": "G1SettingsJourneys/testHostedDesignCaptureModels3987",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-models-off-dock-order-silver-en-US.png",
+        "deck-models-off-dock-order-silver-zh-CN.png",
+        "deck-models-off-dock-order-black-en-US.png",
+        "deck-models-off-dock-order-black-zh-CN.png",
+        "deck-models-off-dock-history-level-silver-en-US.png",
+        "deck-models-off-dock-history-level-silver-zh-CN.png",
+        "deck-models-off-dock-history-level-black-en-US.png",
+        "deck-models-off-dock-history-level-black-zh-CN.png",
+        "deck-models-off-dock-session-level-silver-en-US.png",
+        "deck-models-off-dock-session-level-silver-zh-CN.png",
+        "deck-models-off-dock-session-level-black-en-US.png",
+        "deck-models-off-dock-session-level-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
     "2776-te-widget-lamp": {
       "filter": "DesignCaptureWidget/testHostedDesignCapture2776WidgetLamp",
       "harnessFiles": [
@@ -612,7 +646,15 @@
         "subscriptions-manager-retry-silver-en.png",
         "subscriptions-manager-retry-silver-zh.png",
         "subscriptions-manager-retry-black-en.png",
-        "subscriptions-manager-retry-black-zh.png"
+        "subscriptions-manager-retry-black-zh.png",
+        "subscriptions-retry-held-silver-en.png",
+        "subscriptions-retry-held-silver-zh.png",
+        "subscriptions-retry-held-black-en.png",
+        "subscriptions-retry-held-black-zh.png",
+        "subscriptions-manager-retry-held-silver-en.png",
+        "subscriptions-manager-retry-held-silver-zh.png",
+        "subscriptions-manager-retry-held-black-en.png",
+        "subscriptions-manager-retry-held-black-zh.png"
       ],
       "verifier": null
     },
@@ -881,6 +923,22 @@
         "glance-face-nine-silver-zh.png",
         "glance-face-nine-black-en.png",
         "glance-face-nine-black-zh.png",
+        "glance-face-expired-four-silver-en.png",
+        "glance-face-expired-four-silver-zh.png",
+        "glance-face-expired-four-black-en.png",
+        "glance-face-expired-four-black-zh.png",
+        "glance-face-expired-one-old-silver-en.png",
+        "glance-face-expired-one-old-silver-zh.png",
+        "glance-face-expired-one-old-black-en.png",
+        "glance-face-expired-one-old-black-zh.png",
+        "glance-face-expired-one-reset-silver-en.png",
+        "glance-face-expired-one-reset-silver-zh.png",
+        "glance-face-expired-one-reset-black-en.png",
+        "glance-face-expired-one-reset-black-zh.png",
+        "glance-face-expired-nine-silver-en.png",
+        "glance-face-expired-nine-silver-zh.png",
+        "glance-face-expired-nine-black-en.png",
+        "glance-face-expired-nine-black-zh.png",
         "glance-face-dense-kept-silver-en.png",
         "glance-face-dense-kept-silver-zh.png",
         "glance-face-dense-kept-black-en.png",
@@ -2018,6 +2076,31 @@
       ],
       "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
     },
+    "te-quota-payg-spend": {
+      "filter": "G1SettingsJourneys/testHostedDesignCaptureQuotaPaygSpend",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "contact-sheet.html",
+        "deck-quota-payg-alone-silver-en-US.png",
+        "deck-quota-payg-alone-silver-zh-CN.png",
+        "deck-quota-payg-alone-black-en-US.png",
+        "deck-quota-payg-alone-black-zh-CN.png",
+        "deck-quota-payg-shared-silver-en-US.png",
+        "deck-quota-payg-shared-silver-zh-CN.png",
+        "deck-quota-payg-shared-black-en-US.png",
+        "deck-quota-payg-shared-black-zh-CN.png"
+      ],
+      "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+    },
     "3621-te-remove-subscription": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture3621Remove",
       "harnessFiles": [
@@ -2143,6 +2226,33 @@
         "deck-no-usage-source-quota-single-reported-black-zh-CN.png",
         "deck-no-usage-source-quota-single-fallback-black-zh-CN.png",
         "deck-no-usage-source-usage-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
+    "3344-te-retry-waiting": {
+      "filter": "DesignCapture3344/testHostedDesignCapture3344RetryWaiting",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3344.swift"
+      ],
+      "swiftFlags": [],
+      "npmBuild": false,
+      "outputs": [
+        "settings-retry-unchecked-before-en-silver.png",
+        "settings-retry-unchecked-before-en-black.png",
+        "settings-retry-unchecked-before-zh-silver.png",
+        "settings-retry-unchecked-before-zh-black.png",
+        "settings-retry-unchecked-after-en-silver.png",
+        "settings-retry-unchecked-after-en-black.png",
+        "settings-retry-unchecked-after-zh-silver.png",
+        "settings-retry-unchecked-after-zh-black.png",
+        "settings-retry-restart-before-permissions-en-silver.png",
+        "settings-retry-restart-before-permissions-en-black.png",
+        "settings-retry-restart-before-permissions-zh-silver.png",
+        "settings-retry-restart-before-permissions-zh-black.png",
+        "settings-retry-restart-after-permissions-en-silver.png",
+        "settings-retry-restart-after-permissions-en-black.png",
+        "settings-retry-restart-after-permissions-zh-silver.png",
+        "settings-retry-restart-after-permissions-zh-black.png"
       ],
       "verifier": null
     }

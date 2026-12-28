@@ -162,7 +162,7 @@ type Event struct {
 	Stale   bool              `json:"stale,omitempty"`
 	Text    map[string]string `json:"text,omitempty"` // rendered by the CLI for plugins: zh, en
 
-	subscriptionRef string     // verified subscription for announced advice
+	subscriptionRef string     // verified subscription for window advice
 	windowReset     *time.Time // AnnouncedSurplus: the window's own reset when advised
 	noted           *time.Time // SwitchBack: when it was first derived
 }
@@ -335,7 +335,12 @@ func windowKey(prefix string, a *quota.Account, w *quota.Window) string {
 	if w.ResetsAt != nil {
 		at = w.ResetsAt.UTC().Format(time.RFC3339)
 	}
-	return strings.Join([]string{prefix, a.Source, a.Plan, w.Kind, a.SafeLimit(w.Limit), at}, "|")
+	return strings.Join([]string{prefix, a.Source, a.Plan, w.Kind, verifiedSubscriptionRef(a), a.SafeLimit(w.Limit), at}, "|")
+}
+
+func freshForSurplus(a *quota.Account, w *quota.Window, now time.Time) bool {
+	return !a.Stale && !w.Stale && now.Sub(a.ObservedAt) <= quota.ObservationFreshness &&
+		now.Sub(w.ObservedAt) <= quota.ObservationFreshness
 }
 
 // spendSurplus: a window of the account's pool that runs slower than time (pace "surplus"),
@@ -351,7 +356,7 @@ func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan
 		w = nil
 		for i := range a.Windows {
 			x := &a.Windows[i]
-			if spendSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
+			if freshForSurplus(a, x, now) && spendSurplus(a, x) && (w == nil || *x.ResetsInMinutes < *w.ResetsInMinutes) {
 				w = x
 			}
 		}
@@ -361,6 +366,7 @@ func accountEvents(a *quota.Account, d *digest.Digest, now time.Time, plan *Plan
 	}
 	base := func(typ, sev string) Event {
 		e := Event{Type: typ, Key: windowKey(typ, a, w), Severity: sev, Source: a.Source, Plan: a.Plan, Window: w.Kind, Limit: a.SafeLimit(w.Limit), RemainingPercent: w.RemainingPercent, RunsOutInMinutes: w.RunsOutInMinutes, Stale: a.Stale}
+		e.subscriptionRef = verifiedSubscriptionRef(a)
 		if plan != nil {
 			e.Basis = plan.Basis
 		}
@@ -782,6 +788,9 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 			hint.Suggest, hint.Alternative, hint.Fast = nil, nil, nil
 			return events
 		}
+	}
+	if !freshForSurplus(a, w, now) {
+		return events
 	}
 	e := Event{Type: AnnouncedSurplus, Key: announcedKey(a, w, best.ID), Severity: "info",
 		Source: a.Source, Plan: a.Plan, Window: w.Kind, At: &t, InMinutes: minutesUntil(t, now), RemainingPercent: w.RemainingPercent, Stale: a.Stale,
