@@ -573,7 +573,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     // Only another model's point can be chosen; the lit one and the levels of one model are read, not pressed.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
     const press = level ? levelPress(point.effort, detail) : '';
-    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ? `data-role="${role}" role="img" aria-label="${html(detail)}"` :
+    const litCost = isLit ? ` data-cost="${point.cost}"` : '';
+    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ? `data-role="${role}"${litCost} role="img" aria-label="${html(detail)}"` :
       `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
     return `<g class="${isLit ? 'lit' : 'secondary'}${answered(marker) ? ' answer' : ''}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : key.useUnknown ? 'unknown-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? used ? '4.5' : '4.6' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
   }).join('');

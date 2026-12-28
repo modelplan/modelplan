@@ -157,7 +157,7 @@ func hiddenNative(ctx context.Context, p Paths, x Selection, fence consent.Fence
 		default:
 			return e, "", false, nil
 		}
-	case nativeReaders[x.Provider].KeyEnv != "":
+	case nativeFor(x.Provider).KeyEnv != "":
 		key = nativeDetectedKey(p, x)
 	default:
 		return e, "", h.unverified(x.Provider), nil

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
@@ -77,10 +78,18 @@ func MarkCleared(cache, tool string, now time.Time) error {
 
 // The first admitted scan uses these queries to find the last old row past a verified
 // cached cursor. The clear itself uses only the keys to identify database tools.
-var clearedDBs = map[string]string{
-	toolid.Zai:        `SELECT COALESCE(MAX(rowid), ?) FROM model_usage WHERE rowid > ? AND CAST(COALESCE(started_at, 0) AS INTEGER) < ?`,
-	toolid.OpenCodeGo: `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND ` + openCodeCounted + ` AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`,
-}
+var clearedDBs = func() map[string]string {
+	queries := make(map[string]string)
+	for _, spec := range historysource.All() {
+		switch spec.ClearDB {
+		case "model_usage":
+			queries[spec.Owner] = `SELECT COALESCE(MAX(rowid), ?) FROM model_usage WHERE rowid > ? AND CAST(COALESCE(started_at, 0) AS INTEGER) < ?`
+		case "session_message":
+			queries[spec.Owner] = `SELECT COALESCE(MAX(rowid), ?) FROM session_message WHERE rowid > ? AND ` + openCodeCounted + ` AND CAST(COALESCE(json_extract(data, '$.time.created'), 0) AS INTEGER) < ?`
+		}
+	}
+	return queries
+}()
 
 // MarkClearedDB records only cached progress before the caller removes the cursors under lock.
 func MarkClearedDB(cache, tool string) error {
@@ -139,9 +148,11 @@ func (c Cleared) tool(source string) time.Time { return c.Tools[sourceTool(sourc
 // out. A clear removes such a cursor with the cleared tool's: it may be that tool's history. The
 // caller holds the ledger locks and calls this once, before rewriting either ledger.
 func LegacyCursorSources(cache string) map[string]string {
+	rollout := historysource.LegacySource(historysource.CodexRolloutV1)
+	transcript := historysource.LegacySource(historysource.ClaudeTranscriptV1)
 	evidence := map[string]map[string]bool{}
 	note := func(key, source string) {
-		if key == "" || (source != "claude-code" && source != "codex") {
+		if key == "" || source == "" || (source != transcript && source != rollout) {
 			return
 		}
 		if evidence[key] == nil {
@@ -175,14 +186,14 @@ func LegacyCursorSources(cache string) map[string]string {
 			case c.Source != "":
 				note(key, c.Source)
 			case c.Total != nil || c.Skip:
-				note(key, "codex")
+				note(key, rollout)
 				unattributed[key] = true
 			default:
 				unattributed[key] = true
 			}
 		}
 		for _, c := range l.Counted {
-			note(c.File, "claude-code")
+			note(c.File, transcript)
 		}
 		for _, s := range l.Sessions {
 			note(s.Key, s.Source)

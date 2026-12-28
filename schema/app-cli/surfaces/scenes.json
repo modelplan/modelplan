@@ -36461,12 +36461,12 @@
                   "zh": ""
                 },
                 "today": {
-                  "en": "$3.40",
-                  "zh": "$3.40"
+                  "en": "",
+                  "zh": ""
                 },
                 "sevenDays": {
-                  "en": "$21",
-                  "zh": "$21"
+                  "en": "",
+                  "zh": ""
                 },
                 "balance": {
                   "en": "",
@@ -36491,8 +36491,8 @@
                   "zh": ""
                 },
                 "value": {
-                  "en": "today $3.40",
-                  "zh": "今天 $3.40"
+                  "en": "",
+                  "zh": ""
                 },
                 "state": {
                   "en": "pay as you go",
@@ -36528,36 +36528,32 @@
                 "zh": "1"
               },
               "label": {
-                "en": "today",
-                "zh": "今天"
+                "en": "",
+                "zh": ""
               },
               "labelLong": {
-                "en": "today",
-                "zh": "今天"
+                "en": "",
+                "zh": ""
               },
               "value": {
-                "en": "≈$3.4",
-                "zh": "≈$3.4"
+                "en": "—",
+                "zh": "—"
               },
               "unit": {
                 "en": "",
                 "zh": ""
               },
               "detail": {
-                "en": "today",
-                "zh": "今天"
+                "en": "",
+                "zh": ""
               },
               "mark": "none",
-              "emphasis": "value",
-              "tile": "amount",
-              "spokenPlain": {
-                "en": "DeepSeek API, pay as you go",
-                "zh": "DeepSeek API，按量付费"
-              },
+              "emphasis": "none",
+              "tile": "nothing",
               "peak": false,
               "spoken": {
-                "en": "DeepSeek API, pay as you go, today $3.40",
-                "zh": "DeepSeek API，按量付费，今天 $3.40"
+                "en": "DeepSeek API, 1, no reading yet",
+                "zh": "DeepSeek API，1，还没有读数"
               }
             },
             {

@@ -15,7 +15,7 @@ func captureScope(p Paths, provider string, bridge bool) string {
 		return consent.ScopeOpenCodeGoAccountUsageOpenCodeStore // D529: the key from OpenCode's own store
 	}
 	class := consent.Credential
-	if n := nativeReaders[provider]; n != nil && n.KeyEnv != "" {
+	if n := nativeFor(provider); n != nil && n.KeyEnv != "" {
 		g, _ := p.ReaderAccessGrant(provider)
 		if n.Managed == nil || !g.SavedLogin {
 			class = consent.ExplicitKey

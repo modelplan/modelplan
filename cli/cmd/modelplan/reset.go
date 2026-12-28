@@ -91,6 +91,40 @@ var (
 	resetKeychain = runtime.GOOS == "darwin"
 )
 
+// The signed app replaces itself with the bundled helper after removing its Keychain items.
+// This step reports only file removal. The file can still contain the old Keychain records.
+func appResetFiles(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || (args[0] != "--confirm" && args[0] != "--preview") {
+		fmt.Fprintln(stderr, "usage: modelplan app-reset-files --preview | --confirm / 用法：modelplan app-reset-files --preview | --confirm")
+		return exitUsage
+	}
+	plan, err := cleanreset.New()
+	if err != nil {
+		fmt.Fprintln(stderr, "Could not plan the file reset. / 无法生成文件重置计划。", err)
+		return exitErr
+	}
+	if args[0] == "--preview" {
+		for _, item := range plan.Items {
+			fmt.Fprintln(stdout, item.Path)
+		}
+		return 0
+	}
+	if running, err := resetAppRunning(); running || err != nil {
+		fmt.Fprintln(stderr, "File reset stopped. Quit ModelPlan and retry. / 文件重置已停止。请退出 ModelPlan 后重试。")
+		return exitBusy
+	}
+	if len(plan.Items) == 0 {
+		fmt.Fprintln(stdout, "No ModelPlan files to remove. / 没有可删除的 ModelPlan 文件。")
+		return 0
+	}
+	if _, err := plan.Apply(resetClearDefaults); err != nil {
+		fmt.Fprintln(stderr, "File reset incomplete. / 文件重置未完成。", err)
+		return exitErr
+	}
+	fmt.Fprintln(stdout, "ModelPlan files removed. / 已删除 ModelPlan 文件。")
+	return 0
+}
+
 // resetCmd names everything a reset removes, and removes it only after --confirm or the typed word.
 func resetCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var c common
