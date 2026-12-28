@@ -9,7 +9,7 @@ import {edgeClock, teEdgeFixture} from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+const {tapeHTML,tapeSpan}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 
 const now=Date.parse('2026-11-04T12:00:00Z');
@@ -100,7 +100,8 @@ test('#3857: the capture fixtures draw the monthly split, hard stop and unconfir
  const strip = (name, single) => {
   const data = teEdgeFixture('30d-' + name);
   const rows = quotaRows(data, clock);
-  return tapeHTML(data, rows, single ? rows[0] : undefined, clock, '30d', 'en', text => text.en);
+  return tapeHTML(data, rows, single ? rows[0] : undefined, clock, '30d', 'en', text => text.en,
+   undefined, { span: tapeSpan('30d'), strip: true });
  };
  for (const single of [false, true]) {
   for (const [name, kind] of [['overage-paid', 'metered'], ['overage-off', 'unavailable']]) {
@@ -117,6 +118,10 @@ test('#3857: the capture fixtures draw the monthly split, hard stop and unconfir
  assert.match(stop, /te-tape-available" x="56.3"/);
  const announced = strip('announced-monthly', true);
  assert.equal(announced.match(/te-tape-announced" data-confirmed="false"/g).length, 2);
+ const [week, month] = announced.match(/<button [^>]*class="te-tape-announced"[^>]*>/g);
+ assert.doesNotMatch(week, /data-below/);
+ assert.match(month, /data-below/);
+ for (const mark of [week, month]) assert.match(mark, /data-tape-left="6\.667%"/);
  assert.match(announced, /te-tape-available" x="22.5"/);
  assert.doesNotMatch(announced, /te-tape-reset" x1="56.3"/);
 });

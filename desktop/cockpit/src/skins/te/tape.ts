@@ -127,10 +127,12 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
     earlyReset: number, hints: typeof teTapeLegend.en | typeof teTapeLegend['zh-CN'], label: string, resetTip: (at: number, measured: boolean) => string,
     tail: string) {
   const length = 338;
+  const includedStarts: number[] = [];
   const x = (at: number) => +(Math.max(0, Math.min(1, (at - now) / (end - now))) * length).toFixed(1);
   const band = (from: number, through: number, kind: BandKind) => {
     const a = x(from), b = x(through);
     if (b - a < .5) return '';
+    if (kind === 'available' && from > now) includedStarts.push(from);
     const hint = escapeHTML(label + ' · ' + hints[kind] + tail);
     if (kind === 'available' || kind === 'metered') {
       return `<rect class="te-tape-${kind}" x="${a}" y="${kind === 'metered' ? 2 : 0}" width="${(b - a).toFixed(1)}"
@@ -168,7 +170,8 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
     }
     bits += spacedPins(pins, end - now).map(at => mark(at, at === reset)).join('');
   }
-  return `<svg class="te-month-track" viewBox="0 0 ${length} 7" preserveAspectRatio="none" aria-hidden="true">${bits}</svg>`;
+  const svg = `<svg class="te-month-track" viewBox="0 0 ${length} 7" preserveAspectRatio="none" aria-hidden="true">${bits}</svg>`;
+  return { svg, includedStarts };
 }
 
 // Drop the leading words a plan shares with the peers that start with its first word. Words end at a space
@@ -349,7 +352,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     const earlyReset = monthlyWindow ? Math.min(...notices.filter(({ event }) =>
       event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline').map(({ at }) => at)) : Infinity;
     const monthBands = month ? monthTrack(windows, monthlyWindow, metered && row.display.readingUsable, now, end, earlyReset, teTapeLegend[locale], label,
-      (at, measured) => label + ' · ' + review(measured ? 'tapeRecovery' : 'tapeProjectedRecovery') + ' ' + eventStamp(at), unknown) : '';
+      (at, measured) => label + ' · ' + review(measured ? 'tapeRecovery' : 'tapeProjectedRecovery') + ' ' + eventStamp(at), unknown) : undefined;
     const showNotices = !selected || (month ? monthlyWindow?.wire.role === 'weekly' || monthlyWindow?.wire.role === 'monthly' : index === 0);
     const marks = showNotices ? notices.map(({ event, at }) => {
       const official = event.source.links?.find(link => link.type === 'official')?.url;
@@ -357,9 +360,10 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       const stamp = tapeEventTime(locale, at, now, false, event.schedule?.precision === 'date').text;
       const detail = label + ' · ' + stamp + ' · ' + review('tapeReset') + ' · ' + review(source) + (official ? ' · ' + official : '');
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
+      const below = view.strip && monthlyWindow?.wire.role === 'monthly' && monthBands?.includedStarts.includes(at);
       const note: TapeNote = { label: name, source, url: official };
       return `<button type="button" class="te-tape-announced" data-confirmed="${event.status === 'confirmed'}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(JSON.stringify(note))}"
-        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}">${diamond}</button>`;
+        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}"${below ? ' data-below' : ''}>${diamond}</button>`;
     }).join('') : '';
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
@@ -367,7 +371,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
     // The Deck's published marks stay on a failed lane, as they did before it was retained.
     const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
       retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (failedRead ? marks : '') :
-      monthBands + bands + peaks + gapBand + resets + marks;
+      (monthBands?.svg ?? '') + bands + peaks + gapBand + resets + marks;
     const laneName = plan
       ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])))}</span></span>`
       : nameHTML(label);

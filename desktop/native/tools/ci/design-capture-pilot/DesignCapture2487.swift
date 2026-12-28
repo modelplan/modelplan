@@ -702,7 +702,7 @@ extension G1SettingsJourneys {
                 try await press("key-sub-1")
                 try await waitDOM("!!document.querySelector('[data-role=quota-home-window-scroll]') && \(tape)?.dataset.lanes === '\(announced ? 2 : 1)'")
                 try await waitForStrip()
-                if area == "30d-overage-paid" && suffix == "silver-en-US" {
+                if area == "30d-overage-paid" && !dark {
                     _ = try await web.evaluateJavaScript("""
                         const band = \(lane).querySelector('.te-tape-metered');
                         const box = band.getBoundingClientRect();
@@ -710,7 +710,8 @@ extension G1SettingsJourneys {
                         band.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse',
                           clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
                         """)
-                    try await waitDOM("document.querySelector('[data-role=te-tape-legend]:not([hidden])')?.textContent.includes('Available, pay-as-you-go')")
+                    let legend = locale == "en-US" ? "Available, pay-as-you-go" : "按量付费可用"
+                    try await waitDOM("document.querySelector('[data-role=te-tape-legend]:not([hidden])')?.textContent.includes('\(legend)')")
                 }
                 images.append(try await image("deck-" + area))
             }
