@@ -64,7 +64,7 @@ test('Q1: the TE quota page withdraws the value and wakes at the engine next cha
  assert.equal(quotaDeadline([row(start)],start)<=Date.parse(a.nextChangeAt),true);
 });
 
-test('Q1: the legacy TE verdict honors window deadlines without a quota display timeline',()=>{
+test('Q1: without a timeline TE schedules the deadline but shows no number',()=>{
  const projection=structuredClone(current);
  const a=account(projection),weekly=a.windows.find(w=>w.role==='weekly');
  const at=Date.parse(weekly.displayUntil);
@@ -73,11 +73,11 @@ test('Q1: the legacy TE verdict honors window deadlines without a quota display 
  delete a.nextChangeAt;
  delete a.credits;
  const row=now=>quotaRows({projection,subscriptions:[]},now).find(r=>r.row.id==='kimi');
- assert.equal(row(at-1).windows[0].remaining,weekly.remainingPercent);
+ assert.equal(row(at-1).windows[0].remaining,null);
  assert.equal(row(at).windows[0].remaining,null);
  assert.equal(quotaDeadline([row(at-1)],at-1),at);
  const old=quotaRows({projection:legacy,subscriptions:[]},at).find(r=>r.row.id==='kimi');
- assert.equal(old.windows.find(w=>w.wire.role==='weekly').remaining,weekly.remainingPercent);
+ assert.equal(old.windows.find(w=>w.wire.role==='weekly').remaining,null);
 });
 
 // Wallet: its own deadline, independent of the windows and of nextChangeAt. Fixed clock throughout.

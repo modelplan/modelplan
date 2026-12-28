@@ -14,7 +14,7 @@ const {paintReminderKey,remindersHTML}=await import(compiled+'skins/te/overlays/
 const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js');
 const {subscriptionPanel}=await import(compiled+'skins/te/subscriptions.js');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
-const {USER_MUST_ACT}=await import('../quota-display-fixture.mjs');
+const {USER_MUST_ACT,causeWords}=await import('../quota-display-fixture.mjs');
 
 const fixture=JSON.parse(readFileSync(new URL('../../shared/reading-places.json',import.meta.url),'utf8'));
 const now=Date.parse(fixture.now),old=Date.parse('2026-12-15T00:30:00Z');
@@ -27,14 +27,18 @@ function scene(...names){
  const data=capture(),seed=data.projection.rows[0];
  data.projection.rows=names.map((name,i)=>{
   const c=fixture.cases.find(entry=>entry.name===name);assert.ok(c,name);
-  return {...structuredClone(seed),id:['codex','claude','cursor'][i],state:c.state,reason:{...seed.reason,code:c.code},
-   surfaces:c.dock?['dock','settings']:['settings'],accounts:structuredClone(c.accounts??[]).map(a=>({...a,subscriptionRef:a.subscriptionRef&&`${a.subscriptionRef.slice(0,-1)}${i+1}`}))};
+  const id=['codex','claude','cursor'][i],cause=causeWords(id,c.code);
+  return {...structuredClone(seed),id,state:c.state,reason:{code:c.code,text:cause.text,class:cause.class},
+   nextStep:cause.nextStep?{text:cause.nextStep}:null,surfaces:c.dock?['dock','settings']:['settings'],
+   accounts:structuredClone(c.accounts??[]).map(a=>({...a,
+    lastFailure:a.lastFailure&&{...a.lastFailure,...causeWords(id,a.lastFailure.code)},
+    subscriptionRef:a.subscriptionRef&&`${a.subscriptionRef.slice(0,-1)}${i+1}`}))};
  });
  data.subscriptions=[];
  if(data.details)Object.assign(data.details,{resetEvents:[],sessions:[],subscriptions:[]});
  return {data,rows:quotaRows(data,now,true)};
 }
-const plain=html=>html.replaceAll('&#39;',"'");
+const plain=html=>html.replaceAll('&#39;',"'").replaceAll('&amp;', '&');
 function page(seen,locale,{selected,glance=false}={}){
  const local=value=>typeof value==='string'?value:value[locale==='zh-CN'?'zh':'en'];
  const c={model:{data:seen.data,now},appearance:{locale},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
@@ -45,8 +49,8 @@ function page(seen,locale,{selected,glance=false}={}){
 const flat=html=>html.replace(/<[^>]+>/g,'|').replace(/\s*\|[\s|]*/g,'|').replace(/^\||\|$/g,'');
 
 test('failed-reading-user-must-act: "?", the cause, the last good read, grey numbers and what they are',()=>{
- const words={en:`?|Sign-in expired|last ok ${clock(old)}|Greyed numbers are from then; a new read replaces them|Retry ⏎|Subscriptions`,
-  'zh-CN':`?|登录过期|上次成功 ${clock(old)}|灰色数字是上次读到的，读到新数会自动更新|重试 ⏎|订阅管理`};
+ const words={en:`?|Sign-in expired|last ok ${clock(old)}|Greyed numbers are from then; a new read replaces them|Sign in to Codex again|Retry ⏎|Subscriptions`,
+  'zh-CN':`?|登录过期|上次成功 ${clock(old)}|灰色数字是上次读到的，读到新数会自动更新|重新登录 Codex 后再读|重试 ⏎|订阅管理`};
  for(const locale of locales){
   const seen=scene('old reading, login_expired'),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
   assert.equal(flat(lower),words[locale]);
@@ -57,23 +61,26 @@ test('failed-reading-user-must-act: "?", the cause, the last good read, grey num
 });
 
 test('failed-reading-no-action: the cause, the last good read and a retry, without "?"',()=>{
- for(const locale of locales)for(const [code,en,zh] of [['network',"Can't reach the service",'连不上服务'],['timeout',"Can't reach the service",'连不上服务'],
-  ['schema_changed','The vendor changed its format','这家的接口变了']]){
+ for(const locale of locales)for(const [code,en,zh] of [
+  ['network',"Can't reach the service|last ok "+clock(old)+'|Check the connection; it retries on its own','连不上服务|上次成功 '+clock(old)+'|请检查网络，会自动重试'],
+  ['timeout',"Can't reach the service|last ok "+clock(old)+'|No action needed; it retries on its own','连不上服务|上次成功 '+clock(old)+'|会自动重试，不用处理'],
+  ['schema_changed','The Codex CLI is too old; please update it|last ok '+clock(old)+'|Update the Codex CLI','Codex 命令行过旧，请更新|上次成功 '+clock(old)+'|更新 Codex 命令行']]){
   const seen=scene('old reading, '+code),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
-  assert.equal(flat(lower),locale==='en'?`${en}|last ok ${clock(old)}|Retry now`:`${zh}|上次成功 ${clock(old)}|现在重试`);
+  assert.equal(flat(lower),locale==='en'?`${en}|Retry now`:`${zh}|现在重试`);
   assert.match(upper,/data-remaining="40"/);
   assert.doesNotMatch(upper+lower,/te-badge|te-warning|data-reading-value=/);
  }
 });
 
 test('a Keychain that is only busy for now asks for no access: the engine\'s words over the kept number',()=>{
- const words={en:`The Keychain is temporarily unavailable; it will retry on its own|last ok ${clock(old)}|Retry now`,
-  'zh-CN':`钥匙串暂时不可用，稍后自动重试|上次成功 ${clock(old)}|现在重试`};
+ const words={en:`The Keychain is temporarily unavailable; it will retry on its own|last ok ${clock(old)}|No action needed; it retries on its own|Retry now`,
+  'zh-CN':`钥匙串暂时不可用，稍后自动重试|上次成功 ${clock(old)}|会自动重试，不用处理|现在重试`};
  const denied={en:/Keychain access needed/,'zh-CN':/需要钥匙串访问权限/};
  for(const locale of locales){
   const read=(name,code)=>{
    const seen=scene(name),row=seen.data.projection.rows[0];
-   row.reason.code=row.accounts[0].lastFailure.code=code;
+   row.reason.code=code;
+   Object.assign(row.accounts[0].lastFailure,{code,...causeWords(row.id,code)});
    const rows=quotaRows(seen.data,now,true);
    return {rows,...page({...seen,rows},locale,{selected:rows[0]})};
   };
@@ -93,6 +100,7 @@ test('a Keychain that is only busy for now asks for no access: the engine\'s wor
 for(const locale of locales)test('Alerts lists a retained reading after a temporary Keychain failure: '+locale,()=>{
  const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
  row.reason.code=row.accounts[0].lastFailure.code='keychain_temporarily_unavailable';
+ Object.assign(row.accounts[0].lastFailure,causeWords(row.id,row.reason.code));
  const key={dataset:{},setAttribute(){}};
  const c={model:{data:seen.data},rows:quotaRows(seen.data,now,true),managedSubscriptions:true,redBelow:15,
   appearance:{locale},text:name=>teCopy[locale][name],shortTime:clock,legends:new Map(),get:()=>key};
@@ -106,9 +114,9 @@ for(const locale of locales)test('Alerts lists a retained reading after a tempor
 });
 
 test('failed-no-valid-reading-must-act: the date of the last good read, and no number, bar or time',()=>{
- const words={en:`?|Sign-in expired|last ok ${day}|The last numbers have expired; sign in to read again|Retry ⏎`,
-  'zh-CN':`?|登录过期|上次成功 ${day}|那次读到的数已经过期，重新登录后会再读|重试 ⏎`};
- const permission={en:`?|No permission to read|last ok ${day}|System Settings › Privacy & Security › Full Disk Access › Enable ModelPlan|Open System Settings ⏎`,
+ const words={en:`?|Sign-in expired|last ok ${day}|Sign in to Codex again|Retry ⏎`,
+  'zh-CN':`?|登录过期|上次成功 ${day}|重新登录 Codex 后再读|重试 ⏎`};
+ const permission={en:`?|No permission to read|last ok ${day}|System Settings › Privacy & Security › Full Disk Access › ModelPlan|Open System Settings ⏎`,
   'zh-CN':`?|没有读取权限|上次成功 ${day}|系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan|打开系统设置 ⏎`};
  for(const locale of locales)for(const [code,expected] of [['login_expired',words],['file_unreadable',permission]]){
   const seen=scene('read before, '+code),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
@@ -122,7 +130,7 @@ test('failed-no-valid-reading-must-act: the date of the last good read, and no n
  const seen=scene('read before, login_expired');
  seen.data.projection.rows[0].accounts[0].observedAt=null;
  const rows=quotaRows(seen.data,now,true);
- assert.equal(flat(page({...seen,rows},'en',{selected:rows[0]}).lower),'?|Sign-in expired|The last numbers have expired; sign in to read again|Retry ⏎');
+ assert.equal(flat(page({...seen,rows},'en',{selected:rows[0]}).lower),'?|Sign-in expired|Sign in to Codex again|Retry ⏎');
 });
 
 test('failed-without-last-reading and failed-no-information-no-action have no row',()=>{
@@ -182,7 +190,7 @@ test('every cause the user must act on has its own words, never those of a lost 
  const own={http_403:{en:/The provider denied the request/,'zh-CN':/服务商拒绝了请求/},file_linked:{en:/behind a link/,'zh-CN':/位置是链接/}};
  for(const locale of locales)for(const code of USER_MUST_ACT){
   const seen=scene('read before, login_expired');
-  seen.data.projection.rows[0].accounts[0].lastFailure.code=code;
+  Object.assign(seen.data.projection.rows[0].accounts[0].lastFailure,{code,...causeWords('codex',code)});
   const rows=quotaRows(seen.data,now,true),lower=page({...seen,rows},locale,{selected:rows[0]}).lower;
   assert.match(lower,/te-badge">\?/,code);
   assert.doesNotMatch(lower,network[locale],code+' '+locale);

@@ -22,6 +22,7 @@ type Tool = {
   localLocation?: string; routeFacts?: string[]; quotaConsent?: typeof quotaConsents[number];
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; held?: boolean; age?: string; metered?: boolean;
+  reasonStep?: string; reasonClass?: string;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
   /** #2976, first-run page only: the last press on "Allow reading" for this tool was not saved. */
   notSaved?: boolean;
@@ -85,6 +86,8 @@ export function validSubscriptions(value: Record<string, unknown>, open = false)
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
       (tool.quotaConsent === undefined || oneOf(tool.quotaConsent, quotaConsents)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
+      (tool.reasonStep === undefined || bounded(tool.reasonStep, 512)) &&
+      (tool.reasonClass === undefined || oneOf(tool.reasonClass, ['reading', 'user_must_act', 'nothing_to_do', 'not_applicable'])) &&
       (tool.notice === undefined || bounded(tool.notice, 180)) &&
       (tool.held === undefined || typeof tool.held === 'boolean') &&
       (tool.permissionNotice === undefined || typeof tool.permissionNotice === 'boolean') &&
@@ -137,11 +140,13 @@ export function subscriptionPanel(post: (message: string) => void) {
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
     const failure = (tool: Tool) => {
+      if (tool.reasonLabel) return tool.reasonLabel;
       if (tool.reason === 'file_unreadable') return words.fileUnreadable;
       return causeGroup(words, tool) || tool.reasonLabel || words.failed;
     };
     // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
-    const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last && [words.network, words.changed].some(text => text === failure(tool));
+    const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last &&
+      (tool.reasonClass ? tool.reasonClass !== 'user_must_act' : !!causeGroup(words, tool));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;
@@ -169,7 +174,9 @@ export function subscriptionPanel(post: (message: string) => void) {
     const shortActions = { allow: words.shortAllow, permissions: words.shortPermissions, update: words.shortUpdate,
       retry: words.shortRetry, key: words.key };
     // The opened row, shared by connected and found rows.
-    const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
+    const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}">
+      ${!tool.dismissed && tool.reasonLabel && tool.status === 'failed' ? `<p class="te-sub-cause">${html(tool.reasonLabel)}</p>` : ''}
+      ${!tool.dismissed && tool.reasonStep ? `<p>${html(tool.reasonStep)}</p>` : ''}<dl>
       ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
       ${tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
       ${definition(words.last, tool.last || words.dash)}
@@ -201,7 +208,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         const held = tool.held === true && !hidden;
         const status = held ? '' : hidden ? tool.hidden === false ? words.hiddenOnly : words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
           tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] :
-            tool.status !== 'reading' ? stateWord(tool) :
+            tool.status !== 'reading' ? signIn && tool.reasonLabel || stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
         const plate = held || hidden || tool.status === 'reading' || tool.status === 'stopped' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         // A Retry answer shares the state column with the old reading. Keep its time visible.
@@ -224,7 +231,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
-            ${signIn ? `<small>${words.relogin}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
+            ${signIn && !hidden ? `<small>${html(tool.reasonStep || words.relogin)}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',
             signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div>${permission(tool)}</div>${selected ? opened(tool, currentRoute, primary) : ''}`;

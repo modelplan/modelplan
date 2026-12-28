@@ -742,6 +742,9 @@
             "$ref": "#/$defs/CockpitSubscription"
           },
           "type": "array"
+        },
+        "summaryMessage": {
+          "$ref": "#/$defs/DisplayMessage"
         }
       },
       "required": [
@@ -2683,7 +2686,16 @@
     "CockpitUsage": {
       "additionalProperties": false,
       "properties": {
+        "accountingVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "measure": {
+          "type": "string"
+        },
+        "pricingPublicationId": {
+          "maxLength": 128,
+          "minLength": 1,
           "type": "string"
         },
         "recent30d": {
@@ -2958,6 +2970,10 @@
           },
           "maxItems": 128,
           "type": "array"
+        },
+        "otherModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "otherProjects": {
           "minimum": 0,
@@ -3308,6 +3324,14 @@
         },
         "otherSessions": {
           "$ref": "#/$defs/CockpitUsageOther"
+        },
+        "otherSubscriptionProjects": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "otherUnboundModels": {
+          "minimum": 0,
+          "type": "integer"
         },
         "projectCount": {
           "type": "integer"
@@ -3998,6 +4022,95 @@
         "consentGeneration",
         "data"
       ],
+      "type": "object"
+    },
+    "DisplayEventCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "dateOnly": {
+          "type": "boolean"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "reset",
+            "restore",
+            "overage",
+            "forecast",
+            "announced",
+            "confirmed"
+          ],
+          "type": "string"
+        },
+        "priority": {
+          "maximum": 2,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "estimated",
+            "announced"
+          ],
+          "type": "string"
+        },
+        "windowId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "status",
+        "priority",
+        "at",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "DisplayMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "$ref": "#/$defs/DisplayMessageArgs"
+        },
+        "key": {
+          "enum": [
+            "summary.ready",
+            "summary.consentChanged",
+            "summary.readersOff",
+            "summary.noConsent",
+            "summary.noQuota",
+            "summary.reading",
+            "summary.action"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "args"
+      ],
+      "type": "object"
+    },
+    "DisplayMessageArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Text"
+        },
+        "tools": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "Empty": {
@@ -5576,6 +5689,13 @@
           },
           "maxItems": 2,
           "minItems": 2,
+          "type": "array"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/DisplayEventCandidate"
+          },
+          "maxItems": 256,
           "type": "array"
         },
         "from": {

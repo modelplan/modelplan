@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { openDeck, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+import { after, openDeck, openSubscriptions, panelTool, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
 async function expectGrey(readings) {
@@ -38,6 +38,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const cause = deck.locator('.te-lower h2');
     await expect(cause).toContainText(locale === 'en' ? 'Sign-in expired' : '登录过期');
     await expect(cause).toContainText(locale === 'en' ? 'last ok 09:20' : '上次成功 09:20');
+    await expect(deck.locator('.te-lower p').last()).toHaveText(locale === 'en' ? 'Sign in to Codex again' : '重新登录 Codex 后再读');
     const readings = top.locator(numbers);
     await expect(readings).toHaveText(['67%', '42%']);
     await expectGrey(readings);
@@ -261,5 +262,45 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
     } finally {
       await page.close();
     }
+  });
+}
+
+// #2883: the long update cause and its step must fit alongside the date and button.
+for (const locale of ['en', 'zh-CN']) {
+  const reason = locale === 'en' ? 'Answer format changed; needs a ModelPlan update' : '返回格式变了，需更新 ModelPlan';
+  const step = locale === 'en' ? 'Update ModelPlan' : '更新 ModelPlan';
+  test('#2883 Kiro kept reading from yesterday shows the whole cause, step, time and button, ' + locale, async ({ page }) => {
+    const failed = sub('kiro', { name: 'Kiro', ref: '0000000000000036', failure: 'schema_changed', observed: after(-1440) });
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, scene([failed, sub('claude')]), locale, { expect });
+    const deck = page.locator('[data-role=te-deck]');
+    await deck.locator('.te-quota-home-row').filter({ hasText: 'Kiro' }).click();
+    const lower = deck.locator('.te-lower');
+    await expect(lower.locator('h2')).toContainText(reason);
+    await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
+    await expect(lower.locator('p')).toHaveText(step);
+    await expect(lower.locator('[data-primary]')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await lower.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
+        const own = part.getBoundingClientRect();
+        return own.right <= box.right && own.bottom <= box.bottom;
+      }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+    })).toBe(true);
+  });
+
+  test('#2883 Kiro in Subscriptions wraps the engine cause and shows its step in the opened row, ' + locale, async ({ page }) => {
+    const kiro = panelTool('kiro', { tool: 'kiro', name: 'Kiro', status: 'failed', reason: 'schema_changed',
+      reasonLabel: reason, reasonStep: step, reasonClass: 'nothing_to_do', last: '09:20', actions: ['update', 'dismiss'] });
+    await openSubscriptions(page, [kiro], locale, { expect });
+    const status = page.locator('.te-sub-status');
+    await expect(status).toContainText(reason);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+    await page.getByRole('button', { name: /Kiro/ }).first().click();
+    await expect(page.locator('.te-sub-cause')).toHaveText(reason);
+    await expect(page.locator('.te-sub-disclosure')).toContainText(step);
+    await expect(page.locator('.te-sub-cause')).toBeInViewport({ ratio: 1 });
   });
 }

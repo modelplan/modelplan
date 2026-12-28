@@ -38308,15 +38308,15 @@
                     "available": true,
                     "payAsYouGo": false,
                     "readingUsable": true,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38340,15 +38340,15 @@
                     "available": true,
                     "payAsYouGo": false,
                     "readingUsable": true,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38372,15 +38372,15 @@
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38416,15 +38416,15 @@
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38456,15 +38456,13 @@
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000000.00",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38483,14 +38481,6 @@
                       "detail": {
                         "en": "Updates after the next successful read.",
                         "zh": "下次成功读取后更新"
-                      }
-                    },
-                    "headline": {
-                      "windowId": "monthly:2592000:mcp:main",
-                      "state": "stale",
-                      "text": {
-                        "en": "MCP was 5%",
-                        "zh": "MCP上次剩 5%"
                       }
                     }
                   },

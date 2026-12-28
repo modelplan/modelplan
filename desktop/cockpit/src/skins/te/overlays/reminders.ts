@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { effectiveAt } from '../../../calendar-data.js';
-import { cautionItems, type CautionItem } from '../../../caution.js';
+import type { CautionItem } from '../../../caution.js';
+import { pagesFor } from '../../../display/pages.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
 import { tables } from '../../../../shared/runtime/i18n.js';
@@ -14,10 +15,7 @@ import type { TE } from '../state.js';
 import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
-  const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
-  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
-    c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
-    .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
+  const reminders = pagesFor(c.model).alerts(c.rows, now, c.redBelow, c.yellowBelow, c.managedSubscriptions);
   const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
@@ -82,7 +80,9 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const forecast = item.quota?.runOutMinutes != null && item.quota.remaining > 0;
     let sentence = item.text[lang].replace(/。$/, '');
     const keychainBusy = item.failure?.code === 'keychain_temporarily_unavailable' ? item.failure : null;
-    if (keychainBusy) {
+    if (item.failure?.reason) {
+      sentence = words.keychainBusy.replace('{name}', item.failure.name[lang]).replace('{cause}', item.failure.reason[lang]);
+    } else if (keychainBusy) {
       sentence = words.keychainBusy.replace('{name}', keychainBusy.name[lang]).replace('{cause}', teQuotaWords[locale].keychainBusy);
     } else if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
       const { code, tool } = item.failure;

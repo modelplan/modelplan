@@ -46,8 +46,8 @@ test('a monthly quota and the MCP call count are told apart by role and limitKey
 test('the MCP count is never the main number or the second column, not even as the tightest or used up', () => {
   for (const left of [3, 0]) {
     const zcode = member('zai', [win('session', 80, HOUR), win('weekly', 60, 3 * DAY), win('mcp', left, 9 * DAY)]);
-    // The engine itself names the count: without the shared rule this row would show it.
-    assert.equal(zcode.accounts[0].quotaDisplay[0].limitingWindowId, 'mcp');
+    // The engine itself excludes the call count from the plan.
+    assert.equal(zcode.accounts[0].quotaDisplay[0].limitingWindowId, 'weekly');
     const [row] = rowsOf(zcode);
     assert.equal(displayedWindow(row).wire.id, 'weekly');
     assert.deepEqual(quotaCells(row).fields.map(window => window?.wire.id), ['session', 'weekly']);

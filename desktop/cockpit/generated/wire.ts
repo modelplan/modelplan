@@ -145,6 +145,7 @@ export type WireCockpitData = {
   readonly "history"?: WireCockpitHistory | null;
   readonly "projection": WireRowsProjection;
   readonly "subscriptions": ReadonlyArray<WireCockpitSubscription>;
+  readonly "summaryMessage"?: WireDisplayMessage;
 };
 
 export type WireCockpitDetails = {
@@ -515,7 +516,9 @@ export type WireCockpitToday = {
 };
 
 export type WireCockpitUsage = {
+  readonly "accountingVersion"?: number;
   readonly "measure": string;
+  readonly "pricingPublicationId"?: string;
   readonly "recent30d": WireCockpitUsageWindow;
   readonly "recent7d": WireCockpitUsageWindow;
   readonly "today": WireCockpitUsageWindow;
@@ -563,6 +566,7 @@ export type WireCockpitUsageProject = {
 
 export type WireCockpitUsageProjectScope = {
   readonly "models"?: ReadonlyArray<WireCockpitUsageScopedModel>;
+  readonly "otherModels"?: number;
   readonly "otherProjects": number;
   readonly "projects": ReadonlyArray<WireCockpitUsageScopedProject>;
   readonly "sessionCount": number;
@@ -622,6 +626,8 @@ export type WireCockpitUsageWindow = {
   readonly "costUsd": number | null;
   readonly "otherProjects": WireCockpitUsageOther;
   readonly "otherSessions": WireCockpitUsageOther;
+  readonly "otherSubscriptionProjects"?: number;
+  readonly "otherUnboundModels"?: number;
   readonly "projectCount": number;
   readonly "projects": ReadonlyArray<WireCockpitUsageProject>;
   readonly "sessionCount": number;
@@ -653,6 +659,26 @@ export type WireDesktopNotice = {
   readonly "textKey": "quotaTooFast" | "quotaNearlyOut" | "quotaFiveHourRunOut" | "extraResetExpiring" | "dataStale";
   readonly "usedPercent"?: number;
   readonly "windowId"?: string;
+};
+
+export type WireDisplayEventCandidate = {
+  readonly "at": string;
+  readonly "dateOnly"?: boolean;
+  readonly "expiresAt": string;
+  readonly "kind": "reset" | "restore" | "overage" | "forecast" | "announced" | "confirmed";
+  readonly "priority": number;
+  readonly "status": "confirmed" | "estimated" | "announced";
+  readonly "windowId"?: string;
+};
+
+export type WireDisplayMessage = {
+  readonly "args": WireDisplayMessageArgs;
+  readonly "key": "summary.ready" | "summary.consentChanged" | "summary.readersOff" | "summary.noConsent" | "summary.noQuota" | "summary.reading" | "summary.action";
+};
+
+export type WireDisplayMessageArgs = {
+  readonly "action"?: WireText;
+  readonly "tools"?: WireText;
 };
 
 export type WireExpiryState = {
@@ -740,6 +766,7 @@ export type WireQuotaDisplay = {
   readonly "available": boolean;
   readonly "balance"?: WireQuotaBalance;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
+  readonly "events"?: ReadonlyArray<WireDisplayEventCandidate>;
   readonly "from"?: string;
   readonly "headline"?: WireQuotaHeadline;
   readonly "limitingWindowId"?: string;
@@ -896,6 +923,37 @@ export type WireWindow = {
   readonly "source"?: "local_history" | "runtime" | "saved_login" | "api_key" | "other";
   readonly "validUntil": string | null;
 };
+
+export const displayMessages = {
+  "summary.action": {
+    "en": "{tools}: {action}",
+    "zh": "{tools}：{action}"
+  },
+  "summary.consentChanged": {
+    "en": "Consent changed; waiting for a stable snapshot",
+    "zh": "授权已更改，等待稳定快照"
+  },
+  "summary.noConsent": {
+    "en": "Choose tools to allow in Settings",
+    "zh": "在设置中选择允许读取的工具"
+  },
+  "summary.noQuota": {
+    "en": "No quota to show yet",
+    "zh": "还没有可显示的额度"
+  },
+  "summary.readersOff": {
+    "en": "Reading is off",
+    "zh": "读取已关闭"
+  },
+  "summary.reading": {
+    "en": "Reading {tools}…",
+    "zh": "正在读取 {tools}…"
+  },
+  "summary.ready": {
+    "en": "Readings and actions are available",
+    "zh": "读数或操作可用"
+  }
+} as const satisfies Record<WireDisplayMessage["key"], WireText>;
 
 export const definitions: Readonly<Record<string, Schema>> = {
   "Account": {
@@ -1627,6 +1685,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "$ref": "#/$defs/CockpitSubscription"
         },
         "type": "array"
+      },
+      "summaryMessage": {
+        "$ref": "#/$defs/DisplayMessage"
       }
     },
     "required": [
@@ -3537,7 +3598,16 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "CockpitUsage": {
     "additionalProperties": false,
     "properties": {
+      "accountingVersion": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "measure": {
+        "type": "string"
+      },
+      "pricingPublicationId": {
+        "maxLength": 128,
+        "minLength": 1,
         "type": "string"
       },
       "recent30d": {
@@ -3812,6 +3882,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 128,
         "type": "array"
+      },
+      "otherModels": {
+        "minimum": 0,
+        "type": "integer"
       },
       "otherProjects": {
         "minimum": 0,
@@ -4163,6 +4237,14 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "otherSessions": {
         "$ref": "#/$defs/CockpitUsageOther"
       },
+      "otherSubscriptionProjects": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "otherUnboundModels": {
+        "minimum": 0,
+        "type": "integer"
+      },
       "projectCount": {
         "type": "integer"
       },
@@ -4330,6 +4412,95 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "text",
       "form"
     ],
+    "type": "object"
+  },
+  "DisplayEventCandidate": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "dateOnly": {
+        "type": "boolean"
+      },
+      "expiresAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "reset",
+          "restore",
+          "overage",
+          "forecast",
+          "announced",
+          "confirmed"
+        ],
+        "type": "string"
+      },
+      "priority": {
+        "maximum": 2,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "status": {
+        "enum": [
+          "confirmed",
+          "estimated",
+          "announced"
+        ],
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "status",
+      "priority",
+      "at",
+      "expiresAt"
+    ],
+    "type": "object"
+  },
+  "DisplayMessage": {
+    "additionalProperties": false,
+    "properties": {
+      "args": {
+        "$ref": "#/$defs/DisplayMessageArgs"
+      },
+      "key": {
+        "enum": [
+          "summary.ready",
+          "summary.consentChanged",
+          "summary.readersOff",
+          "summary.noConsent",
+          "summary.noQuota",
+          "summary.reading",
+          "summary.action"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "key",
+      "args"
+    ],
+    "type": "object"
+  },
+  "DisplayMessageArgs": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "$ref": "#/$defs/Text"
+      },
+      "tools": {
+        "$ref": "#/$defs/Text"
+      }
+    },
+    "required": [],
     "type": "object"
   },
   "ExpiryState": {
@@ -4774,6 +4945,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 2,
         "minItems": 2,
+        "type": "array"
+      },
+      "events": {
+        "items": {
+          "$ref": "#/$defs/DisplayEventCandidate"
+        },
+        "maxItems": 256,
         "type": "array"
       },
       "from": {

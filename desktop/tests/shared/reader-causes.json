@@ -224,8 +224,8 @@
       "rowCode": "saved_key_refused",
       "reason": "causeKeyRefused",
       "cause": {
-        "en": "the saved key no longer works",
-        "zh": "保存的密钥已失效"
+        "en": "Key no longer works",
+        "zh": "密钥已失效"
       },
       "settings": {
         "reason": {
@@ -256,8 +256,8 @@
       "rowCode": "saved_key_refused",
       "reason": "causeKeyRefused",
       "cause": {
-        "en": "the saved key no longer works",
-        "zh": "保存的密钥已失效"
+        "en": "Key no longer works",
+        "zh": "密钥已失效"
       },
       "settings": {
         "reason": {
