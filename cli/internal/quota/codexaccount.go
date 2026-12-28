@@ -1676,11 +1676,12 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		}
 		// The refusal of ordinary usage is the account's; the other two marks are the group's.
 		if markerIs(r.OrdinaryUsageAllowed, false) || markerIs(x.SpendControlReached, true) || codexReached(x.RateLimitReachedType) {
-			markFullestSpent(s.Windows[first:])
+			markFullestSpent(s.Windows[first:], now)
 		}
 	}
 	if c := r.RateLimitResetCredit; c != nil && c.AvailableCount != nil && *c.AvailableCount >= 0 && *c.AvailableCount < 10000 {
 		s.Credits = &accountResetCredits{Count: int(*c.AvailableCount)}
+		seen := map[string]int{}
 		for _, d := range c.Credits {
 			if d.Status != "available" {
 				continue
@@ -1696,6 +1697,16 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 				}
 				x := time.Unix(*d.ExpiresAt, 0).UTC()
 				t = &x
+			}
+			// Distinct credits may expire together. Only an ID identifies a repeat.
+			if d.ID != "" {
+				if i, ok := seen[d.ID]; ok {
+					if previous := s.Credits.Expiries[i]; previous != nil && (t == nil || !previous.Equal(*t)) {
+						s.Credits.Expiries[i] = nil
+					}
+					continue
+				}
+				seen[d.ID] = len(s.Credits.Expiries)
 			}
 			s.Credits.Expiries = append(s.Credits.Expiries, t)
 		}
@@ -1734,11 +1745,15 @@ func markerIs(raw json.RawMessage, want bool) bool {
 }
 
 // markFullestSpent: Codex marks a whole group, which can hold a 5-hour and a weekly window of which
-// only one is the reason; the most used one, the first of equals, is shown as spent (Pulse).
-func markFullestSpent(ws []Window) {
+// only one is the reason. Show the fullest live window as spent, taking the first of equals.
+func markFullestSpent(ws []Window, now time.Time) {
 	var fullest *Window
 	for i := range ws {
-		if w := &ws[i]; w.UsedPercent != nil && (fullest == nil || *w.UsedPercent > *fullest.UsedPercent) {
+		w := &ws[i]
+		if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+			continue
+		}
+		if w.UsedPercent != nil && (fullest == nil || *w.UsedPercent > *fullest.UsedPercent) {
 			fullest = w
 		}
 	}

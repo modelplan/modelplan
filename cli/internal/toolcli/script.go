@@ -48,6 +48,8 @@ var (
 	joinedVar = regexp.MustCompile(`\$[{(]?[a-z_0-9@*]*[})]?/|/\$`)
 	homeVar   = regexp.MustCompile(`\$\{HOME\}|\$HOME\b`)
 	homeTilde = regexp.MustCompile(`(^|[\s=:(])~/`)
+	// A dirname substitution outside quotes would otherwise split at the parentheses.
+	scriptDir = regexp.MustCompile(`^\$\(dirname[ \t]+(?:"\$0"|\$0)\)/`)
 )
 
 const scriptWordBreaks = " \t\r\n;|&=:<>(){}`,"
@@ -92,10 +94,47 @@ func judgeScript(p string) scriptVerdict {
 	switch {
 	case textNamesBundle(text) || linksIntoBundle(words):
 		return scriptIntoBundle
-	case bundleBuilt.MatchString(asciiLower(text)) || splitBundlePath(words):
+	}
+	if shellShebang(shebang) {
+		if verdict := shellTargets(p, words); verdict != scriptClean {
+			return verdict
+		}
+	}
+	if bundleBuilt.MatchString(asciiLower(text)) || splitBundlePath(words) {
 		return scriptUnjudged
 	}
 	return scriptClean
+}
+
+// shellTargets resolves the directory named by $0 as invoked, even when the wrapper itself
+// is a symlink. A known bundle target takes precedence over any unresolved command.
+func shellTargets(script string, words []string) scriptVerdict {
+	verdict := scriptClean
+	for i, word := range words {
+		prefix := scriptDir.FindString(word)
+		if prefix == "" {
+			// An unquoted substitution other than dirname splits at '(' and leaves "$".
+			if i > 0 && words[i-1] == "exec" && (word == "$" || strings.Contains(word, "$(") || strings.Contains(word, "`")) {
+				verdict = scriptUnjudged
+			}
+			continue
+		}
+		relative := word[len(prefix):]
+		if relative == "" || strings.ContainsAny(relative, "$`*?[") {
+			verdict = scriptUnjudged
+			continue
+		}
+		// Keep .. until symlinks have been followed, as the shell does.
+		target := filepath.Dir(script) + "/" + relative
+		real, err := filepath.EvalSymlinks(target)
+		if otherBundle(target) || err == nil && otherBundle(real) {
+			return scriptIntoBundle
+		}
+		if err != nil {
+			verdict = scriptUnjudged
+		}
+	}
+	return verdict
 }
 
 // splitBundlePath: the words hold a path into another app's bundle in pieces that the shell may put together: both
@@ -174,6 +213,13 @@ func shellWords(script string) []string {
 	for _, line := range strings.Split(script, "\n") {
 		var quote byte
 		for i := 0; i < len(line); i++ {
+			if quote == 0 && strings.HasPrefix(line[i:], "$(") {
+				if prefix := scriptDir.FindString(line[i:]); prefix != "" {
+					word.WriteString(prefix)
+					i += len(prefix) - 1
+					continue
+				}
+			}
 			switch c := line[i]; {
 			case quote != 0 && c == quote:
 				quote = 0

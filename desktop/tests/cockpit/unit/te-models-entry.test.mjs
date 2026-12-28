@@ -8,6 +8,7 @@ linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
 const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/quota.js');
+const { compare } = await import(src + 'skins/te/overlays/comparison.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
@@ -241,6 +242,49 @@ test('D391 an unbound total counts only when every source without a subscription
   assert.equal(open.selected, 'own');
   assert.equal(open.lastUsedAt, Date.parse(lastObservedAt));
   assert.deepEqual(open.levels, ['high']);
+});
+
+test('#3980 All counts admitted unbound use once and labels a recorded level separately from the recommendation', () => {
+  const { feed, rows, window, read } = offeredFeed();
+  const lastObservedAt = '2026-11-04T12:20:00Z';
+  const a = { model: 'own', tokens: 60, effort: 'high', lastObservedAt };
+  const b = { model: 'other', tokens: 100, lastObservedAt };
+  window.subscriptionProjects[0].models = [a, b];
+  window.unboundModels = [{ ...a, tokens: 90 }];
+  window.bindings = [{ source: 'codex', subscriptionRef: null }];
+  feed.details.publication = { publicationId: 'p', models: [] };
+  const all = { scope: 'all', models: [{ model: 'own', tokens: 150 }, { ...b }] };
+  feed.details.effortComparisons = { publicationId: 'p', ladders: [],
+    fallbackLadders: [{ model: 'own', current: '', baseline: { effort: 'medium' },
+      efforts: ['medium', 'high'], targets: [{ effort: 'medium', costRatio: 1 }] }],
+    recent30d: [all, { scope: first, models: [{ model: 'own', tokens: 60 }, b] }] };
+  const order = () => modelKeys(feed, rows, '30d', now, true, true, true).map(key => key.model.id);
+  const { key, levels } = read();
+  const marker = key => compare({ appearance: { locale: 'en' }, text: name => name }, key)
+    .match(/data-now-left="\d+">([^<]*)/)?.[1];
+  assert.deepEqual({ order: order(), levels, current: key.current, base: key.base,
+    marker: marker(key) },
+    { order: ['own', 'other'], levels: ['high'], current: null, base: 'medium', marker: 'Recommended ' });
+  feed.details.sessions = [{ ...session('own', first, 'high', lastObservedAt), state: 'running' }];
+  assert.equal(marker(read().key), 'Recommended ', 'a session alone cannot label the baseline current');
+  const comparisons = feed.details.effortComparisons;
+  comparisons.recent30d[1].models[0].current = { effort: 'high', observedAt: lastObservedAt };
+  comparisons.ladders.push({ model: 'own', current: 'high', efforts: ['medium', 'high'],
+    targets: [{ effort: 'high', costRatio: 1 }] });
+  assert.equal(read().key.base, 'high');
+  assert.equal(marker(read().key), 'now H');
+  // Bracket the total on both sides to catch counting either share twice.
+  for (const tokens of [149, 151]) {
+    b.tokens = tokens;
+    assert.equal(order()[0], tokens < 150 ? 'own' : 'other');
+  }
+  b.tokens = 100;
+  window.bindings.push({ source: 'zcode', subscriptionRef: null });
+  assert.deepEqual(order(), ['other', 'own'], 'a withheld total contributes nothing');
+  window.bindings.pop();
+  feed.projection.rows[1].surfaces = ['dock'];
+  rows.push(row(second));
+  assert.deepEqual(order(), ['own', 'other'], 'the engine All already includes the 90 tokens');
 });
 
 test('D391 off the Dock a key marks the newest level among its own entry and admitted sessions', () => {

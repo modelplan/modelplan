@@ -636,29 +636,19 @@ extension DecodeTests {
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
         let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
         let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
-        // The scenes the drawings are held to, then those of the Glance state table (#3141).
-        XCTAssertEqual(Set(scenes.map(\.name)), ["normal", "one", "used_up", "unreadable", "waiting", "loading", "empty", "old", "eight", "nine", "months", "week_and_month", "mcp", "paid_use", "counted_used",
-                                               "calm", "calm_six", "some_judged_six", "dense_old", "failed_kept", "dense_earlier_day", "kept_keychain", "kept_keychain_used_up", "kept_keychain_overage", "kept_keychain_day_window", "all_kept", "sign_in_lost", "causes", "never_read",
-                                               "no_information", "nothing_to_show", "some_unread", "used_up_unknown", "all_used_up_unknown", "overage", "announced",
-                                               "confirmed_reset", "twins", "one_hidden", "all_hidden", "hidden_and_nothing", "readers_off", "consent_later", "peak",
-                                               // The Glance's own drawing states (#2972): peak hours and names that need room in the conclusion.
-                                               "announced_claude", "run_out_long_name", "peak_one", "peak_tentative", "peak_unavailable",
-                                               // The widget's own drawing states (#3272): kept numbers that count what is used, today's spend, a peak over a third.
-                                               "kept_used", "spent_today", "peak_third",
-                                               // The scenes the state tables' rows name beside those (#3141).
-                                               "friday_risk", "thursday_return", "system_permission", "refill", "unread_alerts", "strip_marks", "spoken",
-                                               "login_kept", "login_lost", "network_kept", "old_week", "monthly_only", "wallet_only", "one_week", "quiet",
-                                               "card_peak"])
+        // Go writes the scenes and its tests hold their names and rows. Here only what this client must be able to draw.
+        XCTAssertFalse(scenes.isEmpty)
+        XCTAssertEqual(Set(scenes.map(\.name)).count, scenes.count, "a scene is written twice")
         for scene in scenes {
             for (surface, isGlance) in [(scene.surfaces.glance, true), (scene.surfaces.widget, false)] {
                 XCTAssertTrue(surface.state.isKnown, scene.name)
-                // #3050: while the first reads run the Glance draws its waiting line and no row. With nothing readable and nothing
-                // to say about it, it has none either (#3141). Every other surface has rows.
-                if isGlance && (surface.state == .loading || scene.name == "nothing_to_show") {
-                    XCTAssertTrue(surface.rows.isEmpty, scene.name)
-                } else {
-                    XCTAssertTrue((1...8).contains(surface.rows.count), scene.name)
+                // Only the Glance may come without a row: while the first reads run (#3050), or with a sentence that says why (#3141).
+                if surface.rows.isEmpty {
+                    XCTAssertTrue(isGlance, scene.name)
+                    XCTAssertTrue(surface.state == .loading || !(surface.sentence.en.isEmpty || surface.sentence.zh.isEmpty), scene.name)
                 }
+                XCTAssertFalse(isGlance && surface.state == .loading && !surface.rows.isEmpty, scene.name)
+                XCTAssertLessThanOrEqual(surface.rows.count, 8, scene.name)
                 XCTAssertTrue(surface.restRows.isEmpty, scene.name)
                 for row in surface.rows + surface.restRows {
                     XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)
