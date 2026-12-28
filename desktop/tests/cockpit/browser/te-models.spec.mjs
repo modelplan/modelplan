@@ -2506,6 +2506,28 @@ test('#4059 D2 Tab reaches the first plotted model when the unlisted key is lit'
   await expect(chart.locator(`[data-model-id="${id}"]`)).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('#4059 in 3D the focus stays in the chart when its model leaves', async ({ page }) => {
+  const receive = await openOwnerModels(page, comparisonFixture(5));
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await models.press('Enter');
+  const chart = page.locator('svg[data-view=wireframe]');
+  const last = chart.locator('[data-model-id=comparison-4]');
+  await last.focus();
+  await expect(last).toBeFocused();
+  const rest = comparisonFixture(5);
+  rest.details.recentSessions.pop();
+  rest.details.publishedModels = rest.details.publishedModels.filter(model => model.id !== 'comparison-4');
+  for (const entry of rest.details.subscriptions) entry.reportedModels = entry.reportedModels.filter(id => id !== 'comparison-4');
+  expect(await receive('display', { data: withEffortComparisons(rest) })).toBe(true);
+  await expect(last).toHaveCount(0);
+  const focused = chart.locator('[role=button]:focus');
+  await expect(focused).toHaveCount(1);
+  const id = await focused.getAttribute('data-model-id');
+  await page.keyboard.press('ArrowRight');
+  await expect(focused).not.toHaveAttribute('data-model-id', id);
+});
+
 test('#4059 D3 pressing the nose of a rocket chooses its model and pressing again clears it', async ({ page }) => {
   await openOwnerModels(page, comparisonFixture(5));
   const models = page.locator('[data-act=page3]');

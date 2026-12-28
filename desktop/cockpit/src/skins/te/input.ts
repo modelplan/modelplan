@@ -531,8 +531,10 @@ export function wireInput(c: TE) {
     }
     if (focused && !focused.isConnected) focused = null;
     if (focusedModel !== undefined) {
-      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`);
-      if (point) point.focus({ preventScroll: true });
+      // In 3D the focused model can leave the chart with the press that lets it go. The arrows then go on from the chart's own Tab stop.
+      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`) ??
+        c.top.querySelector<SVGElement>('svg[data-view=wireframe] [data-role=te-model-point][tabindex="0"]');
+      point?.focus({ preventScroll: true });
     }
     updateComparison();
   };
