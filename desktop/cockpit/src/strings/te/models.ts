@@ -30,6 +30,7 @@ export const teModelWords = {
     current: "Now ", view3D: "3D", ladderLegend: "Ability × relative cost",
     wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best value",
     compareHint: "Turn to compare", see3D: "Turn to compare · Models again = 3D", seeFlat: "Turn to compare · Models again = flat",
+    singleOut: 'Press a name to single it out', seeAll: 'Press an empty place for all models',
     recommended: 'Recommended ', recommendedMark: 'Recommended ', recommendedDisplay: 'Recommended', recommendedNote: 'rec.',
     previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
     knobHint: {
@@ -72,6 +73,7 @@ export const teModelWords = {
     current: "当前 ", view3D: "立体", ladderLegend: "能力 × 成本（相对）",
     wireframeLegend: "底面：成本 × 速度 · 高度：能力", frontier: "最划算的边界",
     compareHint: "转旋钮比较", see3D: "转旋钮比较 · 再按「模型」看立体", seeFlat: "转旋钮比较 · 再按「模型」看平面",
+    singleOut: '点模型名单独看', seeAll: '点空白处看全部',
     recommended: '推荐档 ', recommendedMark: '推荐 ', recommendedDisplay: '推荐档', recommendedNote: '推荐',
     previewDisplay: '预演', emptyModelDisplay: '型号', currentDisplay: '当前',
     knobHint: {

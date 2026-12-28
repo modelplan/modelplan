@@ -37,7 +37,7 @@ export function abilityChange(change: number | null | undefined) {
   return `${sign}${Math.abs(change)}%`;
 }
 
-export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
+export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '', chartHint = '') {
   const showing = c.preview && !c.holdingDial;
   const unused = unusedEffort(key);
   const baseEffort = key.base ?? unused;
@@ -65,7 +65,7 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
   const marker = recommended ? words.recommendedMark : current ? words.nowMark : '';
   const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + (provisional ? words.provisional : '') + ' · ' : '';
-  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
+  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>

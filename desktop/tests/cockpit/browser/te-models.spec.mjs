@@ -1374,13 +1374,15 @@ for (const missing of ['current', 'ability', 'cost']) {
     await expect(map.locator('.unused-model')).toHaveCount(2);
     await key.click();
     await expect(map).toHaveAttribute('data-view', 'wireframe');
-    await expect(map.locator('g.focus, g.secondary')).toHaveCount(2);
+    await expect(map.locator('g.focus, g.secondary')).toHaveCount(4);
+    await expect(map.locator('g.focus, g.secondary').filter({ hasText: /Luna|Sol 6\.2/ })).toHaveCount(2);
     // Only the model with a current tier to stand at has a pole and a rocket; the other is named all the same.
     await expect(map.locator('.te-pole')).toHaveCount(1);
     await expect(map.locator('[data-role=te-rocket]')).toHaveCount(1);
-    await expect(map.locator('.model-name')).toHaveCount(2);
-    await expect(map.locator('g.secondary > .model-name')).toContainText('Sol 6.2');
-    await expect(map.locator('g.secondary > .model-name')).not.toContainText(/ (L|M|H|XH|MAX)$/);
+    await expect(map.locator('.model-name')).toHaveCount(4);
+    const sol = map.locator('g.secondary > .model-name').filter({ hasText: 'Sol 6.2' });
+    await expect(sol).toHaveCount(1);
+    await expect(sol).not.toContainText(/ (L|M|H|XH|MAX)$/);
   });
 }
 
@@ -1470,7 +1472,9 @@ test('te-native-review-obs: the chart has a name, the comparison drops "vs —" 
   await expect(chart.and(page.getByRole('group', { name: /型号比较 · .+ · 推荐 .+/ }))).toBeVisible();
   expect(await receive('appearance', { ...appearance, locale: 'en', reduceMotion: true })).toBe(true);
   await page.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(chart.and(page.getByRole('img', { name: /^3D effort ladder/ }))).toBeVisible();
+  const solid = chart.and(page.getByRole('group', { name: /^3D effort ladder/ }));
+  await expect(solid).toBeVisible();
+  await expect(solid.getByRole('button', { pressed: true })).toHaveCount(1);
   await page.getByRole('button', { name: 'Where', exact: true }).click();
   const empty = page.locator('.te-where-empty');
   if (await empty.count()) {
@@ -2391,6 +2395,114 @@ function comparisonFixture(used, close = false) {
   }));
   return withEffortComparisons(data);
 }
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`#4059 Models without history and All with eight subscriptions, ${finish} ${locale}`, async ({ page }) => {
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      if (out) await mkdir(out, { recursive: true });
+      const deck = page.locator('[data-role=te-deck]');
+      const chart = deck.locator('[data-role=te-effort-map]');
+      const models = page.locator('[data-act=page3]');
+      for (const scope of ['one', 'eight']) {
+        const data = comparisonFixture(2);
+        const { details } = data;
+        const seed = data.projection.rows[0];
+        const tools = scope === 'one' ? ['codex'] : ['codex', 'claude', 'cursor', 'gemini', 'grok', 'antigravity', 'copilot', 'kimi'];
+        data.projection.rows = tools.map((id, index) => {
+          const row = structuredClone(seed);
+          Object.assign(row, { id, order: index, name: { en: id, zh: id } });
+          row.accounts[0].subscriptionRef = index.toString(16).padStart(16, 'a');
+          return row;
+        });
+        data.subscriptions = data.projection.rows.map(row => ({ subscriptionRef: row.accounts[0].subscriptionRef,
+          accounts: [{ tool: row.id, account: row.accounts[0] }] }));
+        details.subscriptions = data.subscriptions.map(({ subscriptionRef }, index) => ({
+          ...details.subscriptions[0], subscriptionRef, reportedModels: scope === 'one' ? ['comparison-0', 'comparison-1'] : ['comparison-' + index],
+        }));
+        delete data.history;
+        details.recentSessions = [];
+        const receive = await openOwnerModels(page, withEffortComparisons(data), theme);
+        expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+        await models.press('Enter');
+        if (scope === 'one') await page.locator('[data-act="0"]').press('Enter');
+        for (const view of ['ladder', 'wireframe']) {
+          if (view === 'wireframe') await models.press('Enter');
+          await still(page);
+          await expect(chart).toHaveAttribute('data-view', view);
+          await expect(chart.getByRole('button')).toHaveCount(scope === 'one' ? 2 : 8);
+          await expect(deck.locator('[data-role=te-entry-note]')).toHaveText(locale === 'en' ? 'no local history' : '没有本机历史');
+          await expect(chart.getByRole('button', { name: /unused|没用过/i })).toHaveCount(0);
+          if (view === 'wireframe') {
+            await expect(deck.locator('[data-role=te-3d-hint]')).toHaveText(locale === 'en' ? 'Press a name to single it out' : '点模型名单独看');
+          }
+          if (out) await deck.screenshot({ path: join(out, `models-4059-${scope}-${view}-${finish}-${locale}-1x.png`), animations: 'disabled' });
+        }
+      }
+    });
+  }
+}
+
+test('#4059 in 3D arrows walk the models and Return chooses or leaves the focused one', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(2));
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await models.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  const first = chart.getByRole('button', { name: /^Model 1 ·/ });
+  const second = chart.getByRole('button', { name: /^Model 2 ·/ });
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await first.press('ArrowRight');
+  await expect(second).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(second).toBeFocused();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-act=model1]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-role=te-dot]')).toHaveAttribute('aria-label', /^Model 2 /);
+  await expect(page.locator('.te-compare-name')).toHaveText('Model 2');
+  await expect(page.locator('[data-role=te-dial]')).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-model-key][aria-pressed=true]')).toHaveCount(0);
+  await expect(chart.locator('g.focus')).toHaveCount(0);
+  await expect(chart.locator('g.secondary').first()).toHaveCSS('opacity', '1');
+  await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
+  await expect(page.locator('[data-role=te-3d-hint]')).toHaveText('Press a name to single it out');
+  await models.press('Enter');
+  await expect(chart.locator('g.lit')).toHaveCount(1);
+});
+
+test('#4059 in 3D name and point presses win over empty space, and a drag keeps the choice', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(2));
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await models.press('Enter');
+  const chart = page.locator('[data-role=te-effort-map]');
+  const second = chart.locator('[data-model-id=comparison-1]');
+  await still(page);
+  // WebKit's locator box for SVG text is the drawing's corner. Measure the text in the page.
+  const name = await second.locator('.model-name').evaluate(node => node.getBoundingClientRect().toJSON());
+  await page.mouse.click(name.x + name.width / 2, name.y + name.height / 2);
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-role=te-3d-hint]')).toHaveText('Press an empty place for all models');
+  await still(page);
+  const point = await second.locator('circle').first().evaluate(node => node.getBoundingClientRect().toJSON());
+  const x = point.x + point.width / 2, y = point.y + point.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y);
+  await page.mouse.move(x, y);
+  await page.mouse.up();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.click(x, y);
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
+  await still(page);
+  const resting = await second.locator('circle').first().evaluate(node => node.getBoundingClientRect().toJSON());
+  await page.mouse.click(resting.x + resting.width / 2 + 10, resting.y + resting.height / 2);
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await chart.click({ position: { x: 5, y: 5 } });
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
+});
 
 test('#3217: in All, a tool whose history is not read has no model called unused', async ({ page }) => {
   // One used model, of the tool whose history was read; every other model of the second tool is of unknown use.
@@ -4135,7 +4247,7 @@ test('#2855 third review R2: the hint offers 3D if and only if a press on Models
   const noSpeed = () => publishedFive(models => { for (const model of models) for (const level of model.efforts) level.time = null; });
   for (const locale of ['en', 'zh-CN']) {
     for (const [state, name, data, choose, gives] of [['all-subscriptions', 'all-subscriptions', undefined, undefined, true],
-      ['no-speed', 'all-subscriptions', noSpeed, undefined, true], ['quota-only', 'quota-only', undefined, undefined, false],
+      ['no-speed', 'all-subscriptions', noSpeed, undefined, true], ['quota-only', 'quota-only', undefined, undefined, true],
       ['quota-only-chosen', 'quota-only', undefined, 7, true]]) {
       const open = async () => {
         await openEntry(page, entryNamed(name), locale, data?.());

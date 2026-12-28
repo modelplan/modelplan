@@ -880,6 +880,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map .focus text.model-name { fill:#f0f0ec }
 .te-deck .te-effort-map .focus text.model-name,
 .te-deck .te-effort-map .focus > polyline { pointer-events:none }
+.te-deck .te-effort-map[data-view=wireframe] .model-name { pointer-events:auto }
+.te-deck .te-effort-map[data-view=wireframe] [role=button] { cursor:pointer }
+.te-deck .te-effort-map[data-view=wireframe] [data-catalogue] { opacity:1 }
+.te-deck .te-screen-title:has(.te-map-header) [data-role=page-index] { margin-left:8px }
+.te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) :is(.secondary,.of-secondary) { opacity:1; color:var(--te-ink) }
+.te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) .secondary .model-name { fill:var(--te-ink) }
+.te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) .secondary > polyline { stroke-dasharray:none; stroke-width:1.6 }
+.te-deck [data-role=te-3d-hint] { flex:none; margin-left:auto; color:var(--te-muted); font:500 10px/15px var(--te-font) }
 .te-deck .te-effort-map tspan.star { fill:var(--te-accent); font-weight:700 }
 
 .te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
@@ -1293,3 +1301,4 @@ button.te-first-open { cursor:pointer }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
 .te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }
+#cockpit.te-deck[data-kbd-nav] .te-effort-map[data-view=wireframe] [role=button]:focus .model-name { text-decoration:underline }
