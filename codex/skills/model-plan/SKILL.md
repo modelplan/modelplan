@@ -35,7 +35,7 @@ It uses this Skill's `cli-pin.json` and the same checksum-verifying fetcher as t
 
 Before answering a quota question, read `modelplan agent-quota --json` or `scripts/quota.py`. Read **Personal state (local only)**. Preserve account grouping. Present retained or non-current readings with their observation time, and report missing percentages as unknown. If `status` is `unavailable`, say quota is unavailable.
 
-For alternatives read **Other plans**. Never fill in a number.
+For alternatives compare every account in the report, by window; read **Other plans**. Never fill in a number.
 
 List only plans the report shows; never suggest buying a plan. Nothing switches on its own: the user decides.
 
