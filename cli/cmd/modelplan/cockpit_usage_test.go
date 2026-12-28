@@ -1091,3 +1091,84 @@ func TestCockpitUsageStaysWithinItsMessageBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestCockpitUsageSignedOutSessionMatchesUnconfirmedBinding(t *testing.T) {
+	const current = "bbbbbbbbbbbbbbbb"
+	view := usageFixture(time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local))
+	old, active := &view.Ledger.Sessions[0], &view.Ledger.Sessions[1]
+	old.SubscriptionRef = "aaaaaaaaaaaaaaaa"
+	active.SubscriptionRef = current
+	groups := map[string][]wire.CockpitAccount{current: nil}
+	usage := cockpitUsage(view, map[string]bool{"codex": true}, groups, true, nil, nil)
+	for _, w := range []wire.CockpitUsageWindow{usage.Today, usage.Recent7d, usage.Recent30d} {
+		if len(w.Sessions) != 2 || w.OtherSessions.Count != 0 {
+			t.Fatalf("expected both sessions without a cut: %+v", w)
+		}
+		unconfirmed := 0
+		for _, binding := range *w.Bindings {
+			if binding.SubscriptionRef == nil {
+				unconfirmed += binding.Sessions
+			}
+		}
+		if unconfirmed != 1 {
+			t.Fatalf("unconfirmed count: %d", unconfirmed)
+		}
+		byRef := map[string]wire.CockpitUsageSession{}
+		for _, session := range w.Sessions {
+			byRef[session.SessionRef] = session
+		}
+		if session, ok := byRef[old.Ref]; !ok || session.SubscriptionRef != nil {
+			t.Fatalf("expected the old session without an account: %+v", session)
+		}
+		if ref := byRef[active.Ref].SubscriptionRef; ref == nil || *ref != current {
+			t.Fatal("current session lost its account")
+		}
+		for _, project := range w.Projects {
+			if slices.Contains(project.SubscriptionRefs, old.SubscriptionRef) {
+				t.Fatal("project still refers to the signed-out account")
+			}
+		}
+	}
+}
+
+func TestCockpitUsageBindingSlots(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.Local)
+	view := usageFixture(now)
+	const ref = "aaaaaaaaaaaaaaaa"
+	sessions := view.Ledger.Sessions
+	sessions[0].SubscriptionRef = ref
+	sessions[1].BindingReason = speed.TwoAccounts
+	sessions[1].Days = slices.Clone(sessions[1].Days)
+	sessions[1].Days[0].Day = now.AddDate(0, 0, -29).Format(time.DateOnly)
+	sessions[2].Source = "codex"
+	sessions[2].BindingReason = speed.BeforeCutoff
+	sessions[3].Source = "codex"
+	sessions[3].BindingReason = speed.SignedOutAtRead
+	view.Ledger.Rows = []speed.PerfRow{{Source: "codex", Day: now.AddDate(0, 0, -7).Format(time.DateOnly), Origin: speed.OriginImport, ObservedRequests: 1, ObservedOutputTokens: 50}}
+	usage := cockpitUsage(view, map[string]bool{"codex": true}, map[string][]wire.CockpitAccount{ref: nil}, false, nil, nil)
+	want := map[speed.BindingReason]int{"": 4, speed.BeforeCutoff: 4, speed.SignedOutAtRead: 4, speed.TwoAccounts: 0, speed.ImportedWithoutSession: 3}
+	for _, b := range *usage.Recent30d.Bindings {
+		reason := speed.BindingReason(b.Reason)
+		index, ok := want[reason]
+		if !ok || len(b.Slots) != 5 || b.Slots[index] == 0 || (b.SubscriptionRef != nil) != (reason == "") {
+			t.Fatalf("unexpected partition: %+v", b)
+		}
+		if reason == speed.ImportedWithoutSession && b.Sessions != 0 {
+			t.Fatal("import counted as a session")
+		}
+		delete(want, reason)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing reasons: %v", want)
+	}
+	for _, b := range *usage.Today.Bindings {
+		if len(b.Slots) != 0 {
+			t.Fatal("day-only record gained an hour")
+		}
+	}
+	for _, b := range *usage.Recent7d.Bindings {
+		if len(b.Slots) != 7 || b.Slots[6] != 1500 {
+			t.Fatalf("wrong week: %+v", b)
+		}
+	}
+}

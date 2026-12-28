@@ -60,11 +60,11 @@ function scratch(t) {
 // The keys of every decision the gate requires, as the script names them.
 const DECISIONS = Object.entries(Q.SHARED_SCOPE_OUTPUTS).flatMap(([path, outs]) => outs.map((out) => `${familyOf(path)}-${out}`));
 const trueOf = (outputs) => DECISIONS.filter((key) => outputs[key] === "true").sort();
-const LINUX = ["official-visuals", "transport-fuzz", "u10-candidate", "u11-cockpit", "u11a-aggregate", "u14-engine-drive", "u14-harness",
-  "u4-swift-wire", "u4b-engine-client", "u6-engine-store-core"];
-const ALWAYS = ["ci-run", "desktop-train", "repo-checks-run"];
+const results = JSON.parse(readFileSync(join(root, "scripts/ci-ok/results.json"), "utf8"));
+const linuxRuns = Object.keys(results).map((path) => `${familyOf(path)}-run`).sort();
+const ALWAYS = [...linuxRuns, "desktop-train"].sort();
 
-test("#2312 an unrelated change scopes every family out but ci and repo-checks", (t) => {
+test("#3876 an unrelated change runs every Linux family and leaves visual and Mac jobs out", (t) => {
   const s = scratch(t);
   s.commit("docs/notes.txt");
   const r = s.run();
@@ -72,7 +72,85 @@ test("#2312 an unrelated change scopes every family out but ci and repo-checks",
   assert.deepEqual(trueOf(r.outputs), ALWAYS);
   for (const key of DECISIONS) assert.match(r.outputs[key], /^(true|false)$/, key);
   const legacy = s.run({ QUEUE_MAC_MODE: "" });
-  assert.deepEqual(trueOf(legacy.outputs), ["ci-run", "repo-checks-run"]);
+  assert.deepEqual(trueOf(legacy.outputs), linuxRuns);
+});
+
+test("#3885 the #3877 repair runs contracts in both modes and leaves only distribution in legacy Mac scope", (t) => {
+  const s = scratch(t);
+  const file = "desktop/native/tools/distribution/test_developer_id.py";
+  s.commit(file);
+  for (const mode of ["train", "legacy"]) {
+    const group = s.run({ QUEUE_MAC_MODE: mode });
+    assert.equal(group.status, 0, group.log);
+    const expected = mode === "train" ? ALWAYS : linuxRuns;
+    assert.deepEqual(trueOf(group.outputs), [...expected, "macos-distribution-run"].sort());
+    assert.equal(group.outputs["desktop-hosted"], "false");
+    assert.equal(group.outputs["desktop-headless"], "false");
+    if (mode === "train") {
+      const jobs = replay(group.outputs);
+      assert.equal(jobs.find((job) => job.name === "u10-candidate / contracts").conclusion, "success");
+      assert.ok(!jobs.some((job) => job.conclusion !== "skipped" && Q.onMacRunner(job)));
+    }
+    for (const family of ["u10-candidate", "macos-distribution", "u14-macos"]) {
+      const { paths, workflow } = docOf(`.github/workflows/${family}.yml`).jobs["mac-tail"].with;
+      const watched = Tail.watchedBy(paths, workflow);
+      assert.equal(watched([file]), family === "macos-distribution", family);
+      assert.equal(watched([file, "desktop/native/a.swift"]), true, family);
+    }
+  }
+  s.commit("desktop/native/a.swift");
+  assert.equal(s.run().outputs["desktop-smoke_mac"], "true");
+});
+
+test("#3885 legacy distribution tests require neutral-build or a verified cover, including at the window tail", async (t) => {
+  const s = scratch(t);
+  const file = "desktop/native/tools/distribution/test_beta_pipeline.py";
+  const workflow = ".github/workflows/macos-distribution.yml";
+  const { jobs } = docOf(workflow);
+  assert.ok(jobs["neutral-build"].steps.some((step) => step.run ===
+    "python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v"));
+  const base = s.commit(file);
+  const group = s.run({ QUEUE_MAC_MODE: "legacy" });
+  assert.equal(group.status, 0, group.log);
+  assert.equal(group.outputs["macos-distribution-run"], "true");
+  assert.equal(group.outputs["desktop-smoke_mac"], "false");
+  assert.equal(R.needsMac({ paths: [file] }), false);
+  const run = groupRun(replay(group.outputs, { mode: "legacy" }));
+  const leg = run.jobs.find((job) => job.name === "macos-distribution / neutral-build");
+  const waiter = run.jobs.find((job) => job.name === "macos-distribution / mac-tail / defer");
+  assert.equal(run.jobs.find((job) => job.name === "desktop / native-smoke").conclusion, "skipped");
+  assert.equal(run.jobs.find((job) => job.name === "u10-candidate / contracts").conclusion, "success");
+  for (const conclusion of ["skipped", "failure", "success"]) {
+    Object.assign(leg, { conclusion, labels: ["macos-latest"] });
+    const verdict = full(run, "legacy", false);
+    assert.equal(verdict.state, conclusion === "success" ? R.SUCCESS : R.FAILURE, verdict.why);
+  }
+  leg.conclusion = "skipped";
+  waiter.steps = [{ name: R.MAC_COVERED_STEP, conclusion: "success" }];
+  const { runs } = Q.queueFamilyRuns([run]);
+  const distribution = runs.find((r) => r.path === workflow);
+  const gate = () => R.queueCommitState({ queueRuns: runs, groupSha: G, now: T0, queueMac: "legacy" });
+  assert.equal(gate().state, R.FAILURE, "a marker alone cannot cover the build");
+  const covered = distribution.jobs.map((job) => job.name === "neutral-build"
+    ? { ...job, conclusion: "success" } : { ...job, steps: [{ name: R.MAC_RAN_STEP, conclusion: "success" }] });
+  distribution.macCover = { run: { ...distribution, id: 2, head_sha: later, head_branch: `gh-readonly-queue/main/pr-8-${QUEUE_BASE}` },
+    jobs: covered, contains: true };
+  assert.equal(gate().state, R.SUCCESS, gate().why);
+  distribution.macCover.contains = false;
+  assert.equal(gate().state, R.FAILURE);
+
+  s.commit("docs/notes.md");
+  const tail = s.run({ BASE: base, QUEUE_MAC_MODE: "legacy" });
+  assert.equal(tail.outputs["macos-distribution-run"], "false");
+  const watched = Tail.watchedBy(jobs["mac-tail"].with.paths, workflow);
+  const changed = (from) => watched(s.git("diff", "--name-only", from, "HEAD").split("\n"));
+  assert.equal(changed(base), false);
+  assert.equal(changed(s.main), true);
+  const decision = await Tail.defer({ workflow, sha: G, ref: run.head_branch, repo: REPO, runId: 1,
+    readOwn: () => changed(base), readWindow: () => changed(s.main), supportsCover: () => true,
+    gh: { graphql: async () => ({ repository: { mergeQueue: { entries: { nodes: [{ headCommit: { oid: G }, pullRequest: { number: 7 }, position: 1 }], pageInfo: { hasNextPage: false } } } } }) },
+    settleMs: 0, sleep: async () => {} });
+  assert.equal(decision.mac, true, decision.why);
 });
 
 test("#2312 a desktop change runs the desktop family and its native smoke, and the GUI share only outside train mode", (t) => {
@@ -80,8 +158,8 @@ test("#2312 a desktop change runs the desktop family and its native smoke, and t
   s.commit("desktop/native/Sources/Example.swift");
   const train = s.run();
   assert.equal(train.status, 0, train.log);
-  for (const key of ["desktop-run", "desktop-smoke_mac", "desktop-train"]) assert.equal(train.outputs[key], "true", key);
-  for (const key of ["desktop-gui", "desktop-hosted", "desktop-headless", "transport-fuzz-run", "u11-cockpit-visual"]) assert.equal(train.outputs[key], "false", key);
+  for (const key of ["desktop-run", "desktop-smoke_mac", "desktop-train", "transport-fuzz-run"]) assert.equal(train.outputs[key], "true", key);
+  for (const key of ["desktop-gui", "desktop-hosted", "desktop-headless", "u11-cockpit-visual"]) assert.equal(train.outputs[key], "false", key);
   const legacy = s.run({ QUEUE_MAC_MODE: "legacy" });
   for (const key of ["desktop-run", "desktop-smoke_mac", "desktop-gui", "desktop-hosted", "desktop-headless"]) assert.equal(legacy.outputs[key], "true", key);
   assert.equal(legacy.outputs["desktop-train"], "false");
@@ -89,13 +167,13 @@ test("#2312 a desktop change runs the desktop family and its native smoke, and t
   const base = s.git("rev-parse", "HEAD");
   s.commit("docs/tail.txt");
   const tail = s.run({ BASE: base, QUEUE_MAC_MODE: "legacy" });
-  assert.deepEqual([tail.outputs["desktop-run"], tail.outputs["desktop-smoke_mac"], tail.outputs["desktop-gui"]], ["false", "false", "true"]);
+  assert.deepEqual([tail.outputs["desktop-run"], tail.outputs["desktop-smoke_mac"], tail.outputs["desktop-gui"]], ["true", "false", "true"]);
   s.commit("desktop/native/README.md");
   assert.equal(s.run({ BASE: s.git("rev-parse", "HEAD^") }).outputs["desktop-smoke_mac"], "false", "documentation needs no smoke");
 });
 
 test("#2312 a producer-policy change runs every Linux family, also when an earlier entry of the window made it", (t) => {
-  const want = [...ALWAYS, "desktop-run", "u11-cockpit-visual", ...LINUX.map((family) => `${family}-run`)].sort();
+  const want = [...ALWAYS, "u11-cockpit-visual"].sort();
   for (const file of ["scripts/ci-ok/final.mjs", ".github/workflows/ci.yml", ".github/workflows/mac-tail.yml"]) {
     const s = scratch(t);
     const earlier = s.commit(file);
@@ -105,12 +183,12 @@ test("#2312 a producer-policy change runs every Linux family, also when an earli
   }
 });
 
-test("a change of the merge gate, the runner choice or another workflow adds no family, for itself and for later entries", (t) => {
+test("a change of the merge gate, the runner choice or another workflow adds no visual or Mac job", (t) => {
   for (const file of ["scripts/merge-gates/rules.mjs", "scripts/ci-pool/select.mjs", ".github/workflows/merge-gates.yml"]) {
     const s = scratch(t);
     const earlier = s.commit(file);
     const own = trueOf(s.run().outputs);
-    assert.ok(!own.includes("u11-cockpit-run"), file);
+    assert.deepEqual(own, ALWAYS, file);
     s.commit("docs/later.txt");
     assert.deepEqual(trueOf(s.run({ BASE: earlier }).outputs), ALWAYS, `${file} earlier in the window`);
   }
@@ -140,7 +218,7 @@ test("#2312 a wrong commit, event or base and a missing or repeated path list fa
   fails("unreadable base", { BASE: "deadbeef".repeat(5) });
   fails("no base", { BASE: "" });
   fails("another event", { EVENT: "pull_request" });
-  const path = ".github/workflows/transport-fuzz.yml", text = wfText(path);
+  const path = ".github/workflows/u14-macos.yml", text = wfText(path);
   for (const [label, changed] of [["missing", text.replace("QUEUE_PATHS: ", "OTHER_PATHS: ")], ["repeated", text.replace(/^( +QUEUE_PATHS: .*)$/m, "$1\n$1")], ["invalid", text.replace(/QUEUE_PATHS: .*/, "QUEUE_PATHS: ^(a[)")]]) {
     assert.notEqual(changed, text, label);
     s.write(path, changed);
@@ -158,10 +236,10 @@ test("#2312 path lists come from the families and are matched as they match them
   assert.throws(() => matches("^(", Buffer.from("a\0")), /path match failed/);
 });
 
-// Each family's own shell step, still used on pull requests, must decide the same for the same group.
-test("#2312 the shared decision equals each family's own scope step", async (t) => {
+// The shared decision overrides Linux path hints. The visual and Mac decisions still match the local steps.
+test("#3876 every Linux family runs and the other shared decisions match each family's own scope step", async (t) => {
   const s = scratch(t);
-  const files = [["docs/a.txt"], ["scripts/merge-gates/rules.mjs"], ["desktop/native/a.swift", "docs/ü.txt"], ["desktop/native/README.md"], ["schema/app-cli/x.json"],
+  const files = [["docs/a.txt"], ["scripts/merge-gates/rules.mjs"], ["desktop/native/a.swift", "docs/ü.txt"], ["desktop/native/tools/distribution/test_new.py"], ["desktop/native/README.md"], ["schema/app-cli/x.json"],
     ["cli/internal/quota/x.go"], ["cli/internal/appserver/x.go"], ["desktop/official-visuals/dock/x/y.png"], ["clients/swift/ModelPlanWire/x.swift"], ["tools/u14/x.py"], ["desktop/cockpit/x.ts"], ["scripts/test-transport-fuzz.sh"]];
   const steps = R.QUEUE_WORKFLOWS.filter((path) => ![CI, ".github/workflows/repo-checks.yml"].includes(path)).map((path) => {
     const text = wfText(path), step = text.slice(text.indexOf("\n  queue-scope:\n")).split("\n      - id: scope\n")[1], lines = step.split("\n");
@@ -179,6 +257,7 @@ test("#2312 the shared decision equals each family's own scope step", async (t) 
     for (const mode of n % 2 ? ["train"] : ["legacy", "TRAIN"]) {
       const shared = s.run({ BASE: base, QUEUE_MAC_MODE: mode });
       assert.equal(shared.status, 0, shared.log);
+      for (const key of linuxRuns) assert.equal(shared.outputs[key], "true", `${group[0]} ${mode}: ${key}`);
       for (const { family, body, env } of steps) {
         const out = join(s.repo, ".git", "family");
         writeFileSync(out, "");
@@ -186,7 +265,10 @@ test("#2312 the shared decision equals each family's own scope step", async (t) 
         assert.equal(r.status, 0, `${family}: ${r.stderr}`);
         const own = Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
         if (family === "desktop") own.train ??= "false";
-        for (const [key, value] of Object.entries(own)) assert.equal(shared.outputs[`${family}-${key}`], value, `${group[0]} ${mode}: ${family}.${key}`);
+        for (const [key, value] of Object.entries(own)) {
+          const output = `${family}-${key}`;
+          if (!linuxRuns.includes(output)) assert.equal(shared.outputs[output], value, `${group[0]} ${mode}: ${family}.${key}`);
+        }
         assert.ok(own.run, family);
       }
     }
@@ -209,6 +291,40 @@ function evaluate(source, scope) {
 const whole = (text) => /^\$\{\{((?:(?!\}\})[^])*)\}\}$/.exec(String(text).trim())?.[1].trim();
 const expand = (text, scope) => { const e = whole(text); return e ? evaluate(e, scope) : String(text).replace(/\$\{\{([^]*?)\}\}/g, (_, x) => String(evaluate(x, scope))); };
 const PINNED = /^modelplan\/modelplan\/(\.github\/workflows\/[\w-]+\.yml)@[0-9a-f]{40}$/;
+
+test("#3876 the five files of #3799 run U10 contracts in the merge group", { skip: !HAVE_YAML }, (t) => {
+  const s = scratch(t);
+  s.commit(".github/workflows/macos-release.yml", "scripts/tests/train.test.mjs",
+    "scripts/tests/workflow-policy.test.mjs", "scripts/train/train.mjs", "scripts/workflow-policy.mjs");
+  const group = s.run();
+  assert.equal(group.status, 0, group.log);
+  assert.deepEqual(trueOf(group.outputs), ALWAYS);
+  for (const key of linuxRuns) assert.equal(group.outputs[key], "true", key);
+  const jobs = replay(group.outputs);
+  assert.equal(jobs.find((job) => job.name === "u10-candidate / contracts").conclusion, "success");
+});
+
+test("#3876 U10 contracts run on every PR head, including drafts and Markdown-only changes", { skip: !HAVE_YAML }, (t) => {
+  const s = scratch(t);
+  const { jobs } = docOf(".github/workflows/u10-candidate.yml");
+  const step = jobs["queue-scope"].steps.find((item) => item.id === "scope");
+  const output = join(s.repo, ".git", "pr-scope");
+  for (const file of ["docs/notes.md", ".github/workflows/macos-release.yml", "desktop/native/tools/distribution/test_developer_id.py"]) {
+    s.commit(file);
+    writeFileSync(output, "");
+    const pr = spawnSync("bash", ["-e", "-c", step.run], { cwd: s.repo, encoding: "utf8",
+      env: { ...process.env, EVENT: "pull_request", BASE: "HEAD^1", GITHUB_WORKSPACE: root,
+        RUNNER_TEMP: join(s.repo, ".git"), GITHUB_OUTPUT: output, QUEUE_PATHS: step.env.QUEUE_PATHS } });
+    assert.equal(pr.status, 0, pr.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), "run=true", file);
+    for (const draft of [true, false]) {
+      const scope = { github: { event_name: "pull_request", event: { pull_request: { draft } } },
+        needs: { "queue-scope": { outputs: { run: "true" } } }, inputs: {}, cancelled: () => false, failure: () => false };
+      assert.equal(expand(jobs.contracts.if, scope), true, file);
+      assert.equal(JSON.parse(expand(jobs.result.steps.find((item) => item.env?.EXPECT).env.EXPECT, scope)).contracts, "success");
+    }
+  }
+});
 
 // Replays every job of ci.yml for a merge group: decisions are the shared script's outputs, `results` maps a listed job name to
 // a conclusion other than success. Returns the jobs as the Actions jobs API lists them.
@@ -271,24 +387,26 @@ function replay(decisions, { mode = "train", results = {}, stepsOf = (steps) => 
 const groupRun = (jobs, over = {}) => ({ id: 1, workflow_id: 1, path: CI, name: "ci", event: "merge_group", status: "completed",
   conclusion: jobs.every((j) => ["success", "skipped"].includes(j.conclusion)) ? "success" : "failure", head_sha: G, run_attempt: 1, check_suite_id: 9,
   head_repository: { full_name: REPO }, head_branch: `gh-readonly-queue/main/pr-7-${QUEUE_BASE}`, created_at: new Date(T0 - 120000).toISOString(), updated_at: new Date(T0).toISOString(), jobs, ...over });
-const scopeOf = (on, { train = true } = {}) => ({ ...Object.fromEntries(DECISIONS.map((key) => [key, String(["ci-run", "repo-checks-run", ...on, ...(train ? ["desktop-train"] : [])].includes(key))])),
+const scopeOf = (on, { train = true } = {}) => ({ ...Object.fromEntries(DECISIONS.map((key) => [key, String([...linuxRuns, ...on, ...(train ? ["desktop-train"] : [])].includes(key))])),
   "desktop-hosted": String(on.includes("desktop-gui")), "desktop-headless": String(on.includes("desktop-gui")), "u11-cockpit-rocket_frozen_base": "a".repeat(40) });
 const UNRELATED = scopeOf([]);
-const DESKTOP_CHANGE = scopeOf(["desktop-run", "desktop-smoke_mac"]);
-const PRODUCER = scopeOf(["desktop-run", "u11-cockpit-visual", ...LINUX.map((family) => `${family}-run`)]);
+const DESKTOP_CHANGE = scopeOf(["desktop-smoke_mac"]);
+const PRODUCER = scopeOf(["u11-cockpit-visual"]);
 const smoke = (run) => R.queueNativeSmoke({ queueRuns: [run], queueStatuses: [], groupSha: G, now: T0 });
 const producer = (run, candidatePaths = ["scripts/ci-ok/final.mjs"]) => Q.producerJobsState([run], G, { candidatePaths });
 const full = (run, queueMac = "train", macExempt = true) => R.queueCommitState({ queueRuns: [run], queueCheckRuns: run.jobs.map((j) => ({ ...j, check_suite: { id: 9 } })), groupSha: G, now: T0, queueMac, macExempt });
-const RESULTS = Object.values(JSON.parse(readFileSync(join(root, "scripts/ci-ok/results.json"), "utf8")));
+const RESULTS = Object.values(results);
 
 test("#2312 the replayed merge group is green for an unrelated, a desktop and a producer change, with every required name", { skip: !HAVE_YAML }, () => {
   for (const [label, scope, ran, idle] of [
-    ["unrelated", UNRELATED, ["repo-checks / checks"], ["desktop / native-partition", "desktop / native-smoke", "transport-fuzz / linux", "u11-cockpit / visual"]],
-    ["desktop", DESKTOP_CHANGE, ["desktop / native-partition", "desktop / cockpit-pins", "desktop / native-smoke"], ["transport-fuzz / linux"]],
-    ["producer", PRODUCER, ["desktop / native-partition", "transport-fuzz / linux", "u11-cockpit / webkit-shard / 1", `u11-cockpit / webkit-shard / ${Q.WEBKIT_SHARDS.at(-1)}`, "u11-cockpit / visual", "u4b-engine-client / transport (ubuntu-latest) / transport"], ["desktop / native-smoke"]],
+    ["unrelated", UNRELATED, ["repo-checks / checks", "desktop / native-partition", "transport-fuzz / linux"], ["desktop / native-smoke", "u11-cockpit / visual"]],
+    ["desktop", DESKTOP_CHANGE, ["desktop / native-partition", "desktop / cockpit-pins", "desktop / native-smoke", "transport-fuzz / linux"], ["u11-cockpit / visual"]],
+    ["producer", PRODUCER, ["desktop / native-partition", "transport-fuzz / linux", "u11-cockpit / visual", "u4b-engine-client / transport (ubuntu-latest) / transport"], ["desktop / native-smoke"]],
   ]) {
     const run = groupRun(replay(scope));
     const at = (name) => run.jobs.filter((j) => j.name === name);
+    for (const shard of Q.WEBKIT_SHARDS) ran.push(`u11-cockpit / webkit-shard / ${shard}`);
+    ran.push("u11-cockpit / webkit", "u10-candidate / contracts");
     assert.deepEqual(run.jobs.filter((j) => j.conclusion === "failure").map((j) => j.name), [], label);
     assert.equal(smoke(run).state, R.SUCCESS, `${label}: ${smoke(run).why}`);
     assert.equal(full(run).state, R.SUCCESS, `${label}: ${full(run).why}`);
@@ -311,6 +429,29 @@ test("#2312 legacy mode keeps the macOS tail and an unrelated group green", { sk
   assert.equal(full(run, "legacy", false).state, R.SUCCESS, full(run, "legacy", false).why);
   const flipped = groupRun(replay(UNRELATED));
   assert.equal(full(flipped, "legacy", false).state, R.FAILURE, "a group built in train mode needs a rebuild after a rollback of the variable");
+});
+
+test("#3658 a failed desktop result alone blocks the exempt train group", { skip: !HAVE_YAML }, () => {
+  const run = groupRun(replay(DESKTOP_CHANGE));
+  run.jobs.find((j) => j.name === "desktop result").conclusion = "failure";
+  run.conclusion = "failure";
+  assert.equal(smoke(run).state, R.FAILURE);
+});
+
+test("#3658 each shared result must appear exactly once and succeed", { skip: !HAVE_YAML }, () => {
+  const jobs = replay(DESKTOP_CHANGE);
+  for (const name of RESULTS) {
+    const result = jobs.find((j) => j.name === name);
+    assert.equal(smoke(groupRun(jobs.filter((j) => j !== result))).state, R.PENDING, name);
+    assert.equal(smoke(groupRun([...jobs, { ...result, id: 99999 }])).state, R.FAILURE, name);
+    assert.equal(smoke(groupRun(jobs.map((j) => j === result ? { ...j, conclusion: "skipped" } : j))).state, R.FAILURE, name);
+  }
+});
+
+test("#3658 an unfinished desktop result keeps the exempt train group pending", { skip: !HAVE_YAML }, () => {
+  const run = groupRun(replay(DESKTOP_CHANGE), { status: "in_progress", conclusion: null });
+  Object.assign(run.jobs.find((j) => j.name === "desktop result"), { status: "in_progress", conclusion: null });
+  assert.equal(smoke(run).state, R.PENDING);
 });
 
 test("#2312 a missing, failed or skipped required job blocks the replayed group and its native check", { skip: !HAVE_YAML }, () => {
@@ -432,7 +573,7 @@ test("#2312 only a missing Mac for the called native smoke gets the retry budget
 });
 
 // ---- One run, many families: a family's verdict and retry budget are its own (architecture review of #2844) ----
-const LEGACY_MACS = scopeOf(["desktop-run", "desktop-smoke_mac", "official-dock-run"], { train: false });
+const LEGACY_MACS = scopeOf(["desktop-smoke_mac", "official-dock-run"], { train: false });
 const SMOKE = "desktop / native-smoke", DOCK = "official-dock / geometry";
 const missed = (job) => ({ ...job, conclusion: "cancelled", labels: ["macos-15"], steps: [], runner_id: 0, runner_name: "" });
 // One attempt of the shared run. GitHub copies the jobs a partial rerun leaves alone into the new attempt: new ids, the old times.
@@ -556,7 +697,7 @@ const coverApi = (run) => ({
 test("#2312 the legacy waiters find a cover in a later shared run, with a proven scope only", { skip: !HAVE_YAML }, async () => {
   const sha = later;
   const stepsOf = (steps) => steps.map((s) => ({ ...s, name: s.name.replace(G, sha) }));
-  const decisions = scopeOf(["desktop-run", "desktop-smoke_mac", "desktop-gui", "u14-macos-run"], { train: false });
+  const decisions = scopeOf(["desktop-smoke_mac", "desktop-gui", "u14-macos-run"], { train: false });
   const jobs = replay(decisions, { mode: "legacy", stepsOf });
   // The outputs of the waiter and pool jobs are no part of the replay: set the legs that they start.
   const put = (name, over) => { const j = jobs.find((x) => x.name === name); if (j) Object.assign(j, over); else jobs.push({ ...jobs[0], id: 5000 + jobs.length, name, steps: [], ...over }); };

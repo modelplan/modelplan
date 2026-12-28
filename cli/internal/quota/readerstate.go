@@ -72,8 +72,8 @@ type readerPlanDetails struct {
 	Unified         bool       `json:"unified"`
 }
 
-// readerFailure retains only a bounded reader code and the per-profile attempt
-// time. The rows projection owns conversion to its public reason vocabulary.
+// readerFailure retains a bounded reader code and the failure time. Older entries
+// and readers without a separate failure clock use the attempt time.
 type readerFailure struct {
 	Code string    `json:"code"`
 	At   time.Time `json:"at"`
@@ -146,6 +146,7 @@ type readerContext struct {
 type readerOutcome struct {
 	Entry      readerEntry
 	Invalidate bool
+	FailedAt   time.Time
 	// Proven: a failed read whose changed login was proven to be the last reading's own account. The
 	// kept reading is bound to that login from now on.
 	Proven     *readerMetadata
@@ -316,7 +317,7 @@ func (s *readerState) networkFailureEnded(p Paths) bool {
 		if e.LastFailure.Code == "http_429" {
 			return false
 		}
-		ended = ended || e.AttemptedAt.Equal(s.AttemptedAt) && p.endsWait(s.AttemptedAt, e.LastFailure.Code, false)
+		ended = ended || e.AttemptedAt.Equal(s.AttemptedAt) && p.endsWait(e.LastFailure.At, e.LastFailure.Code, false)
 	}
 	return ended && s.Failures > 0
 }
@@ -757,9 +758,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		}
 		round.Result(code, e.Status == "ok" && windows == 0, windows)
 	}
-	sameClaudeSubscription := provider == "claude" &&
-		e.Metadata.AccountKey != "" && e.Metadata.AccountKey == previous.Metadata.AccountKey &&
-		e.Metadata.OrganizationKey == previous.Metadata.OrganizationKey
+	sameClaudeSubscription := provider == "claude" && e.Metadata.sameClaudeSubscription(previous.Metadata)
 	sameGrokSubscription := provider == "grok" && e.Account != nil && previous.Account != nil &&
 		e.Account.Subscription != nil && previous.Account.Subscription != nil &&
 		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
@@ -787,7 +786,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	e.LoginStamp = login
 	e.LoginChanged, e.GenerationChanged = out.Invalidate, generationChanged || contains(s.GenerationDiscards, profileKey)
 	if e.Status != "ok" {
-		e.LastFailure = &readerFailure{Code: readerAttemptCode(e), At: now.UTC()}
+		e.LastFailure = &readerFailure{Code: readerAttemptCode(e), At: laterRefreshTime(now, out.FailedAt)}
 	} else {
 		e.LastFailure = nil
 		e.LoginChanged, e.GenerationChanged = false, false
@@ -1196,7 +1195,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		if provider == "claude" && !displayWindowCurrent(w, a.ObservedAt, now) {
 			continue
 		}
-		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingPercent, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
+		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingForDisplay(), MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
@@ -1252,6 +1251,14 @@ func managedReadingRetained(e readerEntry) bool {
 // admission, and a missing store alone is not evidence of a replacement login.
 func visibleReaderEntries(p Paths, provider string, state *readerState) []readerEntry {
 	entries := state.Entries
+	if provider == toolid.Gemini {
+		if project := configuredGeminiProject(); project != "" {
+			scope := lookupReaderHash(p.Cache, "gemini:project", project)
+			entries = slices.DeleteFunc(entries, func(e readerEntry) bool {
+				return e.Account != nil && (scope == "" || e.Metadata.ScopeKey != scope)
+			})
+		}
+	}
 	if p.ReaderAccess == nil || len(entries) == 0 {
 		return entries
 	}

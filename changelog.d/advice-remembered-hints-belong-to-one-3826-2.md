@@ -1,0 +1,1 @@
+Reset reminders now follow the verified subscription. Forgetting a source clears its saved advice and quota marks. The advisor skips surplus hints on old or retained readings and saves no remaining percentage.
