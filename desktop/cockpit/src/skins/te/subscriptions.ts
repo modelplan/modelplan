@@ -12,21 +12,33 @@ const confirmations = { history: 'confirmHistory', revoke: 'confirmRevoke',
 const confirmAction = (action: keyof typeof confirmations) => action === 'revoke' ? 'confirm' : 'confirm-' + action;
 const actions = ['allow', 'key', 'retry', 'permissions', 'update', 'history', 'revoke', 'remove', 'paths', 'dismiss', 'restore', 'key-consent', 'store-consent', 'store-decline', 'move', 'alias'] as const;
 const states = ['reading', 'stopped', 'waiting', 'failed', 'signed-out', 'not-found', 'not-open'] as const;
+/** #2976, first-run page only: what the tool's own quota consent stands at. `default`: read without a decision; `unsure`: maybe; `none`: no path. */
+const quotaConsents = ['ask', 'allowed', 'default', 'unsure', 'none'] as const;
+const firstRunEngines = ['ready', 'looking', 'failed', 'stopped'] as const;
 type Route = typeof routes[number];
 type Action = typeof actions[number];
 type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
-  localLocation?: string; routeFacts?: string[];
+  localLocation?: string; routeFacts?: string[]; quotaConsent?: typeof quotaConsents[number];
   status: typeof states[number]; routes: Route[]; actions: Action[];
   activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; held?: boolean; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
+  savedInKeychain?: boolean;
+  /** #2976, first-run page only: the last press on "Allow reading" for this tool was not saved. */
+  notSaved?: boolean;
   permissionNotice?: boolean;
   /** False on a dismissed row whose reading is not paused. */
   hidden?: boolean;
 };
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
+  savesInKeychain?: boolean;
   subscriptionFocus?: string;
+  /** Which of the host's requests named `subscriptionFocus`: a repeated snapshot keeps it, a new request has a new one. */
+  subscriptionFocusRequest?: string;
+  /** #2976, first-run page only: why its list is not there. `ready`: it is, also when it is empty. `failed`: the
+      engine did not start and nothing was read. `stopped`: it failed after it had started. */
+  firstRunEngine?: typeof firstRunEngines[number];
   subscriptionPending?: { id: string; action: keyof typeof confirmations };
   /** The host draws the window chrome (title, Add key, plate and footer): the page is the inside of the black glass only. */
   systemWindowControls?: boolean;
@@ -42,7 +54,21 @@ function historyDetails(tool: string, details: string) {
   return path ? `${details} (${path})` : details;
 }
 
-export function validSubscriptions(value: Record<string, unknown>) {
+/** Why a failed tool could not be read: the host's own sentence, else this page's words for a cause without one. */
+export function failureCause(locale: Locale, tool: Tool) {
+  return tool.reasonLabel || causeGroup(teSubscriptionWords[locale], tool);
+}
+function causeGroup(words: typeof teSubscriptionWords[Locale], tool: Tool) {
+  if (['network', 'rpc_error', 'http_5xx', 'timeout'].includes(tool.reason ?? '')) return words.network;
+  if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
+  return '';
+}
+
+/** An action this page has a meaning for. */
+export const knownAction = (action: string) => (actions as readonly string[]).includes(action);
+
+/** `open` takes an action this page does not know, so its row can name it; without it such a snapshot is refused. */
+export function validSubscriptions(value: Record<string, unknown>, open = false) {
   const bounded = (value: unknown, size: number) => typeof value === 'string' && value.length <= size;
   const oneOf = (value: unknown, allowed: readonly string[]) => typeof value === 'string' && allowed.includes(value);
   const tools = value.subscriptionTools;
@@ -53,23 +79,30 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       (tool.hidden === undefined || typeof tool.hidden === 'boolean') &&
       (tool.keyRefused === undefined || typeof tool.keyRefused === 'boolean') &&
+      (tool.savedInKeychain === undefined || typeof tool.savedInKeychain === 'boolean') &&
       (tool.detected === undefined || typeof tool.detected === 'boolean') &&
+      (tool.notSaved === undefined || typeof tool.notSaved === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
       (tool.localLocation === undefined || bounded(tool.localLocation, 512)) &&
       (tool.routeFacts === undefined || Array.isArray(tool.routeFacts) && tool.routeFacts.length <= 4 && tool.routeFacts.every((fact: unknown) => bounded(fact, 256))) &&
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
+      (tool.quotaConsent === undefined || oneOf(tool.quotaConsent, quotaConsents)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
       (tool.notice === undefined || bounded(tool.notice, 180)) &&
       (tool.held === undefined || typeof tool.held === 'boolean') &&
       (tool.permissionNotice === undefined || typeof tool.permissionNotice === 'boolean') &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
       Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
-      Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions)) &&
+      Array.isArray(tool.actions) && tool.actions.length <= actions.length && tool.actions.every((action: unknown) => oneOf(action, actions) ||
+        open && typeof action === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(action)) &&
       (!isDeclared(tool) || /^declared:[a-f0-9]{64}$/.test(tool.id) && tool.tool === undefined &&
         tool.attached && tool.routes.length === 0 && tool.actions.length === 0))) return false;
     if (new Set(tools.map(tool => tool.id)).size !== tools.length) return false;
   }
+  if (value.firstRunEngine !== undefined && !oneOf(value.firstRunEngine, firstRunEngines)) return false;
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
+  if (value.savesInKeychain !== undefined && typeof value.savesInKeychain !== 'boolean') return false;
+  if (value.subscriptionFocusRequest !== undefined && !bounded(value.subscriptionFocusRequest, 64)) return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
     'id' in pending && bounded(pending.id, 128) && 'action' in pending && oneOf(pending.action, Object.keys(confirmations));
@@ -102,16 +135,14 @@ export function subscriptionPanel(post: (message: string) => void) {
     const dismissed = tools.filter(entry => !entry.attached && entry.dismissed);
     const available = tools.filter(entry => !entry.dismissed && !isDeclared(entry));
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
-    const routeDetails = (tool: Tool, mode: Route | undefined) =>
-      mode === 'key' ? words.secure : tool.location || words.signIn;
+    const routeDetails = (tool: Tool, mode: Route | undefined, inKeychain = state.savesInKeychain) =>
+      mode === 'key' ? (inKeychain ? words.secureKeychain : words.secure) : tool.location || words.signIn;
     const host = state.systemWindowControls === true;
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
     const failure = (tool: Tool) => {
       if (tool.reason === 'file_unreadable') return words.fileUnreadable;
-      if (['network', 'rpc_error', 'http_5xx', 'timeout'].includes(tool.reason ?? '')) return words.network;
-      if (['schema_changed', 'parse_error', 'update_required'].includes(tool.reason ?? '')) return words.changed;
-      return tool.reasonLabel || words.failed;
+      return causeGroup(words, tool) || tool.reasonLabel || words.failed;
     };
     // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
     const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last && [words.network, words.changed].some(text => text === failure(tool));
@@ -143,7 +174,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       retry: words.shortRetry, key: words.key };
     // The opened row, shared by connected and found rows.
     const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}"><dl>
-      ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
+      ${definition(words.reads, routeDetails(tool, currentRoute, tool.savedInKeychain))}${definition(words.keeps, words.storage)}
       ${tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
       ${definition(words.last, tool.last || words.dash)}
       ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}

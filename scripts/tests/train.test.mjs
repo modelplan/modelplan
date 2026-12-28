@@ -164,7 +164,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   const plan = parsed.doc.jobs;
   const groups = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE];
   const standalone = HOSTED_MAC_LEGS.filter((l) => !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]);
-  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), ["perf-hosted", ...groups]);
+  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), groups);
   for (const { workflow } of standalone) assert.equal(plan["hosted-" + stem(workflow)].uses, "./" + workflow);
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
@@ -211,7 +211,7 @@ test("#2540: every Mac job of train.yml logs its free disk first and last, and t
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
   const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
-  for (const id of ["perf-hosted", SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
+  for (const id of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
   const dir = fs.mkdtempSync(join(tmpdir(), "free-disk-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // df as macOS prints it with -Pk: 1 KiB blocks, the free space in column 4.
@@ -698,15 +698,16 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: (?:\[plan, nongui-pool\]|plan)\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+|\$\{\{ [^\n]+ && 'native' \|\| 'native-hosted-gui' \}\})\n      os: ([a-z0-9.-]+|\$\{\{ [^\n]+ && 'macos-latest' \|\| 'macos-15' \}\})\n/g)];
+  const plan = parseWorkflowYaml(text).doc.jobs;
+  const calls = Object.entries(plan).filter(([id, job]) => id !== "fallback" && job.uses?.includes("/trusted-mac.yml@"));
   const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
-  const native = calls.find((m) => m[1] === "native");
-  assert.match(native[4], /&& 'native' \|\|/, "#2507: the owner task, or its hosted replacement");
-  assert.match(native[5], /&& 'macos-latest' \|\|/);
-  native[4] = "native"; native[5] = "macos-latest";
-  assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
-  for (const m of calls) assert.equal(m[5], "macos-latest", m[1]);
-  assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
+  const owner = calls.filter(([id]) => id !== "native");
+  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
+  for (const [id, job] of owner) assert.equal(job.with.os, "macos-latest", id);
+  assert.equal(plan.native.name + " / " + plan.native.with.task + " (" + plan.native.with.os + ")",
+    POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
+  for (const [, job] of calls) assert.match(job.uses, /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}$/);
+  assert.equal(new Set(calls.map(([, job]) => job.uses)).size, 1, "one pin");
   const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
@@ -717,7 +718,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
-  assert.match(text, /'native-hosted-gui' \}\}\n      os: [^\n]+\n      gui_classes: full\n/);
+  for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
 });
 
 test("train-ok.yml listens to the train and to every hosted-leg workflow, and runs main's script with only what it writes", () => {

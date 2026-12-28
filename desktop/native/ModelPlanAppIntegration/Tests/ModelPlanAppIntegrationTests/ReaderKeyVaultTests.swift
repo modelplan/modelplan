@@ -188,6 +188,10 @@ private actor VaultEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
+@MainActor func makeMemoryReaderKeyVault(keepsKeys: Bool) -> ReaderKeyVault {
+    ReaderKeyVault(items: MemoryItems(Journal()), keepsKeys: keepsKeys)
+}
+
 @MainActor final class ReaderKeyVaultTests: XCTestCase {
     func testAppResetRefusesRunningLegacyAppBeforeDeletingKeysOrFiles() async throws {
         try await checkPreservedReset(input: "reset", language: .english,
