@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import ModelPlanShellInterface
 import XCTest
 
-/// The one shadow of the TE windows: the Deck, Glance and the hover card share a pair, the floating widget has a smaller one.
+/// The one shadow of the TE windows: the Deck, Glance and the hover card and the floating widget share a pair.
 final class TEOuterShadowPanelTests: XCTestCase {
   @MainActor
   func testEveryBodyWearsTheSamePairAndNothingIsDrawnUnderIt() throws {
@@ -13,12 +14,12 @@ final class TEOuterShadowPanelTests: XCTestCase {
     owner.isReleasedWhenClosed = false
     defer { owner.close() }
     let shadow = TEOuterShadowPanel()
-    typealias Expected = (cast: TEOuterShadowPanel.Cast, opacity: [Float], sigma: [CGFloat], offset: [CGSize], spread: CGFloat)
-    let window = [CGSize(width: 0.9, height: -1.2), CGSize(width: 4.5, height: -6)]
+    typealias Expected = (cast: TEOuterShadowPanel.Cast, opacity: [Float], sigma: [CGFloat], offset: [CGSize])
+    // #4036 specifies offsets and Gaussian sigma in 2x pixels, here in AppKit points.
+    let window = [CGSize(width: 0.5, height: -1), CGSize(width: 3.5, height: -8)]
     let pairs: [Expected] = [
-      (.window(dark: false), [0.42, 0.30], [1.25, 6.5], window, -2.5),
-      (.window(dark: true), [0.48, 0.35], [1.25, 6.5], window, -2.5),
-      (.floatingWidget, [0.34, 0.22], [0.8, 3.5], [CGSize(width: 0.6, height: -0.8), CGSize(width: 2.4, height: -3.2)], -1.5),
+      (.window(dark: false), [0.16, 0.26], [2.5, 13], window),
+      (.window(dark: true), [0.38, 0.50], [2.5, 13], window),
     ]
     for pair in pairs {
       shadow.place(under: owner, radius: 12, cast: pair.cast)
@@ -31,7 +32,7 @@ final class TEOuterShadowPanelTests: XCTestCase {
       XCTAssertEqual(shadow.casts.map(\.shadowRadius), pair.sigma)
       XCTAssertEqual(shadow.casts.map(\.shadowOffset), pair.offset)
       XCTAssertEqual(shadow.casts[0].shadowPath?.boundingBoxOfPath, body)
-      XCTAssertEqual(shadow.casts[1].shadowPath?.boundingBoxOfPath, body.insetBy(dx: -pair.spread, dy: -pair.spread))
+      XCTAssertEqual(shadow.casts[1].shadowPath?.boundingBoxOfPath, body)
       let outside = try XCTUnwrap(shadow.outsideBody.path)
       XCTAssertFalse(outside.contains(CGPoint(x: body.midX, y: body.midY), using: .evenOdd), "nothing under the body")
       XCTAssertTrue(outside.contains(CGPoint(x: body.midX, y: body.minY - 4), using: .evenOdd))
@@ -53,13 +54,13 @@ final class TEOuterShadowPanelTests: XCTestCase {
     let shadow = TEOuterShadowPanel()
     shadow.place(under: owner, radius: 12, cast: .window(dark: true))
     let layer = try XCTUnwrap(shadow.contentView?.layer)
-    for (part, start) in [(CGRect(x: 140, y: 0, width: 60, height: 120), CGRect(x: 176, y: 0, width: 96, height: 192)),
-                          (CGRect(x: 0, y: 0, width: 60, height: 120), CGRect(x: 0, y: 0, width: 96, height: 192))] {
+    for (part, start) in [(CGRect(x: 140, y: 0, width: 60, height: 120), CGRect(x: 187, y: 0, width: 107, height: 214)),
+                          (CGRect(x: 0, y: 0, width: 60, height: 120), CGRect(x: 0, y: 0, width: 107, height: 214))] {
       shadow.fade(to: 1, seconds: 0.16, reveal: part)
       let mask = try XCTUnwrap(layer.mask as? CAShapeLayer)
       let grow = try XCTUnwrap(mask.animation(forKey: "te.shadow.reveal") as? CABasicAnimation)
       XCTAssertEqual((grow.fromValue as! CGPath).boundingBoxOfPath, start)
-      XCTAssertEqual(mask.path?.boundingBoxOfPath, CGRect(x: 0, y: 0, width: 272, height: 192), "the whole shadow at the end")
+      XCTAssertEqual(mask.path?.boundingBoxOfPath, CGRect(x: 0, y: 0, width: 294, height: 214), "the whole shadow at the end")
       XCTAssertEqual(grow.duration, 0.16, accuracy: 1e-9)
     }
     owner.setFrame(CGRect(x: 300, y: 280, width: 200, height: 140), display: false)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 
 /// The tiles of the widget, all from one answer of the engine: which there are, in which order and what stands on each.
 /// Another module draws them from the finished rows; the face keeps the shell, the lit cell, the orange line, the lamp's
@@ -90,19 +91,15 @@ import AppKit
 
     private let light = DockInstrumentView.teWidgetLegendInk
     private let accent = NSColor(srgbRed: 0.875, green: 0.376, blue: 0.298, alpha: 1)
-    private var plate: NSColor { NSColor(white: dark ? 0.025 : 0.045, alpha: 1) }
+    private var metal: TEAluminium { .finish(dark: dark) }
 
     func draw(readings: [String: DockInstrumentReading], activityTime: TimeInterval, aluminium: NSImage?) {
         if let aluminium {
             aluminium.draw(in: layout.body, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
-            NSColor(white: dark ? 0.16 : 0.84, alpha: 1).setFill()
+            metal.middle.setFill()
             NSBezierPath(roundedRect: layout.body, xRadius: 9, yRadius: 9).fill()
-        }
-        if aluminium == nil {
-            // Metal draws the cap with the body; without it a flat one keeps the rocket at 3:1 or more.
-            (dark ? NSColor(srgbRed: 74 / 255, green: 76 / 255, blue: 80 / 255, alpha: 1)
-                  : NSColor(srgbRed: 96 / 255, green: 97 / 255, blue: 99 / 255, alpha: 1)).setFill()
+            metal.grey.setFill()
             NSBezierPath(roundedRect: layout.topKey, xRadius: 4, yRadius: 4).fill()
         }
         if let tapeTime {
@@ -130,7 +127,7 @@ import AppKit
         NSGraphicsContext.restoreGraphicsState()
         for (index, (fact, tile)) in zip(tiles.facts, layout.tiles).enumerated() {
             if aluminium == nil {
-                plate.setFill()
+                metal.glass.setFill()
                 NSBezierPath(roundedRect: tile, xRadius: 3, yRadius: 3).fill()
             }
             var moment = TEWidgetTiles.Moment()
@@ -150,7 +147,7 @@ import AppKit
             }
         }
         // widget18's .grip is a transparent 16 × 3 strip with two 1 pt rules.
-        NSColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.25).setFill()
+        metal.grip.setFill()
         let grip = layout.grip
         if horizontal {
             CGRect(x: grip.minX, y: grip.minY, width: 1, height: grip.height).fill()

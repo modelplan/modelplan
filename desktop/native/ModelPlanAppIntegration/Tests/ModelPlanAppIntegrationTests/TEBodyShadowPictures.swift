@@ -150,7 +150,7 @@ private struct ShadowPixels {
             panel.contentView = layerView(try face(1), size: size)
             try centre(panel)
             panel.orderFrontRegardless()
-            shadow.place(under: panel, radius: 9, cast: .floatingWidget)
+            shadow.place(under: panel, radius: 9, cast: .window(dark: finish == "black"))
             try await shadowPictures("widget", finish, body: panel, shadow: shadow, bodyImage: face, to: out, notes: &notes)
         } catch { failure = error }
         shadow.detach()

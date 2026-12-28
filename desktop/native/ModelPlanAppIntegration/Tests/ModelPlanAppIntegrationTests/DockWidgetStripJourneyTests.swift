@@ -186,7 +186,7 @@ private final class KeyStripWindow: NSWindow {
 
     /// #2859: an opaque 1 pt line, #85412f on silver and #fff1de on black.
     func testTheFocusLineIsOpaqueInTheFinishColour() throws {
-        for (dark, line, body) in [(false, [133, 65, 47], [206, 207, 208]), (true, [255, 241, 222], [52, 53, 55])] {
+        for (dark, line, body) in [(false, [133, 65, 47], [213, 215, 217]), (true, [255, 241, 222], [48, 49, 52])] {
             let view = DockSliverView(frame: .zero)
             try view.apply(image: nil, logicalSize: CGSize(width: 6, height: 120), scale: 2, accessibilityLabel: "strip")
             view.teStrip = DockTEStrip(dark: dark, edge: .right, marks: [], unread: 0)

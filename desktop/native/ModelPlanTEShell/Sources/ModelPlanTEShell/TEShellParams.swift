@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanShellInterface
 import ModelPlanTEShellVisuals
 
-/// The material parameter table (D833): every light, shadow and finish constant of the frozen D26 shader, by name.
+/// The material parameter table (D833): every light, shadow and finish constant of the native shell, by name.
 /// The scene file is the single source of the values; the shader reads them from buffer(1) in
 /// `TEShellVisuals.parameterNames` order. Tuning changes parameters only, never the shader.
 public enum TEShellParams {
@@ -30,5 +31,18 @@ public enum TEShellParams {
     #else
     return [:]
     #endif
+  }
+}
+
+/// Generated alongside the Metal scenes, available even when a GPU or scene bundle is missing.
+public typealias TEAluminium = ModelPlanTEShellVisuals.TEAluminium
+
+public extension TEOuterShadowPanel.Cast {
+  static func window(dark: Bool) -> Self {
+    let metal = TEAluminium.finish(dark: dark)
+    func layer(_ cast: TEAluminium.Shadow) -> Layer {
+      Layer(x: cast.x, y: cast.y, sigma: cast.sigma, opacity: Float(cast.alpha))
+    }
+    return Self(contact: layer(metal.contact), ambient: layer(metal.ambient))
   }
 }

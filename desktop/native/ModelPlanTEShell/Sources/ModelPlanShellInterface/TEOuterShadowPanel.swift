@@ -6,21 +6,18 @@ import QuartzCore
 /// metal. The owner's panel ends at its body, so this second panel under it draws the pair. It takes no clicks and draws
 /// nothing under the body. A docked widget has no shadow.
 @MainActor public final class TEOuterShadowPanel: NSPanel {
-  public enum Cast: Equatable, Sendable {
-    /// The Deck, Glance and the hover card.
-    case window(dark: Bool)
-    /// The widget off every edge: smaller, so a smaller shadow.
-    case floatingWidget
-
-    /// CSS box shadows: x, y (down), blur, spread and the opacity of black.
-    var pair: [(x: CGFloat, y: CGFloat, blur: CGFloat, spread: CGFloat, opacity: Float)] {
-      switch self {
-      case .window(let dark): return [(0.9, 1.2, 2.5, 0, dark ? 0.48 : 0.42), (4.5, 6, 13, -2.5, dark ? 0.35 : 0.30)]
-      case .floatingWidget: return [(0.6, 0.8, 1.6, 0, 0.34), (2.4, 3.2, 7, -1.5, 0.22)]
+  public struct Cast: Equatable, Sendable {
+    public struct Layer: Equatable, Sendable {
+      let x, y, sigma: CGFloat
+      let opacity: Float
+      public init(x: CGFloat, y: CGFloat, sigma: CGFloat, opacity: Float) {
+        self.x = x; self.y = y; self.sigma = sigma; self.opacity = opacity
       }
     }
-    /// Transparent room around the body for the tail of the wide shadow.
-    public var margin: CGFloat { self == .floatingWidget ? 16 : 36 }
+    let pair: [Layer]
+    public init(contact: Layer, ambient: Layer) { pair = [contact, ambient] }
+    /// Include the lower shadow's displacement and three standard deviations.
+    public var margin: CGFloat { ceil(pair.map { max(abs($0.x), abs($0.y)) + 3 * $0.sigma }.max() ?? 0) }
   }
 
   public let casts = [CALayer(), CALayer()]
@@ -131,13 +128,10 @@ import QuartzCore
     outsideBody.frame = bounds
     outsideBody.path = outside
     for (layer, shadow) in zip(casts, cast.pair) {
-      let corner = max(0, radius + shadow.spread)
       layer.frame = bounds
-      layer.shadowPath = CGPath(roundedRect: body.insetBy(dx: -shadow.spread, dy: -shadow.spread),
-                                cornerWidth: corner, cornerHeight: corner, transform: nil)
+      layer.shadowPath = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
       layer.shadowOffset = CGSize(width: shadow.x, height: -shadow.y)
-      // A Gaussian's sigma is half its CSS blur.
-      layer.shadowRadius = shadow.blur / 2
+      layer.shadowRadius = shadow.sigma
       layer.shadowOpacity = shadow.opacity
     }
     CATransaction.commit()
