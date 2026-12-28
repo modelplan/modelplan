@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://modelplan.ai/schema/app-cli/app-reset-confirm.json",
+  "$comment": "SPDX-License-Identifier: MIT. Mac app file reset after Keychain deletion.",
+  "x-behavior": {
+    "network": "none",
+    "credentials": "no Keychain access",
+    "writes": "removes ModelPlan files in the selected profile under the reset locks",
+    "backgroundRefresh": "never",
+    "exitCodes": {
+      "0": "file reset complete",
+      "1": "planning or removal failed",
+      "2": "invalid arguments",
+      "75": "app running or app state unknown"
+    }
+  },
+  "type": "string",
+  "description": "Display-only completion message. The helper's exit status is the result.",
+  "minLength": 1
+}

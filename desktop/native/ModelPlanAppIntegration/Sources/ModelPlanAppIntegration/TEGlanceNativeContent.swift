@@ -20,6 +20,7 @@ import ModelPlanWire
         var zaiMarkEnabled: Bool
         var now: @MainActor () -> Date
         var addSubscription: @MainActor () -> Void
+        var manageSubscriptions: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
         var deckPlace: @MainActor () -> CGPoint? = { nil }
     }
@@ -168,10 +169,11 @@ import ModelPlanWire
                 opened = (unread.ids, unread.update)
             }
             redraw()
-        case .addSubscription:
+        case .addSubscription, .manageSubscriptions:
             // Settings takes the keyboard: the Glance leaves first, so that it hands it to nobody else.
             route?(.glanceDismiss)
-            environment.addSubscription()
+            if action == .manageSubscriptions { environment.manageSubscriptions() }
+            else { environment.addSubscription() }
         case .reviewConsent(let tool):
             environment.reviewConsent(tool)
             route?(.menuOpenDeck)

@@ -86,8 +86,7 @@ private actor GateProbe {
         calls.append(arguments)
         if held { await withCheckedContinuation { waiting.append($0) } }
         if fails { throw FirstRunConsentGate.Failure.refused }
-        return Data(arguments == ["consent", "--json"]
-            ? #"{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}"#.utf8 : #"{"storeEpoch":"new"}"#.utf8)
+        return Data(#"{"ok":true}"#.utf8)
     }
     nonisolated var gate: FirstRunConsentGate { .init { [self] in try await run($0) } }
 }
@@ -185,7 +184,7 @@ private actor GateProbe {
         await app.beginSetupAtLaunch()
         XCTAssertEqual(launch.page.shows, 1); XCTAssertEqual(launch.page.raises, 1, "it comes to the front")
         let asked = await gate.calls
-        XCTAssertEqual(asked, [["consent", "--json"], ["consent", "reset", "confirmed", "--json"]], "every tool waits for its own consent")
+        XCTAssertEqual(asked, [["consent", "first-run", "--json"]], "every tool waits for its own consent")
         let startsBefore = await launch.engine.starts
         XCTAssertEqual(startsBefore, 0, "nothing was read when the page came up")
         let isSaved = await saved(app)
@@ -226,7 +225,7 @@ private actor GateProbe {
         try Data("""
         #!/bin/sh
         echo "$@" >> "$0.calls"
-        if [ "$2" = reset ]; then echo '{"storeEpoch":"new"}'; else echo '{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}'; fi
+        if [ "$2" = first-run ]; then echo '{"ok":true}'; else exit 1; fi
         """.utf8).write(to: engine)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: engine, applicationVersion: "synthetic", allowedEnvironment: [:]),
@@ -236,7 +235,7 @@ private actor GateProbe {
         let passed = await app.passFirstRunConsentGate()
         XCTAssertTrue(passed)
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("engine.calls"), encoding: .utf8),
-                       "consent --json\nconsent reset confirmed --json\n")
+                       "consent first-run --json\n")
     }
 
     /// No confirmed permission store: no page that promises to wait, no engine, and nothing saved. The menu says that setup

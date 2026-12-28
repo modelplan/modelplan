@@ -891,7 +891,7 @@ test('Usage ellipsizes a long model name within the signed grid and exposes its 
   const rows = page.locator('[data-role=te-usage-rows]');
   const rowHeader = rows.getByRole('rowheader', { name: fullName });
   const label = rowHeader.getByTitle(fullName, { exact: true });
-  await expect(rowHeader).toHaveAccessibleName(fullName);
+  await expect(rowHeader).toHaveAccessibleName(fullName + ' · Models');
   await expect(label).toHaveText(fullName);
   await expect(label).toHaveCSS('text-overflow', 'ellipsis');
   const widths = await label.evaluate(node => ({

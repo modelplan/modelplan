@@ -70,6 +70,7 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(title).toContainText('Codex');
     await expect(key).toHaveAttribute('aria-pressed', 'false');
     expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+    await expect(page.locator('[data-back]')).toHaveAccessibleName(locale === 'en' ? 'Back to Alerts' : '返回 提醒');
     await page.locator('[data-back]').click();
     await expect(title).toHaveText(overview);
     await expect(alert).toBeFocused();

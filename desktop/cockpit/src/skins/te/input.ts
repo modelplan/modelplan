@@ -243,9 +243,14 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (c.screenPage !== 3) c.pages.models.onLeave();
     c.screenPage = 3; c.preview = null; c.alerts = false; resetTape(c);
   }
-  else if (action.startsWith('chart-model:')) {
-    const entry = c.chartModels[Number(action.slice('chart-model:'.length))];
-    if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.alerts = false; c.more = false; c.preview = null; }
+  else if (action.startsWith('chart-model:') || action === 'chart-all') {
+    const entry = action === 'chart-all' ? undefined : c.chartModels[Number(action.slice('chart-model:'.length))];
+    const leave = c.screenPage === 3 && c.pages.models.wireframe && (!entry || entry.model.id === c.modelID);
+    if (entry || leave) {
+      c.allModels3D = leave;
+      c.modelID = c.pickedModelID = leave ? '' : entry!.model.id;
+      c.alerts = false; c.more = false; c.preview = null;
+    }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
     const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
@@ -505,7 +510,7 @@ export function wireInput(c: TE) {
   const updateComparison = () => {
     const point = focused?.isConnected ? focused : settledHover?.isConnected ? settledHover : null;
     // Under Alerts a click selects the point; hover and focus start no comparison behind the list.
-    const key = point && !c.alerts && allowsAction(c, point.dataset.act) ?
+    const key = point && !c.pages.models.wireframe && !c.alerts && allowsAction(c, point.dataset.act) ?
       c.chartModels[Number(point.dataset.act?.slice('chart-model:'.length))] : undefined;
     if (key && key.model.id !== c.modelID) {
       restore?.cancel();
@@ -533,8 +538,10 @@ export function wireInput(c: TE) {
     }
     if (focused && !focused.isConnected) focused = null;
     if (focusedModel !== undefined) {
-      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`);
-      if (point) point.focus({ preventScroll: true });
+      // In 3D the focused model can leave the chart with the press that lets it go. The arrows then go on from the chart's own Tab stop.
+      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`) ??
+        c.top.querySelector<SVGElement>('svg[data-view=wireframe] [data-role=te-model-point][tabindex="0"]');
+      point?.focus({ preventScroll: true });
     }
     updateComparison();
   };
@@ -542,27 +549,60 @@ export function wireInput(c: TE) {
   // between neighbours the nearest point or text wins. A press on a drawn mark is that mark's own.
   const levelNear = (event: MouseEvent) => {
     const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
-    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target) || event.target.closest('[data-act]')) return;
-    let nearest: SVGElement | undefined, best = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target)) return;
+    const direct = event.target.closest('[data-act]');
+    if (direct && direct !== svg) return;
+    // Rockets paint behind the series. Their noses belong to their own model even beyond the pole's hit area.
+    const rocket = event.target.closest<SVGElement>('[data-chart-model]');
+    if (rocket) return 'chart-model:' + rocket.dataset.chartModel;
+    const solid = svg.dataset.view === 'wireframe';
+    const radius = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    let nearest: SVGElement | undefined, best = solid ? Math.max(12, radius) : radius;
     for (const mark of svg.querySelectorAll<SVGElement>('[data-level], [data-role=te-model-point]')) {
-      for (const part of mark.querySelectorAll('circle, text')) {
+      for (const part of mark.querySelectorAll('circle, text, .te-pole')) {
         const { left, right, top, bottom } = part.getBoundingClientRect();
+        // A 3D pole is vertical. Its tip is the model's point, even when the rocket takes the place of a dot.
+        if (part.classList.contains('te-pole')) {
+          const away = Math.hypot(event.clientX - (left + right) / 2, event.clientY - top);
+          if (away <= best) { nearest = mark; best = away; }
+          continue;
+        }
         // A point is measured from its centre, so that the larger lit point has no larger claim; a text from its box.
         const away = part.tagName === 'circle' ? Math.hypot(event.clientX - (left + right) / 2, event.clientY - (top + bottom) / 2) :
           Math.hypot(Math.max(left - event.clientX, 0, event.clientX - right), Math.max(top - event.clientY, 0, event.clientY - bottom));
         if (away <= best) { nearest = mark; best = away; }
       }
     }
-    const action = nearest?.dataset.level ? nearest.dataset.act : undefined;
+    const action = solid ? nearest?.dataset.act : nearest?.dataset.level ? nearest.dataset.act : undefined;
     return action && allowsAction(c, action) ? action : undefined;
   };
+  let chartPress: { pointer: number; x: number; y: number; moved: boolean } | undefined;
+  c.top.addEventListener('pointerdown', event => {
+    if (event.target instanceof Element && event.target.closest('svg[data-view=wireframe]')) {
+      chartPress = { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    }
+  }, { signal });
+  c.root.addEventListener('pointermove', event => {
+    if (chartPress?.pointer === event.pointerId && Math.hypot(event.clientX - chartPress.x, event.clientY - chartPress.y) >= knob.dragStartPt) {
+      chartPress.moved = true;
+    }
+  }, { signal });
   c.top.addEventListener('click', event => {
+    if (event.detail && chartPress?.moved) {
+      event.stopPropagation();
+      chartPress = undefined;
+      return;
+    }
+    chartPress = undefined;
     const action = event.isTrusted ? levelNear(event) : undefined;
-    if (action) c.act(action);
+    if (action) {
+      event.stopPropagation();
+      c.act(action);
+    }
   }, { signal });
   c.top.addEventListener('pointermove', event => {
     const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
-    svg?.toggleAttribute('data-near-level', !!levelNear(event));
+    svg?.toggleAttribute('data-near-level', svg.dataset.view !== 'wireframe' && !!levelNear(event));
   }, { signal });
   c.top.addEventListener('pointerover', event => {
     const point = chartPoint(event.target);

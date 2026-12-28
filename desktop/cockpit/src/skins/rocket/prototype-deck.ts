@@ -19,7 +19,7 @@ import {workingLampFadersForDeck} from '../../session-activity.js';
 import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from '../../session-binding.js';
 import {engineMarkFile} from '../../provider-marks.js';
 import {cautionItems,longDated} from '../../caution.js';
-import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from '../../prototype-data-adapter.js';
+import {prototypeEngineSupplement,deckResetCards,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from '../../prototype-data-adapter.js';
 import {apiPlanText,apiBasisText,apiBaselineSinceText} from '../../api-account-text.js';
 import {historyView,resetHistory,usageStats,scopedCardUsage} from './prototype-history.js';
 import {costView,windowTokens} from '../../prototype-cost.js';
@@ -336,7 +336,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  // the first as its heading. Text only; it never takes pointer events.
  const tip=node('div','mfd-tip');tip.hidden=true;tip.setAttribute('role','tooltip');screen.append(tip);
  const hideTip=()=>{tip.hidden=true;tip.replaceChildren();};
- screen.onpointerover=e=>{const source=(e.target as Element).closest?.('[data-tip]');if(!source||!page.contains(source)){hideTip();return;}
+ const showTip=(source:Element,clientX?:number)=>{
   const lines=(source.getAttribute('data-tip')??'').split('\n').filter(Boolean);if(!lines.length){hideTip();return;}
   tip.replaceChildren(...lines.map((line,i)=>node('span',i?'':'h',line)));tip.hidden=false;
   const box=screen.getBoundingClientRect(),r=source.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
@@ -345,12 +345,20 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   // the tip goes just below it (above it when nothing fits below), at the pointer's side.
   // Another row-wide source (an alert line above the totals row) must not land on that headline either: the candidates are
   // below the row, above it, then over the row itself; the first one that is clear of the headline and inside the screen wins.
-  if(r.width>box.width*.6){left=Math.min(Math.max(0,e.clientX-box.left),Math.max(0,box.width-w));
+  if(r.width>box.width*.6){left=Math.min(Math.max(0,(clientX??r.left)-box.left),Math.max(0,box.width-w));
    const head=source.matches('.ov-top')?null:page.querySelector('.ov-top')?.getBoundingClientRect(),clear=(y:number)=>!head||y+box.top+h<=head.top||y+box.top>=head.bottom;
    const spots=[r.bottom-box.top+4,r.top-box.top-4-h,r.top-box.top];
    top=spots.find(y=>y>=0&&y+h<=box.height&&clear(y))??spots.find(clear)??spots[0];top=Math.max(0,top);}
   tip.style.left=left+'px';tip.style.top=top+'px';};
- screen.onpointerleave=hideTip;
+ const focusedChip=()=>page.querySelector('.pill.rc[data-tip]:focus');
+ const restoreTip=()=>{const source=focusedChip();if(source)showTip(source);else hideTip();};
+ screen.onpointerover=e=>{
+  const source=(e.target as Element).closest?.('[data-tip]');
+  if(source&&page.contains(source))showTip(source,e.clientX);else restoreTip();
+ };
+ screen.onpointerleave=restoreTip;
+ screen.addEventListener('focusin',restoreTip);
+ screen.addEventListener('focusout',e=>{if((e.target as Element).matches('.pill.rc[data-tip]'))hideTip();});
  // Public projection only: v1.1 charts, rankings and full session lists are
  // absent, not populated with the prototype's fixture numbers.
  // 时间 list from the admitted last-seen sessions only (CKP-MFD-23, bounded v1 part). The producer reports
@@ -521,9 +529,17 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   for(const e of page.querySelectorAll<SVGElement>('svg.cy-chart[data-study-style]')){const m=/--cv:\s*(#[0-9a-f]{3,8})/i.exec(e.getAttribute('data-study-style')??'');e.removeAttribute('data-study-style');if(m)e.style.setProperty('--cv',m[1]!);}
   // The page CSP drops inline styles: the 订阅 page's accent and label column are set through CSSOM (b8-owner-45).
   for(const e of page.querySelectorAll<HTMLElement>('.sp-now[data-study-style],.sp-h[data-study-style]')){const css=e.getAttribute('data-study-style')??'';e.removeAttribute('data-study-style');const acc=/--acc:\s*(#[0-9a-f]{6})/i.exec(css)?.[1],lbl=/--sp-lbl:\s*(\d+px)/.exec(css)?.[1];if(acc)e.style.setProperty('--acc',acc);if(lbl)e.style.setProperty('--sp-lbl',lbl);}
-  // The reserve row ("储备") holds chips: banked resets and the reported credits balance. Both are personal observations, joined only by a verified reference.
+  // The reserve row ("储备") holds chips for banked resets and the reported credits balance.
   const reserveChips=():HTMLElement|null=>{const now=page.querySelector<HTMLElement>('.sp-now');if(!now)return null;let chips=now.querySelector<HTMLElement>('.sp-rs .chips');if(!chips){const row=document.createElement('div');row.innerHTML=inertStyles(reserveRowHtml(''));const el=row.firstElementChild as HTMLElement;now.insertBefore(el,now.querySelector('.sp-stats')??null);chips=el.querySelector<HTMLElement>('.chips');}return chips;};
-  if(selected===1&&subId&&uiSubTab==='now'){const index=Number(subId.slice('member'.length)),entry=d.members[index],ref=entry?.account.subscriptionRef,verified=ref!=null&&data?.subscriptions.some(s=>s.subscriptionRef===ref),matches=verified?data?.details?.subscriptions.filter(s=>s.subscriptionRef===ref)??[]:[],cards=matches.length===1?matches[0].resetCards:null;if(cards&&cards.state!=='unknown'){const items=(cards.items??[]).flatMap(item=>item.expiresAt&&Number.isFinite(Date.parse(item.expiresAt))?[Date.parse(item.expiresAt)]:[]),html=bankedChip(cards.count,items,{now:d.now,lang:locale});if(html){const chips=reserveChips();if(chips)chips.insertAdjacentHTML('afterbegin',html);}}}
+  if(selected===1&&subId&&uiSubTab==='now'){
+   const entry=d.members[Number(subId.slice('member'.length))];
+   const cards=entry?deckResetCards(entry.account,data??undefined):null;
+   if(cards&&cards.state!=='unknown'){
+    const items=(cards.items??[]).flatMap(item=>item.expiresAt&&Number.isFinite(Date.parse(item.expiresAt))?[Date.parse(item.expiresAt)]:[]);
+    const html=bankedChip(cards.count,items,{now:d.now,lang:locale});
+    if(html)reserveChips()?.insertAdjacentHTML('afterbegin',html);
+   }
+  }
   // The prototype's credits chart assumes 30-day history. Show only an actual reported balance instead of fabricating that history or a zero.
   if(selected===1&&subId&&uiSubTab==='now'){const index=Number(subId.slice('member'.length)),entry=d.members[index],credits=entry?prototypeEngineSupplement(entry.account,data??undefined).reserveCredits:null;if(credits?.balance!==null&&credits?.balance!==undefined&&['credits','points'].includes(credits.unit)){const ref=entry?.account.subscriptionRef,verified=ref!=null&&data?.subscriptions.some(s=>s.subscriptionRef===ref),matches=verified?data?.details?.subscriptions.filter(s=>s.subscriptionRef===ref)??[]:[],observed=matches.length===1?matches[0].credits?.observedAt:null,readAt=observed&&Number.isFinite(Date.parse(observed))?Date.parse(observed):null,since=entry?.account.observedAt&&Number.isFinite(Date.parse(entry.account.observedAt))?(d.now-Date.parse(entry.account.observedAt))/6e4:null,chips=reserveChips();if(chips&&!chips.querySelector('.pill.cr'))chips.insertAdjacentHTML('beforeend',creditsChipHtml(credits.balance,readAt,false,{now:d.now,lang:locale},since));}}
   // D667: the time range is only the strip's hardware keys (global), so a page's range key is not repeated here (nor the 模型

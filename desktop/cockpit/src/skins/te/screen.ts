@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { keepWhereScroll, updateWhereIndicator } from './where.js';
-import { paintNavigation } from './navigation.js';
+import { backLabel, paintNavigation } from './navigation.js';
 import { teParams } from '../../../generated/te-params.js';
 import { hasConnected, hiddenState } from '../../members.js';
 import { nameHTML } from './label.js';
@@ -78,7 +78,8 @@ export function refresh(c: TE, deliveredAt: number) {
   // (quota only), no key lights and the chart alone marks the strongest.
   const lit = c.modelID;
   const entering = !c.tapeOffset && performance.now() < c.entryUntil;
-  if (c.screenPage === 3 && !c.pickedModelID) {
+  if (c.screenPage !== 3 || !c.pages.models.wireframe || c.pickedModelID) c.allModels3D = false;
+  if (c.screenPage === 3 && !c.pickedModelID && !c.allModels3D) {
     const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
     if (nothingUsed && (entering || !c.chartModels.some(entry => entry.model.id === c.modelID))) {
       const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
@@ -91,7 +92,7 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const wanted = c.pickedModelID || (entering ? '' : c.modelID);
-  if (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID)) {
+  if (!c.allModels3D && (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID))) {
     const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
     if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
   }
@@ -154,7 +155,8 @@ export function refresh(c: TE, deliveredAt: number) {
   const pageMarker = emptyQuota || !bank ? '' : `<small data-role="page-index">${bank}</small>`;
   // A page that offers history permission leaves its upper half empty: the quota may well have been read.
   const offersHistory = !!pageView && !!historyConsentOffer(c, selected?.row.id);
-  const back = c.navigation?.back ? `<button type="button" data-back aria-label="${c.text('back')}">‹</button>` : '';
+  const origin = html(backLabel(c));
+  const back = origin && `<button type="button" data-back title="${origin}" aria-label="${origin}">‹</button>`;
   const topHTML = `<header class="te-screen-title">${back}${nameHTML(heading, 'b')}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}`;

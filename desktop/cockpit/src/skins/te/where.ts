@@ -173,7 +173,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     if (row && !selected && !visibleRefs.has(row.id)) return '';
     if (row) listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
     const toolRow = row ?? selected;
-    const tool = toolRow ? (appearance.locale === 'en' ? toolRow.row.name.en : toolRow.row.name.zh) : session.source;
+    const name = toolRow?.row.name ?? providerCatalogue.providers.find(provider => provider.id === sessionTool(session.source));
+    const tool = (appearance.locale === 'en' ? name?.en : name?.zh) ?? session.source;
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
@@ -182,7 +183,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
     const member = !selected && row && !row.consent ? row.id : undefined;
-    const modelID = selected && session.model && modelIDs.has(session.model) ? session.model : undefined;
+    // An unconfirmed session of a scoped list is not this subscription's: it opens nothing.
+    const modelID = selected && row && session.model && modelIDs.has(session.model) ? session.model : undefined;
     const model = (observed.kind === 'published' ? leadName(modelNameHTML(observed.name, modelNames), !!modelID) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
       nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort || !published ? '' :

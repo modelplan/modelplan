@@ -71,7 +71,15 @@ const wrapped = list => list.evaluate(root => {
 });
 
 const sentences = list => list.locator('li > span').evaluateAll(spans =>
-  spans.map(span => span.firstChild.textContent.trim()));
+  spans.map(span => {
+    // The sentence is the text up to the first note; the name that opens the row is part of it.
+    let text = '';
+    for (const node of span.childNodes) {
+      if (node instanceof Text || node.matches('[data-lead-action]')) text += node.textContent;
+      else if (!node.matches('.te-lead-mark')) break;
+    }
+    return text.trim();
+  }));
 
 const expected = {
   en: {

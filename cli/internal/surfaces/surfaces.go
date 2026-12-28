@@ -124,6 +124,7 @@ func (b *builder) emptyGlance(glance *wire.Surface) {
 			name = glance.Note
 		}
 		row := addRow(name, rows.Text{}, rows.Text{})
+		row.Kind = wire.SurfaceRowSubscriptions
 		row.Spoken = plus(glance.Sentence, text("。", ". "), name)
 		glance.Rows = []wire.SurfaceRow{row}
 		glance.Days, glance.RangeDays, glance.Columns = []wire.SurfaceDay{}, nil, nil
@@ -178,9 +179,9 @@ func (b *builder) view(list []member, slots int, draw func(member) wire.SurfaceR
 	return out
 }
 
-func (b *builder) base(m member) wire.SurfaceRow {
+func (b *builder) base(m member, showBalance bool) wire.SurfaceRow {
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: m.id, RowID: m.row.ID, VendorKey: m.row.VendorKey, Name: m.name,
-		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m)}
+		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
 	}
@@ -360,7 +361,7 @@ func (m member) balance() bool {
 }
 
 func (b *builder) glanceRow(m member) wire.SurfaceRow {
-	row := b.base(m)
+	row := b.base(m, m.balance())
 	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
 		row.Label, _ = m.words(*m.window)
@@ -372,7 +373,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	}
 	switch {
 	case m.reading:
-		row.Plan, row.Spoken = text("读取中", "reading"), b.spoken(m)
+		row.Plan = text("读取中", "reading")
 	case m.waiting:
 		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
@@ -386,7 +387,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		short, long := b.lastOK(m)
 		row.Detail = short
 		if long != (rows.Text{}) {
-			row.Spoken = plus(b.spoken(m), wordf("。%s", ". %s", long), opensDeck)
+			row.Spoken = plus(b.spoken(m, false), wordf("。%s", ". %s", long), opensDeck)
 		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
@@ -652,7 +653,7 @@ func runningWords(m member) rows.Text {
 }
 
 // spoken is the whole row as one sentence for VoiceOver (prototype rowSay); without the main number when b is plain.
-func (b *builder) spoken(m member) rows.Text {
+func (b *builder) spoken(m member, showBalance bool) rows.Text {
 	running, out := runningWords(m), m.name
 	switch {
 	case m.reading:
@@ -665,7 +666,7 @@ func (b *builder) spoken(m member) rows.Text {
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && b.plain:
 		out = plus(out, text("，按量付费", ", pay as you go"), running)
-	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
+	case m.api() && showBalance:
 		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(rows.Money(*m.account.Credits, false))), running)
 	case m.left == nil && m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable:
 		// The engine withdrew a reading that is out of date (#2708).

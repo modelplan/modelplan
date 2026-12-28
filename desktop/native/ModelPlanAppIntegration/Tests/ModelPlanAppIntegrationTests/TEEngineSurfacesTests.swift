@@ -95,8 +95,8 @@ private actor FeedTimer {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/" + (scene == nil ? "captures/WireSurfaces.json" : "surfaces/scenes.json")).standardizedFileURL
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        if scene == "glanceExpiry" {
-            root = try XCTUnwrap(root["glanceExpiry"] as? [String: Any])
+        if let scene, scene == "glanceExpiry" || scene == "walletExpiry" {
+            root = try XCTUnwrap(root[scene] as? [String: Any])
         } else if let scene {
             let scenes = try XCTUnwrap(root["scenes"] as? [[String: Any]])
             root = try XCTUnwrap(scenes.first { $0["name"] as? String == scene }?["surfaces"] as? [String: Any])
@@ -608,6 +608,35 @@ private actor FeedTimer {
             await f.engine.release(2)
             await f.timer.finish()
         }
+    }
+
+    func testWalletLeavesGlanceAndVoiceOverDuringAQuery() async throws {
+        var now = ISO8601DateFormatter().date(from: "2026-12-15T02:30:00Z")!
+        let f = Fixture(now: { now }), first = delivery(1)
+        await f.engine.show(scene: "walletExpiry")
+        await f.engine.change(at: "2026-12-15T03:30:00Z")
+        f.feed.configure(SettingsPreferences())
+        f.feed.setGlance(on: Self.display)
+        await open(f, first)
+        try await consent(f, first)
+        try await until("the first answer has a deadline") { await f.timer.isArmed() }
+        let before = f.feed.display.surfaces.glance.rows[0]
+        XCTAssertEqual(before.value.en, "$18.46")
+        XCTAssertTrue(before.spoken.en.contains("$18.46"))
+        await f.engine.hold(true)
+        try await rows(f, first, sequence: 1)
+        try await until("the request is running") { await f.engine.isHeld(2) }
+        let changes = f.changes
+        now.addTimeInterval(3600)
+        await f.timer.fire()
+        try await until("the deadline redraws Glance") { f.changes > changes }
+        let after = f.feed.display.surfaces.glance.rows[0]
+        XCTAssertEqual(after.value.en, "—")
+        XCTAssertFalse(after.spoken.en.contains("18.46"))
+        XCTAssertFalse(after.spoken.zh.contains("18.46"))
+        f.feed.stop()
+        await f.engine.release(2)
+        await f.timer.finish()
     }
 
     func testNewRowsDuringTheDeadlineQueryStillDropTheFailedPreview() async throws {

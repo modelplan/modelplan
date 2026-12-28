@@ -135,6 +135,7 @@ import ModelPlanWire
         // Its subscriptions are on the Deck: the Glance does not turn pages (D935).
         case .rest: return .route(.glanceMore(index))
         case .add: return .addSubscription
+        case .subscriptions: return .manageSubscriptions
         case .reading, .front: return nil
         default:
             if row.memberId.hasPrefix(consentPrefix) { return .reviewConsent(tool: String(row.memberId.dropFirst(consentPrefix.count))) }
@@ -191,7 +192,7 @@ import ModelPlanWire
         context.scaleBy(x: 1, y: -1)
         TEGlancePlate.draw(in: context, size: Self.size, finish: dark ? .black : .silver, keys: Self.keys)
         context.restoreGState()
-        NSColor(srgbRed: 10 / 255, green: 10 / 255, blue: 11 / 255, alpha: 1).setFill()
+        TEAluminium.finish(dark: dark).glass.setFill()
         NSBezierPath(roundedRect: Self.glass, xRadius: 7, yRadius: 7).fill()
         TEGlancePlate.keyFace(dark ? .black : .silver).setFill()
         for key in Self.keys { NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4).fill() }
@@ -234,14 +235,14 @@ import ModelPlanWire
     /// the darker one of the two.
     private func drawKeyDown(_ key: CGRect) {
         let path = NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4)
-        for color in [TEGlancePlate.keyFace(dark ? .black : .silver), NSColor(white: 0, alpha: 0.38)] {
+        for color in [TEGlancePlate.keyFace(dark ? .black : .silver), NSColor(white: 0, alpha: TEAluminium.pressedFace)] {
             color.setFill()
             path.fill()
         }
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
-        NSGradient(starting: NSColor(white: 0, alpha: 0.35), ending: NSColor(white: 0, alpha: 0))?
-            .draw(from: CGPoint(x: key.minX, y: key.minY), to: CGPoint(x: key.minX, y: key.minY + 4), options: [])
+        NSGradient(starting: NSColor(white: 0, alpha: TEAluminium.pressedLip), ending: NSColor(white: 0, alpha: 0))?
+            .draw(from: CGPoint(x: key.minX, y: key.minY), to: CGPoint(x: key.minX, y: key.minY + TEAluminium.pressedDepth), options: [])
         NSGraphicsContext.restoreGraphicsState()
     }
 
@@ -350,8 +351,9 @@ import ModelPlanWire
         rule(y + pitch, ink)
         let name = local(row.name), plan = local(row.plan)
         // A row with nothing in the columns, such as "add" or a tool the engine cannot name, has the whole line.
-        let alone = row.kind == .add || row.rowId.isEmpty
-        if row.kind == .add {
+        let settingsLink = row.kind == .add || row.kind == .subscriptions
+        let alone = settingsLink || row.rowId.isEmpty
+        if settingsLink {
             ink.text(local(row.value), x: 4, baseline: base, width: 22, size: 14, color: TEQuotaInk.light, bold: true, align: .center)
         } else {
             drawMark(row, base: base, ink)
@@ -396,7 +398,7 @@ import ModelPlanWire
             }
         }
         // The name takes the arrow's room first; the whole row opens the Deck either way.
-        if !row.memberId.isEmpty || row.kind == .add, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
+        if !row.memberId.isEmpty || settingsLink, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
         // A long cause leaves 12 pt before the short cell's column. The wider of the two languages decides for both.
         let longCause = !dense && asks
             && max(ink.width(row.plan.en, size: 11), ink.width(row.plan.zh, size: 11)) > room - badge - 12
@@ -411,7 +413,7 @@ import ModelPlanWire
             ink.text(plan, x: Self.left + badge, baseline: y + 42.25, width: width - badge, size: 11,
                      color: row.emphasis == .plan ? TEQuotaInk.light : TEQuotaInk.muted, cut: old && !asks ? .middle : .end)
         }
-        if row.kind != .add { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
+        if !settingsLink { drawReading(row, at: y, alone: alone, hideShortTime: wideCause, ink) }
     }
 
     /// Two subscriptions of one tool.
