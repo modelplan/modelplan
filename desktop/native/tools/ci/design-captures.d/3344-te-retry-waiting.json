@@ -1,0 +1,31 @@
+{
+  "id": "3344-te-retry-waiting",
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/"
+  ],
+  "filter": "DesignCapture3344/testHostedDesignCapture3344RetryWaiting",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3344.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "settings-retry-unchecked-before-en-silver.png",
+    "settings-retry-unchecked-before-en-black.png",
+    "settings-retry-unchecked-before-zh-silver.png",
+    "settings-retry-unchecked-before-zh-black.png",
+    "settings-retry-unchecked-after-en-silver.png",
+    "settings-retry-unchecked-after-en-black.png",
+    "settings-retry-unchecked-after-zh-silver.png",
+    "settings-retry-unchecked-after-zh-black.png",
+    "settings-retry-restart-before-permissions-en-silver.png",
+    "settings-retry-restart-before-permissions-en-black.png",
+    "settings-retry-restart-before-permissions-zh-silver.png",
+    "settings-retry-restart-before-permissions-zh-black.png",
+    "settings-retry-restart-after-permissions-en-silver.png",
+    "settings-retry-restart-after-permissions-en-black.png",
+    "settings-retry-restart-after-permissions-zh-silver.png",
+    "settings-retry-restart-after-permissions-zh-black.png"
+  ],
+  "verifier": null
+}

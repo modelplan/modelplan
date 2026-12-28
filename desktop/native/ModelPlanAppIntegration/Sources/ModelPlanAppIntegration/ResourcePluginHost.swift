@@ -4,7 +4,7 @@ import ModelPlanResources
 import ModelPlanSettings
 
 /// The app's side of the resource plugin (D324): it owns the one ResourceSampler's visibility and feeds the cockpit page.
-/// Cadence: cockpit column on the shown page = the column setting (2 / 5 / 10 s), widget shown = 10 s, neither = 60 s,
+/// Cadence: cockpit column on the shown page = the column setting (2 / 5 / 10 s), widget shown = 10 s, neither = none,
 /// plugin off = no sampling. Every admitted sample goes to the page while the column runs (the whole ten-minute window
 /// when it starts, then only newer samples).
 @MainActor public final class ResourcePluginHost {
