@@ -57,7 +57,8 @@ func (t Tool) UndetectedScopes() []string {
 	return nil
 }
 
-func (e Env) openCodeDataDir() string {
+// OpenCodeDataDir resolves the directory shared by the database and legacy file.
+func (e Env) OpenCodeDataDir() string {
 	if filepath.IsAbs(e.DataHome) {
 		return filepath.Join(e.DataHome, "opencode")
 	}
@@ -67,27 +68,85 @@ func (e Env) openCodeDataDir() string {
 	return filepath.Join(e.Home, ".local", "share", "opencode")
 }
 
-// OpenCodeGoStorePresent: an active opencode-go row in opencode.db's credential table, or an
-// "opencode-go" entry in the legacy auth.json. Existence only; no value is read.
-func (e Env) OpenCodeGoStorePresent() bool {
-	dir := e.openCodeDataDir()
+// OpenCodeStoreState distinguishes a confirmed absence from a failed inspection.
+type OpenCodeStoreState int
+
+const (
+	OpenCodeStoreUnknown OpenCodeStoreState = iota
+	OpenCodeStoreAbsent
+	OpenCodeStoreUsable
+)
+
+// OpenCodeGoDatabase resolves the selected database without following a link at its path.
+func (e Env) OpenCodeGoDatabase() (string, OpenCodeStoreState) {
+	dir := e.OpenCodeDataDir()
 	if dir == "" {
-		return false
+		return "", OpenCodeStoreUnknown
 	}
 	db := filepath.Join(dir, "opencode.db")
 	switch {
 	case e.OpenCodeDB == ":memory:":
-		db = ""
+		return "", OpenCodeStoreAbsent
 	case filepath.IsAbs(e.OpenCodeDB):
 		db = e.OpenCodeDB
 	case e.OpenCodeDB != "":
 		db = filepath.Join(dir, e.OpenCodeDB)
 	}
-	if db != "" && openCodeDBHasGoEntry(db) {
-		return true
+	info, err := os.Lstat(db)
+	if os.IsNotExist(err) {
+		return "", OpenCodeStoreAbsent
 	}
-	return authFileHasKey(filepath.Join(dir, "auth.json"), "opencode-go")
+	if err != nil || !info.Mode().IsRegular() {
+		return "", OpenCodeStoreUnknown
+	}
+	return db, OpenCodeStoreUsable
 }
+
+// OpenCodeCredentialTable checks whether the modern store owns the answer, even after sign-out.
+func OpenCodeCredentialTable(db *sql.DB) OpenCodeStoreState {
+	var exists bool
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'credential')`).Scan(&exists)
+	if err != nil {
+		return OpenCodeStoreUnknown
+	}
+	if !exists {
+		return OpenCodeStoreAbsent
+	}
+	return OpenCodeStoreUsable
+}
+
+// OpenCodeGoStorePresent checks for an active entry, or just a possible store
+// file when the caller is limited to filesystem metadata.
+func (e Env) OpenCodeGoStorePresent() bool {
+	if e.OpenCodeStoreEvidence != nil {
+		return *e.OpenCodeStoreEvidence
+	}
+	db, state := e.OpenCodeGoDatabase()
+	if state == OpenCodeStoreUnknown {
+		return false
+	}
+	auth := filepath.Join(e.OpenCodeDataDir(), "auth.json")
+	if e.OpenCodeStoreFilesOnly {
+		if state == OpenCodeStoreUsable {
+			return true
+		}
+		info, err := os.Lstat(auth)
+		return err == nil && info.Mode().IsRegular()
+	}
+	if OpenCodeStoreProbeHook != nil {
+		OpenCodeStoreProbeHook()
+	}
+	if state == OpenCodeStoreUsable {
+		found, result := openCodeDBHasGoEntry(db)
+		if result != OpenCodeStoreAbsent {
+			return found
+		}
+	}
+	return authFileHasKey(auth, "opencode-go")
+}
+
+// OpenCodeStoreProbeHook counts entry probes that can open a credential store in tests.
+var OpenCodeStoreProbeHook func()
 
 // OpenCodeDBCopyHook, when set (tests only), runs after the database file is copied and before its sidecars are.
 var OpenCodeDBCopyHook func()
@@ -322,20 +381,23 @@ func copyRegular(src, dst string) (bool, error) {
 // OpenCode's directory is created or changed, and the query selects no value column. A row committed only in
 // OpenCode's live WAL is seen once OpenCode checkpoints it (at the latest when it closes the database); a torn
 // read while OpenCode writes fails closed (not found until the next detection).
-func openCodeDBHasGoEntry(path string) bool {
-	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
-		return false
-	}
+func openCodeDBHasGoEntry(path string) (bool, OpenCodeStoreState) {
 	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&immutable=1&_pragma=query_only(1)&_pragma=trusted_schema(0)"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		return false
+		return false, OpenCodeStoreUnknown
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	if state := OpenCodeCredentialTable(db); state != OpenCodeStoreUsable {
+		return false, state
+	}
 	exists := 0
 	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM credential WHERE active = 1 AND integration_id = 'opencode-go')`).Scan(&exists)
-	return err == nil && exists == 1
+	if err != nil {
+		return false, OpenCodeStoreUnknown
+	}
+	return exists == 1, OpenCodeStoreUsable
 }
 
 // authFileHasKey reads at most 64 KiB, reports whether the top-level object has the key, and zeroes

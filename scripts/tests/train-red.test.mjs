@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DEPENDENCY_INSTALL_STEPS, publicState, publicLeg, attribute, plan, nextState, inert, rangeOf, verifyRange, renderIncident, parseState, REVERT_BRANCH, evidence, notReproduced, failingStep, runRed, assess, LABEL, RED_POLICY } from "../train/red.mjs";
 import { validPlan, carriedLines, revertBody, openRevert } from "../train/revert.mjs";
+import { judgeIssues } from "../approved-target.mjs";
 import { milestoneProblems } from "../train/candidate-routes.mjs";
 import { runTrainRequeue } from "../train/requeue.mjs";
 import { sharedMacMembers } from "../train/shared-mac.mjs";
@@ -459,6 +460,62 @@ async function withIncident(x) {
 }
 const write = (x, plan) => openRevert({ gh: x.w.gh, reader: x.w.gh, plan, repo: "modelplan/modelplan", cwd: x.f.dir, pushUrl: x.remote, readRange: x.range });
 
+test("#3953: the revert gets an approval check after recording even if the opening check ran first", async (t) => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
+  const events = workflow.match(/\n  pull_request:\n(?:    #.*\n)*    types: \[([^\]]+)\]/)[1].split(", ");
+  for (const early of [true, false]) {
+    const x = writerFixture();
+    t.after(x.done);
+    const plan = await withIncident(x);
+    const incident = x.w.issues[plan.incident];
+    incident.html_url = "https://github.com/modelplan/modelplan/issues/" + plan.incident;
+    const checks = [];
+    let pr, merge;
+    const check = async (action) => {
+      if (!events.includes(action)) return;
+      const repository = {
+        ["p" + pr.number]: pr,
+        ["i" + plan.incident]: { ...incident, state: "OPEN", author: { __typename: "Bot", login: "github-actions" },
+          milestone: null, issueDependenciesSummary: { blockedBy: 0 }, blockedBy: { nodes: [] } },
+      };
+      globalThis.fetch = async () => Response.json({ data: { repository } });
+      const cwd = process.cwd();
+      try {
+        process.chdir(x.f.dir);
+        const verdicts = await judgeIssues([{ number: pr.number, head: merge, named: [] }], { env: { GITHUB_TOKEN: "test" } });
+        checks.push(verdicts.get(pr.number));
+      } finally { process.chdir(cwd); }
+    };
+    const { post, patch } = x.w.gh;
+    x.w.gh.post = async (path, body) => {
+      if (path.endsWith("/labels")) throw new Error("labels unavailable");
+      const result = await post(path, body);
+      if (path === "/pulls") {
+        const head = x.f.run("rev-parse", "HEAD");
+        merge = x.f.run("commit-tree", head + "^{tree}", "-p", plan.red, "-p", head, "-m", "PR merge");
+        pr = { ...body, number: result.number, state: "OPEN", headRefName: body.head, headRefOid: head,
+          isCrossRepository: false, author: { __typename: "User", login: "author" } };
+        if (early) await check("opened");
+      }
+      return result;
+    };
+    x.w.gh.patch = async (path, body) => {
+      const result = await patch(path, body);
+      if (path === "/pulls/" + pr.number) {
+        assert.notEqual(body.title, pr.title, "GitHub needs a real title change");
+        Object.assign(pr, body);
+        await check("edited");
+      }
+      return result;
+    };
+    await write(x, plan);
+    if (early) assert.match(checks[0].problems[0], /names no issue/);
+    else await check("opened");
+    assert.equal(checks.length, 2);
+    assert.equal(checks.at(-1).exempt, true, "the last check sees the recorded revert");
+  }
+});
+
 test("canary: one reviewed revert PR; repeated completions find and record it, never a second", async () => {
   const x = writerFixture();
   try {
@@ -903,10 +960,37 @@ test("#3765: both hosted failures name the same test without authorizing a rever
   assert.doesNotMatch(unclear, /runner|failed the same way twice/);
 });
 
-for (const fixture of ["51804167431", "synthetic-names"]) {
-  test("#3330: shared Mac incident " + fixture, async () => {
+test("#3957: different Go subtests do not prove repetition", async (t) => {
+  const { w, range } = seeded();
+  const logs = new Map();
+  for (const jobs of Object.values(w.jobs)) {
+    const job = jobs.find((j) => j.conclusion === "failure");
+    const step = job.steps.find((s) => s.conclusion === "failure");
+    step.started_at = "2026-12-27T01:00:00Z";
+    step.completed_at = "2026-12-27T01:01:00Z";
+    const subtest = job.run_attempt === 1 ? "hit" : "miss";
+    logs.set(job.id, [
+      "2026-12-27T01:00:30Z --- FAIL: TestPolicy (0.2s)",
+      "2026-12-27T01:00:30Z     --- FAIL: TestPolicy/" + subtest + " (0.1s)",
+    ].join("\n"));
+  }
+  t.mock.method(globalThis, "fetch", async (url) => new Response(logs.get(Number(url.split("/").at(-2)))));
+  const replay = async () => {
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), readRange: () => range });
+    return Object.values(w.issues)[0].body;
+  };
+  const report = await replay();
+  assert.match(report, /test failure: TestPolicy/);
+  assert.doesNotMatch(report, /failed the same way twice|TestPolicy\/(?:hit|miss)/);
+  for (const [id, log] of logs) logs.set(id, log.replace("/hit", "/miss"));
+  assert.match(await replay(), /TestPolicy \(failed the same way twice\)/);
+});
+
+for (const fixture of ["51804167431", "synthetic-names", "HTTP 503", "incomplete"]) {
+  test((fixture === "HTTP 503" || fixture === "incomplete" ? "#3957" : "#3330") + ": shared Mac incident " + fixture, async () => {
+    const unreadable = fixture === "HTTP 503" || fixture === "incomplete";
     const { run, job, annotations, synthetic } = JSON.parse(fs.readFileSync(
-      new URL("./fixtures/train-red-" + fixture + ".json", import.meta.url)));
+      new URL("./fixtures/train-red-" + (unreadable ? "synthetic-names" : fixture) + ".json", import.meta.url)));
     const sha = run.head_sha;
     const w = world({ runs: [{ ...trainRun(run.id, sha, run.run_attempt), ...run }] });
     // Supply the passing checks and an identical first failure to give attribution
@@ -931,8 +1015,15 @@ for (const fixture of ["51804167431", "synthetic-names"]) {
     w.jobs[run.id + "#2"] = [failed(2)];
     w.commitPulls[sha] = [merged(12, sha, "seed-gui-regression")];
     const pages = w.gh.pages;
-    w.gh.pages = async (path) => path === "/check-runs/" + job.id + "/annotations"
-      ? { items: annotations, complete: true } : pages(path);
+    const firstJob = w.jobs[run.id + "#1"].find((j) => j.name === job.name);
+    w.gh.pages = async (path) => {
+      if (path === "/check-runs/" + job.id + "/annotations") return { items: annotations, complete: true };
+      if (unreadable && path === "/check-runs/" + firstJob.id + "/annotations") {
+        if (fixture === "HTTP 503") throw new Error("HTTP 503");
+        return { items: annotations, complete: false };
+      }
+      return pages(path);
+    };
     const plan = await runRed({ gh: w.gh, incidentOn: true, revertOn: true, tools: tools([sha, G]),
       readRange: () => [{ sha, files: culpritPr.files }] });
     assert.equal(plan, null);
@@ -952,6 +1043,10 @@ for (const fixture of ["51804167431", "synthetic-names"]) {
     assert.doesNotMatch(report, /runner, admission or setup problem|no product failure|Cannot open/);
     if (synthetic) {
       assert.match(report, /cockpit-spi-tests \| test failure: ExampleTests\.test_load, ExampleTests\.test_mount/);
+      if (unreadable) {
+        assert.match(report, /repetition unknown/);
+        assert.doesNotMatch(report, /failed the same way twice/);
+      }
     } else {
       assert.equal(annotations.length, 30);
       assert.equal(annotations.filter((a) => a.annotation_level === "failure" &&

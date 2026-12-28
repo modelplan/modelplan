@@ -256,6 +256,10 @@ func parseZai(r zaiResponse, now time.Time) codexbarEntry {
 				used = &percentage
 			}
 		}
+		if mcpRemaining != nil && *mcpRemaining == 0 {
+			full := 100.0
+			used = &full
+		}
 		if used == nil {
 			e.Error = "unsupported quota entry"
 			return e
