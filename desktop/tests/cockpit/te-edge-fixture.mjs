@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { withQuotaDisplay } from './quota-display-fixture.mjs';
+import { resetEvent, scene, sub, win } from './quota-states-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
@@ -227,7 +228,29 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (scenario === 'alerts-keychain-busy') {
+  if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
+    // The wire reports 300 of 300 requests used as zero remaining, with full indicating paid extra use.
+    const paid = scenario !== '30d-overage-off';
+    const announced = scenario === '30d-announced-monthly';
+    const month = win('month', { left: 0, full: paid, reset: at(5 * 1440) });
+    const week = win('week', { reset: at(6 * 1440) });
+    const windows = [month];
+    if (scenario === '30d-hard-stop-then-paid') windows.unshift(win('five', { left: 0, reset: at(360) }));
+    if (announced) windows.unshift(week);
+    const plan = sub('copilot', { name: 'Copilot', ref: '0000000000000036', observed: at(-2), windows });
+    const plans = [plan];
+    if (!announced) plans.push(sub('claude', { observed: at(-2), windows: [week] }));
+    const resetEvents = announced ? [{
+      ...resetEvent('announced', at(2 * 1440), { rowId: plan.id }),
+      provider: plan.id, publishedAt: at(-10), expiresAt: at(7 * 1440),
+    }] : [];
+    const quota = scene(plans, { now: clock, resetEvents }).data;
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.resetEvents = resetEvents;
+    data.details.subscriptions = [];
+    withoutLedger(data);
+  } else if (scenario === 'alerts-keychain-busy') {
     const code = 'keychain_temporarily_unavailable';
     const account = row.accounts[0];
     const observedAt = at(-1440);
@@ -317,7 +340,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
-  } else if (['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
+  } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed'].includes(scenario)) {
     const used = scenario === 'models-nine' ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
@@ -371,7 +394,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (200 + index).toString(16).padStart(16, '0'),
       subscriptionRef: data.subscriptions[index % data.subscriptions.length].subscriptionRef,
       source: data.projection.rows[index % data.subscriptions.length].id,
-      model: model.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
+      model: model.id, effort: scenario === 'models-current-high' && index === 0 ? 'high' : 'medium',
+      projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
     }));
     if (scenario === 'models-empty-range' || scenario === 'models-unscored-range') {
       data.details.publication.models = [];

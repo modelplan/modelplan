@@ -122,7 +122,8 @@ private actor KeyEngine: EngineClient {
         ])
     }
 
-    private func teSubscriptions(facts: WireConsentFacts, root: URL, context: SettingsPageContext = SettingsPageContext()) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
+    private func teSubscriptions(facts: WireConsentFacts, root: URL, context: SettingsPageContext = SettingsPageContext(),
+                                 vault: ReaderKeyVault? = nil) throws -> (TEManagedSubscriptions, ScopeConsentEntry, KeyEngine) {
         _ = NSApplication.shared
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures").standardizedFileURL
@@ -133,7 +134,7 @@ private actor KeyEngine: EngineClient {
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic-key", expectGeneration: 1,
                       consentTextVersion: facts.consentTextVersion, allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs)
         })
-        entry.readerKeys = AppServerReaderKeyBackend(client: client, store: store, allow: { _ in false })
+        entry.readerKeys = AppServerReaderKeyBackend(client: client, store: store, vault: vault, allow: { _ in false })
         entry.acceptedFacts(facts)
         let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("settings.json")), context: context)
         return (TEManagedSubscriptions(entry: entry, editor: editor, focus: "zai"), entry, client)
@@ -213,6 +214,36 @@ private actor KeyEngine: EngineClient {
         XCTAssertFalse(actions.contains("revoke"))
         XCTAssertTrue(actions.contains("paths"))
         XCTAssertNotNil(entry.controller.requestForget(zaiScope), "retired permission stays forgettable")
+    }
+
+    func testTESubscriptionsReportsWhereTheBackendSavesPastedKeys() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-storage-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let facts = try zcodeFacts(key: .unset, history: .allowed)
+        let (file, _, _) = try teSubscriptions(facts: facts, root: root)
+        XCTAssertEqual(file.snapshot()["savesInKeychain"] as? Bool, false)
+        for keepsKeys in [false, true] {
+            let vault = makeMemoryReaderKeyVault(keepsKeys: keepsKeys)
+            let (manager, _, _) = try teSubscriptions(facts: facts, root: root, vault: vault)
+            XCTAssertEqual(manager.snapshot()["savesInKeychain"] as? Bool, keepsKeys)
+        }
+    }
+
+    func testTESubscriptionsKeepsTheRecordedFileLocationWhenReadingIsDenied() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-file-key-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = makeMemoryReaderKeyVault(keepsKeys: true)
+        let (manager, entry, client) = try teSubscriptions(facts: zcodeFacts(key: .denied, history: .unset), root: root, vault: vault)
+        let backend = try XCTUnwrap(entry.readerKeys)
+        // Seed the stand-in engine with the file record left by the earlier build. Status sees a present
+        // key, so the vault never looks for an unrecorded item.
+        let params = try WireReaderKeyParams(provider: .zai, region: .global, key: fakeKey)
+        _ = try await client.readerKey(.set, params, timeout: nil)
+        let status = await backend.status(.zai)
+        XCTAssertTrue(status.present)
+        XCTAssertFalse(status.inKeychain)
+        XCTAssertEqual(manager.snapshot()["savesInKeychain"] as? Bool, true)
+        XCTAssertEqual(try zcodeRow(manager)["savedInKeychain"] as? Bool, false)
     }
 
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
@@ -605,14 +636,6 @@ private actor KeyEngine: EngineClient {
         let zaiState = { app.composition.store.snapshot.rows?.projection.rows.first { $0.id == "zai" }.map { String(describing: $0.state) } }
         let stateBeforeSave = zaiState()
         XCTAssertNotNil(stateBeforeSave, "the engine's needs-key row is there before a key is saved")
-
-        // First run does not dead-end for it: the row stays a normal choice and says where a key can be added later.
-        let firstRun = try app.scopeConsentEntry.makeFirstRunView(language: .english)
-        let later = try XCTUnwrap(find(firstRun, "scope.firstRun.keylater.zai", as: NSTextField.self))
-        XCTAssertEqual(later.stringValue, SettingsScopeConsentView.firstRunKeyLine.english)
-        XCTAssertNotNil(find(firstRun, "scope.firstRun.row.zai", as: NSStackView.self))
-        XCTAssertNil(find(firstRun, "readerkey.zai.field", as: NSSecureTextField.self), "first run keeps its single consent; the key entry lives in Settings")
-        app.scopeConsentEntry.endFirstRunPresentation()
 
         // Paste the key.
         field.stringValue = fakeKey

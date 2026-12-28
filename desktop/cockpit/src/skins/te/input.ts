@@ -127,6 +127,7 @@ export function act(c: TE, action: string, button?: HTMLButtonElement) {
     return;
   }
   if (action === 'all' || action === 'next') {
+    c.glanceOffset = undefined;
     // Q18: paging leaves a time being previewed where it is (TS §9 lists no path that ends a preview by paging).
     if (action === 'next') c.gap = null; else resetTape(c);
     c.scope = 'all';

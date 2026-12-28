@@ -75,6 +75,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
     func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
@@ -84,7 +85,9 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
 
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
+    func testHostedDesignCapture3229() async throws { try await edgeCaptures("quota-counted-used") }
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
+    func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
@@ -104,8 +107,16 @@ extension G1SettingsJourneys {
             let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "quota-status" {
+                if area == "month-strip" {
+                    for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-status" {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-payg" {
+                    for variant in ["quota-payg-alone", "quota-payg-shared"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-rows" {
@@ -135,6 +146,21 @@ extension G1SettingsJourneys {
                     images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                    #if MODELPLAN_COUNTED_USED_GLANCE
+                    if area == "quota-counted-used" {
+                        for size in ["four", "eight"] {
+                            let name = "quota-counted-used-glance-\(size)-\(suffix)"
+                            let png = try TEGlanceFaceTests.countedUsedPNG(size, chinese: locale == "zh-CN", dark: dark)
+                            let file = name + ".png"
+                            try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
+                            images.append([
+                                "scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
+                                "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
+                                "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
+                            ])
+                        }
+                    }
+                    #endif
                 }
                 // #3293: each state of records that match no account has its own app, so that the Deck's keys match its rows.
                 let unconfirmed = ["usage": ["usage-unconfirmed-mixed", "usage-unconfirmed-only", "usage-unconfirmed-all"],
@@ -237,10 +263,47 @@ extension G1SettingsJourneys {
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
+      if (scene === 'quota-payg-alone' || scene === 'quota-payg-shared') {
+        const key = rows.find(row => row.name.en === 'Gemini CLI');
+        const { subscriptionRef, observedAt, freshUntil } = key.accounts[0];
+        const account = {
+          kind: 'api', route: 'api_key_api', subscriptionRef, accountLocator: subscriptionRef,
+          plan: { id: 'api', name: { en: 'Pay as you go', zh: '按量付费' } },
+          beta: false, valueState: 'current', observedAt, freshUntil, windows: [], lastFailure: null,
+          credits: { unit: 'money', balance: 12.5, currency: 'CNY', observedAt, displayUntil: at(1440) },
+          quotaDisplay: [{
+            state: 'normal', available: true, payAsYouGo: true, readingUsable: true,
+            order: '110000000000000000.00', cells: [{}, {}], windows: [],
+            balance: { label: { en: 'Wallet balance', zh: '钱包余额' }, amount: { en: '¥12.50', zh: '¥12.50' },
+              read: { en: 'last read ' + observedAt.slice(11, 16), zh: '上次成功 ' + observedAt.slice(11, 16) } }
+          }]
+        };
+        key.accounts = [account];
+        const member = data.subscriptions.find(item => item.subscriptionRef === subscriptionRef);
+        // The Deck fixture adds the engine display to the projected rows after copying their accounts.
+        for (const row of rows) {
+          const current = row.accounts[0];
+          data.subscriptions.find(item => item.subscriptionRef === current.subscriptionRef).accounts[0].account = current;
+        }
+        const history = data.history.subscriptions.find(item => item.subscriptionRef === subscriptionRef);
+        history.usage.today = { ...history.usage.today, estimatedUsd: 1.5 };
+        history.usage.recent7d = { ...history.usage.recent7d, estimatedUsd: 4.25 };
+        if (scene === 'quota-payg-alone') {
+          data.projection.rows = [key];
+          data.subscriptions = [member];
+          data.history.subscriptions = [history];
+          data.history.sources = [key.id];
+          const today = data.history.usage.today;
+          today.sessions = today.sessions.filter(session => session.subscriptionRef === subscriptionRef);
+          today.sessionCount = today.sessions.length;
+        }
+        return data;
+      }
+      const countedUsed = scene === 'quota-counted-used';
       const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
-      rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : scene === 'quota-all-spare-resets' ? 3 : 4;
-      if (noUsage) rows.length = 2;
+      rows.length = single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
+        countedUsed || scene === 'quota-all-spare-resets' ? 3 : 4;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
       const reserve = single || scene === 'quota-all-spare-resets';
       data.details.subscriptions = [];
@@ -259,7 +322,7 @@ extension G1SettingsJourneys {
         account.credits = null;
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
-        const kept = failed || scene === 'rows-old';
+        const kept = failed || scene === 'rows-old' || countedUsed && index === 2;
         const age = scene === 'quota-all-failed' ? [20, 1440, 4320, 1][index] : kept ? 80 : 1;
         const observed = at(-age);
         const code = index === 2 ? 'login_expired' : 'network';
@@ -270,7 +333,7 @@ extension G1SettingsJourneys {
           row.reason = { code: failed ? code : 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
         }
         const windows = account.windows.slice(0, 2);
-        if (single || scene === 'quota-all-named-countdown') {
+        if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
           const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
@@ -286,6 +349,12 @@ extension G1SettingsJourneys {
             observedAt: observed, current: !kept, resetsAt: reset, validUntil: reset, displayUntil: reset });
           delete window.expiresAt;
         }
+        if (countedUsed) {
+          // The first subscription has a full bar, an empty extra bar and 80% left in five hours.
+          const remaining = [[80, 100, 0], [62, 48], [75, 60]][index];
+          windows.forEach((window, position) => { window.remainingPercent = remaining[position]; });
+          windows[0].resetsAt = windows[0].validUntil = windows[0].displayUntil = at(60);
+        }
         account.windows = windows;
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
@@ -294,6 +363,14 @@ extension G1SettingsJourneys {
             [0, 1].map(position => windows[position] ? { windowId: windows[position].id } : {}),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
+        if (countedUsed && kept) Object.assign(display, { available: false, readingUsable: false });
+        if (countedUsed && index === 1) {
+          const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: limiting,
+            observedAt: observed, runsOutAt: at(180), pace: 'tight', basis: 'recent-rate' };
+          data.details.forecasts = data.projection.forecasts = [forecast];
+          display.state = 'runs_out';
+          Object.assign(display.windows[1], { state: 'runs_out', runsOutAt: forecast.runsOutAt });
+        }
         if (reserve) {
           const expiry = at(7 * 1440);
           const cards = { state: 'complete', count: 1, earliestExpiresAt: expiry, truncated: false,
@@ -476,7 +553,8 @@ extension G1SettingsJourneys {
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
-        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "no-usage-source"
+        let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
+            || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
@@ -490,7 +568,8 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver,
+                                 profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
+                                 size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -510,6 +589,10 @@ extension G1SettingsJourneys {
         }
         owner.coordinator = coordinator
         coordinator.updateAppearance(owner.appearance)
+        if area.hasPrefix("30d-") {
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(.thirtyDays)
+        }
         let client = EdgeRouteClient()
         coordinator.bind(client: client)
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
@@ -561,6 +644,13 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
+        case "quota-counted-used":
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
+            try await waitDOM("!!document.querySelector('.te-home-usage-value .te-used-percent') && !!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")
+            images.append(try await image("quota-counted-used-all"))
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelectorAll('.te-home-window-row .te-used-percent').length === 3")
+            images.append(try await image("quota-counted-used-single"))
         case "no-usage-source":
             let prefix = "deck-no-usage-source-"
             try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage] .te-home-line-two').length === 2")
@@ -578,6 +668,73 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelectorAll('[data-role=te-usage-rows] .te-usage-caption').length === 2")
             images.append(try await image(prefix + "usage"))
+        case "30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly":
+            let lever = try XCTUnwrap(mount.input.parts["range-lever"])
+            let tape = "document.querySelector('[data-role=quota-tape][data-range=\"30d\"]')"
+            let announced = area == "30d-announced-monthly"
+            let hardStop = area == "30d-hard-stop-then-paid"
+            let paid = area != "30d-overage-off"
+            let lane = "\(tape)?.querySelector('.te-tape-lane:has(.te-tape-\(paid ? "metered" : "unavailable"))')"
+            let boundary = announced ? 22.5 : 56.3
+            func waitForStrip() async throws {
+                try await g1Wait("30-day range lever") {
+                    mount.input.canUse(lever) && mount.lastFrame?.sliderPosition == 2 && !deck.engineBusy
+                }
+                try await waitDOM("""
+                    (() => {
+                      const lane = \(lane);
+                      const included = lane?.querySelector('.te-tape-available');
+                      if (!included || Math.abs(Number(included.getAttribute('x')) - \(boundary)) > 0.1) return false;
+                      const tick = lane.querySelector('.te-tape-reset');
+                      if (\(announced)) {
+                        return !tick && \(tape).querySelectorAll('.te-tape-announced[data-confirmed=false]').length === 2;
+                      }
+                      const reset = \(hardStop) ? 2.8 : 56.3;
+                      return tick && Math.abs(Number(tick.getAttribute('x1')) - reset) <= 0.1;
+                    })()
+                    """)
+            }
+            if !announced {
+                try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2 && \(tape)?.dataset.lanes === '2'")
+                try await waitForStrip()
+                if hardStop {
+                    try await waitDOM("\(lane)?.querySelector('rect')?.classList.contains('te-tape-unavailable') && Math.abs(Number(\(lane).querySelector('.te-tape-metered').getAttribute('x')) - 2.8) <= 0.1")
+                }
+                images.append(try await image("deck-" + area + (hardStop ? "" : "-all")))
+            }
+            if !hardStop {
+                try await press("key-sub-1")
+                try await waitDOM("!!document.querySelector('[data-role=quota-home-window-scroll]') && \(tape)?.dataset.lanes === '\(announced ? 2 : 1)'")
+                try await waitForStrip()
+                if area == "30d-overage-paid" && !dark {
+                    _ = try await web.evaluateJavaScript("""
+                        const band = \(lane).querySelector('.te-tape-metered');
+                        const box = band.getBoundingClientRect();
+                        localStorage.setItem('te-tape-hover-help', '1');
+                        band.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse',
+                          clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
+                        """)
+                    let legend = locale == "en-US" ? "Available, pay-as-you-go" : "按量付费可用"
+                    try await waitDOM("document.querySelector('[data-role=te-tape-legend]:not([hidden])')?.textContent.includes('\(legend)')")
+                }
+                images.append(try await image("deck-" + area))
+            }
+        case "quota-payg-alone", "quota-payg-shared":
+            let shared = area == "quota-payg-shared"
+            let slot = shared ? 4 : 1
+            try await waitDOM("document.querySelector('[data-role=te-subscription][data-act=\"\(slot - 1)\"]')?.ariaLabel.includes('Gemini CLI')")
+            try await press("key-sub-\(slot)")
+            try await waitDOM("!!document.querySelector('[data-role=quota-home-balance]')")
+            try await waitDOM("""
+                ['today', '7d'].every(range => {
+                  const row = document.querySelector('[data-role=quota-home-single-usage][data-range="' + range + '"]');
+                  const link = row?.querySelector('button[data-act=page1]');
+                  return !!link && row.querySelector('.te-home-usage-value b')?.textContent.startsWith('$')
+                    && link.parentElement.textContent.includes('%') === \(shared);
+                })
+                """)
+            XCTAssertEqual(window.frame.size, NSSize(width: 580, height: 528))
+            images.append(try await image("deck-" + area))
         case "quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets":
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
@@ -905,6 +1062,22 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-wide-gain"))
             try await comparisonTable("models-no-speed", gain: "+3%", columns: 2, reasons: 2)
             images.append(try await image("deck-models-no-speed"))
+            fixture = try edgeData("models-current-high", clock: clock)
+            coordinator.refresh()
+            try await g1Wait("current H ready for preview") {
+                mount.lastFrame?.currentTier?.rawValue == "H" && mount.input.knob.shown == .high &&
+                mount.input.canUse(knob) && !deck.engineBusy
+            }
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            let marker = locale == "en-US" ? "now H" : "当前 H"
+            try await waitDOM("""
+                document.querySelector('.te-compare-head .te-badge')?.textContent.endsWith('XH') &&
+                document.querySelectorAll('.te-comparison > div').length === 3 &&
+                Array.from(document.querySelectorAll('.te-comparison > div')).every(column =>
+                    column.querySelector('em')?.textContent === '\(marker)' &&
+                    column.querySelector('small')?.textContent.startsWith('\(vs)H · '))
+                """)
+            images.append(try await image("deck-models-current-h-preview-xh"))
         case "models-off-dock":
             try await press("key-page-models")
             let knob = try XCTUnwrap(mount.input.parts["knob"])

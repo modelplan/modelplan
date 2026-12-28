@@ -268,13 +268,14 @@ Rollback is to restore the main push trigger in `train.yml` and disable the cade
 
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac only for a train dispatched with `owner_gui`
 (see below) and `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, a
-normal train requests **six hosted Macs** and an `owner_gui` train four.
+normal train requests **five hosted Macs** and an `owner_gui` train four. The ordinary train schedules U11 and the
+hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
 | `hosted-mac-checks-v2` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code, notices, cockpit SPI tests and official Dock geometry |
 | `hosted-mac-evidence-v3` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence, packaged app smoke and the neutral build |
-| Separate hosted jobs | U11 native and native-headless (when the owner pool is unavailable) |
+| Separate hosted jobs | U11 native, hosted GUI (ordinary trains) and native-headless (when the owner pool is unavailable) |
 
 The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
 A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
@@ -314,8 +315,9 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-A normal train never asks for the owner GUI Mac (#3250): `train-native` and `train-perf` run on hosted Macs, whatever the
-runner inventory or `MAC_POOL_INVENTORY` say. The train has no pool choice and reads no inventory for these legs.
+A normal train never asks for the owner GUI Mac (#3250). Its hosted `train-native` starts after `hosted-u11-native`,
+even if U11 failed or got no runner. The owner route starts after the plan. Neither route reads inventory for these legs.
+At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
 
 A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
 to that Mac: it sends both GUI legs of that one train there, and again in a rerun. A queued job waits for the Mac. While the
@@ -331,10 +333,11 @@ A release reservation (below) dispatches the same train. Recovery from hosted mi
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
 | `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
-| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report | A passing measurement on owner hardware |
+| `train-perf` | Daily WP-17 report on `macos-15` outside the train | A passing measurement on owner hardware |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
-train and holds `green` back from no commit. A missing, skipped, unfinished, wrong-commit or wrong-runner job still does. A
+train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Owner trains and older
+trains still require the measurement job. A missing, skipped, unfinished, wrong-commit or wrong-runner required job fails the train. A
 failure is told in the train's summary and check, and the sweep below opens or updates one `TRAIN-PERF-FAILED` issue (label
 `train-perf-failed`). The measurement stays owed until an owner Mac measures a pass at that commit; `verify` marks a failed one
 `FAILED on owner hardware`.
@@ -915,6 +918,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 2. **`mac / build`** (`macos-15` with the image's default Xcode, Swift 6.1, named in the run summary; only the main train, after
    the merge, judges the newest Xcode) checks again that the head is
    current and the pull request is open, and not back in draft unless the label `pictures` or a hand start asks for it.
+   It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
    It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
@@ -928,7 +932,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 `desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the
 pull request changes. A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.
 
-- **Selection.** `gui_test_selection.py types` reads the diff against the merge base. A type counts when a changed or removed line
+- **Selection.** `gui_test_selection.py types` reads the diff from the live base to the merged checkout. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
   (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed scene that shows a row, picks the classes that read
@@ -947,7 +951,7 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   selected class that is missing from the built suite is an error. A selected class, or a single test of it, that did not run is
   refused, unless `main` gives a reason: it is in an `ownerGui` class, in the Rocket report, in `preexistingSkip`, or behind a build flag that
   `gui-left-out.json` names. The result line names up to five per reason, the log all of them, and a refused one always by name. A class that did not fit into the time cap is a warning.
-- **Branches from before this rule.** The workflow comes from the merge with `main`, the scripts from the head. When the head's
+- **Branches from before this rule.** The job reads the partition script from the merged checkout. When its
   `native_test_partition.py` has no `--left-out-ref`, the job runs as it did before, without the pins and the CLIs, and says
   "merge main to get the rule of #3053".
 - **A new reason lands first.** The job reads these lists from `main`, so a pull request cannot excuse its own class or test. A new opt-in
@@ -970,7 +974,7 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
 **What the gate asks for.** For a head that needs the Mac, `modelplan-gates` requires the status `mac-compile` and,
 because that status comes right after the build, the success of the newest `mac / build` job of this pull request and
 head that did something. The build attempt records `main:<sha>` or `parent:<sha>` with the full comparison SHA in its
-`Mac comparison base` step. Both the planner and the gate require that step to have succeeded for the current
+`Mac comparison base` step. The adjacent merge step names the full head and live base SHAs. Both the planner and the gate require the comparison step to have succeeded for the current
 comparison. A missing or different record requires a new build. A later run that built nothing does not replace a failed one. A `mac-compile` success that the
 owner compile Mac posted (`mac-compile.yml`) counts where no `mac / build` job exists for the head; it never clears a
 failed one.

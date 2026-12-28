@@ -81,7 +81,7 @@ import XCTest
     }
 
     /// macrevb-1096-3 (D324): the auto-hide sliver is ordered in but shows no ring, so the resource sampler treats the
-    /// widget as hidden (60 s); only the expanded widget samples every 10 s.
+    /// widget as hidden (no samples); only the expanded widget samples every 10 s.
     func testAutoHideSliverDoesNotCountAsAShownWidget() async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("dock-resource-sliver-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
@@ -114,7 +114,7 @@ import XCTest
         let placement = try XCTUnwrap(dock.edgePresentation?.placement)
         XCTAssertEqual(dock.edgePresentation?.state, .sliver)
         XCTAssertFalse(dock.isWidgetShown, "the sliver shows no ring")
-        XCTAssertEqual(ResourceCadence.interval(host.visibility), ResourceCadence.hidden, "sliver with the cockpit closed: 60 s")
+        XCTAssertNil(ResourceCadence.interval(host.visibility), "sliver with the cockpit closed: no sampling")
 
         pointer = CGPoint(x: placement.wakeFrame.midX, y: placement.wakeFrame.midY)
         dock.refreshPresence()
@@ -127,7 +127,7 @@ import XCTest
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.reveal(300))
         XCTAssertEqual(dock.edgePresentation?.state, .sliver)
         XCTAssertFalse(dock.isWidgetShown, "collapsed again to the sliver")
-        XCTAssertEqual(ResourceCadence.interval(host.visibility), ResourceCadence.hidden)
+        XCTAssertNil(ResourceCadence.interval(host.visibility))
         XCTAssertEqual(reported, [true, false])
     }
 }

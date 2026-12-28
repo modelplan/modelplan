@@ -192,6 +192,9 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
   }
   v.state = "fail";
+  // #3757: only a successful ordinary plan can omit the report. Older trains lack this step.
+  const ordinary = run.event === "workflow_dispatch" && plan?.head_sha === sha && plan.run_id === run.id &&
+    plan.status === "completed" && plan.conclusion === "success" && Array.isArray(plan.steps);
   const failedJobs = new Set(current.filter((j) => j.outsideChecks).map((j) => j.shared));
   for (const job of failedJobs) {
     v.failed.push({ key: job, cls: "infrastructure", why: "shared job failed outside its named checks" });
@@ -211,6 +214,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (missed && trainUnstarted(missed)) { mine = [owner]; row.attempt = owner.run_attempt; row.hostedMiss = missed.id; row.job = owner.name; }
     }
     if (mine.length !== 1) {
+      const markers = ordinary && leg.ordinaryPlanStep ? plan.steps.filter((s) => s.name === leg.ordinaryPlanStep) : [];
+      if (!found.length && leg.report && !carried.some(match) &&
+          markers.length === 1 && markers[0].conclusion === "success" &&
+          v.legs.some((l) => l.key === "native" && l.deferred)) {
+        Object.assign(row, { report: true, deferred: true });
+        v.deferred.push(leg.key);
+        continue;
+      }
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
     }

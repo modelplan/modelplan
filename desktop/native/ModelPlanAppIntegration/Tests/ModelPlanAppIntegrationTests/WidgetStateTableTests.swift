@@ -54,6 +54,7 @@ import ModelPlanWire
         "card-announced-reset": "needs a publication-backed reset event",
         "card-confirmed-reset": "the table gives a time placeholder",
         "card-reset-on-account": "the table gives a time placeholder; DesignCapture3051 checks the rendered words",
+        "card-arrived-reset": "the shared native scenes lack both announced and confirmed account arrivals",
         "card-long-names": "truncation is pixels; the table gives a name placeholder",
         "strip-rest": "width and motion need a window",
         "strip-hover": "pointer dwell needs a window",
