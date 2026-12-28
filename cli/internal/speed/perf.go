@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/tokenacct"
 )
 
@@ -29,8 +30,8 @@ import (
 const (
 	PerfKeep = 35 * 24 * time.Hour // a 30-day view stays complete on any day
 	// Parsers and the validity rule of a generation sample; rows of different ones never merge.
-	ParserCodex   = "codex-rollout/1"
-	ParserClaude  = "claude-transcript/1"
+	ParserCodex   = historysource.CodexRolloutV1
+	ParserClaude  = historysource.ClaudeTranscriptV1
 	EligibilityV1 = "gen-v1"
 )
 
@@ -251,7 +252,7 @@ func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
 	if l.SchemaVersion < 3 {
 		// ZC-1b: before schema 3 ZCode usage was recorded with no verified account and no mark saying so.
 		for i := range l.Sessions {
-			if s := &l.Sessions[i]; s.Source == "zcode" && s.SubscriptionRef == "" {
+			if s := &l.Sessions[i]; s.Source == legacyZCodeSource && s.SubscriptionRef == "" {
 				s.Unbound = true
 			}
 		}

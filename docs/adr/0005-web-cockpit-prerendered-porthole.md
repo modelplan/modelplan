@@ -2,6 +2,8 @@
 
 Status: accepted by the owner on 2026-10-29.
 
+> **Porthole removed (#2524, 2026-12-25).** The Rocket skin and its porthole (stills, live 3D and the asset pack) were deleted. The web-cockpit and bridge decision stands; the porthole text below is history.
+
 ## Context
 
 The cockpit was being redrawn in AppKit and Core Animation from a web prototype, with a separate native↔web bridge for the three.js porthole: still cache, capture admission, deadlines and occlusion. The cockpit fell 2–4 days behind, and the art drifted. An early test showed the live 3D porthole holding hundreds of MB. Destroying one shared WKWebView would also destroy the instruments, and WebKit does not guarantee that memory returns.

@@ -172,7 +172,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     if (row && !selected && !visibleRefs.has(row.id)) return '';
     if (row) listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
     const toolRow = row ?? selected;
-    const tool = toolRow ? (appearance.locale === 'en' ? toolRow.row.name.en : toolRow.row.name.zh) : session.source;
+    const name = toolRow?.row.name ?? providerCatalogue.providers.find(provider => provider.id === sessionTool(session.source));
+    const tool = (appearance.locale === 'en' ? name?.en : name?.zh) ?? session.source;
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
@@ -223,7 +224,8 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   // Imports and background reviews have no listed session: without a session count the label names records.
   const unboundLabel = (n: number, atLeast = false) => {
     if (!n) return words.unboundHistory;
-    const label = atLeast ? words.unboundAtLeast : n === 1 ? words.unboundOne : words.unboundCount;
+    if (atLeast) return words.unboundAtLeast(n);
+    const label = n === 1 ? words.unboundOne : words.unboundCount;
     return label.replace('{n}', String(n));
   };
   const group = selected && unbound.length ? `<div class="te-where-unconfirmed" role="heading" aria-level="3">

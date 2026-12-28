@@ -283,7 +283,7 @@ private extension HardwareInputEvent {
 private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
-          currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
+          knobLadder: knobLadder, currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
           fallbackTier: fallbackTier,
           sliderPosition: sliderPosition, sliderPreview: sliderPreview, a11ySummary: a11ySummary, focus: focus, inputLock: inputLock, tour: tour)
   }

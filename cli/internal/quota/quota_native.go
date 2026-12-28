@@ -77,7 +77,7 @@ func nativePrivacyAllows() bool {
 }
 
 func legacyNativeReader(p Paths, provider string) bool {
-	n := nativeReaders[provider]
+	n := nativeFor(provider)
 	if n == nil {
 		return true
 	}
@@ -111,7 +111,7 @@ type readerAdapter interface {
 type routeSelector interface{ SelectedRoute(Paths) string }
 
 // accountCollector is implemented by an adapter that owns its account snapshot, lock and read budget
-// instead of sharing the native cache: its Read returns nil and it has no nativeReaders entry.
+// instead of sharing the native cache: its Read returns nil and it has no shared reader.
 type accountCollector interface {
 	CollectAccount(context.Context, Paths, time.Time) error
 }
@@ -143,26 +143,27 @@ func registerReaderAdapter(adapter readerAdapter) {
 		panic("invalid reader adapter routes: " + err.Error())
 	}
 	readerAdapters[vendor] = adapter
-	if reader != nil {
-		nativeReaders[vendor] = reader
-	}
 }
 
-// nativeReaders: the registry. A provider without one stays on CodexBar.
-var nativeReaders = map[string]*nativeReader{
-	"grok":       grokReader,
-	"gemini":     geminiReader,
-	"kimi":       kimiReader,
-	"cursor":     cursorReader,
-	"minimax":    minimaxReader,
-	"deepseek":   deepseekReader,
-	"opencodego": opencodegoReader,
-	"kiro":       kiroReader,
+func nativeFor(provider string) *nativeReader {
+	if adapter := readerAdapters[provider]; adapter != nil {
+		return adapter.Read()
+	}
+	return nil
+}
+
+// Account collectors own their snapshots and stay out of shared cache operations.
+func sharedReaders(yield func(string, *nativeReader) bool) {
+	for vendor, adapter := range readerAdapters {
+		if reader := adapter.Read(); reader != nil && !yield(vendor, reader) {
+			return
+		}
+	}
 }
 
 // NativeReader: the provider has a native reader, with its regions and default key variable.
 func NativeReader(provider string) (regions []string, keyEnv string, ok bool) {
-	n := nativeReaders[provider]
+	n := nativeFor(provider)
 	if n == nil {
 		return nil, "", false
 	}
@@ -317,7 +318,7 @@ func NativeDue(p Paths, now time.Time) bool {
 	if claudeSessionsDue(p, now) {
 		return true
 	}
-	for provider, n := range nativeReaders {
+	for provider, n := range sharedReaders {
 		if n.Managed != nil && managedDue(p, provider, now) {
 			return true
 		}
@@ -330,7 +331,7 @@ func NativeDue(p Paths, now time.Time) bool {
 			continue
 		}
 		newRoute := newZCodeRoute(p, x.Provider, now)
-		if (newRoute || antigravityRetryFor(p, x.Provider) || zaiTakeoverDue(p, x.Provider) || !FirstReadPaused(p, x.Provider)) && (nativeReaders[x.Provider].budgetDue(p.Cache, now) || newRoute) {
+		if (newRoute || antigravityRetryFor(p, x.Provider) || zaiTakeoverDue(p, x.Provider) || !FirstReadPaused(p, x.Provider)) && (nativeFor(x.Provider).budgetDue(p.Cache, now) || newRoute) {
 			legacy = append(legacy, x)
 		}
 	}
@@ -458,7 +459,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 	}
 	on = legacy
 	managed := []string{}
-	for provider, n := range nativeReaders {
+	for provider, n := range sharedReaders {
 		if (selected == nil || selected[provider]) && n.Managed != nil {
 			if _, allowed := readerAllowed(p, provider); allowed {
 				managed = append(managed, provider)
@@ -616,7 +617,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			return errors.New("consent changed; refresh stopped")
 		}
 		var e codexbarEntry
-		n := nativeReaders[x.Provider]
+		n := nativeFor(x.Provider)
 		named, stampScope, hidden, storeKey := hiddenNative(ctx, p, x, state.Fence())
 		keepHidden := func(named codexbarEntry) error {
 			if stampScope == "" {
@@ -908,7 +909,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			// subscription); the key itself is read on this Mac, never sent, logged or stored.
 			e.DetectedKeyRef = assignSubscription(p.Cache, zaiKeyBasis, detectedZaiKey(p, x), now)
 		}
-		if e.Status == "ok" && !hasManual && IdentityOff() {
+		if e.Status == "ok" && IdentityOff() && (!hasManual || x.Provider == toolid.OpenCodeGo && e.ManualKeyGeneration == 0) {
 			switch x.Provider {
 			case toolid.OpenCodeGo:
 				s.OpenCodeKeyCheck = newNativeKeyCheck(nativeKeyBasis(x, stampScope), key)
@@ -1228,8 +1229,8 @@ func isEntitlementError(r io.Reader) bool {
 }
 
 func nativeProviderIDs() []string {
-	ids := make([]string, 0, len(nativeReaders))
-	for id := range nativeReaders {
+	ids := make([]string, 0, len(readerAdapters))
+	for id := range sharedReaders {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -1258,7 +1259,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 	// Sorted, so the report (and every snapshot built from it) has one order; map order
 	// changed the sources between identical reads and published a new snapshot (G3-147).
 	for _, provider := range nativeProviderIDs() {
-		if n := nativeReaders[provider]; n.Managed != nil && !legacySelections[provider] {
+		if n := nativeFor(provider); n.Managed != nil && !legacySelections[provider] {
 			if _, pending := PolicyPending(provider); pending {
 				if p.ReaderAccess == nil {
 					// Legacy cache-only readers report the veto only when a retained capture
@@ -1299,7 +1300,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 		}
 	}
 	for _, x := range ss {
-		if n := nativeReaders[x.Provider]; n != nil && !legacyNativeReader(p, x.Provider) {
+		if n := nativeFor(x.Provider); n != nil && !legacyNativeReader(p, x.Provider) {
 			continue
 		}
 		if x.Backend != BackendNative {
@@ -1393,7 +1394,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				basis = "cursor-auth"
 			}
 			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
-				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
+				Cards: liveCards(e.Cards, now), ResetCards: accountResetFacts(rows.ResetCardZCodeAccount, e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		if x.Provider == "zai" && x.Blocked == "" && st.Status == "missing" && st.ErrorCode == "" {
 			switch state, _ := zaiPendingRefresh(p, zaiSelectedSource(p), now); state {
@@ -1518,7 +1519,13 @@ func (s *nativeSnap) nativeJoin(p Paths, x Selection, e codexbarEntry, ok bool, 
 	if x.Provider == "zai" {
 		g, granted := p.ReaderAccessGrant(x.Provider)
 		login := zcodeLoginRoute(p, x.Provider)
-		_, pasted, err := p.pastedKey(x.Provider)
+		var pasted bool
+		var err error
+		if p.diagnosticsOnly {
+			pasted = !p.ZaiPastedKeyPassed && ManualKeyPresent(p.Cache, x.Provider)
+		} else {
+			_, pasted, err = p.pastedKey(x.Provider)
+		}
 		switch {
 		case login:
 			ctx := productionReaderContext(context.Background(), p, x.Provider)
@@ -1786,7 +1793,7 @@ func KeychainGrantRead(ctx context.Context, p Paths, provider string, now time.T
 	if !nativePrivacyAllows() || ctx.Err() != nil {
 		return errors.New("personal readers are suspended")
 	}
-	if n, ok := nativeReaders[provider]; !ok || n.Managed == nil {
+	if n := nativeFor(provider); n == nil || n.Managed == nil {
 		return errors.New("no saved-login reader")
 	}
 	admission, err := consent.ReaderLockContext(ctx)
@@ -1803,7 +1810,7 @@ func KeychainGrantRead(ctx context.Context, p Paths, provider string, now time.T
 	}
 	profiles := g.Profiles
 	if len(profiles) == 0 {
-		profiles = nativeReaders[provider].Profiles()
+		profiles = nativeFor(provider).Profiles()
 	}
 	if len(profiles) != 1 {
 		return errors.New("unsupported profile selection")

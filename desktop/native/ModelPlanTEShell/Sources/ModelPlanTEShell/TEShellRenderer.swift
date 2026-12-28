@@ -79,12 +79,6 @@ public final class TEShellRenderer {
     TEShellDynamicUniforms.lampInk.withUnsafeBytes { ink in
       if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 3) }
     }
-    let windowInk = layout?.id == "settings"
-      ? TEWindowMaterial.ink(black: scene.uniforms["uNight"]?.first == 1)
-      : TEWindowMaterial.emptyInk
-    windowInk.withUnsafeBytes { ink in
-      if let storage = ink.baseAddress { enc.setFragmentBytes(storage, length: ink.count, index: 4) }
-    }
     enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     enc.endEncoding()
   }

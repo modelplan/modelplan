@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import Foundation
 import OSLog
 import CoreGraphics
@@ -207,7 +208,7 @@ struct DockHelpInteraction: Equatable {
     public private(set) var lastAppearanceError: Error?
     public var visibilityChanged: (() -> Void)?
     /// D324 / macrevb-1096-3: the widget's rings are on screen, i.e. the widget is expanded. The auto-hide sliver is
-    /// ordered in (`isVisible`) but shows no ring, so it does not count: the resource sampler then drops to 60 s.
+    /// ordered in (`isVisible`) but shows no ring, so it does not count toward resource sampling.
     public private(set) var isWidgetShown = false
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
@@ -328,6 +329,8 @@ struct DockHelpInteraction: Equatable {
         }
     }
     public var showSettings: (() -> Void)?
+    /// #2976: where the empty widget leads: the consent page while a tool waits, otherwise Settings.
+    public var showConsent: (() -> Void)?
     /// Widget context menu "Reset Position"; the app host supplies it.
     public var resetPosition: (() -> Void)?
     var openCardSourceURL: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
@@ -1435,10 +1438,10 @@ struct DockHelpInteraction: Equatable {
         }
         view.onEmptyAction = { [weak self, weak view] in
             guard let self, let view, self.permitted, !self.retired, !self.rendering,
-                  view.emptyStationRectForChecks != nil, let showSettings = self.showSettings else { return false }
-            // G3-136: a click (or press) also says why there is no data, next to the ring, while Settings opens.
+                  view.emptyStationRectForChecks != nil, let open = self.showConsent ?? self.showSettings else { return false }
+            // G3-136: a click (or press) also says why there is no data, next to the ring, while the window opens.
             if self.interactionView === view { self.showEmptyCard() }
-            showSettings(); return true
+            open(); return true
         }
         view.onEmptyHover = { [weak self, weak view] over in
             guard let self, let view, self.interactionView === view else { return }
@@ -2247,7 +2250,7 @@ struct DockHelpInteraction: Equatable {
               let panel, panel.isVisible else { detachedShadow?.detach(); return }
         let shadow = detachedShadow ?? TEOuterShadowPanel()
         detachedShadow = shadow
-        shadow.place(under: panel, radius: 9, cast: .floatingWidget)
+        shadow.place(under: panel, radius: 9, cast: .window(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)))
     }
     /// The card's shadow around the card's window where it is now. The TE card wears the shadow of the other TE
     /// windows; any other card takes the window server's.
@@ -3423,7 +3426,8 @@ struct DockHelpInteraction: Equatable {
         card.onOpenURL = nil
         card.onEnter = { [weak self] id, _ in
             guard let self, id == Self.emptyCardID, self.cardID == Self.emptyCardID, self.cardGeneration == token else { return }
-            self.dismissCard(); self.openSettings()
+            self.dismissCard()
+            if let showConsent = self.showConsent { showConsent() } else { self.openSettings() }
         }
         card.onDismiss = { [weak self] in
             guard let self, self.cardGeneration == token else { return }
@@ -3433,6 +3437,7 @@ struct DockHelpInteraction: Equatable {
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
+        if usesTEWidget { applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius) }
         do { try card.apply(content, style: style) } catch { dismissCard(); return }
         cardSize = card.frame.size
         guard createsNativePanels else { return }
@@ -3508,17 +3513,11 @@ struct DockHelpInteraction: Equatable {
         if usesTEWidget {
             style = DockCardStyle()
             // D24 card19HTML: ch6/fc6 shell, a nearly full-bleed pk6 recess and the 208 pt glass.
-            style.width = 240; style.plateRadius = Self.teCardRadius; style.showsActions = false
-            let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
-            style.background = dark ? NSColor(srgbRed: 35 / 255, green: 37 / 255, blue: 40 / 255, alpha: 1)
-                : NSColor(srgbRed: 209 / 255, green: 210 / 255, blue: 210 / 255, alpha: 1)
-            let glass: CGFloat = dark ? 6 : 10
-            style.window = NSColor(srgbRed: glass / 255, green: glass / 255, blue: (glass + 1) / 255, alpha: 1)
-            style.windowRadius = 5.5
+            style.width = 240; style.showsActions = false
+            applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius)
             style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
             style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
             style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)
-            style.seam = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.42)
             style.teFont = Self.teWidgetFont
         }
         do {
@@ -3794,7 +3793,7 @@ struct DockHelpInteraction: Equatable {
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
         collapseGhost.stop(); orderOutDockPanel(); cardShadow?.detach(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil; cardShadow = nil
         reportVisibility(false); visibilityChanged = nil
-        showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
+        showConsole = nil; showSettings = nil; showConsent = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }
 }
 

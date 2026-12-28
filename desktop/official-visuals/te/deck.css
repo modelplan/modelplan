@@ -360,6 +360,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-value b { font-size:19px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums }
 .te-deck .te-value b span { display:inline-block }
 .te-deck .te-value sup { font-size:11px; font-weight:500; vertical-align:baseline }
+.te-deck .te-used-percent { font:500 11px/1 var(--te-font); color:var(--te-muted); white-space:nowrap }
 .te-deck .te-value small { font:500 11px/1 var(--te-font) }
 .te-deck .te-payg-value { align-content:center; gap:2px; white-space:nowrap }
 .te-deck .te-payg-copy b { font:500 11px/1.1 var(--te-font) }
@@ -482,6 +483,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-time[data-range="30d"] .te-tape-announced { width:12px; height:12px; top:-2.5px;
   display:block; background:none; border:0; transform:translateX(-50%) }
 .te-deck .te-time[data-range="30d"] .te-tape-announced svg { display:block }
+/* Keep the change to included quota visible in the 7px band. The next band starts 9px below it. */
+.te-deck .te-time[data-range="30d"] .te-tape-announced[data-below] { top:100%; height:7px }
+.te-deck .te-time[data-range="30d"] .te-tape-announced[data-below] svg { height:100% }
 .te-deck .te-tape-overlay { position:absolute; inset:15.5px 0 5.5px 96px; pointer-events:none }
 /* Time tape (designer, #1879): the line and the white bar run x 114-550; the content keeps its place. */
 .te-deck[data-form=deck] .te-time { top:-1px; margin-left:-24px; margin-right:1px; padding-left:24px }
@@ -612,7 +616,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
-.te-deck .te-comparison > div > small { position:absolute; left:0; top:68.01px; max-width:138px; overflow:hidden; text-overflow:ellipsis; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
+.te-deck .te-comparison > div > small { position:absolute; left:0; top:71.01px; max-width:138px; overflow:hidden; text-overflow:ellipsis; color:var(--te-muted); font:500 11px/12px var(--te-font); white-space:nowrap }
 /* #2098 entry view: one verdict in the head (#2600: baseline 253), then up to three answers, each a label, a name, its gain and its
    price (19/600, 14/700, 11/500), from x 30 to 442. */
 .te-deck .te-compare-head [data-role=te-verdict] { position:relative; top:1px; flex:none; white-space:nowrap }
@@ -631,8 +635,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-verdict-answers, .te-entry-pair) { position:absolute; inset:0; white-space:nowrap }
 .te-deck .te-entry-columns span { position:absolute; top:32px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
 .te-deck .te-entry-columns span:nth-child(1) { left:150px }
-.te-deck .te-entry-columns span:nth-child(2) { left:var(--te-cost-left, 246px) }
-.te-deck .te-entry-columns span:nth-child(3) { left:var(--te-speed-left, 342px) }
+.te-deck .te-entry-columns span:nth-child(2) { left:270px }
+.te-deck .te-entry-columns span:nth-child(3) { left:366px }
 .te-deck .te-entry-columns::after { content:''; position:absolute; left:30px; right:6px; top:48px; height:1px; background:#222221 }
 .te-deck .te-entry-row { position:absolute; left:0; right:0; top:51px; height:16px }
 .te-deck .te-entry-row:nth-child(3) { top:73px }
@@ -642,16 +646,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-entry-name i, .te-deck .te-entry-figure em { font-style:normal }
 .te-deck .te-entry-name i.star { color:var(--te-accent) }
 .te-deck .te-entry-figure { position:absolute; top:0; width:94px; overflow:hidden; line-height:16px; display:flex; align-items:baseline; gap:5px }
-.te-deck .te-entry-figure:nth-of-type(1) { left:150px; width:var(--te-ability-width, 94px) }
-.te-deck .te-entry-figure:nth-of-type(2) { left:var(--te-cost-left, 246px) }
-.te-deck .te-entry-figure:nth-of-type(3) { left:var(--te-speed-left, 342px); width:var(--te-speed-width, 94px) }
-/* When both figures have reasons, "cheapest" needs room beside the gain. */
-.te-deck .te-verdict-answers:has([data-deciding]:first-of-type + [data-deciding]) {
-  --te-ability-width:102px;
-  --te-cost-left:254px;
-  --te-speed-left:350px;
-  --te-speed-width:92px;
-}
+/* Give +200% and its reason room together, keeping the name and the right edge of the table fixed. */
+.te-deck .te-entry-figure:nth-of-type(1) { left:150px; width:118px }
+.te-deck .te-entry-figure:nth-of-type(2) { left:270px }
+.te-deck .te-entry-figure:nth-of-type(3) { left:366px; width:76px }
 .te-deck .te-entry-figure strong { color:var(--te-muted); font:600 14px/16px var(--te-font) }
 .te-deck .te-entry-figure[data-deciding] strong { color:var(--te-ink) }
 .te-deck .te-entry-figure em { color:var(--te-muted); font:500 11px/12px var(--te-font) }
@@ -938,6 +936,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-check[aria-checked=true] { background:var(--te-ink); box-shadow:inset 0 0 0 2px var(--te-glass) }
 .te-panel[data-panel=subscriptions] { -webkit-font-smoothing:antialiased }
 .te-sub-manage-row:has(button.te-sub-summary) { cursor:pointer }
+.te-sub-manage-row:has(> small[role=status]) { height:auto; min-height:48px; padding-block:8px }
+.te-sub-manage-row > small[role=status] { grid-column:3 / -1; margin-top:4px; white-space:normal }
 .te-sub-manage-row[data-expanded=true] { box-shadow:inset 3px 0 var(--te-ink) }
 .te-sub-manage-row[data-hidden=true] .te-sub-mark, .te-sub-manage-row[data-hidden=true] .te-sub-name b { opacity:.4 }
 .te-sub-summary, .te-sub-grid button { display:grid; text-align:left; align-items:center;
@@ -1167,17 +1167,22 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-panel[data-panel=first-run] .te-sub-manage-screen.te-first { display:flex; flex-direction:column; overflow:hidden }
 .te-first-list { flex:0 1 auto; min-height:48px; overflow:auto }
 .te-first-row-page { display:flex; align-items:center; border-bottom:1px solid #1a1a1b }
-.te-first-row-page > button[data-first-action=permissions], .te-first-row-page > button[data-first-action=retry] { flex:none; margin-inline-end:14px }
+.te-first-row-page > button[data-first-action=permissions], .te-first-row-page > button[data-first-action=retry], .te-first-row-page > button[data-first-action=update] { flex:none; margin-inline-end:14px }
 .te-first-open { flex:1; display:grid; grid-template-columns:16px minmax(0,1fr); column-gap:10px; align-items:center;
   min-width:0; padding:5px 14px; border:0; background:none; color:inherit; font:inherit; text-align:start }
 button.te-first-open { cursor:pointer }
+/* #2976: while one tool's grant is on its way, the other rows keep their words and only the filled key dims. */
+.te-panel[data-panel=first-run] button.te-first-open:disabled { opacity:1; cursor:default }
+.te-first :is(.te-sub-primary, .te-sub-outline):disabled { opacity:.4; cursor:default }
 .te-first-name { display:grid; min-width:0 }
 .te-first-name b { font:700 11px/14px var(--te-font) }
 .te-first-name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+/* The cause of a failed read is one to three short sentences; it wraps, because its end can name the next step. */
+.te-first-name > .te-first-cause { white-space:normal }
 .te-first-add { display:block; width:calc(100% - 28px); height:23px; margin:2px 14px; border:1px dashed var(--te-empty); background:none; color:var(--te-muted); font:700 11px var(--te-font); text-align:left; cursor:pointer }
 .te-first-foot { flex:none; padding:10px 14px 12px }
 .te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
-.te-first-foot p { margin:0 0 12px; white-space:normal }
+.te-first-foot h2 { margin-bottom:12px }
 .te-first-consent { overflow:auto }
 .te-first-consent h2 { padding:16px 14px 0 }
 .te-first-detail { padding:4px 14px 10px; border-bottom:1px solid var(--te-empty) }

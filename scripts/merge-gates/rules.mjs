@@ -12,6 +12,7 @@
 
 import { isTarget } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
+import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_RETRY_WORKFLOWS, HOSTED_WAIT, hostedRetryStop } from "./hosted-retry.mjs";
@@ -217,6 +218,7 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/cockpit/fixture.mjs",
   "desktop/tests/cockpit/port.mjs",
   "desktop/tests/cockpit/quota-display-fixture.mjs",
+  "desktop/tests/cockpit/quota-states-fixture.mjs",
   "desktop/tests/cockpit/rocket-frozen.json",
   "desktop/tests/cockpit/te-comparison-fixture.mjs",
   "desktop/tests/cockpit/te-edge-fixture.mjs",
@@ -232,14 +234,16 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/states/quota.json",
   "desktop/tests/shared/states/widget.json",
 ]);
-export const macAffected = (path) => MAC_READS.includes(path) || !MAC_UNAFFECTED.some((re) => re.test(path));
+export const macAffected = (path) => MAC_READS.includes(path) || !distributionTest(path) && !MAC_UNAFFECTED.some((re) => re.test(path));
 // A PR that changes (or renames away) such a file cannot merge without a mac-compile success status at its head.
 // Except a PR of the approved target alone (#3052): it needs no Mac job. Swift tests read some state tables, so this holds
 // only for the change as a whole; beside any other file a target counts like every file.
 export const needsCompile = (paths) => !paths.every(isTarget) && paths.some(macAffected);
 // The one answer for the planner (mac-compile/pr.mjs) and this gate: a change that needs the Mac, a capture the body asks
 // for, or a file list GitHub cut off. listed: the number of changed files GitHub reports.
-export const needsMac = ({ paths, body = "", listed = paths.length }) => listed >= FILE_LIST_LIMIT || declares(body) || needsCompile(paths);
+export const needsMac = ({ paths, body = "", listed = paths.length, labels = [] }) =>
+  listed >= FILE_LIST_LIMIT || declares(body) || needsCompile(paths)
+  || (paths.some(distributionTest) && labels.some((label) => label.name === "pictures"));
 export const COMPILE_CONTEXT = "mac-compile";
 
 // The pull request runs its own definition of the job, so these files decide what its mac-compile verdict means. A head
@@ -458,6 +462,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "scripts/design-captures-plan.mjs", // decides which captures the required Mac job makes.
   "desktop/native/tools/check-fixture-manifests.py", // a step of the required Mac job.
   "scripts/changelog.mjs", // repo-checks runs its validation mode.
+  "scripts/desktop-surface-copy.mjs", // selects the copy test in repo-checks.
   // repo-checks runs the checker from the merge checkout and its tests from the detached PR-head checkout.
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
   "desktop/native/tools/distribution/test_cli_pin_consistency.py",
@@ -487,31 +492,24 @@ export function needsIndependentReview(pr, files, complete = true) {
   if (!complete || !files.length || files.length >= FILE_LIST_LIMIT || files.some((f) => (f.status === "renamed" || f.status === "copied") && !f.previous_filename)) return true;
   return prPaths(files).some((p) => REVIEWED_ALWAYS.test(p) || !p.endsWith(".md") && (REVIEWED_SHIPS.test(p) && !REVIEWED_EXEMPT.test(p) || auditGatePath(p)));
 }
-// The last non-empty line outside a code fence. A fence closes only on its own character, at least as long and with nothing
-// behind it (CommonMark), so an example that shows a fence cannot end the one around it.
-function lastUnfencedLine(body) {
-  let fence = null, last = "";
-  for (const l of lines(body)) {
-    const mark = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(l);
-    if (fence) {
-      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
-    } else if (mark) fence = mark[1];
-    else if (l.trim()) last = l.trimEnd();
-  }
-  return last;
-}
-// What the independent review of exactly this head says: "block", "merge" or null. A trusted comment whose first line starts
-// is "Independent review of <full head>" and nothing more; only its last line outside a code fence is the verdict, and a
-// head named there is this one too. Anything else is no verdict. A block wins.
-export function independentVerdict(items, head) {
+// #3973: a block anywhere holds the head, even in an example. A merge needs a
+// final bare verdict and no fence lines. The gate can ask why a merge was skipped.
+export function independentVerdict(items, head, fencedMerge = null) {
   let said = null;
   for (const x of items) {
     if (x.kind !== "comment" || !isTrusted(x.user)) continue;
-    if (lines(x.body)[0].trimEnd() !== `Independent review of ${head}`) continue;
-    const verdict = lastUnfencedLine(x.body), at = /^VERDICT: \w+ at\b\W*(\w*)/i.exec(verdict);
-    if (at && at[1] !== head) continue;
-    if (/^VERDICT: block\b/i.test(verdict)) return "block";
-    if (verdict === "VERDICT: merge" || verdict === `VERDICT: merge at ${head}`) said = "merge";
+    const review = lines(x.body);
+    if (review[0].trimEnd() !== `Independent review of ${head}`) continue;
+    let hasFence = false, last = "";
+    for (const line of review) {
+      if (line.trim()) last = line.trimEnd();
+      const plain = line.replace(/^(?:[\s>*_+-]|\d+\.|`(?!``))+/, "");
+      if (/^(?:`{3,}|~{3,})/.test(plain)) hasFence = true;
+      const block = /^VERDICT: block\b(?: at\b\W*([0-9a-f]*))?/i.exec(plain);
+      if (block && (block[1] === undefined || block[1] === head)) return "block";
+    }
+    if (last === "VERDICT: merge" || last === `VERDICT: merge at ${head}`)
+      said = hasFence ? said ?? fencedMerge : "merge";
   }
   return said;
 }
@@ -1515,8 +1513,8 @@ export const highRiskLabel = (labels = []) =>
 // the data-sync dispatch contract, and default-branch judging on changes to workflows
 // (which also contain scope decisions) or the executable that judges their results.
 const touchesCiPolicy = (paths) => touchesWorkflows(paths) || paths.includes("scripts/ci-ok/final.mjs");
-// #2422: a draft result verifies only declared skips. Require a subsequent
-// successful ready run on the same head before accepting a deferred family.
+// #2422, #4022: a draft result verifies only declared skips. A deferred
+// family needs a successful latest ready run on the same head, regardless of draft run IDs.
 // This uses the existing workflow run listing and does not read extra job lists.
 export const DRAFT_DEFERRED_TITLE = "Ready-only CI deferred: draft PR (no ready proof)";
 export const READY_PROOF_TITLE = "Ready-only CI: ready PR";
@@ -1525,9 +1523,11 @@ function readyOnlyPending(runs, pr) {
   const candidates = runs.filter((run) => run.event === "pull_request" && scope(run)
     && Object.hasOwn(resultNames, run.path) && ![ANCHOR_WORKFLOW, DATA_SYNC.repoChecks].includes(run.path));
   const routed = new Set(candidates.filter((run) => [DRAFT_DEFERRED_TITLE, READY_PROOF_TITLE].includes(run.display_title)).map((run) => run.path));
+  const ready = latestRuns(candidates, (run) => run.display_title === READY_PROOF_TITLE, { keepCancelled: true });
   const latest = latestRuns(candidates, () => true, { keepCancelled: true });
-  return latest.filter((run) => routed.has(run.path)
-    && (run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success"));
+  return latest.filter((run) => routed.has(run.path))
+    .map((run) => ready.find((proof) => proof.path === run.path) ?? run)
+    .filter((run) => run.display_title !== READY_PROOF_TITLE || run.status !== "completed" || run.conclusion !== "success");
 }
 
 export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", strictVisual = false } = {}) {
@@ -1567,7 +1567,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   }
   // #3594: read before the fallback filters below drop older items. The process mark decides only whether a merge is required:
   // label and description can change at the same head, so a block never depends on them.
-  const reviewed = independentVerdict(items, head);
+  const reviewed = independentVerdict(items, head, "fenced");
   const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
   const designDecision = design.touching ? designVerdict(items, head) : "not-required";
@@ -1672,6 +1672,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     missing.push(`VERDICT ${choices.join(" or ")} merge`);
   }
   if (independent === "missing") missing.push("an independent review merge at the exact head");
+  if (independent === "fenced") missing.push("an independent review merge (the review contains a code block; post it again without one)");
   // A PR opened with the workflow token starts no pull_request run, so data-sync.yml dispatches ci.yml and
   // repo-checks.yml on the branch; prRunScope accepts those same-repository runs on the PR's branch. Both are
   // required before an admitted PR can pass.
@@ -1718,7 +1719,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (missing.length) return res(PENDING, say(claudeHead && !claude && claudeWait || `tier ${tier}: needs ${missing.join(", ")}`), extra);
   // D374: a native head (or one whose file list was cut off) needs mac-compile at this head. ciState already
   // judges a recorded status. A missing status must still block group admission when other checks are running.
-  const mac = !dataSync && needsMac({ paths, body: pr.body, listed: files.length });
+  const mac = !dataSync && needsMac({ paths, body: pr.body, listed: files.length, labels: pr.labels });
   if (mac && !(statuses ?? []).some((s) => s.context === COMPILE_CONTEXT))
     return res(PENDING, say(`waiting for mac-compile at this head${needsCompile(paths) || files.length >= FILE_LIST_LIMIT ? "" : " (Design-captures asks: re-run mac pr)"}`), extra);
   if (!dataSync && macBuild?.unreadable) return res(PENDING, say("the mac pr jobs cannot be read"), extra);
@@ -1882,11 +1883,12 @@ export const GUI_COVER_MARKER = "D547-v1";
 // retired baselines, until main's rules.mjs carries this exact line, i.e. until this evaluator judges its reports.
 export const VISUAL_DIFF_MARKER = "D489-v1";
 export const GUI_DEFER_JOB = "gui-defer";
-// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred to the nightly main GUI run when the owner
+// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred when the owner
 // GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
 // of that leg; native-hosted must still be green. The marker lets desktop.yml defer only once main's gate can verify it.
 export const GUI_OWNER_DEFER_MARKER = "D530-v1";
 export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
+// Historical step name is part of the gate record.
 export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
 export const ownerLegDeferred = (jobs) => jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
 export const GUI_COVERED_STEP = "GUI covered by a later group";
@@ -1915,7 +1917,7 @@ export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
   // A covering run whose owner leg was validly deferred (recorded gui-owner-deferral, hosted half green) covers like the
-  // tail's own leg does: the nightly main GUI run stands in for the owner leg of every group that run covers.
+  // tail's own leg does. Owner evidence remains owed for a public release.
   const ownerSkipped = ownerLegDeferred(jobs);
   const leg = guiPoolState(jobs, { ownerSkipped });
   if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };

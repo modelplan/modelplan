@@ -11,7 +11,7 @@ import ModelPlanWire
 
 /// #3151: the app's real entries (status menu, app menu, widget, Glance, Deck, "manage subscriptions", About, a notice and
 /// Diagnostics) open the new Settings window on their section, with no switch set. First run's entries are in
-/// G345FirstRunChooserJourneyTests. The TE subscription manager needs a verified bundle, so it is not built here.
+/// G345SettingsToolRowsJourneyTests. The TE subscription manager needs a verified bundle, so it is not built here.
 @MainActor final class SettingsEntryJourneyTests: XCTestCase {
     private func rows() throws -> WireRowsSnapshot {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -60,7 +60,7 @@ import ModelPlanWire
         XCTAssertNil(app.settingsHost.window)
     }
 
-    func testMenuWidgetDeckAndGlanceOpenTheNewWindow() async throws {
+    func testMenuWidgetAndDeckOpenTheNewWindow() async throws {
         let app = try await app()
         app.renderMenu()
         let menu = try XCTUnwrap(app.liveStatusMenu)
@@ -91,13 +91,20 @@ import ModelPlanWire
             deck.handle(intent)
             try await expect(section, after: "Deck: " + name, in: app)
         }
-        // The native Glance's one way into Settings is Add, which the factory wires to this.
-        try await reset(app)
-        try XCTUnwrap(owner.settingsSubscriptions)()
-        try await expect("section-subs", after: "Glance: add a subscription", in: app)
         try await reset(app)
         deck.handle(.openSettingsUpdate)
         try await expect("section-about", after: "Deck: update", in: app)
+    }
+
+    func testNativeGlanceAddOpensSubscriptions() async throws {
+        let app = try await app()
+        try await reset(app)
+        let glance = try XCTUnwrap(app.teGlanceContent as? TEGlanceNativeContent)
+        glance.perform(.addSubscription)
+        try await expect("section-subs", after: "Glance: add a subscription", in: app)
+        try await reset(app)
+        glance.perform(.manageSubscriptions)
+        try await expect("section-subs", after: "Glance: manage subscriptions", in: app)
     }
 
     func testANoticeOpensTheNewWindowOnDiagnostics() async throws {

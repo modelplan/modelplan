@@ -1652,6 +1652,21 @@ test('B5-KNOB: both finishes and languages align every detent and reset to the c
         await releaseKnown();
         await dial.press('ArrowRight');
         await expect(badge).toHaveText(preview + 'XH');
+        // #3875: the current H marker must clear its caption in every preview column.
+        const columns = deck.locator('.te-comparison > div');
+        await expect(columns.locator('em')).toHaveText(Array(3).fill(zh ? '当前 H' : 'now H'));
+        const rows = await columns.evaluateAll(nodes => nodes.map(column => {
+          const marker = column.querySelector('em').getBoundingClientRect();
+          const caption = column.querySelector('small').getBoundingClientRect();
+          return {
+            gap: caption.top - marker.bottom,
+            remaining: column.getBoundingClientRect().bottom - caption.bottom,
+          };
+        }));
+        for (const row of rows) {
+          expect(row.gap, 'space below the marker').toBeGreaterThan(0);
+          expect(row.remaining, 'space below the caption').toBeGreaterThanOrEqual(0);
+        }
         await dial.click();
         await expect(badge).toHaveCount(0);
         await expectDetent('H');
@@ -1906,7 +1921,8 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
     expect([m.rule.left, m.rule.right, m.rule.top, m.rule.height], state + ' rule').toEqual([0, 448, 237, 1]);
     near(m.plate.top, 240, state + ' plate top'); near(m.plate.bottom, 255, state + ' plate bottom');
     near(m.gap, 10, state + ' plate to name');
-    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 344 };
+    // #3875 moves the caption baseline down 3 px to clear the marker.
+    const want = { plate: 251.5, name: 253, label: 276, value: 304, now: 333, basis: 347 };
     for (const [part, y] of Object.entries(want)) near(m.baselines[part], y, state + ' baseline ' + part);
     near(m.bar.top, 314, state + ' bar top'); near(m.bar.bottom, 319, state + ' bar bottom');
     near(m.frame.top, 312.5, state + ' frame top'); near(m.frame.bottom, 320.5, state + ' frame bottom');
@@ -1925,7 +1941,7 @@ test('ruling-1216-A1-A6: a 1 px rule above the comparison block and its rows on 
   await check('3d');
 });
 
-test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 344, plate text at 251.5 in a box that does not move', async ({ page }) => {
+test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plate 11/700), caption at y 347 (#3875), plate text at 251.5 in a box that does not move', async ({ page }) => {
   const { data } = ownerModels();
   await openOwnerModels(page, withEffortComparisons(data));
   await page.getByRole('button', { name: 'Models', exact: true }).click();
@@ -1956,7 +1972,7 @@ test('ruling-1216c-1-2: compare block text 11 px (title, Now, basis 11/500, plat
     for (const list of [m.titles, m.notes]) { expect(list.length, state).toBe(3); for (const f of list) expect(f, state).toEqual(['11px', '500']); }
     for (const f of m.nows) expect(f, state + ' now').toEqual(['11px', '500']);
     expect(m.nows.length, state).toBeGreaterThan(0);
-    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 344, state + ' note baseline');
+    near(m.titleBase, 276, state + ' title baseline'); near(m.nowBase, 333, state + ' now baseline'); near(m.noteBase, 347, state + ' note baseline');
   };
   const release = await holdCurrentLevel(page);
   await check('rest');
@@ -2891,9 +2907,90 @@ for (const scale of [1, 3]) {
   });
 }
 
+// A reason must stay beside the figure it explains, within the same column.
+async function expectTableReasons(page, scene) {
+  const table = page.locator('.te-verdict-answers');
+  await expect(table).toBeVisible();
+  await table.evaluate(() => document.fonts.ready.then(() => undefined));
+  const labels = table.locator('[data-role=te-answer-why]');
+  const count = await table.locator('[data-deciding]').count();
+  expect(count, scene).toBeGreaterThan(0);
+  await expect(labels).toHaveCount(count);
+  for (const label of await labels.all()) {
+    await expect(label, scene).toBeVisible();
+    const bounds = await label.evaluate(node => {
+      const cell = node.parentElement;
+      const word = node.getBoundingClientRect();
+      const figure = cell.querySelector('strong').getBoundingClientRect();
+      const box = cell.getBoundingClientRect();
+      const next = cell.nextElementSibling?.getBoundingClientRect();
+      return { column: [...cell.parentElement.querySelectorAll('.te-entry-figure')].indexOf(cell),
+        expected: Number(node.dataset.column), left: word.left - figure.right, right: box.right - word.right,
+        top: word.top - box.top, bottom: box.bottom - word.bottom,
+        gap: next ? next.left - word.right : 0 };
+    });
+    const { column, expected, ...distances } = bounds;
+    expect(column, scene).toBe(expected);
+    for (const distance of Object.values(distances)) expect(distance, scene).toBeGreaterThanOrEqual(0);
+  }
+}
+
+test('#3998 the outside-tier capture waits for the selected High point, without a preview', async ({ page }) => {
+  for (const tier of ['extreme', 'none']) {
+    const data = teEdgeFixture('models-' + tier);
+    await openEntry(page, entryNamed('all-subscriptions'), 'en', data);
+    await expect(page.locator('[data-role=te-base]')).toHaveText('vs Model 1 ★H');
+    await expect(page.locator('[data-role=te-preview-point]')).toHaveCount(0);
+    const selected = page.locator('[data-role=te-effort-map] [data-role=te-lit-model]');
+    await expect(selected).toHaveAttribute('data-cost', '3');
+    await expect(selected).toHaveAccessibleName(/^Model 1 ·/);
+    await expect(page.locator('[data-role=te-model-point][data-model-id=comparison-0]')).toHaveCount(0);
+  }
+});
+
 // Exercise the same synthetic wire snapshots and states as the native registry capture.
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
+    test('#3998 comparison captures ' + finish + ' ' + locale, async ({ page }) => {
+      const receive = await openOwnerModels(page, teEdgeFixture('models-nine'), theme);
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await page.locator('[data-act=page3]').press('Enter');
+      const out = process.env.COCKPIT_TE_VISUAL_OUT;
+      const capture = name => page.locator('[data-role=te-deck]').screenshot({
+        path: join(out, 'deck-models-' + name + '-' + finish + '-' + (locale === 'en' ? 'en-US' : locale) + '.png'),
+        animations: 'disabled',
+      });
+      for (const [scene, gain, columns, reasons] of [
+        ['models-nine', '+50%', 3, 1], ['models-five', '+50%', 3, 1],
+        ['models-combined-reasons', '+100%', 3, 3], ['models-wide-gain', '+200%', 3, 1], ['models-no-speed', '+3%', 2, 2],
+      ]) {
+        expect(await receive('display', { data: teEdgeFixture(scene) })).toBe(true);
+        await page.locator('[data-act=model0]').press('Enter');
+        await expect(page.locator('[data-role=te-base]')).toHaveText((locale === 'en' ? 'vs ' : '比 ') + 'Model 1 ★M');
+        await expect(page.locator('.te-entry-columns > span')).toHaveCount(columns);
+        await expect(page.locator('[data-role=te-answer-gain]').first()).toHaveText(gain);
+        await expect(page.locator('[data-role=te-answer-why]')).toHaveCount(reasons);
+        await expectTableReasons(page, scene);
+        if (out) await capture(scene === 'models-five' ? 'five-used-rings' : scene === 'models-nine' ? 'nine-used' : scene.slice(7));
+      }
+      // The native long-name picture uses the unlisted fixture with its first key selected.
+      expect(await receive('display', { data: teEdgeFixture('models-unlisted') })).toBe(true);
+      await page.locator('[data-act=model0]').press('Enter');
+      await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('aria-label', /Experimental Deep Reasoning 6.2/);
+      await expectTableReasons(page, 'long-name');
+      const name = page.locator('.te-entry-name .te-name');
+      await expect(name).toHaveText('GLM-5.3-Flash');
+      const room = await name.evaluate(node => {
+        const ink = document.createRange();
+        ink.selectNodeContents(node);
+        const ability = node.closest('.te-entry-row').querySelector('.te-entry-figure');
+        return { spare: node.getBoundingClientRect().right - ink.getBoundingClientRect().right,
+          gap: ability.getBoundingClientRect().left - node.getBoundingClientRect().right };
+      });
+      expect(room.spare).toBeGreaterThanOrEqual(0);
+      expect(room.gap).toBeGreaterThan(0);
+      if (out) await capture('long-name');
+    });
     test(`2525 Models capture fixtures ${finish} ${locale}`, async ({ page }) => {
       const receive = await openOwnerModels(page, teEdgeFixture('models-nine'), theme);
       expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
@@ -2981,6 +3078,13 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这段时间用过的型号没有公开的档位数据');
       expect(await receive('display', { data: teEdgeFixture('models-no-chart') })).toBe(true);
       await expect(chart).toHaveText(locale === 'en' ? 'No chart data for these tiers' : '这些档位没有图表数据');
+      expect(await receive('display', { data: teEdgeFixture('models-current-high') })).toBe(true);
+      await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
+      await page.locator('[data-role=te-dial]').press('ArrowRight');
+      await expect(badge).toContainText('XH');
+      await expect(page.locator('.te-comparison em')).toHaveText(Array(3).fill(locale === 'en' ? 'now H' : '当前 H'));
+      const caption = locale === 'en' ? /^vs H · / : /^比 H · /;
+      await expect(page.locator('.te-comparison small')).toHaveText(Array(3).fill(caption));
     });
   }
 }
@@ -3407,14 +3511,14 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(rows.first()).toHaveAttribute('data-model-id', fable.id);
     const winner = rows.last();
     await expect(winner).toHaveAttribute('data-model-id', sonnet.id);
-    await expect(winner.locator('.te-entry-figure')).toHaveText(zh ? ['−17%', '×0.5其中最强', '×2.0最快'] :
-      ['−17%', '×0.5strongest', '×2.0fastest']);
+    await expect(winner.locator('.te-entry-figure')).toHaveText(zh ? ['−17%', '×0.5更省里最强', '×2.0最快'] :
+      ['−17%', '×0.5Top for less', '×2.0fastest']);
     for (const why of await winner.locator('[data-role=te-answer-why]').all()) await expect(why).toBeVisible();
     await expect(winner).toHaveAccessibleName(zh ? /更省里最强 · 最快 · Claude Sonnet 5.6/ : /Strongest cheaper · Fastest · Claude Sonnet 5.6/);
 
     await openEntry(page, entryNamed('all-subscriptions'), locale);
     await expect(rows).toHaveCount(1);
-    await expect(rows.locator('[data-role=te-answer-why]')).toHaveText(zh ? '其中最省' : 'cheapest');
+    await expect(rows.locator('[data-role=te-answer-why]')).toHaveText(zh ? '更强最省' : 'Cheapest ↑');
     await expect(rows).toHaveAccessibleName(zh ? /^更强里最便宜 · Model 2/ : /^Cheapest stronger · Model 2/);
   });
 
@@ -3426,12 +3530,13 @@ for (const locale of ['en', 'zh-CN']) {
       await openEntry(page, entry, locale, data ? withEffortComparisons(data) : entry.data());
       const rows = page.locator('.te-entry-row');
       await expect(rows).toHaveCount(entry.answers.length);
-      expect((await onGlass(page.locator('.te-entry-columns > span'))).map(at => at.x)).toEqual([150, 246, 342]);
-      expect((await onGlass(rows.first().locator('.te-entry-figure'))).map(at => at.x)).toEqual([150, 246, 342]);
+      expect((await onGlass(page.locator('.te-entry-columns > span'))).map(at => at.x)).toEqual([150, 270, 366]);
+      expect((await onGlass(rows.first().locator('.te-entry-figure'))).map(at => at.x)).toEqual([150, 270, 366]);
       const baselines = (await onGlass(page.locator('.te-entry-figure:nth-of-type(1) strong'))).map(at => at.y);
       for (const [index, y] of [300, 322, 344].slice(0, entry.answers.length).entries()) expect(Math.abs(baselines[index] - y), `row ${index}`).toBeLessThanOrEqual(1);
       expect(await page.locator('.te-entry-figure, .te-entry-name').evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.textContent))).toEqual([]);
       for (const row of await rows.all()) await expect(row.locator('.te-entry-figure strong')).toHaveCount(3);
+      await expectTableReasons(page, entry.name);
       await expect(page.locator('[data-role=te-screen]')).not.toContainText('价钱');
     }
     await expect(page.locator('[data-role=te-screen]')).toContainText('×20.0');
@@ -3920,6 +4025,7 @@ for (const [name, unscored] of [['one-unscored', 1], ['ten-unscored', 10]]) {
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
     test(`TE display visual evidence: Models entry combined reasons #3529 ${finish} ${locale}`, async ({ page }) => {
+      await page.setViewportSize({ width: 580, height: 528 });
       const data = publishedFive(models => {
         Object.assign(models[1].efforts[1], { ability: 20, cost: .5, time: 15 });
       });
@@ -3932,15 +4038,16 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(row).toHaveAttribute('data-model-id', 'comparison-1');
       const cells = row.locator('.te-entry-figure');
       await expect(cells.locator('strong')).toHaveText(['+100%', '×0.5', '×2.0']);
-      const reasons = locale === 'en' ? ['cheapest', 'strongest', 'fastest'] : ['其中最省', '其中最强', '最快'];
+      const reasons = locale === 'en' ? ['Cheapest ↑', 'Top for less', 'fastest'] : ['更强最省', '更省里最强', '最快'];
       await expect(row.locator('[data-role=te-answer-why]')).toHaveCount(reasons.length);
       for (const [column, reason] of reasons.entries()) {
         const cell = cells.nth(column);
         const why = cell.locator('[data-role=te-answer-why]');
         await expect(why).toHaveText(reason);
-        await expect(why).toBeVisible({ timeout: 1000 });
+        await expect(why).toBeVisible();
         const box = await cell.boundingBox(), label = await why.boundingBox();
-        expect(label.x).toBeGreaterThanOrEqual(box.x);
+        const figure = await cell.locator('strong').boundingBox();
+        expect(label.x).toBeGreaterThanOrEqual(figure.x + figure.width);
         expect(label.x + label.width).toBeLessThanOrEqual(box.x + box.width);
         expect(label.y).toBeGreaterThanOrEqual(box.y);
         expect(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
@@ -3995,7 +4102,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await capture(`knob-${level}`);
         await endPreview(page);
       }
-      // A gain too wide for "cheapest" beside it, in either language.
+      // A wide gain that competes with the cheapest stronger label.
       await open('subscription-own', ownAt(30));
       await capture('subscription-own-200');
       // At rest again, with published values the entry cases do not carry.
@@ -4140,29 +4247,46 @@ test('#2855 third review R2: the hint offers 3D if and only if a press on Models
   }
 });
 
-test('#2855 third review R3: "cheapest" stays, beside the cost where the ability has no room for it', async ({ page }) => {
+test('#2855 third review R3 and #3998: the cheapest stronger label uses the first cell with room', async ({ page }) => {
+  await page.setViewportSize({ width: 580, height: 528 });
   const row = page.locator('[data-role=te-answer][data-answer=cheapestStronger]');
   const why = row.locator('[data-role=te-answer-why][data-column="0"]');
-  const place = () => why.evaluate(node => {
+  const checkPlacement = () => why.evaluate(node => {
     const cells = [...node.closest('.te-entry-row').querySelectorAll('.te-entry-figure')];
-    const at = cells.indexOf(node.parentElement);
-    return { at, clear: node.getBoundingClientRect().right < cells[at + 1].getBoundingClientRect().left };
+    const actual = node.hidden ? -1 : cells.indexOf(node.parentElement);
+    const label = node.cloneNode(true);
+    node.hidden = true;
+    label.hidden = false;
+    const expected = cells.slice(0, 2).findIndex(cell => {
+      cell.append(label);
+      const bounds = cell.getBoundingClientRect();
+      const figure = cell.querySelector('strong').getBoundingClientRect();
+      const word = label.getBoundingClientRect();
+      label.remove();
+      return word.left >= figure.right && word.right <= bounds.right &&
+        word.top >= bounds.top && word.bottom <= bounds.bottom;
+    });
+    node.hidden = actual === -1;
+    return { actual, expected };
   });
   for (const [ability, gain] of [[20, '+100%'], [30, '+200%']]) {
-    for (const [locale, word] of [['en', 'cheapest'], ['zh-CN', '其中最省']]) {
+    for (const [locale, word] of [['en', 'Cheapest ↑'], ['zh-CN', '更强最省']]) {
       await openEntry(page, entryNamed('subscription-own'), locale, ownAt(ability));
       await expect(row.locator('strong').first()).toHaveText(gain);
-      await expect(why, `${locale} ${gain}`).toBeVisible();
       await expect(why).toHaveText(word);
-      const { at, clear } = await place();
-      expect(clear, `${locale} ${gain}`).toBe(true);
-      if (locale === 'en') expect(at, gain).toBe(1);
+      await expect(why).toBeVisible();
+      const { actual, expected } = await checkPlacement();
+      expect(actual, `${locale} ${gain}`).toBe(0);
+      expect(actual, `${locale} ${gain}`).toBe(expected);
     }
   }
-  // With room it stays beside the ability, the figure it is about.
+  // A shorter gain leaves more room beside the ability.
   await openEntry(page, entryNamed('all-subscriptions'));
-  await expect(why).toHaveText('cheapest');
-  expect((await place()).at).toBe(0);
+  await expect(why).toHaveText('Cheapest ↑');
+  await expect(why).toBeVisible();
+  const { actual, expected } = await checkPlacement();
+  expect(actual).toBe(0);
+  expect(actual).toBe(expected);
 });
 
 test('#2855 third review R4: with a ring drawn the count over the chart says that it counts the used', async ({ page }) => {

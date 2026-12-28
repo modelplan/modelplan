@@ -54,8 +54,9 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       const usd = single ? usage?.usd : todaySpend.get(row.id);
       if (usd != null) {
         const money = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd);
+        const note = c.text('payAsYouGo') + ' · ' + c.text('noReset');
         return '<b class="te-home-line-one">$' + html(money) + ' <sup>' + (single ? range : c.text('today')) +
-          '</sup></b><small class="te-home-line-two" title="' + html(c.text('payAsYouGo') + ' · ' + c.text('noReset')) + '">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
+          '</sup></b><small class="te-home-line-two" title="' + html(note) + '">' + html(single ? c.text('noReset') : note) + '</small>';
       }
     }
     // #2991: midnight changes nothing for a tool that the totals do not count, so its state comes first.
@@ -95,7 +96,8 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     let model = keys[0] as typeof keys[number] | undefined;
     if (usage.localObserved) {
       // A local count names a top model only when what it cannot name (unknown, unpublished, past the wire's bound) is smaller.
-      const window = localCountWindows(c.model?.data, [row], row, committedRange)[0]?.window;
+      const window = localCountWindows(c.model?.data, [row], row, committedRange)
+        .find(({ source }) => source.subscriptionRef === row.id)?.window;
       const published = publishedModelLookup(c.model?.data.details);
       const named = window?.models.filter(entry => published.has(entry.model)) ?? [];
       const top = named.reduce((best, entry) => entry.tokens > (best?.tokens ?? 0) ? entry : best, named[0]);
