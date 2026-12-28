@@ -98,6 +98,9 @@ private actor RowsEntryClient: EngineClient {
         ]
         let reason = try XCTUnwrap(reasons[code])
         rows[0]["reason"] = ["code": code, "text": ["en": reason.0, "zh": reason.1]]
+        if code == "parse_error" {
+            rows[0]["nextStep"] = ["action": "update_cli", "text": ["en": "Check for updates", "zh": "检查更新"]]
+        }
         rows[0].removeValue(forKey: "expiresAt"); rows[0].removeValue(forKey: "stateAfterExpiry")
         if accountless {
             rows[0]["accounts"] = [[String: Any]]()

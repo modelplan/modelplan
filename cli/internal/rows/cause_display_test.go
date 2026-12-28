@@ -80,7 +80,7 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 		CodeFileMissing:                    {Text{"The file to read is missing", "找不到要读的文件"}, refresh},
 		CodeFileUnreadable:                 {Text{"The file cannot be opened", "要读的文件打不开"}, refresh},
 		CodeFileLinked:                     {Text{"The sign-in file is behind a link; not read, for safety", "登录文件的位置是链接，出于安全没有读取"}, consent},
-		CodeParseError:                     {Text{"The reader could not parse the response", "返回的数据读不懂"}, refresh},
+		CodeParseError:                     {Text{"The reader could not parse the response", "返回的数据读不懂"}, Text{"Check for updates", "检查更新"}},
 		CodeSchemaChanged:                  {Text{"The data format has changed", "数据格式变了"}, refresh},
 		CodeSavedKeyRefused:                {Text{"The saved key no longer works", "保存的密钥已失效"}, Text{"Replace or remove the key in Settings", "在设置中更换或移除密钥"}},
 		CodeHTTP403:                        {Text{"The provider denied the request", "服务商拒绝了请求"}, refresh},

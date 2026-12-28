@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 import XCTest
 @testable import ModelPlanSettings
 
@@ -129,6 +130,42 @@ final class ReaderCauseTableTests: XCTestCase {
         guard case .subscriptions(let values) = row.value else { return XCTFail("not per-subscription") }
         XCTAssertEqual(values.first { $0.id == "codex" }?.value, "unavailable" + SubscriptionSourceState.causeSeparator + "需要 Node.js · 安装 Node.js 后刷新")
         XCTAssertEqual(values.first { $0.id == "grok" }?.value, "unavailable")
+    }
+
+    @MainActor func testParseFailureShowsTheSameUpdateStepInSourceAndSubscriptions() throws {
+        let reason = try RowsReason(code: .parseError, text: .init(en: "The reader could not parse the response", zh: "返回的数据读不懂"))
+        let step = try RowsNextStep(action: .updateCli, text: .init(en: "Check for updates", zh: "检查更新"))
+        let cause = ReaderCauseEntry(reason: reason, nextStep: step)
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), source: .unavailable,
+                                       causeCode: reason.code.rawValue, tool: "codex", cause: cause)
+        var context = SettingsPageContext()
+        context.subscriptions = [sub]
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: [sub.id], hiddenIDs: [], tools: [],
+                                               facts: [sub.tool: .init(consent: .allowed, state: .failed, code: sub.causeCode, cause: cause)],
+                                               isReading: { _ in true }, name: { .init($0, $0) })
+        let fix = try XCTUnwrap(model.added.first?.withCapabilityFix.fix)
+        XCTAssertEqual(fix.target, .checkUpdate)
+        XCTAssertEqual(fix.action, SettingsText("Check for updates", "检查更新"))
+        for language in [SettingsLanguage.english, .chinese] {
+            var preferences = SettingsPreferences()
+            preferences.language = language
+            let source = try XCTUnwrap(SettingsCatalogue.rows(preferences: preferences, context: context).first { $0.key == .source })
+            guard case .subscriptions(let values) = source.value else { return XCTFail("not per-subscription") }
+            let value = try XCTUnwrap(values.first { $0.id == sub.id }?.value)
+            XCTAssertEqual(value, "unavailable" + SubscriptionSourceState.causeSeparator
+                           + cause.reason.value(language) + " · " + fix.action.value(language))
+            XCTAssertEqual(ReaderCauseTable.rowEntry(code: "parse_error")?.action.value(language), fix.action.value(language))
+            let view = SubscriptionRowsView(.init(model: model, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
+                lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false,
+                fixAvailable: { $0.withCapabilityFix.fix?.target == .checkUpdate }, notices: [:], handlers: .init(), highlightedID: nil))
+            func updateButton(in root: NSView) -> NSButton? {
+                if root.accessibilityIdentifier() == "subscriptions.fix." + sub.id { return root as? NSButton }
+                return root.subviews.lazy.compactMap { updateButton(in: $0) }.first
+            }
+            let button = try XCTUnwrap(updateButton(in: view))
+            XCTAssertEqual(button.title, language == .english ? step.text.en : step.text.zh)
+            XCTAssertTrue(value.hasSuffix(" · " + button.title))
+        }
     }
 
     private func texts(in view: NSView) -> [String] {

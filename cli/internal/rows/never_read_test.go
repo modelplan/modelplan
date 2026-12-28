@@ -45,7 +45,9 @@ func TestKiroPausedRowNamesExitAndRejectsUnknownSteps(t *testing.T) {
 	}
 	row := rowByID(t, out, "kiro")
 	if row.Reason.Text.EN != "Never read successfully; automatic reading is paused. Last try: Kiro CLI exited during startup (exit code 2)." ||
-		row.NextStep.Text.EN != "Update Kiro CLI, then refresh" {
+		row.Reason.Text.ZH != "从未读取成功，已暂停自动读取。上次尝试：Kiro CLI 在启动时退出（退出码 2）。" ||
+		row.Reason.LastCause != CodeClosed || row.NextStep.Action != ActionRefresh ||
+		row.NextStep.Text.EN != "Update Kiro CLI, then refresh" || row.NextStep.Text.ZH != "更新 Kiro CLI 后刷新" {
 		t.Fatalf("reason = %+v, step = %+v", row.Reason, row.NextStep)
 	}
 	exit.Step = "untrusted"

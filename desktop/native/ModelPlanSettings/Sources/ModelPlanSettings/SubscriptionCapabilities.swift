@@ -197,7 +197,7 @@ public enum SubscriptionCapabilities {
         cells.append(cell(.quota, quotaKind))
         if canon == "never_read" {
             // #3001: the whole sentence is the line; "Quota: can't read" in front of it would say less.
-            line = engineCause?.reason ?? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: toolName.english)
+            line = ReaderCauseTable.pausedStatus(engineCause, lastCause: lastCause, tool: tool)
             fix = existingFix
             diagnosis = [id, canon, lastCause.map { ReaderCauseTable.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
         } else if quotaCode != nil || quotaStale {
@@ -222,7 +222,9 @@ public enum SubscriptionCapabilities {
             case .waiting where notOpen: line = cause
             case .ok, .off, .waiting, .unprovided, .unknown: break
             default:
-                if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
+                if canon == "parse_error", let existingFix {
+                    note(.quota, state: .init("can't read", "读不到"), cause: existingFix.reason, code: canon, button: existingFix)
+                } else if let canon, unparsable.contains(canon), !(id == "codex" && canon == "schema_changed"), !["zai", "zcode", "glm"].contains(id) {
                     // A retry cannot fix a changed format; the fix is a newer ModelPlan (D531).
                     note(.quota, state: .init("can't read", "读不到"), cause: engineCause?.reason ?? unrecognised, code: canon,
                          button: .init(reason: unrecognised, action: checkUpdate, target: .checkUpdate))

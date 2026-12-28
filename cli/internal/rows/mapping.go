@@ -80,7 +80,7 @@ var outcomes = map[Code]Outcome{
 	CodeFileMissing:                    {State: StateFailed, Class: ClassNothingToDo, Code: CodeFileMissing, Action: ActionRefresh, Text: Text{EN: "The file to read is missing", ZH: "找不到要读的文件"}},
 	CodeFileUnreadable:                 {State: StateFailed, Class: ClassUserMustAct, Code: CodeFileUnreadable, Action: ActionRefresh, Text: Text{EN: "The file cannot be opened", ZH: "要读的文件打不开"}},
 	CodeFileLinked:                     {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeFileLinked, Action: ActionOpenSettingsConsent, Text: Text{EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"}},
-	CodeParseError:                     {State: StateFailed, Class: ClassNothingToDo, Code: CodeParseError, Action: ActionRefresh, Text: Text{EN: "The reader could not parse the response", ZH: "返回的数据读不懂"}},
+	CodeParseError:                     {State: StateFailed, Class: ClassNothingToDo, Code: CodeParseError, Action: ActionUpdateCLI, Text: Text{EN: "The reader could not parse the response", ZH: "返回的数据读不懂"}},
 	CodeSchemaChanged:                  {State: StateFailed, Class: ClassNothingToDo, Code: CodeSchemaChanged, Action: ActionRefresh, Text: Text{EN: "The data format has changed", ZH: "数据格式变了"}},
 	CodeSavedKeyRefused:                {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyRefused, Action: ActionOpenSettingsConsent, Text: Text{EN: "The saved key no longer works", ZH: "保存的密钥已失效"}},
 	CodeHTTP403:                        {State: StateFailed, Class: ClassUserMustAct, Code: CodeHTTP403, Action: ActionRefresh, Text: Text{EN: "The provider denied the request", ZH: "服务商拒绝了请求"}},

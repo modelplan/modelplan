@@ -45,8 +45,9 @@ extension ReaderCauseTable {
                              keyEntryAvailable: Bool = false, cause: ReaderCauseEntry? = nil) -> RowFixEntry? {
         guard let display = display(rawCode, tool), let target = RowFixTarget(rawValue: display.target) else { return nil }
         let key = keyEntryAvailable && !display.keyButton.0.isEmpty
+        let button = render(key ? display.keyButton : display.button, unnamed: key ? nil : display.unnamedButton, name: toolName)
         return .init(reason: cause?.reason ?? render(display.reason, unnamed: display.unnamedReason, name: toolName),
-                     action: render(key ? display.keyButton : display.button, unnamed: key ? nil : display.unnamedButton, name: toolName),
+                     action: target == .checkUpdate ? cause?.action ?? button : button,
                      target: key ? .addKey : target, isInformational: display.informational,
                      appTool: display.app.isEmpty ? nil : display.app, alternateKey: keyEntryAvailable && display.alternateKey)
     }

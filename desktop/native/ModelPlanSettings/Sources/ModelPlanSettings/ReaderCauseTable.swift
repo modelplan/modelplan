@@ -55,6 +55,15 @@ public enum ReaderCauseTable {
         return .init(text.0, text.1)
     }
 
+    /// A recorded exit can give a closed reader a specific step beyond the pause controls.
+    static func pausedStatus(_ cause: ReaderCauseEntry?, lastCause: String?, tool: String) -> SettingsText {
+        guard let cause else { return neverRead(lastCause: lastCause, tool: tool) }
+        guard lastCause == "closed", cause.action != entry(code: "never_read")?.action,
+              !cause.action.english.isEmpty, !cause.action.chinese.isEmpty else { return cause.reason }
+        return .init(cause.reason.english + " · " + cause.action.english,
+                     cause.reason.chinese + " · " + cause.action.chinese)
+    }
+
     static func display(_ code: String, _ tool: String?) -> RowsCauseDisplay? {
         let id = SubscriptionRowModel.toolID(vendor: tool ?? "")
         let suffix = ":" + canonical(code)

@@ -181,7 +181,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let lastCause = code != "never_read" ? nil : sub.causeCode == "never_read" ? sub.lastCauseCode : toolFacts?.lastCause
             let status: SettingsText
             if code == "never_read" {
-                status = cause?.reason ?? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: displayName.value(english))
+                status = ReaderCauseTable.pausedStatus(cause, lastCause: lastCause, tool: tool)
             } else if let fix, stale {
                 status = .init("The last reading is old · cause: \(fix.reason.english)",
                                "上次读数已过期 · 原因：\(fix.reason.chinese)")
@@ -231,7 +231,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                                       consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failFix == nil ? nil : failCode, visible: false,
                                       position: nil, addedCount: ordered.count,
                                       status: failCode == "never_read"
-                                          ? toolFacts?.cause?.reason ?? ReaderCauseTable.neverRead(lastCause: lastCause, tool: tool, toolName: displayName.english)
+                                          ? ReaderCauseTable.pausedStatus(toolFacts?.cause, lastCause: lastCause, tool: tool)
                                           : failFix?.reason ?? SettingsText("Reading…", "正在读取…"),
                                       needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
             row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: lastCause, keyEntryAvailable: keyEntryAvailable)

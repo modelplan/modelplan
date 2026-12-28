@@ -268,7 +268,7 @@ func commonDisplays() map[Code]CauseDisplay {
 			Step:          Text{"Update the tool, then refresh", "更新这个工具后刷新"},
 			Button:        Text{"Update the tool", "更新这个工具"}, Target: "explain",
 		},
-		CodeParseError:          {Button: Text{"Open Settings", "打开设置"}, Target: "openSettings"},
+		CodeParseError:          {Button: Text{"Check for updates", "检查更新"}, Target: "checkUpdate"},
 		CodeSchemaChanged:       {Button: Text{"Open Settings", "打开设置"}, Target: "openSettings"},
 		CodeHTTP401:             {Reason: Text{"The sign-in was rejected", "登录信息被拒绝"}, Button: Text{"Check the sign-in", "检查登录状态"}, Target: "openTool"},
 		CodeHTTP403:             {Button: Text{"Review access with the provider", "问一下服务商这个账号的访问权限"}, Target: "explain"},

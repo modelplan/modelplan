@@ -30,6 +30,33 @@ import XCTest
                                           isReading: { _ in true }, name: { .init($0, $0) })
     }
 
+    func testPausedKiroStartupExitShowsTheEngineStepBesideBothControls() throws {
+        let reason = try RowsReason(code: .neverRead, text: .init(
+            en: "Never read successfully; automatic reading is paused. Last try: Kiro CLI exited during startup (exit code 2).",
+            zh: "从未读取成功，已暂停自动读取。上次尝试：Kiro CLI 在启动时退出（退出码 2）。"), lastCause: .closed)
+        let step = try RowsNextStep(action: .refresh, text: .init(en: "Update Kiro CLI, then refresh", zh: "更新 Kiro CLI 后刷新"))
+        let cause = ReaderCauseEntry(reason: reason, nextStep: step)
+        let sub = SettingsSubscription(id: "kiro", name: .init("Kiro", "Kiro"), source: .unavailable,
+                                       isUnstable: true, causeCode: reason.code.rawValue, tool: "kiro",
+                                       lastCauseCode: reason.lastCause?.rawValue, cause: cause)
+        let built = model(sub)
+        let row = try XCTUnwrap(built.added.first)
+        XCTAssertNil(row.causeFix)
+        XCTAssertEqual(row.withCapabilityFix.fix?.target, .retry)
+        for language in [SettingsLanguage.english, .chinese] {
+            let expected = cause.reason.value(language) + " · " + cause.action.value(language)
+            XCTAssertEqual(row.status.value(language), expected)
+            XCTAssertEqual(row.capability?.line?.value(language), expected)
+            let view = SubscriptionRowsView(.init(model: built, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
+                lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
+                notices: [:], handlers: .init(), highlightedID: nil, mayRead: { _ in true }))
+            let status = try XCTUnwrap(find(view, "subscriptions.status.kiro") as? NSTextField)
+            XCTAssertEqual(status.stringValue, expected)
+            XCTAssertEqual(try button(view, "subscriptions.fix.kiro").title, language == .english ? "Try again" : "再试一次")
+            XCTAssertEqual(try button(view, "subscriptions.switchOff.kiro").title, language == .english ? "Switch off" : "关掉")
+        }
+    }
+
     func testThePausedRowSaysSoAndIsNoReminder() throws {
         let row = try XCTUnwrap(model().added.first)
         XCTAssertEqual(row.status, sentence)

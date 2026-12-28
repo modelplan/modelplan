@@ -513,6 +513,9 @@ func toolStepText(tool string, code Code) (Text, bool) {
 	if code == CodeSavedKeyRefused {
 		return replaceKeyStep, true
 	}
+	if code == CodeParseError {
+		return commonCauses[code].Button, true
+	}
 	if display, ok := specialCause(tool, code); ok {
 		return display.Step, true
 	}
