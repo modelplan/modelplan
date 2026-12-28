@@ -502,9 +502,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
         }
         let withheld = step.withheldOnStart == true
         if !withheld {
-            // OpenCode's stored-key permission sits beside the tool's key permission, and the engine files its own
-            // next read under the key one. A request that names only the stored-key permission is refused while that
-            // read waits; the app's Refresh names none.
+            // Exercise the app's unscoped Refresh with only OpenCode's stored key allowed.
             let scopes: [String]? = route.usesOpenCodeStore ? nil : [route.scope]
             _ = try await application.composition.client.refresh(.init(scopes: scopes), timeout: nil)
         }
