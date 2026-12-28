@@ -9,7 +9,7 @@ public struct TEDeckArrival {
   public let far: Bool
   public let reduced: Bool
   public let offset: CGPoint
-  public let duration: TimeInterval
+  public internal(set) var duration: TimeInterval
   public var delay: Duration { far ? .milliseconds(90) : .zero }
   public var keepsOutline: Bool { far && reduced }
   public var finished: (@MainActor () -> Void)?

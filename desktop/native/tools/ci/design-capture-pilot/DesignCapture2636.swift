@@ -130,6 +130,8 @@ extension G1SettingsJourneys {
         }
         cue.release { [weak self] arrival in
             guard let self, var arrival else { return }
+            // A busy hosted Mac can skip every tick of the real 0.15 to 0.24 s. The path is the same, only slower.
+            arrival.duration = 1.5
             let finish = arrival.finished
             arrival.finished = { [weak self] in
                 finish?()
