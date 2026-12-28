@@ -967,7 +967,8 @@ for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '
     const title = screen.locator('.te-screen-title b'), button = screen.getByRole('button', { name: back });
     const overview = await title.innerText();
     const capture = async name => {
-      const path = info.outputPath(`${theme}-${name}.png`);
+      const finish = theme === 'day' ? 'silver-en-US' : 'black-zh-CN';
+      const path = info.outputPath(`quota-${name}-${finish}.png`);
       await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
       await info.attach(`${theme}-${name}`, { path, contentType: 'image/png' });
     };
@@ -1005,6 +1006,8 @@ for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '
     await button.click();
     await expect(title).toHaveText(overview);
     await expect(row).toBeFocused();
+    await page.mouse.move(0, 0);
+    await capture('returned');
     await row.click({ position: { x: 350, y: 30 } });
     await expect(title).toContainText('Claude Code');
     await page.keyboard.press('Escape');
@@ -1020,6 +1023,13 @@ for (const [theme, locale, back] of [['day', 'en', 'Back'], ['night', 'zh-CN', '
     await expect(title).toContainText('Codex');
     await page.keyboard.press('Escape');
     await expect(conclusion).toBeFocused();
+    const action = row.getByRole('link', { name: /Claude Code/ });
+    await expect(action).toHaveAccessibleName(locale === 'en' ? 'Claude Code · Quota' : 'Claude Code · 额度');
+    await action.press('Enter');
+    await expect(title).toContainText('Claude Code');
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await expect(conclusion.getByRole('link')).toHaveCount(1);
     await page.keyboard.press('End');
     await expect(conclusion).toBeFocused();
     await page.keyboard.press('Enter');
@@ -1990,6 +2000,23 @@ test('b15-design-followups #1771: a subscription with only a 5-hour window keeps
   const lanes = page.locator('[data-role=quota-tape] [data-role=tape-lane]');
   await expect(lanes).toHaveCount(1);
   await expect(lanes.first().locator('.te-tape-track .te-tape-available')).toHaveCount(0);
+});
+
+test('#3295 glass keys reach View gap without switching subscriptions', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
+  const data = readings();
+  const window = data.projection.rows[0].accounts[0].windows[0];
+  Object.assign(window, { remainingPercent: 0, resetsAt: '2026-11-04T15:00:00Z' });
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('.te-screen').press('Home');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('[data-lcd-key="0"]')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=te-quota-gap]')).toContainText('Codex');
+  await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {

@@ -799,6 +799,7 @@ for (const locale of ['en', 'zh-CN']) {
     const rows = sessions.getByRole('row');
     const original = await title.innerText();
     await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Where' : 'Codex · 去向');
     await expect(rows.first().locator('.te-where-model .te-lead-mark')).toHaveCount(0);
     for (const [key, index] of [['Home', 0], ['PageDown', 4], ['ArrowDown', 5], ['PageUp', 1], ['End', 7], ['ArrowUp', 6]]) {
       await page.keyboard.press(key);
@@ -808,6 +809,7 @@ for (const locale of ['en', 'zh-CN']) {
     await page.keyboard.press('Enter');
     await expect(title).toContainText('Codex');
     await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Alpha · Models' : 'Alpha · 模型');
     await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
     await rows.first().click();
     await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
@@ -834,6 +836,7 @@ for (const locale of ['en', 'zh-CN']) {
     await page.keyboard.press('Meta+2');
     const usage = page.locator('.te-usage-row[data-lead]');
     const codex = usage.filter({ hasText: 'Codex' });
+    await expect(codex.getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Usage' : 'Codex · 用量');
     await codex.click();
     await expect(title).toContainText('Codex');
     await expect(usage.first().locator('.te-lead-mark')).toBeVisible();
@@ -1178,12 +1181,16 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
     await expect(row).toContainText(count);
     await expect(row.locator('.star')).toHaveCount(0);
     await expect(row).not.toHaveAttribute('data-lead');
+    await expect(row).toHaveAccessibleName(/Read only$/);
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(row.getByRole('link')).toHaveCount(0);
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
   await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');
   await expect(usage).not.toHaveAttribute('data-lead');
+  await expect(usage).toHaveAccessibleName(/Read only$/);
   await expect(usage.locator('.te-unlisted')).toHaveText('· Unlisted');
   await expect(usage).toContainText('3K');
   await expect(usage.locator('.star')).toHaveCount(0);

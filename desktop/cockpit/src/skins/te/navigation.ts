@@ -2,6 +2,7 @@
 import { focusElement, type TE } from './state.js';
 import { keepTape, resetTape } from './tape-input.js';
 import type { TEKey } from './input.js';
+import { tePageNames } from '../../strings/te/common.js';
 
 const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
 const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session;
@@ -15,10 +16,10 @@ export function clearNavigation(c: TE) {
 }
 
 export function followRow(c: TE, row: HTMLElement) {
-  const { screenPage, page, scope, alerts, modelID, pickedModelID } = c;
+  const { screenPage, page, scope, alerts, openedAlertIDs, modelID, pickedModelID } = c;
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
-    row: row.dataset.lead!, screenPage, page, scope, range, alerts, modelID, pickedModelID,
+    row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs, modelID, pickedModelID,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
   if (row.dataset.unreadId) c.actions.acknowledgeUnread([row.dataset.unreadId]);
@@ -44,7 +45,7 @@ function back(c: TE) {
     c.scope = scope;
     c.actions.action('scopeSelect', scope);
   }
-  Object.assign(c, { screenPage, page, range, alerts, modelID, pickedModelID, preview: null, more: false });
+  Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, preview: null, more: false });
   c.navigation = { row: saved.row };
   keepTape(c);
   c.refresh();
@@ -63,11 +64,33 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     return true;
   }
   if (target.closest('[data-role=te-dial],[data-role=te-detent-key], [data-role=te-model-point]')) return false;
+  if (target === c.screen && !c.alerts && c.screenPage === 3 && ['ArrowDown', 'Home'].includes(event.key)) {
+    const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"]');
+    if (point) {
+      c.root.dataset.kbdNav = '';
+      point.focus();
+      return true;
+    }
+  }
+  if (!c.alerts && c.screenPage === 0 && ['ArrowRight', 'ArrowLeft'].includes(event.key)) {
+    const row = target.closest<HTMLElement>('[data-lead]');
+    const gap = target.closest<HTMLElement>('[data-act=quota-gap]');
+    const origin = row ?? (target === c.screen || gap ? c.top : null);
+    const gaps = origin ? [...origin.querySelectorAll<HTMLElement>('[data-act=quota-gap]:not(:disabled)')] : [];
+    const index = gap ? gaps.indexOf(gap) : -1;
+    const next = event.key === 'ArrowRight' ? gaps[index + 1] : gap && (gaps[index - 1] ?? row ?? c.screen);
+    if (next) {
+      c.root.dataset.kbdNav = '';
+      focusElement(c, next);
+      next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return true;
+    }
+  }
   const list = rows(c).filter(row => !c.alerts || c.lower.contains(row));
   // The tape follows the last row, but is not itself a row. End still lands on the last reading.
   const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]:not([data-empty], [data-read-only])');
   const onTape = tape?.contains(target);
-  const current = onTape ? list.length : list.findIndex(row => row === target || rowID(row) === c.navigation?.row);
+  const current = onTape ? list.length : list.findIndex(row => row.contains(target) || rowID(row) === c.navigation?.row);
   if (tape && event.key === 'ArrowDown' && current === list.length - 1) {
     c.root.dataset.kbdNav = '';
     focusElement(c, tape);
@@ -78,7 +101,8 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     focusElement(c, c.screen);
     return true;
   }
-  if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && current >= 0 && current < list.length && c.screen.contains(target)) {
+  if ((event.key === 'Enter' || event.key === ' ' && target.matches('[data-lead-action]')) &&
+      !(target instanceof HTMLButtonElement) && current >= 0 && current < list.length && c.screen.contains(target)) {
     if (!event.repeat && list[current].dataset.lead) open(c, list[current]);
     return true;
   }
@@ -94,9 +118,44 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
   return true;
 }
 
+/** Expose the name as the action while keeping the row's table, heading or list semantics. */
+function nameActions(c: TE) {
+  const pages = tePageNames[c.appearance.locale];
+  for (const row of c.screen.querySelectorAll<HTMLElement>('[data-lead]')) {
+    let name = row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
+    if (!name && row.matches('li')) {
+      // The reminder is a sentence. Only the name immediately before the mark is actionable.
+      const mark = row.querySelector('.te-lead-mark');
+      const member = c.rows.find(item => item.id === row.dataset.member);
+      const word = member && c.local(member.row.name);
+      const text = mark?.previousSibling;
+      if (word && text instanceof Text && text.data.endsWith(word)) {
+        name = document.createElement('span');
+        text.splitText(text.length - word.length).replaceWith(name);
+        name.textContent = word;
+      }
+    }
+    if (!name) continue;
+    const page = row.dataset.model ? 3 : row.dataset.role === 'quota-home-single-usage' ? 1 :
+      row.dataset.lead === 'conclusion' || c.lower.contains(row) ? 0 : c.screenPage;
+    name.setAttribute('role', 'link');
+    name.tabIndex = -1;
+    name.dataset.leadAction = '';
+    name.setAttribute('aria-label', name.textContent!.trim() + ' · ' + pages[page]);
+  }
+  for (const row of c.screen.querySelectorAll<HTMLElement>(':is([role=row], .te-reminders li, .te-quota-conclusion):not([data-lead])')) {
+    if (!row.querySelector('button, [data-act]')) row.setAttribute('aria-label', row.textContent!.trim() + ' · ' + c.text('readOnly'));
+  }
+}
+
 /** The glass gets one Tab stop. Repainted rows keep the focus of the same reading. */
 export function paintNavigation(c: TE, focused: boolean) {
-  for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) control.setAttribute('tabindex', '-1');
+  nameActions(c);
+  const chart = !c.alerts && c.top.querySelector('[data-role=te-model-point][tabindex="0"]');
+  c.screen.tabIndex = chart ? -1 : 0;
+  for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) {
+    if (control !== chart) control.setAttribute('tabindex', '-1');
+  }
   if (!focused) return;
   const row = rows(c).find(item => rowID(item) === c.navigation?.row);
   (row ?? c.screen).focus({ preventScroll: true });

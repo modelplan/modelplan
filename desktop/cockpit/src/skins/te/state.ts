@@ -33,6 +33,7 @@ export interface TE extends TapeState {
       scope: string;
       range: CockpitRange;
       alerts: boolean;
+      openedAlertIDs: string[] | null;
       modelID: string;
       pickedModelID: string;
       top: number;
