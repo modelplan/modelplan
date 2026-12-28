@@ -259,7 +259,10 @@ import ModelPlanWire
         await host.present(origin: .userInitiated)
         XCTAssertTrue(host.window === framed)
         XCTAssertNil(host.surface)
-        XCTAssertEqual(NSApp.windows.filter { $0.isVisible && $0.contentView is TEWindowFrame }.count, 1)
+        // Other tests of this process may have left their Settings windows open.
+        XCTAssertEqual(NSApp.windows.filter {
+            !existingWindows.contains($0.windowNumber) && $0.isVisible && $0.contentView is TEWindowFrame
+        }.count, 1)
     }
 
     /// A change submitted before the first snapshot is refused (never half-applied), and the window cannot offer one:

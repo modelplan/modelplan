@@ -168,6 +168,22 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
 });
 
+test("Where captures unassigned rows in both finishes and languages", () => {
+  const p = plan("Design-captures: te-where-unassigned", registry);
+  assert.equal(p.error, undefined);
+  const [s] = p.scenarios;
+  assert.equal(s.filter, "G1SettingsJourneys/testHostedDesignCaptureWhereUnassigned");
+  const harness = s.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, /func testHostedDesignCaptureWhereUnassigned\(\).*edgeCaptures\("where-unassigned"\)/);
+  const body = harness.split('case "where-unassigned":')[1].split(/\n        (?:case|default)/)[0];
+  assert.match(body, /press\("key-page-where"\)/);
+  assert.match(body, /waitDOM\(.*length === 4/);
+  assert.match(body, /image\("where-unassigned"\)/);
+  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html",
+    "where-unassigned-silver-en-US.png", "where-unassigned-silver-zh-CN.png",
+    "where-unassigned-black-en-US.png", "where-unassigned-black-zh-CN.png"]);
+});
+
 test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both finishes and languages", () => {
   const p = plan("Design-captures: 2400-te-quota-counts, 2400-te-local-counts", registry);
   assert.equal(p.error, undefined);
@@ -315,7 +331,7 @@ test("the widget state scenario names a test of its harness, and every picture t
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 22, 6]);
+  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 21, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
