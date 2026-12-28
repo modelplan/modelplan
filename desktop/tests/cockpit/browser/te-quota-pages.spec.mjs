@@ -281,6 +281,19 @@ for (const [locale, busy] of [['en', 'Reading quotas…'], ['zh-CN', '正在读�
     const scope = data.projection.rows[0].accounts[0].subscriptionRef;
     await receive('shell', { ...shell, scope, scopeRevision: 1, refreshing: true });
     await expect(position).toHaveText(busy + ' · 1–4 / 6');
+
+    // The six-row capture uses the full Deck width and a failed read from yesterday.
+    await receive('shell', { ...shell, scope, scopeRevision: 1, refreshing: false });
+    const row = data.projection.rows[0];
+    const account = row.accounts[0];
+    row.state = 'failed';
+    account.valueState = 'retained';
+    account.observedAt = '2026-11-03T09:20:00Z';
+    account.lastFailure = { code: 'network', at: NOW };
+    for (const window of account.windows) window.observedAt = account.observedAt;
+    await receive('display', { data });
+    await expect(position).toHaveText(locale === 'en' ? /last ok yesterday · 1–4 \/ 6$/ : '读不到 · 上次成功 昨天 · 1–4 / 6');
+    expect(await position.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
 }
 

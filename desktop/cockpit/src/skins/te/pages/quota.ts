@@ -505,7 +505,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
   return quotaRows(c, selected, visible, now, currentDay, countedAt).top;
 }
 
-function quotaPosition(c: TE, total: number, lead: string, time: string, reading: boolean) {
+function quotaPosition(c: TE, total: number, lead: string, time: string, reading: boolean, failed: boolean) {
   const label = lead + time;
   const range = (first: number) => `${first}–${first + rowsInView - 1} / ${total}`;
   // Keep the plan and range together as one right-aligned title, outside the column headings.
@@ -516,11 +516,16 @@ function quotaPosition(c: TE, total: number, lead: string, time: string, reading
     const position = c.top.querySelector<HTMLElement>('[data-role=te-quota-position]');
     if (!list || !position || list.onscroll) return;
     const last = total - rowsInView + 1;
-    const widest = (lead && time ? ' ' : '') + time + suffix(last);
-    const fitted = fitName(lead.trimEnd(), widest, text => {
+    const fits = (text: string) => {
       position.textContent = text;
       return position.scrollWidth <= position.clientWidth;
-    });
+    };
+    // Keep the meaning of the last good reading with its time. Only a title too narrow
+    // for even the short wording falls back to the time and range alone.
+    const lastOk = failed && time ? ' · ' + teQuotaWords[c.appearance.locale].lastOk : '';
+    const keepLastOk = lastOk && fits('…' + lastOk + time + suffix(last));
+    const widest = (keepLastOk ? lastOk : lead && time ? ' ' : '') + time + suffix(last);
+    const fitted = fitName(keepLastOk ? c.text('cannotRead') : lead.trimEnd(), widest, fits);
     const prefix = fitted.slice(0, -suffix(last).length);
     const update = () => {
       const height = list.querySelector<HTMLElement>('[role=row]')?.offsetHeight;
@@ -540,6 +545,7 @@ export function createQuotaPage(): TEPage {
     render(c, v) {
       const selected = v.selected;
       const reading = !!(selected && c.readingIndicator);
+      const failed = !!(selected && !reading && (selected.failed || keptAfterFailure(selected)));
       const status = selected && !reading ? observation(c, selected, v.now) : undefined;
       const time = status?.time ?? '';
       const lead = reading ? teEdgeWords[c.appearance.locale].busy :
@@ -553,7 +559,7 @@ export function createQuotaPage(): TEPage {
         labels: v.rows.length > 0 && !v.selected && !v.firstRun && !v.focusedTool ?
           `<div class="te-column-labels te-quota-home-labels"><span></span><small>${columnRead(v.visible, 0, columnCells) ? c.text('fiveHours') : ''}</small><small>${teLongColumn[v.appearance.locale][longColumn(v.visible, columnCells)]}</small>
             <small data-role="quota-home-usage-header">${tePageNames[v.appearance.locale][1]} · ${teRangeNames[v.appearance.locale][c.tapeHome ?? v.range]}</small></div>` : '',
-        header: total > rowsInView ? () => quotaPosition(c, total, lead, time, reading) :
+        header: total > rowsInView ? () => quotaPosition(c, total, lead, time, reading, failed) :
           reading ? () => `<small class="te-home-plan" role="status">${html(label)}</small>` :
           label ? () => nameHTML(label, 'small', 'te-home-plan') : undefined,
         get top() { return (detail ?? rows()).top; },
