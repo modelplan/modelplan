@@ -118,6 +118,28 @@ test('#4036: light is local to the window, with one lamp for the cuts, surfaces 
   assert.doesNotMatch(shader, /uCompactPlate|uPlateRR|uSheen\b|uSheenW|DEPTH89|\b(mill|lcd89|pocket89|keyPlateShade|blastSlopes|deckPlate|deckEdge|deckScreen)\(/);
 });
 
+test('#4036: system windows leave no separate Settings metal behind', () => {
+  // #4040 removes the hosted faces. A conflict resolution must not bring back
+  // their material, its renderer binding or its generated palette on its own.
+  const hosted = existsSync(resolve(SHELL, 'TEWindowHostedFaces.swift'));
+  assert.equal(existsSync(resolve(SHELL, 'TEWindowMaterial.swift')), hosted);
+  assert.equal(/\bTEWindowMaterial\b/.test(readFileSync(resolve(SHELL, 'TEShellRenderer.swift'), 'utf8')), hosted);
+  const frame = table().windowFrame;
+  for (const field of ['plate', 'silver', 'black']) assert.equal(Object.hasOwn(frame, field), hosted, field);
+});
+
+test('#4036: the floating rim follows the same light and transition as the cut', () => {
+  const out = build(table());
+  const { params, uniforms: { uLight: [x, y] } } = JSON.parse(out.silverScene);
+  const gain = JSON.parse(out.aluminium.match(/rimGain: \[CGFloat\] = (\[.*\])/)[1]);
+  const width = params['edge.rimTransition'], min = params['edge.rimMin'];
+  assert.equal(gain.length, 4);
+  for (const [i, facing] of [-y, x, y, -x].entries()) {
+    const t = Math.max(0, Math.min(1, 0.5 + facing / (2 * width)));
+    assert.ok(Math.abs(gain[i] - (min + (1 - min) * t ** 2 * (3 - 2 * t))) < 1e-12);
+  }
+});
+
 test('#4036: the compact plates, card, strip and CPU fallback share the approved Deck finish', () => {
   const out = build(table());
   const native = name => readFileSync(resolve(here, '../../../native', name), 'utf8');
