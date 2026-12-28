@@ -85,6 +85,28 @@ test("the checked-in registry is well formed and names the existing harness file
   }
 });
 
+test("#2636 registers the two place cues, their arrivals and the Glance reversal", () => {
+  const result = plan("Visual-change: hull\nDesign-captures: 2636-te-place", registry);
+  assert.equal(result.error, undefined);
+  const [scene] = result.scenarios;
+  const path = scene.harnessFiles.find(file => file.endsWith("/DesignCapture2636.swift"));
+  const swift = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  assert.ok(swift.includes(`func ${scene.filter.split("/")[1]}()`));
+  assert.ok(scene.npmBuild);
+  assert.deepEqual(scene.swiftFlags, ["-DMODELPLAN_TEST_ONLY_SPI"]);
+  const names = [];
+  for (const key of ["widget", "glance"]) {
+    assert.ok(swift.includes(`picture("${key}-\\(state)-held")`));
+    assert.ok(swift.includes(`arrival("${key}-\\(state)-arrival"`));
+    for (const state of ["edge", "far", "reduced"]) {
+      names.push(`${key}-${state}-held`, `${key}-${state}-arrival`, `${key}-${state}-arrival-settled`);
+    }
+  }
+  assert.ok(swift.includes('picture(name + "-settled", deckVisible: true)'));
+  for (const [, name] of swift.matchAll(/picture\("([a-z-]+)"\)/g)) names.push(name);
+  assert.deepEqual([...scene.outputs].sort(), names.map(name => name + ".png").sort());
+});
+
 test("registry validation rejects unsafe or malformed entries", () => {
   const entry = registry.scenarios["settings-general"];
   const make = (patch) => ({ default: "x", scenarios: { x: { ...entry, ...patch } } });

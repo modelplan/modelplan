@@ -46,6 +46,24 @@ final class CockpitDeckPlacementTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(resolve(on: nil, displays: [b, a])).display, b.frame)
   }
 
+  /// #2636: the widget's cue and the attached open use the same display even when AppKit reports the mark on A.
+  @MainActor func testWidgetPreviewUsesThePressedDisplayWithTheMarkElsewhere() throws {
+    let session = CockpitShellSession()
+    let point = CGPoint(x: b.frame.midX, y: b.frame.midY)
+    let screens = [a, b]
+    let preview = try XCTUnwrap(session.landing(at: point, glance: nil, size: .automatic,
+                                                anchor: markOnA, screens: { screens }))
+    let opening = CockpitWindowLayout(
+      shellSession: session, screens: { screens }, anchor: { self.markOnA },
+      statusScreen: { self.b.frame }, openPoint: { point }, size: { .automatic },
+      usesTE: { true }, currentLayout: { nil }, windowFrame: { nil }, placementOverride: { nil })
+    let actual = try XCTUnwrap(opening.openPlacement(.open)?.1)
+    XCTAssertEqual(preview.source, .underMark)
+    XCTAssertEqual(preview.display, b.frame)
+    XCTAssertTrue(b.visibleFrame.contains(preview.frame))
+    XCTAssertEqual(preview, actual)
+  }
+
   /// Rule 2: a dragged panel opens at its last place on the clicked display; a display with no place there uses rule 1.
   func testADraggedPanelOpensAtItsLastPlaceOnTheClickedDisplayOnly() throws {
     let records = [record(a, 200, 60), record(b, 2000, 300)]

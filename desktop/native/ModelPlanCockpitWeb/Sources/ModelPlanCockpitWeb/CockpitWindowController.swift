@@ -81,6 +81,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var dragStart: (point: CGPoint, frame: CGRect, detached: Bool)?
   var dragRegion: CockpitWindowDragArea?
   let animation = CockpitWindowAnimation()
+  var activeArrival: (plan: TEDeckArrival, destination: CGRect, closing: Bool)?
+  var arriving: Bool { activeArrival != nil }
+  var closing: Bool { closeTask != nil || activeArrival?.closing == true }
   let menuTarget = CockpitMenuTarget()
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
@@ -298,6 +301,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var verificationCloseOrigin: ((String)->Void)?
     /// The fade or instant transition for each first show and close.
     public var verificationEntrance: ((String)->Void)?
+    public var verificationArrivalFrame: ((NSWindow) -> Void)?
     public var verificationContextMenu: NSMenu? { contextMenu() }
     public var verificationPlacement: (usable: CGRect, anchor: CGRect)? {
       didSet { applyLayout() }
