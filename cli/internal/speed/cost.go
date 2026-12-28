@@ -407,15 +407,19 @@ func claudeTier(speed string) string {
 	return "unknown"
 }
 
-// codexTier maps Codex's recorded service_tier spellings (ccusage codex/src/parser.rs
-// codex_service_tier). An unrecognised tier is unknown, never assumed standard.
+// CodexFast recognises both spellings of Fast in recorded service tiers.
+func CodexFast(tier string) bool {
+	return tier == "fast" || tier == "priority"
+}
+
+// An unrecognised tier is unknown, never assumed standard.
 func codexTier(v string) string {
-	switch v {
-	case "default", "standard":
+	switch {
+	case v == "default" || v == "standard":
 		return ""
-	case "fast", "priority":
+	case CodexFast(v):
 		return "fast"
-	case "ultrafast", "flex":
+	case v == "ultrafast" || v == "flex":
 		return v
 	}
 	return "unknown"

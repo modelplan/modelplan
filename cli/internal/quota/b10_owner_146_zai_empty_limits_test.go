@@ -28,6 +28,26 @@ var emptyLimitsShapes = map[string]string{
 	"only unknown kinds": `{"code":200,"msg":"success","success":true,"data":{"limits":[{"type":"SOMETHING_NEW","unit":3,"number":5,"percentage":10}],"level":"pro"}}`,
 }
 
+func TestIssue3906MCPRemainingWithoutTotal(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		want  float64
+	}{
+		{`"remaining":0,`, 100},
+		{"", 70},
+	} {
+		raw := `{"code":200,"success":true,"data":{"limits":[{` + tc.field + `"type":"TIME_LIMIT","number":1,"unit":5,"percentage":70}]}}`
+		e := (zaiAdapter{}).ParseWindows([]byte(raw), time.Now())
+		if len(e.Windows) != 1 || e.Windows[0].UsedPercent == nil {
+			t.Fatal(e)
+		}
+		w := e.Windows[0]
+		if *w.UsedPercent != tc.want || (w.MCPRemaining == nil) != (tc.field == "") {
+			t.Errorf("%s used = %v, remaining = %v", tc.field, *w.UsedPercent, w.MCPRemaining)
+		}
+	}
+}
+
 func TestParseZaiNoUsableLimitsIsAFailureNotAReading(t *testing.T) {
 	for name, body := range emptyLimitsShapes {
 		t.Run(name, func(t *testing.T) {

@@ -71,6 +71,16 @@ func kimiLoginServer(t *testing.T, token string, mode *string, hits *int) {
 	t.Cleanup(func() { srv.Close(); kimiLoginHost, nativeClient = oldHost, oldClient })
 }
 
+func TestKimiLoginIgnoresBlankKey(t *testing.T) {
+	p, token := kimiLoginTestPaths(t)
+	t.Setenv("KIMI_CODE_API_KEY", " \t ")
+	mode, hits := "ok", 0
+	kimiLoginServer(t, token, &mode, &hits)
+	if err := RefreshNative(context.Background(), p, kimiNow); err != nil || hits != 1 {
+		t.Fatalf("saved login with blank key: requests=%d err=%v", hits, err)
+	}
+}
+
 func TestKimiLoginChinaBudgetCacheAndPrivacy(t *testing.T) {
 	p, token := kimiLoginTestPaths(t)
 	mode := "ok"
