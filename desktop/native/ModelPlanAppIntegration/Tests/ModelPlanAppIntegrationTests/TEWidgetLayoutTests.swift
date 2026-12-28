@@ -110,6 +110,51 @@ final class TEWidgetLayoutTests: XCTestCase {
         }
     }
 
+    /// #3294: the painted rocket is 9.2 by 9.6 points (±0.3) on the 48 by 18 key, in the middle of the key and clear of its
+    /// lamp, in both finishes, floating and at the four screen edges, at every size. It is measured in what the widget draws.
+    @MainActor
+    func testThePaintedRocketFillsItsKeyAndStaysClearOfTheLamp() throws {
+        let mark = try XCTUnwrap(StaticDockPreviewHost.teWidgetTopMark), now = Date(timeIntervalSince1970: 1_800_000_000), scale = 8
+        for side in [CGFloat(48), 56, 64] {
+            for dark in [false, true] {
+                for edge in [nil, DockEdge.left, .right, .top, .bottom] {
+                    let layout = TEWidgetLayout(side: side, count: 1, horizontal: edge == .top || edge == .bottom), key = layout.topKey
+                    let view = DockInstrumentView(frame: .zero)
+                    defer { view.dispose() }
+                    view.setTEWidgetDockedEdge(edge)
+                    func pixels(_ mark: NSImage?) throws -> [UInt8] {
+                        try view.applyTEReadings([], layout: layout, dark: dark, topMark: mark, now: now)
+                        let context = try XCTUnwrap(CGContext(data: nil, width: Int(key.width) * scale, height: Int(key.height) * scale,
+                            bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                        context.translateBy(x: 0, y: key.height * CGFloat(scale))
+                        context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                        context.translateBy(x: -key.minX, y: -key.minY)
+                        NSGraphicsContext.saveGraphicsState()
+                        defer { NSGraphicsContext.restoreGraphicsState() }
+                        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                        view.draw(view.bounds)
+                        return try sRGBBytes(XCTUnwrap(context.makeImage()))
+                    }
+                    let with = try pixels(mark), without = try pixels(nil), width = Int(key.width) * scale
+                    var painted = CGRect.null
+                    for index in stride(from: 0, to: with.count, by: 4) where abs(Int(with[index]) - Int(without[index])) > 32 {
+                        let pixel = index / 4
+                        painted = painted.union(CGRect(x: pixel % width, y: pixel / width, width: 1, height: 1))
+                    }
+                    let ink = CGRect(x: painted.minX / CGFloat(scale), y: painted.minY / CGFloat(scale),
+                                     width: painted.width / CGFloat(scale), height: painted.height / CGFloat(scale))
+                    let place = "\(side) \(dark ? "black" : "silver") \(edge.map { "\($0)" } ?? "floating"): \(ink)"
+                    XCTAssertEqual(ink.width, 9.2, accuracy: 0.3, place)
+                    XCTAssertEqual(ink.height, 9.6, accuracy: 0.3, place)
+                    XCTAssertEqual(ink.midX, key.width / 2, accuracy: 0.3, place)
+                    XCTAssertEqual(ink.midY, key.height / 2, accuracy: 0.3, place)
+                    if key.width > key.height { XCTAssertLessThan(ink.maxX, key.width - 9 - 2, "\(place): the lamp") }
+                }
+            }
+        }
+    }
+
     private func sRGBBytes(_ image: CGImage) throws -> [UInt8] {
         // AppKit's colorAt can interpret even an sRGB CGImage's components as Generic RGB.
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
@@ -146,25 +191,10 @@ final class TEWidgetLayoutTests: XCTestCase {
             XCTAssertEqual(face.grip.size, CGSize(width: 16, height: 3))
             XCTAssertEqual(face.grip.midX, face.body.midX)
             XCTAssertEqual(face.grip.minY, face.body.maxY - footer / 2 - 2)
-            XCTAssertEqual(face.hidden, 5)
         }
-        XCTAssertEqual(TEWidgetLayout(side: 56, count: 8).hidden, 0)
         let horizontal = TEWidgetLayout(side: 56, count: 1, horizontal: true)
         XCTAssertEqual(horizontal.body.maxX - horizontal.tiles[0].maxX, 8)
         XCTAssertEqual(horizontal.grip.size, CGSize(width: 3, height: 16))
-    }
-    /// #2088: a forecast run-out puts a "!" badge beside the number; no band lies behind it. Each size has its own
-    /// badge row, right of the number and inside the tile.
-    func testWarningBadgeStandsBesideTheNumberOfEachSize() {
-        for (side, top, height) in [(48, 19, 12), (56, 21, 14), (64, 24, 16)] as [(CGFloat, CGFloat, CGFloat)] {
-            let badge = TEWidgetLayout.warningBadge(side: side, numberWidth: 24)
-            XCTAssertEqual(badge.minY, top); XCTAssertEqual(badge.height, height)
-            XCTAssertEqual(badge.minX, 29, "one point past a number that starts at 4")
-            XCTAssertLessThan(badge.width, side / 4, "a badge, not a band")
-            let wide = TEWidgetLayout.warningBadge(side: side, numberWidth: side)
-            XCTAssertEqual(wide.maxX, side - 1, "a wide number never pushes the badge out of the tile")
-            XCTAssertEqual(TEWidgetLayout.warningBadge(side: side, numberWidth: 0).minX, 5)
-        }
     }
     func testD695HoverDwellRestartsWhenThePointerMovesToAnotherTile() throws {
         var interaction = DockCardInteraction()

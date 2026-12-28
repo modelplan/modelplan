@@ -179,8 +179,19 @@ func TestD529StoredKeySources(t *testing.T) {
 	if got := openCodeGoStoredKey(); got != "legacy-key" {
 		t.Fatalf("no database: %q", got)
 	}
+	write("opencode.db", "damaged database")
+	if openCodeGoStorePresent() || openCodeGoStoredKey() != "" {
+		t.Fatal("a damaged database exposed the legacy credential")
+	}
+	if err := os.Remove(filepath.Join(store, "opencode.db")); err != nil {
+		t.Fatal(err)
+	}
+	exec(`CREATE TABLE history (id INTEGER)`)
+	if !openCodeGoStorePresent() || openCodeGoStoredKey() != "legacy-key" {
+		t.Fatal("a database without a credential table blocked the legacy credential")
+	}
 	exec(`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`)
-	if got := openCodeGoStoredKey(); got != "" {
+	if got := openCodeGoStoredKey(); got != "" || openCodeGoStorePresent() {
 		t.Fatalf("an empty modern store resurrected the legacy key: %q", got)
 	}
 	exec(`INSERT INTO credential VALUES ('opencode', '{"type":"key","key":"zen-key"}', 1)`,
@@ -432,7 +443,7 @@ func TestD529WithdrawalStopsTheKeyReadAndTheDispatch(t *testing.T) {
 		previous := readOpenCodeGoStoredKey
 		readOpenCodeGoStoredKey = func() string { read = true; return previous() }
 		t.Cleanup(func() { readOpenCodeGoStoredKey = previous })
-		e, key := fetchOpenCodeGoFromStore(context.Background(), nativeClient, admitted.Fence(), "global", time.Now())
+		e, key := fetchOpenCodeGoFromStore(context.Background(), nativeClient, admitted.Fence(), "global", time.Now(), nil)
 		if read || key != "" || e.ErrorCode != "consent_required" || len(ks.seen()) != 0 {
 			t.Fatalf("read=%v key set=%v code=%q requests=%d", read, key != "", e.ErrorCode, len(ks.seen()))
 		}
@@ -468,7 +479,7 @@ func TestD529WithdrawalStopsTheKeyReadAndTheDispatch(t *testing.T) {
 		admitted, _ := consent.Current()
 		// Both checks around the key read pass; the withdrawal lands just before the transport's own check.
 		ctx := readers.WithLiveAdmission(context.Background(), func() bool { d529Grant(t, false); return true })
-		e, _ := fetchOpenCodeGoFromStore(ctx, nativeClient, admitted.Fence(), "global", time.Now())
+		e, _ := fetchOpenCodeGoFromStore(ctx, nativeClient, admitted.Fence(), "global", time.Now(), nil)
 		if got := ks.seen(); len(got) != 0 || e.Status == "ok" {
 			t.Fatalf("dispatched after withdrawal: status=%q requests=%d", e.Status, len(got))
 		}

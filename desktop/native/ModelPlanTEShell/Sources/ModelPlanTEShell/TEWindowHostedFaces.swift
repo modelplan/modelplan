@@ -9,6 +9,13 @@ extension TEWindowFrame {
 
   public static func hostedFont(_ role: HostedText) -> NSFont {
     typealias P = WindowDesign.Page
+    guard TEWindowLook.isDrawn else {
+      switch role {
+      case .name: return .systemFont(ofSize: NSFont.systemFontSize)
+      case .note, .muted: return .systemFont(ofSize: NSFont.smallSystemFontSize)
+      case .heading: return .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+      }
+    }
     switch role {
     case .name: return latinFont(P.nameSize, .medium)
     case .note, .muted: return latinFont(P.noteSize, .medium)
@@ -82,6 +89,7 @@ extension TEWindowFrame {
 
   /// A sunk field, like the empty part of a switch.
   public static func drawHostedField(in bounds: NSRect, finish: Finish) {
+    guard TEWindowLook.isDrawn else { return } // A standard field draws itself.
     let palette = TEWindowPalette(finish: finish)
     let r = WindowDesign.Rocker.self
     TEWindowDrawing.fill(bounds, radius: r.radius, color: .black.withAlphaComponent(r.outsideDark))

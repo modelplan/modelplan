@@ -36,6 +36,20 @@ not. A header that is not the first line names no parent. Equal responses that t
 A fork whose header has a `history_base` object, and a rotated rollout
 (`rollout-<time>-<thread>_<rollout>.jsonl`), copy no usage and are not filtered.
 
+Codex automatic reviews can open with an earlier sibling's `token_count`.
+Following Tokei@505b5e7 (`usage.30s.py`, `_codex_review_head` and `_codex_review_replays`),
+the accountant checks the opening notification against identified responses in other threads
+with the same parent and grant. The earlier response must match both cumulative and last
+counters. If a second count follows, it must identify a response and extend the opening
+counters by exactly its own usage. A lone count whose cumulative and last counters agree
+can be an independent request and stays. A request or output before the opening count
+also rules out a replay.
+
+The ledger keeps the records and matches them when it builds daily and session totals.
+The live observer rereads stored Codex forks once to learn the review counters, even when
+size and modification time agree. Import-only logs gain the evidence on reimport.
+When the original logs are unavailable, the stored totals retain the earlier accounting.
+
 Two costs are accepted. In a fork without thread markers, an own response whose counters equal the
 parent's first (or last) usage is taken for its copy. Copies whose parent log is not stored (never read,
 cleared, or outside the retention or import range) count on the fork, because ModelPlan matches against
@@ -65,9 +79,21 @@ transcript without that line, the environment of the status line or hook that re
 app the verdict the status line recorded for the session from that same environment (a recorded sighting
 without a verdict proves nothing). A recorded verdict elsewhere stands for all of them, also after the
 session was resumed on Claude's own endpoint. When none of them says, the session stays
-unassigned: a model's name is no evidence. A session filed by an earlier version is
-corrected when its transcript is next read, if that transcript names the endpoint; the others stay as they
-were filed.
+unassigned: a model's name is no evidence.
+
+The status-line snapshot keeps the eight most recently seen sessions from the last 24 hours.
+With more than eight open sessions, the oldest verdicts can drop out before the app reads the
+transcripts. If the app then reads a turn without any endpoint evidence, the session stays
+unassigned even if the status line later records a verdict for it again.
+
+For a session filed by an earlier version, the first reread checks up to 8 MiB of transcript
+before the saved cursor. It removes the account assignment only if a turn there names another
+endpoint. A status-line verdict alone cannot correct those earlier turns. Without a recorded
+route, the old assignment can still include custom-endpoint usage.
+
+When a turn today runs elsewhere or its endpoint is unknown, the account's Today figure counts
+only sessions filed under that account. This also applies when the session was already
+unassigned because it spanned two accounts.
 
 A Claude Code fork (`--resume --fork-session`) copies the responses of the session it continues, with
 their times. When accounting read the fork and never the older log, the older session's timing usage

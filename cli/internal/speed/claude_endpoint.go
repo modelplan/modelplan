@@ -172,13 +172,17 @@ func (l *PerfLedger) turnEndpoint(source string, t turn) ClaudeEndpoint {
 // disown files a session under no account for good, because not all of it is known to have run on
 // Claude's own endpoint.
 func (l *PerfLedger) disown(s *PerfSession, e ClaudeEndpoint) {
-	if s.Unbound {
-		return
-	}
 	if e != ClaudeEndpointOther {
 		e = claudeEndpointUnrecorded
 	}
-	s.Endpoint, s.BindingReason = e, ""
+	// Today needs the endpoint even when an earlier turn already ruled out an account.
+	if s.Endpoint != ClaudeEndpointOther {
+		s.Endpoint = e
+	}
+	if s.Unbound {
+		return
+	}
+	s.BindingReason = ""
 	l.unbind(s)
 }
 

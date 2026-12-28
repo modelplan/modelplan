@@ -148,3 +148,85 @@ func TestGrokHistoryUpgradeRereadsOldDecoderRowsOnce(t *testing.T) {
 		t.Fatalf("second refresh total = %d (bytesRead %d), want 900 without a re-read", got, again.BytesRead)
 	}
 }
+
+func TestGrokTurnIncompleteMarksEveryRow(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields string
+		wantRows     int
+	}{
+		{"matching subtotals", `"totalTokens":30,"modelUsage":{"grok-a":{"totalTokens":10,"usageIsIncomplete":false},"grok-b":{"totalTokens":20}}`, 2},
+		{"no turn total", `"modelUsage":{"grok-a":{"inputTokens":10,"outputTokens":2}}`, 1},
+		{"no breakdown", `"totalTokens":30,"primaryModelId":"grok-a"`, 1},
+		{"conflicting subtotals", `"totalTokens":30,"modelUsage":{"grok-a":{"totalTokens":10}}`, 1},
+		{"conflicting costs", `"totalTokens":30,"costUsdTicks":100,"modelUsage":{"grok-a":{"totalTokens":10,"costUsdTicks":1},"grok-b":{"totalTokens":20,"costUsdTicks":2}}`, 3},
+		{"cost only", `"costUsdTicks":100`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","usageIsIncomplete":true,` + tc.fields + `}]}`
+			rows, err := decodeHistory("grok", []byte(body), false, &historyDecodeState{})
+			if err != nil || len(rows) != tc.wantRows {
+				t.Fatalf("decoded %d rows, want %d: %v", len(rows), tc.wantRows, err)
+			}
+			for _, row := range rows {
+				if row.Unallocated != "provider_reports_incomplete_usage" {
+					t.Errorf("row %q has reason %q, want incomplete usage", row.ID, row.Unallocated)
+				}
+			}
+		})
+	}
+}
+
+func TestGrokTurnIncompleteRecoversStoredDay(t *testing.T) {
+	a := historyTestAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	fixtureFile(t, filepath.Join(root, "project/session/summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(t, filepath.Join(root, "project/session/usage.json"), `{"turns":[
+		{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":10,"modelUsage":{"grok-a":{"totalTokens":10}}},
+		{"turnNumber":2,"endedAt":"2026-10-23T11:00:00Z","usageIsIncomplete":true,"totalTokens":20,"modelUsage":{"grok-a":{"totalTokens":20}}}
+	]}`)
+	refresh := func(now time.Time) HistoryResult {
+		return RefreshHistory(context.Background(), "grok", root, cache, a, now)
+	}
+	check := func(r HistoryResult) {
+		t.Helper()
+		if r.Availability != "partial" || grokHistoryTotal(t, r) != 10 || len(r.Unallocated) != 1 {
+			t.Fatalf("want partial day with 10 complete tokens and one incomplete row: %+v", r)
+		}
+		row := r.Unallocated[0]
+		if row.Reason != "provider_reports_incomplete_usage" || row.Total == nil || *row.Total != 20 || row.Day != r.Rows[0].Day {
+			t.Fatalf("wrong incomplete row: %+v", row)
+		}
+	}
+	fresh := refresh(testNow)
+	check(fresh)
+
+	// Version 5 treated both turns as complete. Keep the source and its cursor intact.
+	path := historyPath(cache, "grok", a)
+	var state historyState
+	if !historyLoad(path, &state, 8<<20) {
+		t.Fatal("missing stored history")
+	}
+	state.GrokDecoder = 5
+	state.Availability = "ok"
+	for id, entry := range state.Entries {
+		entry.Reason = ""
+		state.Entries[id] = entry
+	}
+	if !historySave(path, state) {
+		t.Fatal("could not seed version 5")
+	}
+	if old := ReadHistoryCache(cache, "grok", a, testNow.Add(time.Minute)); grokHistoryTotal(t, old) != 30 {
+		t.Fatalf("wrong version 5 seed: %+v", old)
+	}
+	upgraded := refresh(fresh.NextAttemptAt)
+	check(upgraded)
+	if upgraded.BytesRead == 0 {
+		t.Fatal("upgrade skipped the unchanged source")
+	}
+	check(ReadHistoryCache(cache, "grok", a, fresh.NextAttemptAt.Add(time.Minute)))
+	again := refresh(upgraded.NextAttemptAt)
+	check(again)
+	if again.BytesRead != 0 {
+		t.Fatal("second refresh reread the unchanged source")
+	}
+}

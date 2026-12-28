@@ -25,14 +25,15 @@ public final class TEShellRenderer {
 
   public static let pixelFormat = MTLPixelFormat.rgba8Unorm
 
-  public init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), pixelFormat: MTLPixelFormat = TEShellRenderer.pixelFormat) throws {
+  public init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), pixelFormat: MTLPixelFormat = TEShellRenderer.pixelFormat,
+              source: String = TEShellVisuals.shaderSource) throws {
     guard let device else { throw TEShellError.noMetalDevice }
     self.device = device
     let options = MTLCompileOptions()
     options.fastMathEnabled = false
     options.preserveInvariance = true
     let library: MTLLibrary
-    do { library = try device.makeLibrary(source: TEShellVisuals.shaderSource, options: options) } catch {
+    do { library = try device.makeLibrary(source: source, options: options) } catch {
       throw TEShellError.shader(String(describing: error))
     }
     let d = MTLRenderPipelineDescriptor()
@@ -52,19 +53,21 @@ public final class TEShellRenderer {
 
   /// Uniform bytes for a scene at a device pixel ratio (the scene's own when nil).
   public func uniforms(_ scene: TEShellScene, dpr: Double? = nil,
-                       frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil) throws -> [Float] {
-    var o = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr ?? scene.dpr).overrides
+                       frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil,
+                       lamp: TEDeckLight.Lamp = .rest) throws -> [Float] {
+    var o = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr ?? scene.dpr, lamp: lamp).overrides
     if let dpr { o["uDpr"] = [dpr] }
     return try TEShellUniforms.pack(scene.uniforms, overrides: o)
   }
 
   /// Encodes one full-target draw of the scene.
   public func encode(_ scene: TEShellScene, dpr: Double, into pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
-                     frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil) throws {
+                     frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil,
+                     lamp: TEDeckLight.Lamp = .rest) throws {
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     pass.colorAttachments[0].storeAction = .store
-    var dynamic = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr)
+    var dynamic = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: dpr, lamp: lamp)
     dynamic.overrides["uDpr"] = [dpr]
     var u = try TEShellUniforms.pack(scene.uniforms, overrides: dynamic.overrides)
     var k = try TEShellParams.pack(scene.params, overrides: parameterOverrides)
@@ -88,7 +91,8 @@ public final class TEShellRenderer {
 
   /// Offscreen render. Returns premultiplied RGBA8, rows top-down, plus the size in pixels.
   public func render(_ scene: TEShellScene, dpr: Double? = nil,
-                     frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil) throws -> TEShellImage {
+                     frame: TEShellAnimator.Frame = .rest, layout: TELayout.Surface? = nil,
+                     lamp: TEDeckLight.Lamp = .rest) throws -> TEShellImage {
     let r = dpr ?? scene.dpr
     let c = scene.canvasPoints
     let w = Int((c.width * r).rounded()), h = Int((c.height * r).rounded())
@@ -100,7 +104,7 @@ public final class TEShellRenderer {
           let cb = queue.makeCommandBuffer() else { throw TEShellError.encode("resources") }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = tex
-    try encode(scene, dpr: r, into: pass, commandBuffer: cb, frame: frame, layout: layout)
+    try encode(scene, dpr: r, into: pass, commandBuffer: cb, frame: frame, layout: layout, lamp: lamp)
     guard let blit = cb.makeBlitCommandEncoder() else { throw TEShellError.encode("blit") }
     blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
               sourceSize: MTLSize(width: w, height: h, depth: 1), to: out, destinationOffset: 0,

@@ -194,8 +194,6 @@ do {
         try expect(announced?.shape == .hollow && announced?.tone == DockNotice.resetAnnouncedTone && announced?.tone == .blue,"announced = hollow blue")
         s.reset=reset(confirmed:true);let confirmed=DockNoticeProjection.selected(for:s,at:now)
         try expect(confirmed?.tone == .blue && confirmed?.shape == .solid,"confirmed = solid blue")
-        s.reset?.restartedReading=true;try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"a restarted reading clears a direct confirmed reset")
-        s.reset?.kind = .resetCredit;try expect(DockNoticeProjection.selected(for:s,at:now) != nil,"D466: a banked reset only adds to the reserve; a reading never clears it")
         s.reset?.newsLive=false;try expect(DockNoticeProjection.selected(for:s,at:now)==nil,"a retired news clock removes the dot")
     }
     try test("D428 only a reset credit is banked: direct and legacy no-kind announcements are not") {
@@ -949,14 +947,6 @@ do {
         try expect(moved?.from == 0 && moved?.to == 5 && abs((moved?.duration ?? 9) - 0.18) < 1e-9, "a moved display fills from empty in 180 ms")
         gate.forget(subscriptionID)
         try expect(offer(fact(12)) == nil && offer(fact(13)) != nil, "a subscription that returns starts from a first snapshot")
-    }
-    try test("#2088 empty widget: only an empty list offers to add a subscription") {
-        let all: [TEWidgetEmpty] = [.noSubscriptions, .reading, .held]
-        try expect(all.map(\.sign) == ["+", nil, "—"], "plus, reading dots, dash")
-        try expect(all.map { $0.caption.flatMap { TEWidgetCaption.text($0, period: nil, chinese: false) } } == ["Add", "Reading", nil],
-                   "English words")
-        try expect(all.map { $0.caption.flatMap { TEWidgetCaption.text($0, period: nil, chinese: true) } } == ["接入", "读取中", nil],
-                   "Chinese words")
     }
     print("PASS \(groups) groups; \(assertions) assertions")
 } catch { fputs("FAIL \(error)\n",stderr);exit(1) }

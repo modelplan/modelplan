@@ -31,9 +31,13 @@ type Input struct {
 	ResetEvents []rows.ResetEvent
 	// Unread are the records of the unread ledger at Now; the tucked-away strip says how many are still open.
 	Unread []wire.UnreadRecord
-	Params wire.SurfacesQueryParams
-	Zone   *time.Location
-	Now    time.Time
+	// SpentToday is today's estimated spend in US dollars by subscription reference, only where usage has a public price.
+	SpentToday map[string]float64
+	// SpentSevenDays covers today and the six preceding local dates, by the same subscription reference.
+	SpentSevenDays map[string]float64
+	Params         wire.SurfacesQueryParams
+	Zone           *time.Location
+	Now            time.Time
 }
 
 // member is one subscription as every row, the sentence and the spoken text read it, so they cannot disagree.
@@ -50,7 +54,6 @@ type member struct {
 	window      *rows.Window
 	windowState rows.QuotaState
 	left        *float64
-	second      *rows.Window // the other plan-wide window, for widget size L
 	// short and long are the two Glance columns: a day or less, and the week or the month.
 	short, long *rows.Window
 	// countOnly: the reading holds ZCode's MCP call count and no quota of the plan, so nothing is known about the plan.
@@ -106,6 +109,15 @@ func (b *builder) members() []member {
 			continue
 		}
 		if !dock(row) {
+			if row.State == rows.StateFailed {
+				for _, a := range row.Accounts {
+					if a.SubscriptionRef != nil && slices.Contains(b.in.Params.Hidden, *a.SubscriptionRef) {
+						b.hidden = true
+					} else {
+						b.withoutReading = true
+					}
+				}
+			}
 			if firstRead(row) {
 				candidates = append(candidates, member{reading: true, seat: seat, row: row, account: rows.Account{ValueState: rows.ValueStateNone}, QuotaDisplay: rows.QuotaDisplay{State: rows.QuotaStateNone}})
 			}
@@ -140,9 +152,17 @@ func (b *builder) members() []member {
 				m.name = same(text)
 			}
 		}
-		if !slices.Contains(b.in.Params.Hidden, m.id) && b.shows(m) {
-			out = append(out, b.facts(m))
+		if !b.shows(m) {
+			if m.account.LastFailure != nil && !slices.Contains(b.in.Params.Hidden, m.id) {
+				b.withoutReading = true
+			}
+			continue
 		}
+		if slices.Contains(b.in.Params.Hidden, m.id) {
+			b.hidden = b.hidden || !m.reading && !m.waiting
+			continue
+		}
+		out = append(out, b.facts(m))
 	}
 	// A first read has no slot beside a subscription that was read before, readable now or not (D76, D943).
 	if slices.ContainsFunc(out, func(m member) bool { return !m.reading }) {
@@ -217,10 +237,8 @@ func (b *builder) facts(m member) member {
 		}
 		switch {
 		case m.window == nil, w.ID == m.LimitingWindowID:
-			m.second, m.window = m.window, w
+			m.window = w
 			m.windowState = d.State
-		case m.second == nil:
-			m.second = w
 		}
 		column := &m.long
 		if shortWindow(*w) {
@@ -239,9 +257,6 @@ func (b *builder) facts(m member) member {
 	case m.window != m.long:
 		// The week and the month share one column, and the one that blocks first is written there (#2607). The hold of the
 		// displayed window (P2-52) is for the change between columns, so the main number never differs from its own column.
-		if m.second == m.long {
-			m.second = m.window
-		}
 		m.window, m.windowState = m.long, m.display(m.long).State
 	}
 	if m.window != nil {
@@ -297,6 +312,22 @@ func (m member) headline() *rows.QuotaHeadline {
 		return nil
 	}
 	return said
+}
+
+// headlined is the member as its headline reads: with the one quota that the sentence names, and its verdict.
+func (m member) headlined(said *rows.QuotaHeadline) member {
+	for i := range m.account.Windows {
+		w := &m.account.Windows[i]
+		if w.ID != said.WindowID || w.RemainingPercent == nil {
+			continue
+		}
+		m.window, m.windowState, m.State, m.left = w, said.State, said.State, w.RemainingPercent
+		m.blocker, m.returnsAt = w, w.ResetsAt
+		if said.State == rows.QuotaStateRunsOut && w.Forecast != nil {
+			m.forecast, m.runsOutAt = w, w.Forecast.RunsOutAt
+		}
+	}
+	return m
 }
 
 // headlineRoom: such a subscription's reading still counts and its window with the least left is not used up.
@@ -366,7 +397,7 @@ func (b *builder) leaveOutCount(m *member, plan []*rows.Window) {
 	}
 	if len(plan) == 0 {
 		// A count alone says nothing about the plan: neither available nor used up.
-		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable, m.AvailabilityNotice = true, "", false, false, nil
+		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable = true, "", false, false
 		if m.State == rows.QuotaStateUsedUp || m.State == rows.QuotaStateRunsOut {
 			m.State = rows.QuotaStateNormal
 		}

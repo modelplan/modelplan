@@ -131,6 +131,8 @@ const (
 	RefreshPolicyPending RefreshDisabledReason = "policy_pending"
 	// RefreshWithheld: every account of the scope is on the app's do-not-read list.
 	RefreshWithheld RefreshDisabledReason = "withheld"
+	// RefreshBudgetUnknown: the reader's own limits cannot be read, so nothing was read or queued.
+	RefreshBudgetUnknown RefreshDisabledReason = "budget_unknown"
 )
 
 type PluginTool string
@@ -408,9 +410,25 @@ type SurfaceMark string
 
 const (
 	SurfaceMarkNone     SurfaceMark = "none"
-	SurfaceMarkQuestion SurfaceMark = "question" // cannot be read; on the widget an inverted "?" alone
+	SurfaceMarkQuestion SurfaceMark = "question" // cannot be read; on a widget tile that keeps a number, only when the user must act
 	SurfaceMarkWarning  SurfaceMark = "warning"  // "!", the Glance's mark for a trusted early run-out
 	SurfaceMarkInverted SurfaceMark = "inverted" // the widget's mark for the same (D826), never with a "!"
+)
+
+// SurfaceTile is the state of one widget tile (#3272). It names the list of lines a client draws; the row holds the words.
+type SurfaceTile string
+
+const (
+	SurfaceTileReading    SurfaceTile = "reading"    // the first read is still running
+	SurfaceTileNormal     SurfaceTile = "normal"     // a share of a quota, its bar and its window
+	SurfaceTileUsedUp     SurfaceTile = "used_up"    // the time until the quota is back, over an empty bar
+	SurfaceTilePaidUse    SurfaceTile = "paid_use"   // the time until the quota is back, over the word for paid use
+	SurfaceTileAmount     SurfaceTile = "amount"     // a wallet balance or today's spend: no bar
+	SurfaceTileKept       SurfaceTile = "kept"       // an old reading, also one kept after a failed read
+	SurfaceTileUnreadable SurfaceTile = "unreadable" // a failed read with nothing kept
+	SurfaceTileNothing    SurfaceTile = "nothing"    // no reading to show, and no failure
+	SurfaceTileRest       SurfaceTile = "rest"       // "+N"
+	SurfaceTileAdd        SurfaceTile = "add"        // no subscription is listed, or every one is hidden
 )
 
 type SurfaceEmphasis string

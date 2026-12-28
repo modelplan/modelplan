@@ -111,8 +111,8 @@ func TestGlanceTableReading(t *testing.T) {
 			t.Errorf("%s: the table hides the rows and the strip: %d rows, %d days", name, len(got.Rows), len(got.Days))
 		}
 	}
-	// The widget keeps its dimmed tiles.
-	if tiles := at(p, now).Widget.Rows; len(tiles) != 2 {
+	// The widget has one waiting tile, however many tools are being read (widget table, "widget-reading").
+	if tiles := at(p, now).Widget.Rows; len(tiles) != 1 || tiles[0].Tile != wire.SurfaceTileReading {
 		t.Errorf("widget tiles = %+v", tiles)
 	}
 }

@@ -63,7 +63,7 @@ for (const name of Object.keys(FIXTURES)) for (const locale of ['en', 'zh-CN']) 
     const web = await webPrint(page);
     // One print path (teShellKeyWords): the web body and the shell print the same words, including Page and Where.
     if (locale === 'en') {
-      expect(web.print['key-next'].words).toBe('Page');
+      expect(web.print['key-next'].words).toBe('Next');
       expect(web.print['key-page-where'].words).toBe('Where');
     }
     for (const { partId } of last.legends) if (!partId.startsWith('key-range-')) expect(partIds.has(partId), partId).toBe(true);
@@ -100,7 +100,7 @@ test('the English words follow the prototype and the signed Where key ruling', a
   const { frame } = await open(page, { native: true });
   const { legends } = await frame();
   expect(Object.fromEntries(legends.filter(({ partId }) => !/^key-(sub-|model-\d)/.test(partId)).map(({ partId, text }) => [partId, text]))).toEqual({
-    'key-close': 'Close', 'key-all': 'All', 'key-next': 'Page', 'key-alert': 'Alerts', 'key-page-quota': 'Quota', 'key-page-usage': 'Usage',
+    'key-close': 'Close', 'key-all': 'All', 'key-next': 'Next', 'key-alert': 'Alerts', 'key-page-quota': 'Quota', 'key-page-usage': 'Usage',
     'key-page-where': 'Where', 'key-page-models': 'Models', 'key-range-today': 'Today', 'key-range-7d': '7d', 'key-range-30d': '30d' });
 });
 

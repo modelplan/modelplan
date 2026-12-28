@@ -26,12 +26,12 @@ permissions:
 # One running and one waiting run per pull request: a newer head replaces the waiting one, never the running one. A run
 # that will start no job (another label, a draft without "pictures") gets a group of its own, so it replaces nothing.
 concurrency:
-  group: mac-pr-${{ (github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))) && format('pr-{0}', github.event.pull_request.number || inputs.pr) || format('none-{0}', github.run_id) }}
+  group: mac-pr-${{ (github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))) && format('pr-{0}', github.event.pull_request.number || inputs.pr) || format('none-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -41,6 +41,7 @@ jobs:
     outputs:
       pr: ${{ steps.plan.outputs.pr }}
       sha: ${{ steps.plan.outputs.sha }}
+      base: ${{ steps.plan.outputs.base }}
       mac: ${{ steps.plan.outputs.mac }}
       captures: ${{ steps.plan.outputs.captures }}
       p0: ${{ steps.plan.outputs.p0 }}
@@ -91,6 +92,7 @@ jobs:
     with:
       pr: ${{ needs.plan.outputs.pr }}
       sha: ${{ needs.plan.outputs.sha }}
+      base: ${{ needs.plan.outputs.base }}
       plan: ${{ needs.plan.outputs.plan }}
       captures: ${{ needs.plan.outputs.captures }}
 

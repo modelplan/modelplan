@@ -133,7 +133,6 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
-  statuses: write
   pull-requests: write
   actions: read
   checks: read

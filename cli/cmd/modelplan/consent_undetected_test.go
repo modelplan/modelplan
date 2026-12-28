@@ -123,7 +123,7 @@ func TestConsentAPIRetiredUnknownToCurrentCatalogueCanBeRevoked(t *testing.T) {
 // the durable transaction/cleanup path, rather than a direct helper call.
 func TestConsentAPIUndetectedGrantRealBinary(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	build := exec.Command("go", "build", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".")
+	build := exec.Command("go", "build", "-buildvcs=false", "-ldflags", "-X main.version=1.0.0", "-o", binary, ".")
 	if b, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v: %s", err, b)
 	}

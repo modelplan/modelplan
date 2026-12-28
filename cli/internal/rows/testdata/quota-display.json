@@ -6579,7 +6579,21 @@
       {},
       {}
      ],
-     "windows": []
+     "windows": [],
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "5.00",
+       "zh": "5.00"
+      },
+      "read": {
+       "en": "last read 07:59",
+       "zh": "上次成功 07:59"
+      }
+     }
     },
     {
      "from": "2026-12-15T08:09:00Z",
@@ -6592,7 +6606,21 @@
       {},
       {}
      ],
-     "windows": []
+     "windows": [],
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "5.00",
+       "zh": "5.00"
+      },
+      "read": {
+       "en": "last read 07:59",
+       "zh": "上次成功 07:59"
+      }
+     }
     },
     {
      "from": "2026-12-15T08:59:00.001Z",
@@ -6616,6 +6644,59 @@
       "detail": {
        "en": "Updates after the next successful read.",
        "zh": "下次成功读取后更新"
+      }
+     },
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "5.00",
+       "zh": "5.00"
+      },
+      "read": {
+       "en": "last read 07:59",
+       "zh": "上次成功 07:59"
+      }
+     }
+    },
+    {
+     "from": "2026-12-16T00:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": true,
+     "readingUsable": false,
+     "order": "110000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": [],
+     "availabilityNotice": {
+      "priority": 3,
+      "showWithAvailable": true,
+      "heading": {
+       "en": "Readings are out of date",
+       "zh": "读数已过期"
+      },
+      "detail": {
+       "en": "Updates after the next successful read.",
+       "zh": "下次成功读取后更新"
+      }
+     },
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "5.00",
+       "zh": "5.00"
+      },
+      "read": {
+       "en": "last read 12/15 07:59",
+       "zh": "上次成功 12/15 07:59"
       }
      }
     },
@@ -6710,6 +6791,20 @@
        "en": "Nothing available right now",
        "zh": "现在没有能用的订阅"
       }
+     },
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "0.00",
+       "zh": "0.00"
+      },
+      "read": {
+       "en": "last read 07:59",
+       "zh": "上次成功 07:59"
+      }
      }
     },
     {
@@ -6729,6 +6824,20 @@
       "heading": {
        "en": "Quota availability is unknown",
        "zh": "暂不清楚哪些订阅可用"
+      }
+     },
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "0.00",
+       "zh": "0.00"
+      },
+      "read": {
+       "en": "last read 07:59",
+       "zh": "上次成功 07:59"
       }
      }
     },
@@ -6754,6 +6863,59 @@
       "detail": {
        "en": "Updates after the next successful read.",
        "zh": "下次成功读取后更新"
+      }
+     },
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "0.00",
+       "zh": "0.00"
+      },
+      "read": {
+       "en": "last read 07:59",
+       "zh": "上次成功 07:59"
+      }
+     }
+    },
+    {
+     "from": "2026-12-16T00:00:00Z",
+     "state": "stale",
+     "available": false,
+     "payAsYouGo": false,
+     "readingUsable": false,
+     "order": "010000000000000000.00",
+     "cells": [
+      {},
+      {}
+     ],
+     "windows": [],
+     "availabilityNotice": {
+      "priority": 3,
+      "showWithAvailable": true,
+      "heading": {
+       "en": "Readings are out of date",
+       "zh": "读数已过期"
+      },
+      "detail": {
+       "en": "Updates after the next successful read.",
+       "zh": "下次成功读取后更新"
+      }
+     },
+     "balance": {
+      "label": {
+       "en": "Wallet balance",
+       "zh": "钱包余额"
+      },
+      "amount": {
+       "en": "0.00",
+       "zh": "0.00"
+      },
+      "read": {
+       "en": "last read 12/15 07:59",
+       "zh": "上次成功 12/15 07:59"
       }
      }
     }

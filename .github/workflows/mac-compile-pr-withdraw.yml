@@ -29,13 +29,17 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           # The present state decides, read again directly before each cancel: only an open draft without the label
           # "pictures", or a pull request closed and not merged. Ready again keeps its runs.
-          due() { [ "$(gh api "$repo/pulls/$PR" --jq '(.state == "open" and .draft and ([.labels[].name] | index("pictures") | not)) or (.state == "closed" and (.merged | not))')" = true ]; }
-          due || exit 0
+          # A read that fails ends the step red: each answer is assigned first, so that set -e sees the failed read.
+          read_due() { gh api "$repo/pulls/$PR" --jq '(.state == "open" and .draft and ([.labels[].name] | index("pictures") | not)) or (.state == "closed" and (.merged | not))'; }
+          due=$(read_due)
+          [ "$due" = true ] || exit 0
           # Only this pull request's runs of this head that are older than the event.
-          for id in $(gh api "$repo/actions/workflows/mac-compile-pr.yml/runs?head_sha=$SHA&per_page=100" --jq ".workflow_runs[]
-              | select(.status != \"completed\" and .created_at < \"$AT\" and (.display_title | startswith(\"mac pr #$PR @\"))) | .id"); do
+          ids=$(gh api "$repo/actions/workflows/mac-compile-pr.yml/runs?head_sha=$SHA&per_page=100" --jq ".workflow_runs[]
+              | select(.status != \"completed\" and .created_at < \"$AT\" and (.display_title | startswith(\"mac pr #$PR @\"))) | .id")
+          for id in $ids; do
             started=$(gh api "$repo/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "mac / build" and (.status == "in_progress" or .status == "completed"))] | length')
             [ "$started" = 0 ] || continue
-            due || exit 0
+            due=$(read_due)
+            [ "$due" = true ] || exit 0
             gh api -X POST "$repo/actions/runs/$id/cancel" >/dev/null || echo "::warning::run $id was not cancelled"
           done

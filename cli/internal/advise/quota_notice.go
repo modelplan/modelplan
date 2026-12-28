@@ -7,14 +7,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/advicestate"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 // QuotaSession keeps factual model notices beside the brief state, with the same lifetime.
 // Only reset boundaries and sent flags are stored, never quota percentages.
 type QuotaSession struct {
-	At      time.Time            `json:"at"`
-	Windows map[string]QuotaMark `json:"windows"`
+	At        time.Time            `json:"at"`
+	Windows   map[string]QuotaMark `json:"windows"`
+	Surpluses map[string]time.Time `json:"surpluses,omitempty"`
 	// Spend: how many spend warnings (a low notice when the thread spawns subagents) went out.
 	Spend int `json:"spend,omitempty"`
 }
@@ -126,7 +128,10 @@ func Runout(w *quota.Window, now time.Time) (*int, string) {
 
 // noticeWindow: a fresh reading of kind in the prompting harness's own pool, else nil.
 func noticeWindow(a *quota.Account, kind string, now time.Time) (*quota.Window, float64) {
-	w := windowNow(a, kind)
+	return freshNoticeWindow(windowNow(a, kind), now)
+}
+
+func freshNoticeWindow(w *quota.Window, now time.Time) (*quota.Window, float64) {
 	if w == nil || w.RemainingPercent == nil || w.ResetsInMinutes == nil || w.ResetsAt == nil ||
 		w.UnknownReason != "" || w.ObservedAt.IsZero() || w.ObservedAt.After(now) ||
 		now.Sub(w.ObservedAt) > time.Hour || !w.ResetsAt.After(now) {
@@ -144,7 +149,7 @@ func noticeAccount(thread string, a *quota.Account) bool {
 }
 
 func noticeKey(a *quota.Account, w *quota.Window) string {
-	return strings.Join([]string{a.Source, a.Plan, w.Kind, w.Limit}, "|")
+	return strings.Join([]string{a.Source, a.Plan, w.Kind, verifiedSubscriptionRef(a), w.Limit}, "|")
 }
 
 // QuotaNotices emits at most one pace notice and one used-up notice per window cycle and thread.
@@ -187,7 +192,7 @@ func ClaimSpendNotices(cache, thread string, a *quota.Account, now time.Time, wa
 	if os.MkdirAll(filepath.Dir(path(cache)), 0o700) != nil {
 		return nil
 	}
-	unlock, err := lockState(path(cache), wait)
+	unlock, err := advicestate.Lock(path(cache), wait)
 	if err != nil {
 		return nil
 	}

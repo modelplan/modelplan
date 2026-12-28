@@ -1,5 +1,6 @@
 {
   "glance": {
+    "unread": 2,
     "state": "ready",
     "title": {
       "en": "Weekly",
@@ -47,6 +48,143 @@
     },
     "rows": [
       {
+        "card": {
+          "name": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "plan": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "windows": [
+            {
+              "name": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "value": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "unit": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detail": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "period": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "pace": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "paceBasis": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "mark": "warning",
+              "emphasis": "value",
+              "bar": {
+                "lit": 7,
+                "needle": 0.5
+              },
+              "tooltip": {
+                "en": "Weekly",
+                "zh": "周"
+              }
+            }
+          ],
+          "reserve": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "expiry": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          },
+          "peakUntil": "2026-10-29T12:00:00Z",
+          "lastOk": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "cause": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "nextStep": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "today": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "sevenDays": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "balance": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "resetEvent": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "speech": {
+          "name": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "tag": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "window": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "value": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "state": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "timing": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "running": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "lastRead": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "nextStep": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "refill": {
+          "windowId": "week",
+          "at": "2026-10-29T12:00:00Z"
+        },
         "kind": "subscription",
         "memberId": "0123456789abcdef",
         "rowId": "codex",
@@ -134,7 +272,16 @@
             "needle": 0.5
           }
         },
-        "secondBar": 7,
+        "tile": "normal",
+        "reset": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "needsUser": true,
+        "spokenPlain": {
+          "en": "Weekly",
+          "zh": "周"
+        },
         "runningUntil": "2026-10-29T12:00:00Z",
         "peak": false,
         "spoken": {
@@ -192,6 +339,10 @@
     "single": {
       "memberId": "0123456789abcdef",
       "plan": {
+        "en": "Weekly",
+        "zh": "周"
+      },
+      "spokenRead": {
         "en": "Weekly",
         "zh": "周"
       },
@@ -305,6 +456,7 @@
     }
   },
   "widget": {
+    "unread": 2,
     "state": "ready",
     "title": {
       "en": "Weekly",
@@ -352,6 +504,143 @@
     },
     "rows": [
       {
+        "card": {
+          "name": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "plan": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "windows": [
+            {
+              "name": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "value": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "unit": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detail": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "period": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "pace": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "paceBasis": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "mark": "warning",
+              "emphasis": "value",
+              "bar": {
+                "lit": 7,
+                "needle": 0.5
+              },
+              "tooltip": {
+                "en": "Weekly",
+                "zh": "周"
+              }
+            }
+          ],
+          "reserve": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "expiry": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          },
+          "peakUntil": "2026-10-29T12:00:00Z",
+          "lastOk": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "cause": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "nextStep": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "today": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "sevenDays": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "balance": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "resetEvent": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "speech": {
+          "name": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "tag": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "window": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "value": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "state": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "timing": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "running": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "lastRead": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "nextStep": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "refill": {
+          "windowId": "week",
+          "at": "2026-10-29T12:00:00Z"
+        },
         "kind": "subscription",
         "memberId": "0123456789abcdef",
         "rowId": "codex",
@@ -439,7 +728,16 @@
             "needle": 0.5
           }
         },
-        "secondBar": 7,
+        "tile": "normal",
+        "reset": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "needsUser": true,
+        "spokenPlain": {
+          "en": "Weekly",
+          "zh": "周"
+        },
         "runningUntil": "2026-10-29T12:00:00Z",
         "peak": false,
         "spoken": {
@@ -497,6 +795,10 @@
     "single": {
       "memberId": "0123456789abcdef",
       "plan": {
+        "en": "Weekly",
+        "zh": "周"
+      },
+      "spokenRead": {
         "en": "Weekly",
         "zh": "周"
       },
@@ -610,5 +912,466 @@
     }
   },
   "nextChangeAt": "2026-10-29T12:00:00Z",
+  "glanceExpiries": [
+    {
+      "at": "2026-10-29T12:00:00Z",
+      "glance": {
+        "unread": 2,
+        "state": "ready",
+        "title": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "range": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "rangeDays": 7,
+        "columns": {
+          "short": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "long": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "sentence": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "note": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "noteDrops": true,
+        "subject": {
+          "memberId": "0123456789abcdef",
+          "name": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "rest": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "mark": "warning",
+          "spoken": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "rows": [
+          {
+            "card": {
+              "name": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "plan": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "windows": [
+                {
+                  "name": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "value": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "unit": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "detail": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "period": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "pace": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "paceBasis": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "mark": "warning",
+                  "emphasis": "value",
+                  "bar": {
+                    "lit": 7,
+                    "needle": 0.5
+                  },
+                  "tooltip": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  }
+                }
+              ],
+              "reserve": {
+                "name": {
+                  "en": "Weekly",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "Weekly",
+                  "zh": "周"
+                },
+                "expiry": {
+                  "en": "Weekly",
+                  "zh": "周"
+                }
+              },
+              "peakUntil": "2026-10-29T12:00:00Z",
+              "lastOk": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "cause": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "nextStep": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "today": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "sevenDays": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "balance": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "resetEvent": {
+                "en": "Weekly",
+                "zh": "周"
+              }
+            },
+            "speech": {
+              "name": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "tag": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "window": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "value": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "state": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "timing": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "running": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "lastRead": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "nextStep": {
+                "en": "Weekly",
+                "zh": "周"
+              }
+            },
+            "refill": {
+              "windowId": "week",
+              "at": "2026-10-29T12:00:00Z"
+            },
+            "kind": "subscription",
+            "memberId": "0123456789abcdef",
+            "rowId": "codex",
+            "vendorKey": "openai",
+            "markDimmed": false,
+            "name": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "plan": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "label": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "labelLong": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "unit": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "detail": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "mark": "warning",
+            "emphasis": "value",
+            "bar": {
+              "lit": 7,
+              "needle": 0.5
+            },
+            "short": {
+              "value": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "unit": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detail": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detailShort": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "mark": "warning",
+              "emphasis": "value",
+              "bar": {
+                "lit": 7,
+                "needle": 0.5
+              }
+            },
+            "long": {
+              "value": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "unit": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detail": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detailShort": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "mark": "warning",
+              "emphasis": "value",
+              "bar": {
+                "lit": 7,
+                "needle": 0.5
+              }
+            },
+            "tile": "normal",
+            "reset": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "needsUser": true,
+            "spokenPlain": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "runningUntil": "2026-10-29T12:00:00Z",
+            "peak": false,
+            "spoken": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "lane": {
+              "bands": [
+                {
+                  "usable": true,
+                  "until": "2026-10-29T12:00:00Z",
+                  "time": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "timeShort": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  }
+                },
+                {
+                  "usable": false
+                }
+              ],
+              "resets": [
+                "2026-10-29T12:00:00Z"
+              ],
+              "announced": [
+                "2026-10-29T12:00:00Z"
+              ],
+              "peaks": [
+                {
+                  "from": "2026-10-29T12:00:00Z",
+                  "until": "2026-10-29T12:00:00Z",
+                  "tentative": true
+                }
+              ]
+            },
+            "tooltip": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          }
+        ],
+        "restRows": [],
+        "days": [
+          {
+            "at": "2026-10-29T12:00:00Z",
+            "label": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          }
+        ],
+        "single": {
+          "memberId": "0123456789abcdef",
+          "plan": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "spokenRead": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "windows": [
+            {
+              "name": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "value": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "unit": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detail": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "period": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "pace": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "paceBasis": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "mark": "warning",
+              "emphasis": "value",
+              "bar": {
+                "lit": 7,
+                "needle": 0.5
+              },
+              "tooltip": {
+                "en": "Weekly",
+                "zh": "周"
+              }
+            }
+          ],
+          "reserve": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "expiry": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          }
+        },
+        "lanes": [
+          {
+            "memberId": "0123456789abcdef",
+            "rowId": "codex",
+            "vendorKey": "openai",
+            "name": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "lane": {
+              "bands": [
+                {
+                  "usable": true,
+                  "until": "2026-10-29T12:00:00Z",
+                  "time": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  },
+                  "timeShort": {
+                    "en": "Weekly",
+                    "zh": "周"
+                  }
+                },
+                {
+                  "usable": false
+                }
+              ],
+              "resets": [
+                "2026-10-29T12:00:00Z"
+              ],
+              "announced": [
+                "2026-10-29T12:00:00Z"
+              ],
+              "peaks": [
+                {
+                  "from": "2026-10-29T12:00:00Z",
+                  "until": "2026-10-29T12:00:00Z",
+                  "tentative": true
+                }
+              ]
+            }
+          }
+        ],
+        "lanesRest": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "peakLegend": {
+          "en": "Weekly",
+          "zh": "周"
+        }
+      }
+    }
+  ],
   "at": "2026-10-29T12:00:00Z"
 }

@@ -73,9 +73,19 @@ test('#2850 no TE string speaks of ranking stability', () => {
 
 // Recovery time rounds up everywhere (#2850): the engine rounds it (surfaces.compact) and the widget writes that value.
 test('#2850 the widget formats no recovery time of its own', () => {
-  const face = source('desktop/native/ModelPlanDock/Native/TEWidgetFace.swift');
-  assert.doesNotMatch(face, /TEWidgetTime\.\w+\(until:\s*[\w.]*(recoveryAt|restoresAt)/);
+  const shell = source('desktop/native/ModelPlanDock/Native/TEWidgetFace.swift');
+  const app = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const tile = source(app + 'TEWidgetTileFace.swift'), layout = source(app + 'TEWidgetTileLayout.swift');
   // The overage caption is a recovery time too.
-  assert.doesNotMatch(face, /TEWidgetOverage\.(detail|resetText)\(/);
-  assert.match(face, /returnTimes\[row\.subscriptionID\]/);
+  for (const face of [shell, tile, layout]) assert.doesNotMatch(face, /TEWidgetTime|TEWidgetOverage|resetsAt|recoveryAt|restoresAt/);
+  assert.match(tile, /row\.reset/);
+});
+
+// One drawing for small, medium and large (#3272): where a tile differs by size is in one table.
+test('#3272 only the table of measures decides anything by the size of a tile', () => {
+  const app = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const drawing = source(app + 'TEWidgetTileFace.swift');
+  assert.doesNotMatch(drawing, /\.(small|medium|large)\b|\bside\s*[<>=]|scaleBy|\b(48|56|64)\b/);
+  const shell = source('desktop/native/ModelPlanDock/Native/TEWidgetFace.swift');
+  assert.doesNotMatch(shell, /\bside\s*[<>=]|scaleBy|\bwidth\s*(<=|>)\s*(48|56)\b/);
 });

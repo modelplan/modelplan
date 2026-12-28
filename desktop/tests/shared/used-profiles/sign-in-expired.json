@@ -224,13 +224,8 @@
    "want": {
     "shown": "yes",
     "mark": "question",
+    "plan": "Sign-in expired",
     "value": "66"
-   },
-   "pending": {
-    "mark": {
-     "today": "none",
-     "waitsFor": "#3320: a kept reading after a failure the user must fix shows its read time and no \"?\""
-    }
    }
   },
   {
@@ -241,12 +236,6 @@
     "shown": "yes",
     "mark": "question",
     "value": "66"
-   },
-   "pending": {
-    "value": {
-     "today": "",
-     "waitsFor": "#3051: the kept number should stand beside \"?\", and the widget draws \"?\" alone"
-    }
    }
   },
   {

@@ -23,9 +23,9 @@ const COPY = {
     status: 'Hidden · reading paused', reading: 'Reading', line: 'Pro · Local sign-in', other: 'Team · API key' },
   'zh-CN': { hidden: '订阅已全部隐藏', restore: '在订阅管理里恢复显示', button: '订阅管理',
     empty: '还没有订阅', add: '在订阅管理里接入一家',
-    panelHint: '恢复一个就会重新显示', panelAdd: '按右上「接入…」加一家',
+    panelHint: '恢复一个就会重新显示', panelAdd: '点右上角「接入…」加一个',
     some: '没有额度可以显示', check: '有订阅已隐藏，到订阅管理里查看',
-    status: '隐藏 · 不读', reading: '读取中', line: 'Pro · 本机登录', other: 'Team · API 密钥' },
+    status: '已隐藏 · 已停止读取', reading: '读取中', line: 'Pro · 本机登录', other: 'Team · API 密钥' },
 };
 const now = Date.parse('2026-11-04T12:00:00Z');
 const members = cockpitMembers(capture(), true).map(member => member.key);

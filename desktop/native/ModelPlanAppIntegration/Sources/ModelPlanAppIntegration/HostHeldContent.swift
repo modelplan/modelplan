@@ -61,7 +61,6 @@ enum HostHeldContent {
             // Published peaks are public and carry their own times (#3143).
             next.peaks = row.peaks
             next.hasPeakRules = row.hasPeakRules
-            next.needsUser = row.needsUser
             // How an account is paid and whether a window may run over are not currency claims: both stay.
             next.payAsYouGo = row.payAsYouGo
             next.mayRunOverWindowIDs = row.mayRunOverWindowIDs.intersection(shown)

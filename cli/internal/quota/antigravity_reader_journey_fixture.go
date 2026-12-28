@@ -22,10 +22,10 @@ import (
 // an IDE language server. The processes, the loopback server, the program and every answer are
 // invented. Route choice, consent, pacing, storage, parsing and projection are the production reader's.
 //
-// An answer names no account, so no journey has a second sign-in.
+// The loopback routes answer with 401 before returning fresh quota after sign-in.
 
 // antigravityJourneyShares is the share left that each answer reports.
-var antigravityJourneyShares = map[string]float64{"": 0.65, "recovered": 0.51, "reopened": 0.42}
+var antigravityJourneyShares = map[string]float64{"": 0.65, "recovered": 0.51, "reopened": 0.42, "signed-in-again": 0.37}
 
 func init() {
 	switch os.Getenv("MODELPLAN_TEST_READER_JOURNEY") {

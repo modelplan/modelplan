@@ -19,7 +19,7 @@ import (
 
 func TestCockpitWarningBandRealBinary(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "modelplan")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
 	testenv.IsolateHome(t)

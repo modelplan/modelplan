@@ -210,8 +210,10 @@ public struct TESettingsGroup {
         let line = max(P.groupHeight, key.height)
         let titleWidth = width - (key.width > 0 ? key.width + P.rowGap : 0)
         _ = makeLabel(title, frame: NSRect(x: left, y: y + (line - P.groupHeight) / 2, width: titleWidth, height: P.groupHeight))
-        group.accessory?.frame = NSRect(x: left + width - key.width, y: y + (line - key.height) / 2,
-                                        width: key.width, height: key.height)
+        if let accessory = group.accessory {
+          place(accessory, in: NSRect(x: left + width - key.width, y: y + (line - key.height) / 2,
+                                      width: key.width, height: key.height))
+        }
         y += line + P.groupPadBottom
       }
       if let block = group.content {
@@ -234,6 +236,11 @@ public struct TESettingsGroup {
     setNeedsDisplay(bounds)
   }
 
+  /// A system control draws its bezel around the box its content size names; the drawn ones fill the box.
+  private func place(_ control: NSView, in box: NSRect) {
+    control.frame = TEWindowLook.isDrawn ? box : control.frame(forAlignmentRect: box)
+  }
+
   /// Places one row and returns its height.
   private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat, compact: Bool) -> CGFloat {
     let sizes: [NSSize] = row.controls.map { $0.intrinsicContentSize }
@@ -247,7 +254,8 @@ public struct TESettingsGroup {
                           lineHeight: P.noteHeight, color: palette.ink2)
     let nameHeight = height(of: name, width: labelWidth)
     typealias D = WindowDesign.Details
-    let prefix = row.noteStyle == .checking ? 3 * D.stepSize + 2 * D.stepGap + D.stepPadding : 0
+    // The system look has no step squares; the note says what is being checked.
+    let prefix = row.noteStyle == .checking && TEWindowLook.isDrawn ? 3 * D.stepSize + 2 * D.stepGap + D.stepPadding : 0
     let noteHeight = height(of: note, width: labelWidth - prefix)
     let textHeight = nameHeight + (noteHeight > 0 ? P.noteTop + noteHeight : 0)
     let rowHeight = max(compact ? WindowDesign.Details.linkRow : P.rowMinHeight, P.rowPadY * 2 + max(textHeight, controlsHeight))
@@ -255,7 +263,7 @@ public struct TESettingsGroup {
     _ = makeLabel(name, frame: NSRect(x: left + indent, y: textTop, width: labelWidth, height: nameHeight))
     if noteHeight > 0 {
       let y = textTop + nameHeight + P.noteTop
-      if row.noteStyle == .checking {
+      if row.noteStyle == .checking && TEWindowLook.isDrawn {
         checkingOrigin = NSPoint(x: left + indent, y: y + (P.noteHeight - D.stepSize) / 2)
       }
       let lift = row.noteStyle == .path ? WindowDesign.Key.textLift : 0
@@ -263,7 +271,7 @@ public struct TESettingsGroup {
     }
     var x = left + width - controlsWidth
     for (control, size) in zip(row.controls, sizes) {
-      control.frame = NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height)
+      place(control, in: NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       x += size.width + P.controlGap
       let enabled = row.enabled || row.alwaysEnabled.contains { $0 === control }
       if !enabled || !row.hostEnabled.contains(where: { $0 === control }) { (control as? NSControl)?.isEnabled = enabled }

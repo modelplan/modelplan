@@ -58,8 +58,6 @@ type CredentialNeed struct {
 
 	// The engine records the refresh trigger on the operation before opening it.
 	manualRefresh bool
-	// member: the user asked for this one subscription, so the do-not-read list does not apply.
-	member bool
 }
 
 // Backend is U3's seam to the shared U2 consent/read-state implementation. Get
@@ -178,6 +176,16 @@ func ResetEventsEnabled(ctx context.Context) bool {
 // publication is stale or failing (D559). Their source.kind is "aihot-fallback": a report that
 // ModelPlan has not confirmed. Without the capability such events are never sent.
 const CapabilityResetEventFallbackV1 = "resetEventFallbackV1"
+
+// CapabilityResetArrivalsV1 opts into account-local evidence on reset events.
+const CapabilityResetArrivalsV1 = "resetArrivalsV1"
+
+type resetArrivalsContextKey struct{}
+
+func ResetArrivalsEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(resetArrivalsContextKey{}).(bool)
+	return enabled
+}
 
 // CapabilityResetEventLinksV1 opts into typed links on reset events.
 const CapabilityResetEventLinksV1 = "resetEventLinksV1"

@@ -30,9 +30,8 @@ import ModelPlanWire
 
     private func apply(_ view: DockInstrumentView, _ rows: [DockInstrumentReading], _ facts: [String: TEWidgetRefillFact] = [:],
                        plays: Bool = true, reduceMotion: Bool = false, hovered: String? = nil, dark: Bool = true) throws {
-        try view.applyTEWidget(rows, layout: TEWidgetLayout(side: 56, count: rows.count), dark: dark, locale: "en", marks: [:],
-            topMark: nil, peakIDs: [], failedIDs: [], consentIDs: [], now: base, deckOpen: false, reduceMotion: reduceMotion,
-            hoveredID: hovered, refills: facts, playsRefills: plays)
+        try view.applyTEReadings(rows, layout: TEWidgetLayout(side: 56, count: rows.count), dark: dark, now: base,
+            reduceMotion: reduceMotion, hoveredID: hovered, refills: facts, playsRefills: plays)
     }
 
     private func makeView() -> DockInstrumentView {
@@ -55,10 +54,12 @@ import ModelPlanWire
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         let tile = TEWidgetLayout(side: 56, count: index + 1).tiles[index]
         let raw = try (0..<12).map { cell -> Double in
-            let x = Int(tile.minX) + 4 + cell * 4 + 1, y = Int(tile.maxY) - 6
+            // The cells of the 56-point tile: 6 points in, 3.75 apart and 2.75 wide.
+            let left: CGFloat = 7 + 3.75 * CGFloat(cell)
+            let x = Int(tile.minX + left), y = Int(tile.minY) + 46
             return Double(try XCTUnwrap(bitmap.colorAt(x: x, y: y)).redComponent)
         }
-        let track = 0.16, ink = 240.0 / 255
+        let track = 60.0 / 255, ink = 240.0 / 255
         return raw.map { ($0 - track) / (ink - track) }
     }
 
@@ -280,11 +281,19 @@ import ModelPlanWire
         XCTAssertTrue(dock.isWidgetShown)
         XCTAssertNil(view.teRefillIDForChecks, "an app start never plays the reset it already carries")
 
+        func waitForRefillToFinish() async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while view.teRefillIDForChecks != nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertNil(view.teRefillIDForChecks, "the display tick finishes the refill")
+        }
+
         try await deliver(rows(100, sequence: 8, at: "2026-12-01T23:00:00Z"))
         XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 100)
         XCTAssertEqual(view.teRefillIDForChecks, id, "a newly confirmed reset plays")
         clock += 5
-        spin(0.05)
+        try await waitForRefillToFinish()
         XCTAssertNil(view.teRefillIDForChecks)
         try await deliver(rows(100, sequence: 9, at: "2026-12-01T23:00:00Z"))
         XCTAssertNil(view.teRefillIDForChecks, "the same reset in a later delivery does not")
@@ -292,7 +301,7 @@ import ModelPlanWire
         try await deliver(rows(100, sequence: 10, at: "2026-12-01T23:10:00Z"))
         XCTAssertEqual(view.teRefillIDForChecks, id, "a reset confirmed with unchanged numbers is not held back")
         clock += 5
-        spin(0.05)
+        try await waitForRefillToFinish()
 
         dock.reportWidgetShownForChecks(false)
         try await deliver(rows(50, sequence: 11, at: "2026-12-01T23:20:00Z"))

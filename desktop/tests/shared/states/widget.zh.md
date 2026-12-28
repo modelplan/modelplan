@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（62 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（64 个状态）
 
 ## 1. tile-current-s-m
 
@@ -14,7 +14,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main writes "5时余 / 周余" and "5h left / Wk left".
 
 ## 2. tile-current-l
 
@@ -26,8 +25,7 @@
 - 不能出现：Name, other windows
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. L 31 pt for each of the two words. With a twin tag the tag stands over the window word and only the reset gives way.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
-- 引擎场景：normal
-- 代码与设计不同处：main adds a thin second bar for the other window.
+- 引擎场景：one_week
 
 ## 3. tile-counted-used
 
@@ -40,7 +38,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. S 23 / M 27 / L 31 pt for each of the two words. Two of one provider: the plan tag takes the place of the window word.
 - 出处：design ruling 2026-12-25 (#3331)
 - 引擎场景：counted_used
-- 代码与设计不同处：At S and L main has no word for the counting: the used number stands over the window word alone. At M the engine's one word "周已用 / wk used" stands beside the mark, not two lines. The native table test has no scene yet.
 
 ## 4. tile-run-out
 
@@ -53,7 +50,6 @@
 - 放不下时："!" badge 8 / 10 / 10 pt wide at the right of the number row. Number: S 40 / M 46 / L 52 pt, never cut.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：normal
-- 代码与设计不同处：Where main draws the tile itself (S, L, and M without the engine's rows) the "!" badge at M is 9 pt wide, not 10.
 
 ## 5. tile-used-up
 
@@ -66,7 +62,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
 - 引擎场景：used_up
-- 代码与设计不同处：main writes "恢复 / Reset", dims the mark to 45 %, and L writes "周 恢复".
 
 ## 6. tile-used-up-unknown
 
@@ -91,7 +86,6 @@
 - 放不下时：Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word. At S with a twin tag only grey tells it.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：old
-- 代码与设计不同处：After a failed read the L tile shows the read time instead of "旧 / old". While percentages count what is used no "used" stands under "old": the engine sends none on a kept row, an old reading replaces it with "old" and a failed read returns before it is set (cli/internal/surfaces/surfaces.go).
 
 ## 8. tile-failed-must-act-no-reading
 
@@ -103,7 +97,7 @@
 - 不能出现：Bar, percentage, times
 - 放不下时：Word left under the dash, 8 / 9 / 10 pt in 41 / 48 / 55.
 - 出处：decision (D942, D943); layout design v5; design ruling 2026-12-25 (#3331)
-- 代码与设计不同处：Where main draws this tile it centres "读不到 / No data" across the tile under the dash and the "?" badge (11 pt, smaller only to fit). [differs: native]
+- 引擎场景：causes
 
 ## 9. tile-failed-must-act-kept-reading
 
@@ -116,7 +110,6 @@
 - 放不下时：Recommended: grey number as tile-old with "?" in the badge place. Number: S 40 / M 46 / L 52 pt, never cut.
 - 出处：decision (D942, D943); coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：unreadable
-- 代码与设计不同处：main draws the grey number, the "?" badge and "旧 / old". While percentages count what is used no "used" stands under "old": the engine sends none on a kept row, an old reading replaces it with "old" and a failed read returns before it is set (cli/internal/surfaces/surfaces.go).
 
 ## 10. tile-failed-nothing-to-show
 
@@ -128,7 +121,7 @@
 - 不能出现：Whole cell
 - 放不下时：None.
 - 出处：decision (D942, D943)
-- 代码与设计不同处：v5 draws "— ? 读不到" for any error; main keeps a "?" tile.
+- 引擎场景：quiet
 
 ## 11. tile-no-consent
 
@@ -141,7 +134,6 @@
 - 放不下时：None.
 - 出处：decision (D943)
 - 引擎场景：waiting
-- 代码与设计不同处：v5 shows "— 待同意 / Allow?"; main shows "待同意 / Consent".
 
 ## 12. tile-paid-api
 
@@ -153,7 +145,7 @@
 - 不能出现：Bar, percentage, reset
 - 放不下时：Amount: S 40 / M 46 / L 52 pt, never cut. Word under the amount, never dropped: S 41 / M 48 / L 55 pt.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
-- 代码与设计不同处：main writes "≈$3.4" with "今天 / today" beside the mark, not under the amount; without use today it writes the wallet balance (see tile-prepaid).
+- 引擎场景：spent_today
 
 ## 13. tile-overage
 
@@ -166,7 +158,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 23 / M 27 / L 31 pt. Word under number: 8 / 9 / 10 pt high in S 41 / M 48 / L 55 pt, never below 8 pt.
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：paid_use
-- 代码与设计不同处：main writes 0% and two caption lines in place of the bar ("超额 / Overage", then "5.9天后恢复 / in 5.9d"); no "恢复 / back" stands beside the mark. [differs: native]
 
 ## 14. tile-prepaid
 
@@ -179,7 +170,6 @@
 - 放不下时：Amount: S 40 / M 46 / L 52 pt, never cut. Word under the amount, never dropped: S 41 / M 48 / L 55 pt.
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：eight
-- 代码与设计不同处：At S and L main writes the whole amount and no word; at M the engine's "余额 / Balance" stands beside the mark, not under the amount. [differs: native]
 
 ## 15. tile-monthly-only
 
@@ -192,7 +182,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
 - 引擎场景：months
-- 代码与设计不同处：main writes "月余 / Mo left".
 
 ## 16. tile-peak
 
@@ -204,6 +193,7 @@
 - 不能出现：No legend
 - 放不下时：No text.
 - 出处：design v5
+- 引擎场景：peak_third
 
 ## 17. tile-announced-reset
 
@@ -215,6 +205,7 @@
 - 不能出现：Announcement
 - 放不下时：No text.
 - 出处：design v5
+- 引擎场景：announced
 
 ## 18. tile-refill
 
@@ -226,6 +217,7 @@
 - 不能出现：none
 - 放不下时：No text. Reduce Motion: no replay.
 - 出处：decision (D875)
+- 引擎场景：refill
 
 ## 19. tile-running
 
@@ -249,6 +241,7 @@
 - 不能出现：Card for the subscription the Deck already shows (unless covered)
 - 放不下时：3 pt line.
 - 出处：design v5
+- 引擎场景：normal
 
 ## 21. key-unread
 
@@ -260,6 +253,7 @@
 - 不能出现：Count
 - 放不下时：No text.
 - 出处：design v5
+- 引擎场景：unread_alerts
 
 ## 22. widget-one
 
@@ -271,6 +265,7 @@
 - 不能出现：No empty cells
 - 放不下时：Body S 48 / M 56 / L 64 pt wide; height grows with cells.
 - 出处：design v5
+- 引擎场景：one
 
 ## 23. widget-many
 
@@ -308,7 +303,6 @@
 - 放不下时：Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word, L only the reset.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：twins
-- 代码与设计不同处：main writes the plan name alone as the tag: never the user's own name or the key number, and no tag where the plan has no name. At L the window word and the reset stand on one line under it.
 
 ## 26. widget-none
 
@@ -321,7 +315,6 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. "接入 / Add" stays at S.
 - 出处：design v5; decision (D943)
 - 引擎场景：empty
-- 代码与设计不同处：At S main draws "+" over "接入 / Add" when the engine lists no row, and "—" with no word when it lists rows but no tile and is not still reading (no consent, unreadable, no good reading); a card gives the reason ("还没有订阅 / No subscriptions yet" and others).
 
 ## 27. widget-all-hidden
 
@@ -333,7 +326,7 @@
 - 不能出现：All cells
 - 放不下时：Foot word under number: S 40 / M 46 / L 52 pt. Full sentence "订阅已全部隐藏；在订阅管理里恢复显示 / All subscriptions are hidden; Restore one in Subscriptions" goes to the spoken label.
 - 出处：decision (Quota table, owner 2026-12-24) for the sentence only; coordinator 2026-12-24 (D946)
-- 代码与设计不同处：main shows the "+ 接入" cell.
+- 引擎场景：all_hidden
 
 ## 28. widget-reading
 
@@ -346,7 +339,6 @@
 - 放不下时：Word left under the dots, 8 / 9 / 10 pt in 41 / 48 / 55. "读取中 / Reading" stays at S.
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：loading
-- 代码与设计不同处：main draws three round dots with "读取中 / Reading" centred across the tile under them, with no mark.
 
 ## 29. card-current
 
@@ -359,7 +351,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first.
 - 出处：design v5
 - 引擎场景：normal
-- 代码与设计不同处：main: "周额够用到恢复" (without that judgement "当前额度可用"), "时间剩 61%", a 7-day availability band, a "主力型号" row and an open-Deck footer. [differs: native]
+- 代码与设计不同处：#3779 (#3816): The native card uses the shorter quota and time labels. [differs: native]
 
 ## 30. card-all-windows
 
@@ -372,7 +364,7 @@
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
 - 出处：design v5
 - 引擎场景：one
-- 代码与设计不同处：main labels windows "5时 / 周" and "5h / Wk". [differs: native]
+- 代码与设计不同处：#3779 (#3816): The native card abbreviates the window names. [differs: native]
 
 ## 31. card-reserve
 
@@ -396,20 +388,20 @@
 - 不能出现：none
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order.
 - 出处：design v5
-- 引擎场景：peak
+- 引擎场景：card_peak
 
 ## 33. card-run-out
 
-- 中文字样：! 周额度预计早用完约 2 天；周额度剩 30%，本周期时间还剩 61%
-- 英文字样：! Weekly out ~2 days early; Week: 30% left, 61% of the time left
+- 中文字样：! 周额度预计早用完约 2 天；4天7时后恢复；额度剩 30%；本周期时间剩 61%
+- 英文字样：! Weekly out ~2 days early; Back in 4d 7h; quota left 30%; time left 61%
 - 情形：Fresh window runs out early
-- 要看到："!" and the window's own name; how much earlier than the reset; quota left and time left
+- 要看到："!" and the window's own name; how much earlier than the reset; return time; quota left and time left in the legend
 - 操作：Click: Deck on it
 - 不能出现："够用到恢复"
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". The en second line is the longest; cut at the end, so the reset time goes first.
-- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
-- 引擎场景：normal
-- 代码与设计不同处：main writes "! 周额预计早用完约 2 天" and "周额剩 30%，时间还剩 61%". [differs: native]
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
+- 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
+- 引擎场景：card_run_out
+- 代码与设计不同处：#3779 (#3816): The early run-out headline and legend lack the approved return and time wording. [differs: native]
 
 ## 34. card-used-up
 
@@ -422,7 +414,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 - 引擎场景：used_up
-- 代码与设计不同处：main writes "周额已用完，1天2时后恢复" and adds a second line "这是确定的" / "this one is certain". [differs: native]
 
 ## 35. card-used-up-unknown
 
@@ -434,8 +425,7 @@
 - 不能出现：Countdown, tick
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
-- 引擎场景：used_up_unknown
-- 代码与设计不同处：main writes "周额已用完". [differs: native]
+- 引擎场景：all_used_up_unknown
 
 ## 36. card-old
 
@@ -447,8 +437,7 @@
 - 不能出现："!", running, run-out
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5; line 3 wording changed (questions.md 6); coordinator 2026-12-24 (D946)
-- 引擎场景：old
-- 代码与设计不同处：main writes "周额上次剩 34%" (without a figure "上次读数 / Last reading"). [differs: native]
+- 引擎场景：old_week
 
 ## 37. card-failed-no-action-kept
 
@@ -460,8 +449,8 @@
 - 不能出现："?", "!"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
-- 引擎场景：failed_kept
-- 代码与设计不同处：v5: "读不到新的 · 读不到 · 上次成功"; main shows the error reason and "读不到 · 时间". It has no "周额上次剩 34%" sentence. [differs: native]
+- 引擎场景：network_kept
+- 代码与设计不同处：#3820: last successful date needs an observation on the failed account. [differs: native]
 
 ## 38. card-failed-must-act-kept
 
@@ -473,8 +462,8 @@
 - 不能出现："!", running
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
-- 引擎场景：unreadable
-- 代码与设计不同处：v5 shows "周额上次剩" for a kept failure and no "?"; main: "读不到 · 时间" plus reason · next step and a "重新读取" action. [differs: native]
+- 引擎场景：login_kept
+- 代码与设计不同处：#3779 (#3816): The retained reading shows the failure time and retry action instead of the approved sign-in wording. [differs: native]
 
 ## 39. card-failed-must-act-no-reading
 
@@ -486,8 +475,8 @@
 - 不能出现：Bars, windows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5
-- 引擎场景：sign_in_lost
-- 代码与设计不同处：main appends engine reason and next step. [differs: native]
+- 引擎场景：login_lost
+- 代码与设计不同处：#3779: last successful date needs an observation on the failed account. [differs: native]
 
 ## 40. card-permission-system
 
@@ -499,6 +488,7 @@
 - 不能出现："!"
 - 放不下时：wraps to two lines, never shortened
 - 出处：design v5; coordinator 2026-12-24 (D946)
+- 引擎场景：system_permission
 
 ## 41. card-permission-keychain
 
@@ -522,7 +512,7 @@
 - 不能出现：Bars, reset
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
-- 代码与设计不同处：main has no spend card; it shows "还没有额度读数".
+- 引擎场景：spent_today
 
 ## 43. card-overage
 
@@ -535,7 +525,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：main adds "现在能用：X（按量）", which is advice the design excludes. [differs: native]
+- 代码与设计不同处：#3779 (#3816): The first line gives advice about what is available now. [differs: native]
 
 ## 44. card-prepaid
 
@@ -547,8 +537,8 @@
 - 不能出现：Bars, spend
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
-- 引擎场景：eight
-- 代码与设计不同处：main shows a "余额 / Balance" row with the amount under the plan line "API · 按量付费 / API · Pay as you go"; it writes no "钱包余额 / Wallet balance" and no "没有重置 / No reset". [differs: native]
+- 引擎场景：wallet_only
+- 代码与设计不同处：#3779 (#3816): The wallet row lacks the wallet balance and no-reset wording. [differs: native]
 
 ## 45. card-monthly-only
 
@@ -560,8 +550,8 @@
 - 不能出现：5h and week rows
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：design v5
-- 引擎场景：months
-- 代码与设计不同处：main writes "月额够用到恢复". [differs: native]
+- 引擎场景：monthly_only
+- 代码与设计不同处：#3779 (#3816): The monthly headline uses the shorter reset wording. [differs: native]
 
 ## 46. card-announced-reset
 
@@ -589,7 +579,31 @@
 - 引擎场景：confirmed_reset
 - 代码与设计不同处：main only.
 
-## 48. card-long-names
+## 48. card-reset-on-account
+
+- 中文字样：本账号 {time} 起已重置
+- 英文字样：Reset on this account since {time}
+- 情形：The account's own reading shows that an official limit reset has arrived, with or without public confirmation
+- 要看到：The reset row gives the time the reset reached this account
+- 操作：none
+- 不能出现：The wait for confirmation on this account
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
+- 出处：coordinator 2026-12-26 (#3553)
+- 引擎场景：reset-on-account
+
+## 49. card-arrived-reset
+
+- 中文字样：官方额度重置；已公告 / 已确认；本账号 12月25日 12:00 起已重置；本机已读到新的每周周期
+- 英文字样：Official limit reset; Announced / Confirmed; Reset on this account since Dec 25 12:00; This Mac now reads the new weekly period
+- 情形：The engine reports a direct reset on this account, with or without public confirmation. A later announcement has ended or there is none.
+- 要看到：Official limit reset, public status and arrival time. The second line appears only with a readable current weekly window.
+- 操作：none
+- 不能出现：News dot for this reset, countdown, awaiting confirmation
+- 放不下时：The title wraps with the English date and clock together.
+- 出处：#3494, #3752
+- 引擎场景：arrived-announced,arrived-confirmed
+
+## 50. card-long-names
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -599,9 +613,9 @@
 - 不能出现：End of plan, then end of name
 - 放不下时：Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first. Card grows downward and is kept inside the screen.
 - 出处：design v5
-- 代码与设计不同处：main uses its own card layout; not compared pixel by pixel.
+- 引擎场景：run_out_long_name
 
-## 49. card-suppressed
+## 51. card-suppressed
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -612,9 +626,9 @@
 - 放不下时：None.
 - 出处：design v5
 - 引擎场景：empty
-- 代码与设计不同处：main shows a reason card on the empty ring. [differs: native]
+- 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
 
-## 50. strip-rest
+## 52. strip-rest
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -627,7 +641,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
 
-## 51. strip-hover
+## 53. strip-hover
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -640,7 +654,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
 
-## 52. strip-keyboard-focus
+## 54. strip-keyboard-focus
 
 - 中文字样：挂件（已收起）
 - 英文字样：Widget (tucked away)
@@ -653,7 +667,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848). [differs: native]
 
-## 53. strip-run-out
+## 55. strip-run-out
 
 - 中文字样：会提前用完
 - 英文字样：runs out early
@@ -666,7 +680,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
 
-## 54. strip-used-up
+## 56. strip-used-up
 
 - 中文字样：已用完
 - 英文字样：used up
@@ -679,7 +693,7 @@
 - 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
 
-## 55. strip-failed
+## 57. strip-failed
 
 - 中文字样：读不到
 - 英文字样：unreadable
@@ -692,7 +706,7 @@
 - 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
 
-## 56. strip-old
+## 58. strip-old
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -704,7 +718,7 @@
 - 出处：design v5
 - 引擎场景：old
 
-## 57. strip-unread
+## 59. strip-unread
 
 - 中文字样：2 条未读
 - 英文字样：2 unread
@@ -714,10 +728,10 @@
 - 不能出现：Count on screen
 - 放不下时：3 pt high.
 - 出处：design v5
-- 引擎场景：normal
+- 引擎场景：unread_alerts
 - 代码与设计不同处：main: no unread mark on the strip. [differs: native]
 
-## 58. strip-refill
+## 60. strip-refill
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -727,10 +741,10 @@
 - 不能出现：none
 - 放不下时：No text.
 - 出处：design v5
-- 引擎场景：normal
+- 引擎场景：refill
 - 代码与设计不同处：main: notice pulse.
 
-## 59. strip-label
+## 61. strip-label
 
 - 中文字样：挂件（已收起）：2 条未读；Codex 会提前用完；Claude 已用完
 - 英文字样：Widget (tucked away): 2 unread; Codex runs out early; Claude used up
@@ -740,10 +754,10 @@
 - 不能出现：Unmarked subscriptions
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
-- 引擎场景：months
+- 引擎场景：strip_marks
 - 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读提醒". [differs: native]
 
-## 60. a11y-cell
+## 62. a11y-cell
 
 - 中文字样：Codex，周额度剩 34%，4天14时后重置，运行中
 - 英文字样：Codex, weekly quota 34% left, resets in 4d 14h, running
@@ -753,10 +767,9 @@
 - 不能出现：none
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
-- 引擎场景：normal
-- 代码与设计不同处：main speaks a shorter readout; engine "，按回车打开完整面板并选中" is extra. [differs: native]
+- 引擎场景：spoken
 
-## 61. a11y-cell-states
+## 63. a11y-cell-states
 
 - 中文字样：预计 1天2时后用完；周额度用完，1天2时后恢复；读不到 · 上次成功 09:20；读不到额度。重新登录 Gemini 后再读；按量付费，今天 $3.40
 - 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go, today $3.40
@@ -766,10 +779,10 @@
 - 不能出现：none
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
-- 引擎场景：normal,used_up,old,unreadable
+- 引擎场景：strip_marks,network_kept,login_lost,spent_today
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
-## 62. a11y-key-and-add
+## 64. a11y-key-and-add
 
 - 中文字样：打开完整面板；收起完整面板；接入订阅
 - 英文字样：Open the Deck; Close the Deck; Add a subscription

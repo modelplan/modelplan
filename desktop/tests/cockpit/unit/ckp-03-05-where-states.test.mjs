@@ -47,9 +47,9 @@ const words = {
     today: '今天', asOf: '截至 11月4日', asOfFull: '截至 2026年11月4日', count: /\d 个会话/,
     heading: '7天 1 个会话 · 1 个项目 都空闲 · 按列表中的会话统计',
     dated: ['7天 已列出 1 个会话 · 1 个项目', '都空闲'], listed: '按列表中的会话统计',
-    notices: { consent_required: '请在设置中允许读取本地历史', not_detected: '没有找到本地历史',
-      not_supported_yet: '暂不支持本地历史格式', off: '本地历史不可用', denied: '本地历史不可用', privacy_blocked: '本地历史不可用',
-      stale: '正在等待本地历史', partial: '本地历史不完整' } },
+    notices: { consent_required: '请在设置中允许读取本地历史', not_detected: '没有找到本机历史',
+      not_supported_yet: '本机历史的格式还读不了', off: '读不到本机历史', denied: '读不到本机历史', privacy_blocked: '读不到本机历史',
+      stale: '正在读取本机历史', partial: '本机历史不完整' } },
 };
 const times = (text, part) => text.split(part).length - 1;
 

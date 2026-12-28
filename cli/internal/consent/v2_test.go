@@ -239,6 +239,99 @@ func TestMigrationPreservesCoveredScopesDenialsAndReceipts(t *testing.T) {
 	}
 }
 
+func TestInFlightRuntimeDenyKeepsPendingCleanup(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	file := Path()
+	s, err := EnsureStore(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const scope = ScopeCopilotRuntimeUsage
+	deny := Grant{RequestID: "deny-in-flight", ExpectStoreEpoch: s.StoreEpoch, Deny: []string{scope}}
+	unlock, err := ReaderLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A stopped runtime can release its lock while synchronous cleanup waits.
+	// The receipt must reflect the overlap at withdrawal, even in that case.
+	cleaned := false
+	receipt, err := ApplyGrant(file, deny, GrantHooks{Cleanup: func(string, bool) error {
+		cleaned = true
+		unlock()
+		return nil
+	}})
+	if !cleaned {
+		unlock()
+	}
+	if err != nil || !receipt.Committed || receipt.Code != "cleanup_pending" || !slices.Equal(receipt.CleanupPending, []string{scope}) || cleaned {
+		t.Fatalf("in-flight denial: %+v, cleanup ran %v, error %v", receipt, cleaned, err)
+	}
+	current, err := Load(file)
+	if err != nil || !current.scopeCleanupPending(scope) || current.AllowsScope(scope, Automatic) {
+		t.Fatalf("denial and cleanup obligation must be durable: %+v, %v", current, err)
+	}
+	if err := RetryCleanup(file, func(id string, forget bool, guard EraseGuard) error {
+		if id != scope || forget {
+			t.Fatalf("wrong cleanup: %s, forget %v", id, forget)
+		}
+		cleaned = true
+		return guard.Check()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current, err = Load(file)
+	if err != nil || !cleaned || current.scopeCleanupPending(scope) || current.Generation != *receipt.CommittedGeneration {
+		t.Fatalf("retry did not settle the original obligation: %+v, %v", current, err)
+	}
+}
+
+func TestStopHistoryRetriesQuotaCleanupBeforeRegrant(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "consent.json")
+	state, err := EnsureStore(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := ScopeClaudeLocalHistory
+	stop := Grant{RequestID: "remove", ExpectStoreEpoch: state.StoreEpoch, StopHistory: []string{history}}
+	receipt, err := ApplyGrant(file, stop, GrantHooks{})
+	if err != nil || !slices.Equal(receipt.CleanupPending, []string{history}) {
+		t.Fatal(receipt, err)
+	}
+	scopes := []string{history, ScopeClaudeAccountUsageSavedLogin}
+	allow := Grant{RequestID: "reconnect", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: 1,
+		ConsentTextVersion: TextVersion, Allow: scopes}
+	hooks := GrantHooks{Admit: func(ScopeDefinition) (Record, error) { return Record{}, nil }}
+	if _, err := ApplyGrant(file, allow, hooks); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		current, err := Load(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admission := NewAdmission(current, Automatic)
+		for _, id := range scopes {
+			if current.AllowsScope(id, Automatic) != want || admission.State().AllowsScope(id, Automatic) != want {
+				t.Fatalf("%s: expected admission %v", id, want)
+			}
+		}
+		if current.Revoked[history] != 0 {
+			t.Fatal("quota cleanup invalidated usage")
+		}
+	}
+	check(false)
+	if err := RetryCleanup(file, func(scope string, forget bool, guard EraseGuard) error {
+		if scope != history+QuotaOnlySuffix || forget {
+			t.Fatalf("unexpected cleanup: %s, forget=%v", scope, forget)
+		}
+		return guard.Check()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
 func TestCleanupRetryPreservesGenerationAndOriginalReceipt(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "consent.json")
 	s, err := EnsureStore(file)

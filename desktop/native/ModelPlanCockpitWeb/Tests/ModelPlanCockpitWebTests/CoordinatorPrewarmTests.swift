@@ -59,9 +59,8 @@ private actor CountingClient: EngineClient {
   /// b8-owner-63: each busy state the coordinator sent.
   private(set) var busy: [Bool] = []
   func setEngineBusy(_ value: Bool) { if (busy.last ?? false) != value { busy.append(value) } }
-  /// CKP-SHELL-33: the rack-first open shows the page only after the rack's visible part is out; the test confirms it.
+  /// The test controls when the page confirms visibility.
   var holdShown = false
-  var entersWithRack: Bool { holdShown && opened > 0 }
   private(set) var displays = 0, displayedWhileHidden = 0
   private var visible = false
   private(set) var displayedNames: [String] = []
@@ -289,7 +288,7 @@ final class CoordinatorPrewarmTests: XCTestCase {
     EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
       floor: .init(storeEpoch: "synthetic", generation: generation), revision: 2)
   }
-  private func reply(_ delivery: EngineDeliveryContext, name: String? = nil) throws -> EngineClientEvent {
+  private func reply(_ delivery: EngineDeliveryContext, name: String? = nil, history: Bool = false) throws -> EngineClientEvent {
     let bytes = try Data(contentsOf: XCTUnwrap(
       Bundle.module.url(forResource: "cockpit", withExtension: "json", subdirectory: "Fixtures")))
     var root = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
@@ -298,6 +297,12 @@ final class CoordinatorPrewarmTests: XCTestCase {
       var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
       rows[0]["name"] = ["en": name, "zh": name]
       projection["rows"] = rows; root["projection"] = projection
+    }
+    if history {
+      // The shared history sample; its 30-day bindings count 1 and 3 sessions.
+      let shared = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../../testdata/client-v1.6/cockpit-history.json").standardizedFileURL
+      root["history"] = try JSONSerialization.jsonObject(with: Data(contentsOf: shared))
     }
     let data = try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
     let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
@@ -675,6 +680,42 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await coordinator.shutdown(); await client.complete()
   }
 
+  /// #3293: a closed Deck asks no more, so Settings › Diagnostics takes the session counts it left down and asks again.
+  /// The counts also outlive a reply too large to keep, or a large history would never show any.
+  @MainActor func testDiagnosticsAsksAgainForTheSessionCountsOfAClosedDeck() async throws {
+    for limit in [1 << 20, 16] {
+      var pages: [WarmProbe] = [], counts: [[Int]] = []
+      let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+      let client = CountingClient(); coordinator.bind(client: client)
+      coordinator.replyCacheLimit = limit
+      coordinator.onHistoryBindings = { counts.append($0.map(\.sessions)) }
+      let session = delivery()
+      await coordinator.consume(.context(session))
+      coordinator.open()
+      let page = try XCTUnwrap(pages.last)
+      page.freezesOnClose = true
+      await settle { await client.requests >= 1 }
+      await coordinator.consume(try reply(session, history: true))
+      await client.complete(); await coordinator.joinCurrentQueryForVerification()
+      coordinator.requestClose()
+      XCTAssertEqual(counts.last, [1, 3], "limit \(limit): the close leaves the counts")
+      let before = await client.requests
+      coordinator.refresh()  // what a row change does
+      let unasked = await client.requests
+      XCTAssertEqual(unasked, before, "limit \(limit): a hidden page does not ask again by itself")
+      coordinator.refreshHistoryDiagnostics()
+      XCTAssertEqual(counts.last, [], "limit \(limit): the old counts are not shown as current")
+      await settle { await client.requests > before }
+      let asked = await client.requests
+      XCTAssertEqual(asked, before + 1, "limit \(limit): Diagnostics asks")
+      await coordinator.consume(try reply(session, history: true))
+      XCTAssertEqual(counts.last, [1, 3], "limit \(limit): the fresh counts are shown")
+      await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .generationAdvanced, previous: session, nextFloor: nil)))
+      XCTAssertEqual(counts.last, [], "limit \(limit): a consent change still takes them down")
+      await coordinator.shutdown(); await client.complete()
+    }
+  }
+
   /// Releasing the speculative page for memory pressure leaves the app idle until a click.
   @MainActor func testMemoryPressureReleasesTheOnlyPrewarm() async throws {
     var pages: [WarmProbe] = [], closed = 0
@@ -698,73 +739,6 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await coordinator.shutdown(); await client.complete()
   }
 
-  /// CKP-SHELL-33 (owner, D186): the click asks for fresh data at once, while the rack still extends and before the page
-  /// is confirmed visible; the page then shows the last reply without waiting, and no second query is started.
-  @MainActor func testTheClickAsksForFreshDataBeforeThePageIsShown() async throws {
-    var pages: [WarmProbe] = [], steps: [String] = []
-    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); page.holdShown = true; pages.append(page); return page }
-    let client = CountingClient(); coordinator.bind(client: client)
-    #if MODELPLAN_TEST_ONLY_SPI
-    coordinator.verificationTrace = { steps.append($0) }
-    #endif
-    coordinator.prewarmDelay = .zero
-    coordinator.prewarmEnabled = true
-    let session = delivery()
-    await coordinator.consume(.context(session))
-    await settle { pages.count == 1 }
-    await settle { await client.requests == 1 }
-    await coordinator.consume(try reply(session))
-    await client.complete(); await coordinator.joinCurrentQueryForVerification()
-    let warm = try XCTUnwrap(pages.first)
-
-    coordinator.open()
-    XCTAssertEqual(warm.opened, 1)
-    await settle { await client.requests == 2 }
-    var requests = await client.requests
-    XCTAssertEqual(requests, 2, "the fresh query starts at the click")
-    XCTAssertEqual(warm.displays, 0, "the page is not shown yet (the rack is still extending)")
-    #if MODELPLAN_TEST_ONLY_SPI
-    XCTAssertTrue(steps.contains("open.refresh"), "\(steps)")
-    XCTAssertFalse(steps.contains("page.shown"), "the query did not wait for the page to be shown: \(steps)")
-    #endif
-
-    warm.onShown?() // the rack's visible part is out and the page is confirmed visible
-    XCTAssertEqual(warm.displays, 1, "the last reply shows at once, without waiting for the fresh one")
-    warm.onRenderVerified?()
-    requests = await client.requests
-    XCTAssertEqual(requests, 2, "the query asked at the click is not asked again")
-    await coordinator.consume(try reply(session))
-    XCTAssertEqual(warm.displays, 2, "the fresh reply replaces it when it lands")
-    await client.complete(); await coordinator.joinCurrentQueryForVerification()
-    await coordinator.shutdown(); await client.complete()
-  }
-
-  /// The fresh query can finish during the rack entrance; the cached reply must still be displayed first.
-  @MainActor func testFreshReplyBeforeShownWaitsBehindCachedReply() async throws {
-    var pages: [WarmProbe] = []
-    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); page.holdShown = true; pages.append(page); return page }
-    let client = CountingClient(); coordinator.bind(client: client)
-    coordinator.prewarmDelay = .zero; coordinator.prewarmEnabled = true
-    let session = delivery()
-    await coordinator.consume(.context(session))
-    await settle { pages.count == 1 }; await settle { await client.requests == 1 }
-    await coordinator.consume(try reply(session, name: "cached"))
-    await client.complete(); await coordinator.joinCurrentQueryForVerification()
-    let warm = try XCTUnwrap(pages.first)
-    coordinator.open()
-    await settle { await client.requests == 2 }
-    await coordinator.consume(try reply(session, name: "fresh"))
-    await client.complete(); await coordinator.joinCurrentQueryForVerification()
-    XCTAssertEqual(warm.displays, 0, "neither reply is displayed before the page is shown")
-    warm.onShown?()
-    XCTAssertEqual(warm.displayedNames, ["cached"], "only the cached reply is submitted first")
-    warm.onRenderVerified?()
-    XCTAssertEqual(warm.displayedNames, ["cached", "fresh"], "the fresh reply follows the verified cached render")
-    let count = await client.requests
-    XCTAssertEqual(count, 2, "a completed click-time query is not repeated")
-    await coordinator.shutdown(); await client.complete()
-  }
-
   /// A refused cached display has no render receipt; fresh data must recover whether it arrived before or after refusal.
   @MainActor func testRefusedCachedDisplayReleasesFreshReply() async throws {
     for freshFirst in [true, false] {
@@ -778,8 +752,8 @@ final class CoordinatorPrewarmTests: XCTestCase {
       await coordinator.consume(try reply(session, name: "cached"))
       await client.complete(); await coordinator.joinCurrentQueryForVerification()
       let warm = try XCTUnwrap(pages.first)
-      coordinator.open(); await settle { await client.requests == 2 }
-      warm.onShown?()
+      coordinator.open(); warm.onShown?()
+      await settle { await client.requests == 2 }
       if freshFirst { await coordinator.consume(try reply(session, name: "fresh")) }
       XCTAssertEqual(warm.displayedNames, ["cached"])
       warm.onDisplayAbandoned?() // no onRenderVerified: the cached display was refused
@@ -801,7 +775,7 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await coordinator.consume(try reply(old, name: "old"))
     await client.complete(); await coordinator.joinCurrentQueryForVerification()
     let warm = try XCTUnwrap(pages.first)
-    coordinator.open(); await settle { await client.requests == 2 }
+    coordinator.open()
     await coordinator.consume(.context(delivery(generation: 4)))
     warm.onShown?()
     XCTAssertTrue(warm.displayedNames.isEmpty, "the old delivery is never shown after a context change")

@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
 const pairs = [];
 const cjk = /[一-鿿]/;
 const quoted = '"((?:[^"\\\\\\n]|\\\\.)*)"';
@@ -71,6 +72,73 @@ const plain = (text) => {
 for (const p of pairs) { p.en = plain(p.en); p.zh = plain(p.zh); }
 const zh = pairs.map((p) => p.zh);
 const en = pairs.map((p) => p.en);
+
+const deckTour = fs.readFileSync(path.join(root, "desktop/cockpit/src/strings/te/tour.ts"), "utf8");
+const deckGuide = fs.readFileSync(path.join(root, "desktop/cockpit/src/skins/te/tour.ts"), "utf8");
+
+product.test("#3467: the Deck tour omits the retired step in both languages", () => {
+  const copy = [...deckTour.matchAll(new RegExp(single, "g"))].map((match) => match[1]);
+  assert.ok(copy.some((text) => cjk.test(text)), "expected Chinese tour text");
+  assert.ok(copy.some((text) => /[a-z]/i.test(text)), "expected English tour text");
+  for (const text of copy) assert.doesNotMatch(text, /porthole|Model (?:Map|Fleet)|舷窗|星图|模型舰队/i);
+});
+
+product.test("#3467: first run has no native tour invitation or replay panel", () => {
+  for (const file of ["ModelPlanSettings/FeatureTour", "ModelPlanAppIntegration/TourCoordinator",
+    "ModelPlanAppIntegration/TourPresenter", "ModelPlanAppIntegration/TourInvitePoller"]) {
+    const [module, name] = file.split("/");
+    assert.equal(fs.existsSync(path.join(root, "desktop/native", module, "Sources", module, name + ".swift")), false, file);
+  }
+  const app = fs.readFileSync(path.join(root,
+    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"), "utf8");
+  assert.doesNotMatch(app, /startTourFromFirstRun|TourCoordinator|TourText/);
+});
+
+product.test("#3467: both Deck languages cover all five highlights", () => {
+  const steps = [...deckTour.matchAll(/steps: \[([\s\S]*?)\n    \]/g)];
+  assert.equal(steps.length, 2);
+  for (const [, rows] of steps) assert.equal(rows.match(/^\s*\['/gm)?.length, 5);
+  const highlights = deckGuide.match(/const highlights = \[([\s\S]*?)\] as const/);
+  assert.equal(highlights?.[1].match(/\[/g)?.length, 5);
+  assert.match(deckGuide, /words\.steps\[step - 1\]/);
+  assert.match(deckGuide, /highlights\[step - 1\]/);
+});
+
+product.test("#3467: Deck progress counts the current highlight in both languages", () => {
+  assert.match(deckGuide, /words\.progress\.replace\('\{n\}', String\(step\)\)\.replace\('\{total\}', String\(highlights\.length\)\)/);
+  assert.match(deckGuide, /aria-label="\$\{html\(progress\)\}"/);
+  assert.match(deckGuide, /highlights\.map\(\(_, index\) => .*index \+ 1 === step/);
+  const labels = [...deckTour.matchAll(/progress: '([^']+)'/g)].map(([, label]) =>
+    label.replace("{n}", "5").replace("{total}", "5"));
+  assert.deepEqual(labels, ["Step 5 of 5", "第 5 步，共 5 步"]);
+});
+
+product.test("#3467: the cockpit has no retired native tour anchor queries", () => {
+  const sources = path.join(root, "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb");
+  for (const file of ["CockpitWindowController+Layout.swift", "CockpitWindowController.swift", "EngineCockpitCoordinator.swift"]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(sources, file), "utf8"), /refreshTourAnchors|tourAnchorFrames/, file);
+  }
+  assert.doesNotMatch(deckGuide, /data-shutter|data-bigfield|fd-cap|fd-travel/);
+});
+
+product.test("#3467: saved native tours grant no field hint and ordinary hints still require dwell and an unseen hint", () => {
+  const hints = fs.readFileSync(path.join(root,
+    "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FirstUseHints.swift"), "utf8");
+  assert.doesNotMatch(hints, /TourProgress|tourEnablesHint|preferences\.tour/);
+  const minimal = hints.slice(hints.indexOf("func contextSupports("), hints.indexOf("func allowed("));
+  assert.match(minimal, /case \.drag: return context\.dockReveal != nil && preferences\.reveals >= 2\s+default: return false/);
+  assert.doesNotMatch(minimal, /case \.field/);
+  const dwell = hints.slice(hints.indexOf("func beginDwell("), hints.indexOf("func cancelDwell("));
+  assert.match(dwell, /\[\.ignition,\.field,\.drag\]\.contains\(kind\), !preferences\.seen\.contains\(kind\)/);
+  assert.match(dwell, /!context\.v1MinimalHints \|\| contextSupports\(kind\)/);
+  assert.match(dwell, /dwell\[kind\] = now \+ Self\.dwellSeconds/);
+  assert.match(hints, /dwellSeconds = 0\.5\b/);
+  assert.match(hints, /let ready = dwell\.filter \{ now >= \$0\.value \}/);
+  assert.match(hints, /for kind in ready \{ .*dwellReady\.insert\(kind\); request\(kind\) \}/);
+  const allowed = hints.slice(hints.indexOf("func allowed("), hints.indexOf("func offerContextualTriggers("));
+  assert.match(allowed, /guard contextSupports\(kind\), !preferences\.seen\.contains\(kind\)/);
+  assert.match(allowed, /\[\.ignition,\.field,\.drag\]\.contains\(kind\) && !dwellReady\.contains\(kind\)/);
+});
 
 // Budgets need each string's surface, which the code does not record.
 const KNOWN = {
@@ -135,12 +203,16 @@ test("LBL-2.2-09 relative times only; no calendar dates for resets or expiries",
 });
 
 test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () => {
-  const deckPairs = [...pairs];
+  // D935 gives just the Glance key its own name. Require the approved pair there and keep
+  // the Deck rule for every other label, including other labels in the same file.
+  const glance = JSON.parse(fs.readFileSync(path.join(root, "desktop/tests/shared/states/glance.json"), "utf8"));
+  const key = glance.find(row => row.id === "top-key-full-panel");
+  const source = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceNativeContent.swift:";
+  const panelKeys = pairs.filter(p => p.at.startsWith(source) && p.en === key.en && p.zh === key.zh);
+  assert.deepEqual(panelKeys.map(({ en, zh }) => [en, zh]), [["Full panel", "完整面板"]]);
+  const deckPairs = pairs.filter(p => p !== panelKeys[0]);
   // These TE strings are stored in separate locale blocks with matching keys.
   for (const [file, key, literal] of [
-    ["common.ts", "expandLabel", quoted],
-    ["common.ts", "toDeckLabel", quoted],
-    ["consent.ts", "allowInDeck", single],
     ["tour.ts", "label", single],
   ]) {
     const at = `desktop/cockpit/src/strings/te/${file}`;

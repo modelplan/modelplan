@@ -93,25 +93,37 @@ import AppKit
 @MainActor final class PlainSwitchButton: SettingsDressableButton {
     override init(frame: NSRect) { super.init(frame: frame); SettingsSwitchPainter.configure(self) }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
-    override var intrinsicContentSize: NSSize { dress?.size(of: self) ?? SettingsSwitchPainter.size }
+    override var intrinsicContentSize: NSSize {
+        isSystemCheckbox ? super.intrinsicContentSize : dress?.size(of: self) ?? SettingsSwitchPainter.size
+    }
     override var isEnabled: Bool { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
         if let dress { return dress.draw(self) }
+        if isSystemCheckbox { return super.draw(dirtyRect) }
         SettingsSwitchPainter.paint(bounds: bounds, on: state == .on, enabled: isEnabled)
     }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill() }
-    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        if isSystemCheckbox { return super.drawFocusRingMask() }
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill()
+    }
+    override var focusRingMaskBounds: NSRect { isSystemCheckbox ? super.focusRingMaskBounds : bounds }
 }
 
 /// A switch that reports through `ConnectionButton.invoke` (the subscription rows).
 @MainActor final class ConnectionSwitchButton: ConnectionButton {
     func becomeSwitch() { SettingsSwitchPainter.configure(self) }
-    override var intrinsicContentSize: NSSize { dress?.size(of: self) ?? SettingsSwitchPainter.size }
+    override var intrinsicContentSize: NSSize {
+        isSystemCheckbox ? super.intrinsicContentSize : dress?.size(of: self) ?? SettingsSwitchPainter.size
+    }
     override var isEnabled: Bool { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
         if let dress { return dress.draw(self) }
+        if isSystemCheckbox { return super.draw(dirtyRect) }
         SettingsSwitchPainter.paint(bounds: bounds, on: state == .on, enabled: isEnabled)
     }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill() }
-    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        if isSystemCheckbox { return super.drawFocusRingMask() }
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 10, yRadius: 10).fill()
+    }
+    override var focusRingMaskBounds: NSRect { isSystemCheckbox ? super.focusRingMaskBounds : bounds }
 }

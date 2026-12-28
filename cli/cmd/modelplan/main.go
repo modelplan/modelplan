@@ -245,21 +245,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// A private copy of OpenCode's database left by a process that exited before its cleanup (macrevb-1388-9).
-	if len(args) == 0 || (args[0] != "doctor" && args[0] != "history") {
-		detect.RemoveStaleOpenCodeDBCopies(time.Now())
-	}
-	if len(args) > 0 && args[0] == "app-server" {
-		return appServerCmd(args[1:], stdin, stdout, stderr)
-	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
 	cmd, rest := args[0], args[1:]
-	if cmd == "diagnostics" {
+	switch cmd {
+	case "app-server":
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
+		return appServerCmd(rest, stdin, stdout, stderr)
+	case "diagnostics":
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		return diagnosticsCmd(rest, stdout, stderr)
-	}
-	if cmd == "reset" { // before any store is opened: opening one would create it again
+	case "reset": // before any store is opened: opening one would create it again
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		return resetCmd(rest, stdin, stdout, stderr)
 	}
 	var c common
@@ -313,6 +313,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		printStaticFlagUsage(stderr, fs)
 		return exitUsage
+	}
+	if c.offline {
+		var action string
+		switch {
+		case cmd == "quota" && *refreshAccount:
+			action = "quota --refresh-account"
+		case cmd == "sync" && *background:
+			action = "sync --background"
+		case cmd == "sync":
+			action = "sync"
+		case cmd == "codexbar" && fs.Arg(0) == "fetch":
+			action = "codexbar fetch"
+		}
+		if action != "" {
+			fmt.Fprintf(stderr, "%s cannot be used with --offline.\n", action)
+			return exitUsage
+		}
+	}
+	if cmd != "doctor" && cmd != "history" {
+		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	if cmd == "lineup" || cmd == "plan" {
 		if fs.NArg() > 1 || fs.NArg() == 1 && *dev != "" && !strings.EqualFold(*dev, fs.Arg(0)) {
@@ -550,10 +570,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		now := time.Now()
 		type advice struct {
 			state  *advise.State
+			fence  consent.Fence
+			json   map[string]any
 			events []advise.Event
 		}
 		claimed := map[string]bool{}
-		view := stableOutput(func(admission consent.Admission, final bool) advice {
+		view := stableOutputBeforeCheck(func(admission consent.Admission, final bool) advice {
 			state := advise.Load(st.Dir) // again on every run: a discarded one leaves no mark
 			report := quota.ReadPermitted(quota.ProductionPathsWithAdmission(st.Dir, version, admission), now)
 			if !final {
@@ -565,16 +587,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if !c.json {
 				es = claimPaceWarningsOnce(st.Dir, es, now, claimed)
 			}
-			return advice{state, es}
-		})
-		state, es := view.state, view.events
-		if c.json {
-			saveAdviceState(state, st.Dir, now)
-			for i := range es {
-				es[i].Text = map[string]string{"zh": render.Style{T: render.ZH}.AdviceLine(es[i]), "en": render.Style{T: render.EN}.AdviceLine(es[i])}
+			view := advice{state: state, events: es, fence: admission.Fence()}
+			if c.json {
+				for i := range es {
+					es[i].Text = map[string]string{"zh": render.Style{T: render.ZH}.AdviceLine(es[i]), "en": render.Style{T: render.EN}.AdviceLine(es[i])}
+				}
+				view.json = map[string]any{"schemaVersion": 1, "evaluatedAt": now.UTC(), "events": nonNil(es)}
 			}
-			return printJSON(stdout, map[string]any{"schemaVersion": 1, "evaluatedAt": now.UTC(), "events": nonNil(es)})
+			return view
+		}, func(view advice) {
+			if c.json {
+				// A withdrawal during contention must discard this output too.
+				_ = view.state.WaitForSave(st.Dir)
+			}
+		})
+		if c.json {
+			code := printJSON(stdout, view.json)
+			saveJSONAdviceState(view.state, st.Dir, now, view.fence)
+			return code
 		}
+		state, es := view.state, view.events
 		style.Advice(stdout, es)
 		for _, e := range es {
 			if advise.IsPaceWarning(e.Type) {
@@ -1032,7 +1064,7 @@ func defaultEffortHint(style render.Style, st *store.Store, d *digest.Digest, re
 				}
 			}
 			current := history.Share{Model: a.Harness.Model, Effort: a.Harness.Effort,
-				Fast: (a.Harness.FastMode != nil && *a.Harness.FastMode) || a.Harness.ServiceTier == "fast"}
+				Fast: a.Harness.IsFast()}
 			v := history.SuggestDefaultEffort(cycles, current, d, now)
 			if v = history.ClaimEffortSuggestion(st.Dir, v, now); v != nil {
 				return style.EffortSuggestionShort(v)
@@ -1046,7 +1078,7 @@ func defaultEffortHint(style render.Style, st *store.Store, d *digest.Digest, re
 // output). What the user decides on (quota hints, once per event; the question which plan pays
 // for another vendor's model) is shown to the user as the hook's systemMessage and never reaches
 // the model. The model gets the task-start brief, a ladder for a new model, and one factual
-// notice per low/reset quota window per thread. A plugin may pass its setup notice so the
+// notice per low quota window and one surplus line per reason per thread. A plugin may pass its setup notice so the
 // hook prints one object. It never fails the prompt and never waits on the network.
 func adviseHook(stdin io.Reader, stdout io.Writer, style render.Style, st *store.Store, client *publication.Client, c common, harness, system, notice string) int {
 	return adviseHookAt(stdin, stdout, style, st, client, c, harness, system, notice, time.Now())
@@ -1141,6 +1173,8 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 				es = append(es, e)
 			}
 		}
+		// The user's configuration marks must not hide a fact from a new thread.
+		events := es
 		// Configuration advice once per model and effort, in whichever thread; account news once.
 		for i := range es {
 			es[i].Key = advise.ConfigKey(es[i])
@@ -1195,6 +1229,9 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 			}
 			facts := nameTopSession(st, harness, in.TranscriptPath, endpoint, state.QuotaNotices(in.SessionID, acct, now), now, deadline)
 			parts = append(parts, style.PromptNotices(facts)...)
+			if n := state.SurplusNotice(in.SessionID, acct, events, now, false); n != nil {
+				parts = append(parts, style.AgentSurplus(*n))
+			}
 		}
 		// Personal default-effort suggestions stay in text history and the status
 		// line. Hooks must neither expose them to plugins nor consume their notice.
@@ -1294,7 +1331,7 @@ func threadAccount(report quota.Report, harness, model string) *quota.Account {
 }
 
 // sessionStartHook: after Claude Code or Codex compacted or resumed a thread, the model gets
-// back the low or run-out quota notice that thread was sent, when it still holds. Nothing else
+// back the quota facts that thread was sent, when they still hold. Nothing else
 // is sent, refreshed or marked; the next prompt carries on as usual.
 func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, harness, session, model, source string, now time.Time) int {
 	if session == "" || os.Getenv("MODELPLAN_TASK_BRIEF") == "off" {
@@ -1312,12 +1349,17 @@ func sessionStartHook(stdout io.Writer, style render.Style, st *store.Store, har
 			model = "" // as on a prompt: the status line's reading for this session, not the start's default
 		}
 		acct := threadAccount(report, harness, model)
-		// A compacted or resumed thread gets back the run-out or used-up notice it was sent, while it
-		// still holds. A fresh session start says nothing.
+		// A fresh session start says nothing.
 		var lines []string
 		if source == "compact" || source == "resume" {
-			for _, n := range advise.Load(st.Dir).QuotaResend(session, acct, now) {
+			state := advise.Load(st.Dir)
+			for _, n := range state.QuotaResend(session, acct, now) {
 				lines = append(lines, style.QuotaNotice(n))
+			}
+			d, _, _ := publication.Load(st)
+			events := advise.Derive(advise.Input{Report: report, Digest: d, State: state, Now: now})
+			if n := state.SurplusNotice(session, acct, events, now, true); n != nil {
+				lines = append(lines, style.AgentSurplus(*n))
 			}
 		}
 		return lines
@@ -1693,7 +1735,8 @@ func observeCodexHome(st *store.Store, home string, now time.Time, x observeInde
 				return errNoConfinedLogs
 			}
 			beforeObserveOpen("codex")
-			in := speed.Ingest{Labels: labels, Subscription: quota.CodexSubscription(st.Dir, now)}
+			ref, since := quota.CodexSessionBinding(st.Dir, now)
+			in := speed.Ingest{Labels: labels, Subscription: ref, SubscriptionSince: since}
 			return speed.ObserveCodex(st.Dir, confined, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }, in, now)
 		}))
 	})

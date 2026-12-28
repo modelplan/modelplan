@@ -170,12 +170,14 @@ if [ "$edition" = official ]; then
     cp -R "$bin_path/ModelPlanOfficialDock_ModelPlanOfficialDock.bundle" "$app/Contents/Resources/"
     cp -R "$bin_path/ModelPlanTEShellVisuals_ModelPlanTEShellVisuals.bundle" "$app/Contents/Resources/"
     cp -R "$bin_path/ModelPlanTEMarks_ModelPlanTEMarks.bundle" "$app/Contents/Resources/"
-    cp -R "$bin_path/ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle" "$app/Contents/Resources/"
 else
     find "$app/Contents/Resources/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" -type f \
         \( -name tray.png -o -name 'tray@2x.png' -o -name NOTICE.md \) -delete
 fi
 cp -R "$bin_path/ModelPlanDockResources_ModelPlanDockResources.bundle" "$app/Contents/Resources/"
+# #3274: the window layouts (MIT) place the Settings window's navigation in both editions; only the official one has
+# the reserved artwork that draws on them.
+cp -R "$bin_path/ModelPlanTEWindowLayout_ModelPlanTEWindowLayout.bundle" "$app/Contents/Resources/"
 # The Z.ai mark is authorized for beta use only; neutral distribution excludes it.
 mark_bundle="$app/Contents/Resources/ModelPlanDockResources_ModelPlanDockResources.bundle"
 mark_path=$(find "$mark_bundle" -type f -name zai-white.svg -print)

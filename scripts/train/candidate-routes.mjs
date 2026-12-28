@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: MIT
 // #3147: a release candidate needs a proof for every route that routes.registry.json marks as required. The proof is a
 // journey case of the route in the candidate's own registry, and the train step that replays every case (D726) green at
-// the candidate's commit. A route that is not required refuses nothing: without a proof it is printed as unproven for the
+// the candidate's commit. #3422: every required case also has to prove its figure on the Deck, the Glance and the widget;
+// the step reads that from the assertions that ran (journey-surfaces.mjs). A route that is not required refuses nothing: without a proof it is printed as unproven for the
 // release notes. The candidate also waits until the milestone of its version (#3057) has no open issue.
 // macos-release.yml runs this from main, for every build but the private owner test build:
 //   node scripts/train/candidate-routes.mjs --sha <sha> --version <x.y.z-beta.N>     GITHUB_TOKEN; exit 0 only without a problem
 import { appendFileSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
+import { optionalReason, REGISTRY, surfaceProof, SURFACES } from "./journey-surfaces.mjs";
 import { gitTools, verify } from "./train.mjs";
 
-export const REGISTRY = "cli/internal/quota/routes.registry.json";
+export { REGISTRY };
 export const JOURNEY_LEG = "desktop:cockpit-spi-tests";
 export const JOURNEY_ACTION = ".github/actions/train-mac/cockpit-spi-tests/action.yml";
 // The step greps its log for this line, so a skipped journey fails the step. Without the check a green step proves nothing.
 export const JOURNEY_CHECK = `grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed"`;
+// #3422: the step then reads from its log which surfaces the journeys proved, and fails when a required route lacks one.
+const SURFACE_CHECK = /^node (\.\/)?scripts\/train\/journey-surfaces\.mjs "\$log"$/;
+export const checksSurfaces = (step) => step.split("\n").some((line) => SURFACE_CHECK.test(line.trim()));
 
 // Why the journeys did not run green in this train, or null. The train's own rules judge skipped, missing and foreign records.
 export function journeyProblem(train, action) {
@@ -26,16 +31,19 @@ export function journeyProblem(train, action) {
 }
 
 // main decides which routes are required, the candidate's commit holds the cases that ran. A route is left out only by
-// required: false with a reason; a route that main no longer lists keeps the candidate's own mark.
-export function routeProblems({ main, candidate, journey }) {
+// required: false with a reason; a route that main no longer lists keeps the candidate's own mark. The step held a route to
+// every surface only when the candidate's own registry requires it too.
+export function routeProblems({ main, candidate, journey, action }) {
   const own = new Map(candidate.routes.map((r) => [r.id, r]));
   const required = [], problems = [], unproven = [];
   for (const { id, candidate: mark } of new Map([...candidate.routes, ...main.routes].map((r) => [r.id, r])).values()) {
-    const reason = mark?.required === false && mark.reason?.trim();
+    const reason = optionalReason(mark);
     const cases = own.get(id)?.journey?.cases;
     const why = !cases?.length || !cases.every((c) => c.fixture) ? (own.has(id) ? "no journey case" : "not in the candidate's registry") : journey;
     if (!reason) required.push(id);
-    if (why) (reason ? unproven : problems).push(id + ": " + why);
+    const checked = checksSurfaces(action) && (reason || !optionalReason(own.get(id)?.candidate));
+    const whys = why ? [why] : checked ? [] : SURFACES.map((s) => "no proof on the " + s);
+    (reason ? unproven : problems).push(...whys.map((w) => id + ": " + w));
   }
   if (!required.length) problems.push("the registry requires no route");
   return { required, problems, unproven };
@@ -59,10 +67,41 @@ export async function milestoneProblems({ gh, version }) {
   } catch (e) { return say("cannot be read: " + String(e?.message ?? e).split("\n")[0]); }
 }
 
-export async function checkCandidate({ gh, git, show, main, sha, version }) {
+async function readJourneyLog(id) {
+  const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
+  const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${id}/logs`, {
+    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "user-agent": "modelplan-candidate-routes" },
+  });
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  return response.text();
+}
+
+// The train records a successful step even when an optional surface was absent. Read the physical job
+// selected by the verdict, including on a partial rerun, and remove GitHub's line timestamps.
+async function optionalSurfaces(candidate, train, readLog) {
+  const routes = candidate.routes.filter((r) => optionalReason(r.candidate) && r.journey?.cases?.length);
+  if (!routes.length) return [];
+  const { id } = train.legs.find((l) => l.key === JOURNEY_LEG);
+  let log;
+  try {
+    log = (await readLog(id)).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "");
+  } catch {
+    return routes.map((r) => r.id + ": cannot read the journey log to verify " + SURFACES.join(", "));
+  }
+  const { missing, unproven } = surfaceProof({ routes }, log);
+  return [...missing, ...unproven];
+}
+
+export async function checkCandidate({ gh, git, show, main, sha, version, readLog = readJourneyLog }) {
   const milestone = await milestoneProblems({ gh, version });
   const { train } = await verify({ gh, git, sha });
-  const routes = routeProblems({ main, candidate: JSON.parse(show(sha, REGISTRY)), journey: journeyProblem(train.train, show(sha, JOURNEY_ACTION)) });
+  const action = show(sha, JOURNEY_ACTION);
+  const candidate = JSON.parse(show(sha, REGISTRY));
+  const journey = journeyProblem(train.train, action);
+  const routes = routeProblems({ main, candidate, journey, action });
+  if (!journey && checksSurfaces(action)) {
+    routes.unproven.push(...await optionalSurfaces(candidate, train.train, readLog));
+  }
   return { ...routes, problems: [...routes.problems.map((p) => "Required route without proof: " + p), ...milestone] };
 }
 
@@ -78,7 +117,7 @@ if (import.meta.url === "file://" + process.argv[1]) {
     const gh = client({ token: process.env.GITHUB_TOKEN, repo: process.env.GITHUB_REPOSITORY || "modelplan/modelplan" });
     const main = JSON.parse(readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
     const { required, problems, unproven } = await checkCandidate({ gh, git: gitTools(), show, main, sha, version: arg("--version") });
-    const notes = ["For the release notes, routes that refuse no candidate but have no proof:", ...unproven.map((u) => "- unproven: " + u)].join("\n");
+    const notes = ["For the release notes, unproven routes and surfaces:", ...unproven.map((u) => "- unproven: " + u)].join("\n");
     if (unproven.length) {
       console.log(notes);
       if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, notes + "\n");

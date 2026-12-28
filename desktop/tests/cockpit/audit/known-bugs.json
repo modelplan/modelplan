@@ -1,3 +1,1 @@
-[
-  {"id": "copilot-quota-window-name-cut", "invariant": "no-clipped-text", "scenario": "provider-copilot-production-quota-only", "views": ["deck:0"], "scopes": ["all"], "contains": "[span.te-label-name]", "ref": "modelplan/modelplan#3011"}
-]
+[]

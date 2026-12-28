@@ -49,8 +49,9 @@ func readAgainTable() map[string][]readAgainRow {
 		"codex": {{"manual", first, floor, asked}, {"network back", first, floor, ordinary(5)}, {"other account", first, floor, floor}, {"signed in again", first, floor, floor}},
 		// Antigravity's local server, Kiro and Copilot show no account and no sign-in before they are read.
 		// A lost network is no code of its own in Antigravity's local server.
-		"antigravity": {all("manual"), {"network back", ordinary(10), ordinary(10), ordinary(10)}, {"other account", ordinary(10), ordinary(10), ordinary(10)}, {"signed in again", ordinary(10), ordinary(10), ordinary(10)}},
-		"kiro":        {all("manual"), {"network back", floor, ordinary(10), floor}, {"other account", ordinary(30), ordinary(10), ordinary(30)}, {"signed in again", ordinary(30), ordinary(10), ordinary(30)}},
+		// The first good reading of either runtime is a change, so the rhythm calls for the floor (#3345).
+		"antigravity": {all("manual"), {"network back", ordinary(10), floor, ordinary(10)}, {"other account", ordinary(10), floor, ordinary(10)}, {"signed in again", ordinary(10), floor, ordinary(10)}},
+		"kiro":        {all("manual"), {"network back", floor, floor, floor}, {"other account", ordinary(30), floor, ordinary(30)}, {"signed in again", ordinary(30), floor, ordinary(30)}},
 		"copilot":     {all("manual"), {"network back", floor, ordinary(10), floor}, {"other account", ordinary(10), ordinary(10), ordinary(10)}, {"signed in again", ordinary(10), ordinary(10), ordinary(10)}},
 		// ZCode's files that name another key or account are read a minute after a failure while a reading of
 		// the old one is kept (b8-owner-61).

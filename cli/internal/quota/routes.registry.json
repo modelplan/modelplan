@@ -10,7 +10,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic selected provider_config.json and subscription response for the native first-run grant."
+        "cases": [
+          { "fixture": "zcode-provider-file-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -500,7 +508,8 @@
               { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
               { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
               { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
-              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 37 }
             ] }
         ]
       },
@@ -652,7 +661,7 @@
           "The last reading stays while the app is closed, where Token Monitor shows none. Kept: closing a desktop app should not blank the row; the reset and 24 hours still end it (#3171 H6).",
           "A kept grouped reading is refreshed from a running Hub only. Kept: the row does not flip to the IDE's per-model figures (#3171 H7).",
           "An older Hub without a usable summary is read by GetUserStatus per model; Token Monitor has no such fallback for local servers at the pin. Kept: older Hub builds still show figures (#3171 H8).",
-          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 H4)."
+          "The shared rhythm varies the interval from 5 to 30 minutes and reads after a wake, a look or a passed reset. Kept: recent activity calls for fresher figures and quiet periods need fewer local probes than the Token Monitor default of five minutes (#3166, #3345 H4)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -717,7 +726,7 @@
           "A kept reading ends at its window's reset or after 24 hours; no age limit was found in Token Monitor. Kept: a passed or day-old window must not look current (#3171 G10).",
           "A report with only disabled buckets counts as a reading, rows without a figure; Token Monitor treats it as a failure. Kept: disabled is an observation (#3171 G12).",
           "No added Google accounts over OAuth, which Token Monitor offers on opt-in. Kept: a separate source that would need its own route and consent (D563, #3171 G13).",
-          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 G7)."
+          "The shared rhythm varies the interval from 5 to 30 minutes and reads after a wake, a look or a passed reset. Kept: recent activity calls for fresher figures and quiet periods need fewer local probes than the Token Monitor default of five minutes (#3166, #3345 G7)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -745,7 +754,8 @@
               { "answer": "recovered", "state": "current-one", "remainingPercent": 51 },
               { "answer": "closed", "state": "failed-reading-user-must-act", "remainingPercent": 51, "lastFailure": "runtime_missing" },
               { "answer": "reopened", "state": "current-one", "remainingPercent": 42 },
-              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" }
+              { "answer": "sign-in-ended", "state": "failed-reading-user-must-act", "remainingPercent": 42, "lastFailure": "http_401" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 37 }
             ] }
         ]
       },
@@ -880,7 +890,7 @@
           "Language servers started by the agy CLI are not discovered. Kept: the agy_cli route covers that case by command (#3171 S3).",
           "--app_data_dir is required; Token Monitor also accepts an Antigravity path. Kept: stricter before a token is sent (#3171 S4).",
           "Per-model windows keep the raw model id as their limit where Token Monitor's collapsePools pools families; each row is labelled by its reviewed model slug. Kept: D99; the D99 review of the two rows labelled Other limit is still to do (#3171 S6).",
-          "A fixed 10 minutes between reads, where Token Monitor reads every 5. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 H4)."
+          "The shared rhythm varies the interval from 5 to 30 minutes and reads after a wake, a look or a passed reset. Kept: recent activity calls for fresher figures and quiet periods need fewer local probes than the Token Monitor default of five minutes (#3166, #3345 H4)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1166,7 +1176,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs an isolated environment key and a synthetic Z.ai response through the native key scope."
+        "cases": [
+          { "fixture": "zai-env-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -1214,7 +1232,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic Claude settings key and a Z.ai response that proves attribution to the configured source."
+        "cases": [
+          { "fixture": "zai-claude-code-settings-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -1258,7 +1284,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a native manual-key entry journey and a synthetic response from the selected region."
+        "cases": [
+          { "fixture": "zai-manual-key", "remaining": { "session": 63, "weekly": 88 },
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remaining": { "session": 63, "weekly": 88 }, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remaining": { "session": 71, "weekly": 87 } },
+              { "answer": "other-sign-in", "state": "current-one", "remaining": { "session": 28, "weekly": 45 }, "newSignIn": true }
+            ] }
+        ]
       },
       "adapter": "zai",
       "reader": "zai",
@@ -1408,7 +1442,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs synthetic Google credentials and budget metadata through the separate native refresh opt-in."
+        "cases": [
+          { "fixture": "gemini-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "gemini",
       "scope": "gemini.account_usage.saved_login",
@@ -1453,7 +1495,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic saved session with included-wallet response through native consent."
+        "cases": [
+          { "fixture": "grok-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "grok",
       "scope": "grok.account_usage.saved_login",
@@ -1497,7 +1547,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic saved login and regional budget response through native consent."
+        "cases": [
+          { "fixture": "kimi-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "kimi",
       "scope": "kimi.account_usage.saved_login",
@@ -1542,7 +1600,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a native API-key opt-in and a synthetic regional quota response independent of the saved login."
+        "cases": [
+          { "fixture": "kimi-api-key", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "kimi",
       "scope": "kimi.account_usage.api_key",
@@ -1586,7 +1652,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs an isolated synthetic Cursor session and account usage response through native consent."
+        "cases": [
+          { "fixture": "cursor-saved-login", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "cursor",
       "scope": "cursor.account_usage.saved_login",
@@ -1631,7 +1705,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a native key grant and a synthetic response that proves the selected region and account."
+        "cases": [
+          { "fixture": "minimax-api-key", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
@@ -1723,7 +1805,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic environment key and usage-limit response through the native API-key scope."
+        "cases": [
+          { "fixture": "opencodego-api-key", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
@@ -1768,7 +1858,15 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Needs a synthetic OpenCode auth store and the separate native stored-key opt-in."
+        "cases": [
+          { "fixture": "opencodego-opencode-store", "remainingPercent": 63,
+            "omitted": { "keychain": "This route makes no Keychain request." },
+            "steps": [
+              { "answer": "unreachable", "state": "failed-reading-no-action", "remainingPercent": 63, "lastFailure": "http_5xx", "withheldOnStart": true },
+              { "answer": "recovered", "state": "current-one", "remainingPercent": 71 },
+              { "answer": "other-sign-in", "state": "current-one", "remainingPercent": 28, "newSignIn": true }
+            ] }
+        ]
       },
       "reader": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
@@ -1822,7 +1920,8 @@
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 70, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 55 },
-              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 43 }
             ] }
         ]
       },
@@ -1864,7 +1963,7 @@
           "A pool without a type reads as Usage, not as its display name as in Pulse. Kept: free vendor text is not an identity (#3171 K9).",
           "An expired subscription is named as such, where Pulse reports an unreadable reply. Kept: it tells the user what to act on (#3171 K10).",
           "The CLI is found on the process PATH, in the usual folders or by MODELPLAN_KIRO, not on the login shell's PATH as in CodexBar. Kept: the user's shell start files are not run (#3171 CodexBar C9).",
-          "A fixed 10 minutes between reads and no extra read after a wake, a network return or a look, where Pulse reads then. Kept for beta.6: a reading older than ten minutes already carries the old mark, so nothing false is shown, only older figures for up to ten minutes after sleep; the shared rhythm is #3345, beta.7 (#3171 K6)."
+          "The shared rhythm uses a five-minute floor and brings a read forward on network return only after a network failure or timeout. Kept: the floor limits CLI launches and a successful reading needs no recovery after a network interruption (#3166, #3219, #3345 K6)."
         ],
         "test": {
           "package": "./internal/quota",
@@ -1891,13 +1990,15 @@
         "cases": [
           { "fixture": "copilot-sdk", "remainingPercent": 75, "noAccount": true,
             "omitted": {
-              "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item.",
-              "change-of-sign-in": "An answer names no account, so there is no second sign-in to tell apart."
+              "keychain": "No Keychain question: the copilot program holds its own sign-in; ModelPlan reads no Keychain item."
             },
             "steps": [
               { "answer": "unreadable", "state": "failed-reading-no-action", "remainingPercent": 75, "lastFailure": "parse_error", "withheldOnStart": true },
               { "answer": "recovered", "state": "current-one", "remainingPercent": 61 },
-              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" }
+              { "answer": "other-account-failed", "state": "failed-no-valid-reading-must-act", "lastFailure": "login_expired" },
+              { "answer": "other-account-recovered", "state": "current-one", "remainingPercent": 38 },
+              { "answer": "signed-out", "state": "failed-no-information-no-action", "lastFailure": "not_signed_in", "settingsReason": "Not signed in" },
+              { "answer": "signed-in-again", "state": "current-one", "remainingPercent": 29 }
             ] }
         ]
       },

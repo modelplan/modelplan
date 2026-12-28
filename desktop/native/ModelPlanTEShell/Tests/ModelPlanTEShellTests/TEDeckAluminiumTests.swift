@@ -249,10 +249,11 @@ final class TEDeckAluminiumTests: XCTestCase {
   }
 
   @MainActor
-  private func widgetPlate(dark: Bool, dockedTo edge: CGRectEdge?) -> TECompactPlate.Request {
-    .init(surface: .widget(dockedTo: edge), size: CGSize(width: 56, height: 264), radius: 9, dark: dark, scale: 2,
-          keys: [CGRect(x: 4, y: 4, width: 48, height: 18)], glass: nil,
-          cells: (0..<4).map { CGRect(x: 0, y: 26 + 58 * $0, width: 56, height: 56) })
+  private func widgetPlate(dark: Bool, dockedTo edge: CGRectEdge?, side: Int = 56) -> TECompactPlate.Request {
+    // Four cells, and the foot of 6, 8 and 10 points of the three sizes.
+    .init(surface: .widget(dockedTo: edge), size: CGSize(width: side, height: 26 + 4 * side + 6 + side / 4 - 6), radius: 9, dark: dark, scale: 2,
+          keys: [CGRect(x: 4, y: 4, width: side - 8, height: 18)], glass: nil,
+          cells: (0..<4).map { CGRect(x: 0, y: 26 + (side + 2) * $0, width: side, height: side) })
   }
 
   /// Mean colours of Glance and the edge widget at 2x, as the approved material reference draws them. The one patch in a key's
@@ -309,6 +310,42 @@ final class TEDeckAluminiumTests: XCTestCase {
       XCTAssertEqual(mean(docked, [104, 516, 8, 6])[1], plate, accuracy: 3, "dark \(dark): plain plate up to the screen edge")
       XCTAssertLessThan(mean(floating, [106, 516, 6, 6])[1], plate - 8, "dark \(dark): a floating body turns down there")
       XCTAssertEqual(mean(docked, [40, 0, 30, 3])[1], mean(floating, [40, 0, 30, 3])[1], accuracy: 1.5, "the free sides stay as they are")
+    }
+  }
+
+  /// #3272: small and large are the same metal as medium, neither scaled nor stretched: the corners, the lit edge, the cap
+  /// and the foot keep their measures in points, floating and docked.
+  @MainActor
+  func testSmallAndLargeWidgetsKeepTheMediumMetal() throws {
+    let r = try renderer(), corner = 24
+    for dark in [false, true] {
+      for edge in [nil, CGRectEdge.maxXEdge, .minXEdge] {
+        let medium = try TECompactPlate.render(widgetPlate(dark: dark, dockedTo: edge), using: r)
+        for side in [48, 64] {
+          let name = "\(side) \(dark ? "black" : "silver") \(edge.map { "docked \($0.rawValue)" } ?? "floating")"
+          let request = widgetPlate(dark: dark, dockedTo: edge, side: side)
+          let plate = try TECompactPlate.render(request, using: r)
+          XCTAssertEqual([plate.width, plate.height], [side * 2, Int(request.size.height) * 2], name)
+          var differing = 0
+          for y in 0..<corner {
+            for x in 0..<corner {
+              for (right, bottom) in [(false, false), (true, false), (false, true), (true, true)] {
+                func alpha(_ image: TEShellImage) -> Int {
+                  Int(image.pixel(right ? image.width - 1 - x : x, bottom ? image.height - 1 - y : y).a)
+                }
+                if abs(alpha(plate) - alpha(medium)) > 2 { differing += 1 }
+              }
+            }
+          }
+          XCTAssertEqual(differing, 0, "\(name): the corners have one radius")
+          // From the left and top edges in device pixels: the lit edge, the plate over the cap, and the cap.
+          for box in [[40, 0, 30, 3], [50, 2, 12, 2], [30, 14, 40, 10]] {
+            for (shown, expected) in zip(mean(plate, box), mean(medium, box)) {
+              XCTAssertEqual(shown, expected, accuracy: 4, "\(name) \(box)")
+            }
+          }
+        }
+      }
     }
   }
 }

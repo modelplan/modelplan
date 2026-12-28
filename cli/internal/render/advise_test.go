@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents"
 )
 
 func TestThousands(t *testing.T) {
@@ -15,6 +16,58 @@ func TestThousands(t *testing.T) {
 		if got := Thousands(v); got != want {
 			t.Errorf("Thousands(%v) = %s, want %s", v, got, want)
 		}
+	}
+}
+
+func TestTightAnnouncedResetLines(t *testing.T) {
+	now := time.Date(2026, 12, 27, 13, 0, 0, 0, time.Local)
+	deadline, own := now.Add(20*time.Hour), now.Add(6*24*time.Hour)
+	left, minutes := 47.0, 6*24*60
+	for _, tc := range []struct {
+		name    string
+		outlook resetevents.Outlook
+		hours   int
+		zh, en  string
+	}{
+		{"lasts", resetevents.Lasts, 20,
+			"Codex 官方预告明天 09:00 前重置，每周额度还剩 47%，可以放开用，可升到 High（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, weekly quota has 47% left, so spend freely, step up to High (if it covers your account)"},
+		{"usual", resetevents.Usual, 17,
+			"Codex 官方预告明天 09:00 前重置，按最近的用量会早约 3 小时用完，照常用，不必省到 6 天后（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, at the recent rate you'll run out about 3 hours early, so go on as usual, no need to save for 6 days (if it covers your account)"},
+		{"heavy work", resetevents.HoldHeavy, 7,
+			"Codex 官方预告明天 09:00 前重置，按最近的用量今晚 20:00 就用完，重活先放一放（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, at the recent rate you'll run out by tonight 20:00, so hold back heavy work until the reset (if it covers your account)"},
+		{"unknown rate", resetevents.UnknownRate, 0,
+			"Codex 官方预告明天 09:00 前重置，每周额度偏紧（剩 47%）（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, weekly quota is tight (47% left) (if it covers your account)"},
+		{"used up", "", 0,
+			"Codex 官方预告明天 09:00 前重置，每周额度已用完，原定 6 天后重置（如果包含你的账号）",
+			"Codex announced a reset by tomorrow 09:00, weekly quota is used up, with its regular reset in 6 days (if it covers your account)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := advise.Event{Type: advise.WindowTight, Source: "codex", Window: "weekly", At: &own, InMinutes: &minutes,
+				RemainingPercent: &left, AnnouncedAt: &deadline, Outlook: tc.outlook}
+			if tc.hours > 0 {
+				runout := tc.hours * 60
+				e.RunsOutInMinutes = &runout
+			}
+			if tc.outlook == resetevents.Lasts {
+				lead := 20 * 60
+				e.Type, e.At, e.InMinutes = advise.AnnouncedSurplus, &deadline, &lead
+				e.Suggest = &advise.Step{Action: "step_up", Label: "High"}
+			} else if tc.outlook == "" {
+				e.Type = advise.WindowExhausted
+			}
+			for _, lang := range []struct {
+				style Text
+				want  string
+			}{{ZH, tc.zh}, {EN, tc.en}} {
+				if got := (Style{T: lang.style}).AdviceLine(e); got != lang.want {
+					t.Errorf("got %q, want %q", got, lang.want)
+				}
+			}
+		})
 	}
 }
 
@@ -199,7 +252,7 @@ func TestTaskBriefCarriesNoQuota(t *testing.T) {
 		}
 		step := "High or XHigh of the default for a complex, cross-module task, back to the default after"
 		if h == "spend" {
-			step = "High or XHigh of the default, or the stronger model, for real work)"
+			step = "High or XHigh of the default, or the stronger model, for real work, and more subagents for independent parts)"
 		}
 		if !strings.Contains(got, step) {
 			t.Errorf("%s: missing %q:\n%s", h, step, got)

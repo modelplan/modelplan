@@ -35,7 +35,7 @@ func plus(parts ...rows.Text) rows.Text {
 var unknownTime = text("时间未知", "time unknown")
 
 // unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
-var unknownReturn = text("时间未知", "unknown")
+var unknownReturn = text("恢复时间未知", "unknown")
 
 // usedBack is the small text of a used-up quota.
 func (b *builder) usedBack(to *time.Time) rows.Text {
@@ -78,6 +78,14 @@ func (b *builder) when(at time.Time, forecast bool) rows.Text {
 
 // minutesLeft is the whole minutes a countdown shows, rounded up. From a day on only the hour is shown, so the instant of
 // the next change is further away.
+func (b *builder) glanceTime(at time.Time, forecast bool) rows.Text {
+	when := b.when(at, forecast)
+	if days := -b.daysSince(at); days > 0 && days <= 6 {
+		when.ZH = "周" + when.ZH
+	}
+	return when
+}
+
 func (b *builder) minutesLeft(to time.Time) int {
 	minutes := int(math.Ceil(to.Sub(b.in.Now).Minutes()))
 	next := minutes - 1
@@ -134,9 +142,9 @@ func (b *builder) expires(to *time.Time) rows.Text {
 }
 
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
-// hours to 100, then days with one decimal: 140 h is 5.9 days. It counts from the previewed instant, if one is asked.
+// hours to 100, then days with one decimal: 140 h is 5.9 days.
 func (b *builder) compact(to *time.Time) (value, unit rows.Text) {
-	from := b.instant()
+	from := b.in.Now
 	if to == nil || !to.After(from) {
 		return same("—"), rows.Text{}
 	}
@@ -307,6 +315,15 @@ func (b *builder) keptAt(m member) *time.Time {
 	return oldest
 }
 
+// readStamp gives the time alone today, and the date and time on subsequent days.
+func (b *builder) readStamp(at time.Time) rows.Text {
+	layout := "15:04"
+	if b.daysSince(at) > 0 {
+		layout = "1/2 15:04"
+	}
+	return same(at.In(b.in.Zone).Format(layout))
+}
+
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
 	// #2592: the verdict keeps a reading as old although the last read failed, so it says that the read failed.
@@ -318,41 +335,22 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		}
 		return text("读取时间未知", "read time unknown"), text("读取时间未知", "read time unknown")
 	}
-	if m.State == rows.QuotaStateFailed {
-		when := b.clock(*at)
-		return wordf("读不到 · %s", "failed %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+	var when rows.Text
+	if b.fixedReadTimes {
+		when = b.readStamp(*at)
+	} else {
+		when = b.clock(*at)
 	}
-	if unread {
-		when := b.clock(*at)
-		return wordf("读不到 · %s", "failed %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+	if m.State == rows.QuotaStateFailed || unread {
+		return wordf("读不到 · 上次 %s", "Can't read · last %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
 	}
-	if age := b.in.Now.Sub(*at); age < time.Hour {
+	if age := b.in.Now.Sub(*at); !b.fixedReadTimes && age < time.Hour {
 		minutes := int(age / time.Minute)
 		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
 		n := same(strconv.Itoa(max(1, minutes)))
 		return wordf("%s 分钟前", "%sm ago", n), wordf("%s 分钟前读到", "read %s min ago", n)
 	}
-	when := b.clock(*at)
 	return wordf("上次 %s", "last %s", when), wordf("上次成功 %s", "last read %s", when)
-}
-
-// money is a wallet balance; short is at most five characters for a widget tile and never more than there is.
-func money(c rows.Credits, short bool) string {
-	sign, ok := map[string]string{"USD": "$", "CNY": "¥", "": ""}[c.Currency]
-	if !ok {
-		sign = c.Currency + " "
-	}
-	v := *c.Balance
-	switch {
-	case !short:
-		return sign + strconv.FormatFloat(v, 'f', 2, 64)
-	case v < 100:
-		// Two decimals, cut and not rounded: the tile never shows more than there is.
-		return sign + strconv.FormatFloat(math.Floor(v*100+1e-6)/100, 'f', 2, 64)
-	case v < 1000:
-		return sign + strconv.FormatFloat(math.Floor(v), 'f', 0, 64)
-	}
-	return sign + strconv.FormatFloat(math.Floor(v/1000), 'f', 0, 64) + "k"
 }
 
 func joinNames(members []member, zh, en string) rows.Text {

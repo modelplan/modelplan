@@ -79,7 +79,11 @@ func kimiHistoryRoot(home string) string {
 		}
 	}
 	if len(roots) == 0 {
-		roots = []string{filepath.Join(home, ".kimi", "sessions"), filepath.Join(home, ".kimi-code", "sessions")}
+		codeHome := strings.TrimSpace(os.Getenv("KIMI_CODE_HOME"))
+		if !filepath.IsAbs(codeHome) || strings.ContainsRune(codeHome, filepath.ListSeparator) {
+			codeHome = filepath.Join(home, ".kimi-code")
+		}
+		roots = []string{filepath.Join(home, ".kimi", "sessions"), filepath.Join(codeHome, "sessions")}
 	}
 	return strings.Join(roots, string(os.PathListSeparator))
 }
@@ -246,10 +250,19 @@ func RefreshProductionHistory(ctx context.Context, home, cache, tool string, now
 }
 
 func ProductionHistories(home, cache string, readOnly bool, now time.Time) []HistoryResult {
-	return ProductionHistoriesWithAdmission(home, cache, readOnly, now, consent.Capture())
+	return RefreshProductionHistories(context.Background(), home, cache, readOnly, now)
+}
+
+// RefreshProductionHistories carries the caller's read intent through the sweep.
+func RefreshProductionHistories(ctx context.Context, home, cache string, readOnly bool, now time.Time) []HistoryResult {
+	return productionHistories(ctx, home, cache, readOnly, now, consent.Capture())
 }
 
 func ProductionHistoriesWithAdmission(home, cache string, readOnly bool, now time.Time, admission consent.Admission) []HistoryResult {
+	return productionHistories(context.Background(), home, cache, readOnly, now, admission)
+}
+
+func productionHistories(ctx context.Context, home, cache string, readOnly bool, now time.Time, admission consent.Admission) []HistoryResult {
 	state := admission.State()
 	out := []HistoryResult{}
 	for _, tool := range HistoryProviders() {
@@ -263,7 +276,7 @@ func ProductionHistoriesWithAdmission(home, cache string, readOnly bool, now tim
 			if readOnly {
 				out = append(out, ReadHistoryCache(cache, tool, access, now))
 			} else {
-				out = append(out, RefreshProductionHistory(context.Background(), home, cache, tool, now))
+				out = append(out, RefreshProductionHistory(ctx, home, cache, tool, now))
 			}
 		}
 	}
@@ -425,7 +438,11 @@ func CheckUsage(ctx context.Context, home, cache, tool string, now time.Time, ad
 		} else {
 			entries := state.Entries
 			if tool == toolid.Kimi {
-				entries = kimiUnpairedEntries(entries, cutoff, now)
+				var partial bool
+				entries, partial = kimiLedger(entries, cutoff, now)
+				if partial && status == "ok" {
+					status = "partial"
+				}
 			}
 			for _, entry := range entries {
 				emit(entry)

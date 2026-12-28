@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { ROUTE_CAP, localRouteContracts, GO_TEST_FLAGS, WEBKIT_CAP, NOTICE_INPUTS, NOTICE_GO_FAILURE, stepSkip, prBodyFile, prFormatReport, freePort, goAffectedDirs, goPackageLines, importedPaths, relatedWebkitSpecs, runGrouped, selectChecks, teProtoDiffMode, withSnapshot, runBodyCheck } from "../preflight.mjs";
 import { liveStateViolations } from "../test-live-state-lint.mjs";
 import { routeContracts } from "../merge-gates/route-contracts.mjs";
+import { copyTest, roots } from "../desktop-surface-copy.mjs";
 
 const names = (c) => c.map((x) => x.name);
 const A = "desktop/tests/cockpit/unit/host-strings.test.mjs";
@@ -212,6 +213,63 @@ test("Swift, GUI map or merge-gate changes run the GUI map test and every script
   assert.deepEqual(g.find((x) => x.name === "GUI map tests").args, ["--test", "scripts/tests/gui-test-map.test.mjs"]);
 });
 
+const scriptRuns = (changed, scriptTests, repoChecks) => selectChecks({ changed, scriptTests, repoChecks })
+  .filter((c) => c.name === "script tests for changed files" || c.name === "GUI map tests").flatMap((c) => c.args.slice(1));
+
+test("#4011: each copy root selects the test in preflight and in the PR checks step", () => {
+  const workflow = workflowText("repo-checks.yml");
+  const step = workflow.match(/- name: "source-policy: desktop surface copy \(#4011\)"\n(.*?)(?=\n      - name:)/s)[1];
+  assert.match(step, /if: \$\{\{ !cancelled\(\) && steps.proof.outputs.reuse != 'true' \}\}/);
+  const run = step.split("run: |\n")[1];
+  const scripts = { [copyTest]: readFileSync(copyTest, "utf8") };
+  for (const root of roots) {
+    assert.deepEqual(scriptRuns([root + "/nested/新 file.txt"], scripts, workflow), [copyTest], root);
+  }
+  for (const [file, expected] of [
+    ["cli/internal/surfaces/surfaces.go", [copyTest]],
+    ["desktop/tests/shared/states/glance.json", [copyTest]],
+    ["cli/internal/surfaces-old/words.go", []],
+  ]) {
+    assert.deepEqual(scriptRuns([file], scripts, workflow), expected, file);
+    // Supply a single-path Git diff to the shipped shell step and trace its test command.
+    const result = spawnSync("bash", ["-x", "-c", 'git() { printf "%s\\0" "$changed"; }\n' + run], {
+      env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", changed: file }, encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr.includes("node --test " + copyTest), expected.length === 1, file);
+  }
+});
+
+test("#3450: a script test the checks job runs in full is left out, an uncovered one stays, and a removed one comes back", () => {
+  const M = "scripts/tests/merge-gates.test.mjs", G = "scripts/tests/gui-test-map.test.mjs", R = "scripts/tests/route-contracts.test.mjs";
+  const scriptTests = { [M]: "rules.mjs gui-test-map", [G]: "rules.mjs", [R]: "rules.mjs" };
+  const real = readFileSync(new URL("../../.github/workflows/repo-checks.yml", import.meta.url), "utf8");
+  const changed = ["scripts/merge-gates/rules.mjs"];
+  assert.deepEqual(scriptRuns(changed, scriptTests, real), [R]);
+  const removed = real.replace(`run: node --test ${M}\n`, "run: true\n");
+  assert.notEqual(removed, real);
+  assert.deepEqual(scriptRuns(changed, scriptTests, removed), [M, R]);
+  // No process file changed: the steps that ask for one do not run, so their tests stay; the other covered one is left out.
+  assert.deepEqual(scriptRuns(["desktop/native/Sources/A/b.swift"], scriptTests, real), [M]);
+});
+
+test("#3450: conditional, partial or unreadable coverage keeps the script test here", () => {
+  const A1 = "scripts/tests/a.test.mjs", scriptTests = { [A1]: "x.mjs" };
+  const job = (step) => `jobs:\n  checks:\n    steps:\n      - name: a\n${step}\n  other:\n    steps:\n      - run: node --test ${A1}\n`;
+  const runs = (step) => scriptRuns(["scripts/x.mjs"], scriptTests, job(step));
+  assert.deepEqual(runs(`        run: node --test ${A1}`), []);
+  assert.deepEqual(runs(`        run: |\n          set -eu\n          node --test ${A1}`), []);
+  for (const step of [
+    "        run: true",
+    `        if: \${{ !cancelled() && github.event_name == 'pull_request' }}\n        run: node --test ${A1}`,
+    `        if: \${{ steps.scope.outputs.process-tests != 'false' }}\n        run: node --test ${A1}`, // no scope pattern to read
+    `        continue-on-error: true\n        run: node --test ${A1}`,
+    `        run: "node --test --test-name-pattern='^a' ${A1}"`,
+    `        run: node --test ${A1} || true`,
+    `        run: |\n          if false; then\n            node --test ${A1}\n          fi`,
+  ]) assert.deepEqual(runs(step), [A1], step);
+});
+
 // #2872: the cheap repository checks. Each must run the command the named workflow runs, picked by its inputs alone.
 const workflowText = (name) => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
 const step = (name, changed, options = {}) => selectChecks({ changed: [changed], goAvailable: true, ...options }).find((x) => x.name === name);
@@ -256,6 +314,10 @@ test("#2872: native test sources and the partition manifest run the partition ch
   const c = step(name, "desktop/native/tools/ci/native-test-partition.json");
   assert.ok(workflowText("desktop.yml").includes([c.cmd, ...c.args].join(" ")), "desktop.yml runs the same command");
   skipped(name, "desktop/native/tools/ci/native-test-partition.json", { pythonAvailable: false }, /needs python3/);
+});
+
+test("#3670: changing only the beta install guide runs the workflow policy tests", () => {
+  selectsOnly("workflow policy tests", ["docs/install-beta.md"], ["docs/install-beta.md.bak"]);
 });
 
 test("#2872: workflow and policy changes run the workflow policy tests; without PyYAML they are a recorded skip", () => {
@@ -533,7 +595,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/desktop-surface-copy.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-capture-registry.json", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node

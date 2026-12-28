@@ -427,10 +427,16 @@ diagnosis. Without the capability the field is removed.
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both
-languages. It reads the current view and starts no reader; the parameters are
-display preferences only. A client draws the rows and decides nothing. It asks
+languages. It reads the current view. On opening Glance the client sends
+`glanceOpened: true` once, even when the widget already has rows. The engine
+records a look and replans queued reads under the usual limits. Widget queries,
+previews and background updates omit this field. The client asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
+For a live query, optional `glanceExpiries` gives successive Glance pictures in
+time order. At each entry's `at`, use its `glance` until the next entry or a new
+answer, even during a pending query. These pictures change expired readings
+and their conclusions. A countdown alone only calls for another query.
 A Glance row has two quotas, `short` (five hours) and `long` (the week or the
 month, whichever blocks first), under the titles in `columns`; `value` to `bar`
 repeat the main one. ZCode's MCP call count is in none of them. `rangeDays` is
@@ -439,8 +445,10 @@ nine subscriptions on the last row, `rest`, names the others in `plan`;
 `restRows` is always empty. The new fields are optional, for an older engine.
 The time strip is in `days` and in each row's
 `lane`: instants, not positions, so the strip moves without a new query. A widget
-tile in paid use keeps its number and carries the included quota's return time,
-rounded up, in `detail`. With `at`, the instant the Deck's time strip previews,
+tile in paid use writes the included quota's return time, rounded up, as its
+number ("—" when unknown), and in `detail` the word under it, as a tile with an
+amount of money does. While the numbers count what is used, `counted` is the
+word under the window. With `at`, the instant the Deck's time strip previews,
 the widget's return times count from it (a limit the trusted forecast has run out
 by then is used up, a reset one is back) and the reply repeats `at`. While
 there is no engine to ask, the client draws `WireOfflineSurfaces`.

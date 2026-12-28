@@ -20,9 +20,14 @@ import ModelPlanSettings
         XCTAssertNotNil(dock.dockView.emptyStationRectForChecks)
         let children = try XCTUnwrap(dock.dockView.accessibilityChildren() as? [NSAccessibilityElement])
         let element = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.empty" })
-        XCTAssertEqual(element.accessibilityLabel(), "No subscriptions found")
+        // The engine was not started, so nothing says that there is no subscription: `widget-reading` of the state table.
+        XCTAssertEqual(element.accessibilityLabel(), "Still reading the quotas")
+        let view = dock.dockView, image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        let painted = view.teStringsPaintedForChecks { view.cacheDisplay(in: view.bounds, to: image) }
+        XCTAssertTrue(painted.contains("Reading"), "\(painted)")
+        XCTAssertFalse(painted.contains("+") || painted.contains("Add"), "\(painted)")
         XCTAssertEqual(element.accessibilityHelp(), "Open Settings to connect a subscription")
-        var opened = 0; dock.showSettings = { opened += 1 }
+        var opened = 0; dock.showConsent = { opened += 1 }
         XCTAssertTrue(element.accessibilityPerformPress()); XCTAssertEqual(opened, 1)
         // Exercise the real pointer dispatcher without fabricating a window event or bypassing the host gate.
         let rect = try XCTUnwrap(dock.dockView.emptyStationRectForChecks)
@@ -50,7 +55,7 @@ import ModelPlanSettings
         XCTAssertGreaterThan(rect.width, 8); XCTAssertEqual(view.emptyStationAnchor, rect)
         let children = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
         let element = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.empty" })
-        var opened = 0; dock.showSettings = { opened += 1 }
+        var opened = 0; dock.showConsent = { opened += 1 }
         XCTAssertFalse(dock.emptyCardShownForChecks)
         view.hoverEmptyStationForChecks(atLocal: CGPoint(x: rect.midX, y: rect.midY))
         XCTAssertTrue(dock.emptyCardShownForChecks, "hover shows the reason card")

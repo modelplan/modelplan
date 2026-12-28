@@ -207,7 +207,7 @@ struct DockHelpInteraction: Equatable {
     public private(set) var lastAppearanceError: Error?
     public var visibilityChanged: (() -> Void)?
     /// D324 / macrevb-1096-3: the widget's rings are on screen, i.e. the widget is expanded. The auto-hide sliver is
-    /// ordered in (`isVisible`) but shows no ring, so it does not count: the resource sampler then drops to 60 s.
+    /// ordered in (`isVisible`) but shows no ring, so it does not count toward resource sampling.
     public private(set) var isWidgetShown = false
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
@@ -246,12 +246,9 @@ struct DockHelpInteraction: Equatable {
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
-    /// #2971: the engine's finished widget rows, which the medium face draws; nil while there are none to draw.
-    var teSurface: @MainActor () -> WireSurface? = { nil }
-    /// #2850: the engine's return times of the used-up tiles, by subscription. Empty without an engine.
-    var teReturnTimes: @MainActor () -> [String: TEWidgetReturnTime] = { [:] }
-    /// The engine's times for the Deck's previewed instant; see `TEWidgetReturnTimeFeed.preview`.
-    var tePreviewReturnTimes: @MainActor (Date?, [String]) -> TEPreviewReturnTimes? = { _, _ in nil }
+    /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
+    /// are, their order and what stands on them. Without an engine's answer, "reading" or "cannot be read".
+    var teSurface: @MainActor (Date?) -> WireSurface = { _ in WireOfflineSurfaces.loading.widget }
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -331,6 +328,8 @@ struct DockHelpInteraction: Equatable {
         }
     }
     public var showSettings: (() -> Void)?
+    /// #2976: where the empty widget leads: the consent page while a tool waits, otherwise Settings.
+    public var showConsent: (() -> Void)?
     /// Widget context menu "Reset Position"; the app host supplies it.
     public var resetPosition: (() -> Void)?
     var openCardSourceURL: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
@@ -765,16 +764,7 @@ struct DockHelpInteraction: Equatable {
         let display: DockDisplayArea?
         let backingScale: Int
         let preferences: Data?
-        let returnTimes: [String: TEWidgetReturnTime]
-        /// A peak can start, end or arrive while the readings stay the same.
-        let peakIDs: Set<String>
         let surface: Data?
-    }
-    /// The subscriptions in a confirmed peak with a known end at `time`: their bars are hatched.
-    private static func tePeakIDs(_ rows: [String: DockContentRow], at time: Date) -> Set<String> {
-        Set(rows.compactMap { (id, row) -> String? in
-            row.peaks.contains { !$0.tentative && $0.from <= time && ($0.to.map { time < $0 } ?? false) } ? id : nil
-        })
     }
     private static let passKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// The last completed resting pass; nil once its face is retired or it fell back.
@@ -1115,7 +1105,7 @@ struct DockHelpInteraction: Equatable {
         let rows = Dictionary(uniqueKeysWithValues: model.inputs.map { ($0.id, $0) })
         let entries = value.overflowIDs.compactMap { id -> DockOverflowEntry? in
             guard let input = rows[id], let reading = try? DockInstrumentProjection.evaluate(memberSafePreferences.applying(to: input), now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }
-            let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "使用 ⌥ 方向键调整此订阅的顺序。"
+            let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "按 ⌥ 加方向键可调整顺序。"
             return DockOverflowEntry(id: id, label: reading.alias ?? reading.name, value: reading.readout, dragHelp: help)
         }
         do { try overflowTray.apply(entries) } catch { overflowPanel?.orderOut(nil); return }
@@ -1447,10 +1437,10 @@ struct DockHelpInteraction: Equatable {
         }
         view.onEmptyAction = { [weak self, weak view] in
             guard let self, let view, self.permitted, !self.retired, !self.rendering,
-                  view.emptyStationRectForChecks != nil, let showSettings = self.showSettings else { return false }
-            // G3-136: a click (or press) also says why there is no data, next to the ring, while Settings opens.
+                  view.emptyStationRectForChecks != nil, let open = self.showConsent ?? self.showSettings else { return false }
+            // G3-136: a click (or press) also says why there is no data, next to the ring, while the window opens.
             if self.interactionView === view { self.showEmptyCard() }
-            showSettings(); return true
+            open(); return true
         }
         view.onEmptyHover = { [weak self, weak view] over in
             guard let self, let view, self.interactionView === view else { return }
@@ -1737,6 +1727,21 @@ struct DockHelpInteraction: Equatable {
             rebuildPass(inputGeneration)
         }
     }
+    /// The rows the widget draws. No subscription is drawn while the presentation is suspended. The engine's feed drops
+    /// its rows itself when the consent or the delivery behind them is gone.
+    private func teWidgetSurface(_ rows: [DockInstrumentReading], _ model: CommunityDockSnapshot) -> WireSurface {
+        guard !lifecycleSuspended else { return WireOfflineSurfaces.loading.widget }
+        let surface = teSurface(teTapePreview)
+        #if DEBUG
+        if let stated = teStatedRowsForChecks?(surface, rows, model) { return stated }
+        #endif
+        return surface
+    }
+    #if DEBUG
+    /// Checks only: what an engine would state for the host's own readings, where the check runs without one.
+    var teStatedRowsForChecks: (@MainActor (WireSurface, [DockInstrumentReading], CommunityDockSnapshot) -> WireSurface?)? =
+        TEWidgetRowsForChecks.standIn
+    #endif
     private var teTapePreview: Date?
     func setTETapePreview(_ date: Date?) {
         let now = currentDate()
@@ -1815,8 +1820,7 @@ struct DockHelpInteraction: Equatable {
             passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences),
-                              returnTimes: teReturnTimes(), peakIDs: Self.tePeakIDs(next.presentationRows, at: now),
-                              surface: teSurface().flatMap { try? Self.passKeyEncoder.encode($0) })
+                              surface: usesTEWidget ? try? Self.passKeyEncoder.encode(teWidgetSurface(rows, next)) : nil)
             let keep = replacementRetained && !rows.isEmpty && lastAppearanceError == nil && passKey == lastPassKey
             replacementRetained = false
             if keep {
@@ -1843,114 +1847,52 @@ struct DockHelpInteraction: Equatable {
         func applyTE(_ view: DockInstrumentView, _ oriented: SettingsPreferences) throws -> StaticDockGeometry {
             let side: CGFloat = oriented.size == .small ? 48 : oriented.size == .large ? 64 : 56
             let horizontal = oriented.dockEdge == .top || oriented.dockEdge == .bottom
-            let tape = teTapePreview
-            let displayTime = tape ?? now
-            /// The members whose tile shows the previewed instant; an old reading keeps showing now, as its card does.
-            var previewed: Set<String> = []
+            // The native readings follow the tiles: at the previewed instant, and dimmed after ten minutes. An old reading
+            // keeps showing now, as its card does.
             let samples = rows.filter { $0.pluginRing == nil }.map { row -> DockInstrumentReading in
                 var result = row
                 let observed = next.presentationRows[row.subscriptionID]?.cardObservedAt(selectedWindowID: row.selectedWindowID)
                 let stale = observed.map { now.timeIntervalSince($0) >= 600 } ?? false
-                if let tape, tape > now, !stale, let input = byID[row.subscriptionID], input.dataState == .fresh {
+                if let tape = teTapePreview, tape > now, !stale, let input = byID[row.subscriptionID], input.dataState == .fresh {
                     var admitted = passPreferences.applying(to: input).forWidgetDial()
                     admitted.working = workingSignals[input.id] ?? input.working
                     let preview = TEWidgetTimeline.preview(admitted, now: now, at: tape)
                     if let projected = try? DockInstrumentProjection.evaluate(preview, now: tape,
-                        redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) {
-                        result = projected
-                        previewed.insert(row.subscriptionID)
-                    }
+                        redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) { result = projected }
                 }
                 if stale { result.readoutDimmed = true }
                 return result
             }
-            let failed = Set(next.presentationRows.values.filter {
-                $0.cardReadingState == .error || $0.cardReadingState == .errorLastGood
-            }.map { $0.input.id })
-            let retainedFailureReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
-                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
-                      presentation.cardReadingState == .errorLastGood,
-                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
-                else { return nil }
-                return (row.subscriptionID, observed)
-            })
-            let waiting = Set(next.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
-            let consent = Set(next.subscriptions.filter { $0.source == .denied }.map(\.id))
-            let layout = TEWidgetLayout(side: side, count: samples.count, horizontal: horizontal)
-            let dark = Self.teWidgetIsDark(oriented.te.appearance, in: view)
-            let peakIDs = Self.tePeakIDs(next.presentationRows, at: displayTime)
-            let marks = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, NSImage)? in
-                guard let vendor = row.vendorResourceKey,
-                      let mark = Self.teVendorMark(vendor, zaiMarkEnabled: view.zaiMarkEnabled) else { return nil }
-                return (row.subscriptionID, mark)
-            })
-            // A previewed tile takes the engine's time for the previewed instant; Swift formats none (#2850).
-            var returnTimes = teReturnTimes()
-            let spent = samples.filter { row in
-                previewed.contains(row.subscriptionID) &&
-                    (row.atOverageLimit || row.remainingPercent == 0 || row.widgetHardLimit?.isExhausted == true)
-            }.map(\.subscriptionID)
-            if let answer = tePreviewReturnTimes(previewed.isEmpty ? nil : tape, spent) {
-                for row in samples where previewed.contains(row.subscriptionID) {
-                    let time = answer.times[row.subscriptionID]
-                    // An earlier time under a tile that has left paid use by then would contradict it.
-                    let left = !answer.answered && time?.overage == true && !row.atOverageLimit
-                    returnTimes[row.subscriptionID] = left ? nil : time
-                }
-            }
-            let needsUserIDs = Set(next.presentationRows.values.filter(\.needsUser).map { $0.input.id })
-            // #2971: the engine marks "?" on a stale row whose last read failed, not only on a failed row, and leaves the
-            // number out of both. The medium face adds the kept number to whichever tile has that mark.
-            let keptReadAt = Dictionary(uniqueKeysWithValues: samples.compactMap { row -> (String, Date)? in
-                guard row.remainingPercent != nil, let presentation = next.presentationRows[row.subscriptionID],
-                      presentation.cardReadingState == .errorLastGood || presentation.cardReadingState == .stale,
-                      let observed = presentation.cardObservedAt(selectedWindowID: row.selectedWindowID)
-                else { return nil }
-                return (row.subscriptionID, observed)
-            })
-            let paidToday = Dictionary(uniqueKeysWithValues: samples.compactMap { row in
-                next.presentationRows[row.subscriptionID]?.paidToday.map { (row.subscriptionID, $0) }
-            })
-            let planWords = TEWidgetCaption.planWords(samples.map { row in
-                let presented = next.presentationRows[row.subscriptionID]
-                return (id: row.subscriptionID, provider: row.vendorResourceKey,
-                        plan: presented?.payAsYouGo == true ? "API" : presented?.plan ?? "")
-            })
-            let empty = samples.isEmpty ? Self.teEmpty(statedEmptyReason) : .noSubscriptions
-            // #2971: at M the engine's rows are drawn while they describe exactly these tiles, for now and with numbers.
-            let drawn = oriented.size == .medium && tape == nil && oriented.showPercentages ? teSurface() : nil
-            let medium = drawn.flatMap {
-                TEWidgetMediumFace(surface: $0, readings: samples, layout: layout, empty: empty, now: displayTime,
-                                   chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
-                                   retainedFailureReadAt: keptReadAt, needsUserIDs: needsUserIDs,
-                                   paidToday: paidToday.filter { !failed.contains($0.key) }, planWords: planWords,
-                                   walletAmounts: next.presentationRows.compactMapValues(\.walletAmount))
-            }
-            try view.applyTEWidget(samples, layout: layout, dark: dark, locale: oriented.language.rawValue,
-                                   marks: marks, topMark: Self.teWidgetTopMark, peakIDs: peakIDs,
-                                   failedIDs: failed, consentIDs: consent, waitingIDs: waiting, now: displayTime,
+            let surface = teWidgetSurface(samples, next)
+            let layout = TEWidgetLayout(side: side, count: surface.rows.count, horizontal: horizontal)
+            let tiles = TEWidgetTileFace(surface, chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
+                                         showsPercentages: oriented.showPercentages).tiles
+            try view.applyTEWidget(tiles, rows: samples, layout: layout,
+                                   dark: Self.teWidgetIsDark(oriented.te.appearance, in: view), locale: oriented.language.rawValue,
+                                   topMark: Self.teWidgetTopMark, now: teTapePreview ?? now,
                                    deckOpen: teWindowOpen, unread: teUnread, showsPercentages: oriented.showPercentages,
                                    reduceMotion: (application?.effective.reduceMotion ?? false) || systemReduceMotion(),
                                    steadyLamp: oriented.te.runLamp == .steady,
-                                   tapeTime: tape, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
-                                   retainedFailureReadAt: retainedFailureReadAt,
-                                   needsUserIDs: needsUserIDs,
-                                   paidToday: paidToday, planWords: planWords,
+                                   tapeTime: teTapePreview, hoveredID: cardID, font: Self.teWidgetFont, notices: presentationNotices,
                                    refills: refills,
-                                   playsRefills: view === dockView && isWidgetShown && !teWindowOpen && tape == nil
-                                       && !changedWhilePressed && !edge.isBackgroundPressed,
-                                   returnTimes: returnTimes,
-                                   empty: empty, tiles: medium?.tiles)
+                                   playsRefills: view === dockView && isWidgetShown && !teWindowOpen && teTapePreview == nil
+                                       && !changedWhilePressed && !edge.isBackgroundPressed)
             var result = StaticDockGeometry(hoverRects: layout.tiles, consoleButton: layout.topKey)
             let scales = sliverParameters.sizeScales
             let scale = oriented.size == .small ? scales.small : oriented.size == .large ? scales.large : scales.medium
             try result.registerSliver(hullBounds: layout.body, expandedSize: layout.body.size,
                                        edge: oriented.dockEdge, parameters: sliverParameters, scale: scale)
             let length = horizontal ? layout.body.width : layout.body.height
-            for (index, reading) in samples.enumerated() {
-                let tileIndex = min(index, layout.tiles.count - 1)
+            // A subscription without a tile of its own stands behind "+N", the last tile.
+            let stations = tiles.facts.map { fact -> String? in
+                if case .subscription(let id) = fact.tile { return id }
+                return nil
+            }
+            let rest = tiles.facts.firstIndex { $0.tile == .rest }
+            for reading in samples {
+                guard let tileIndex = stations.firstIndex(of: reading.subscriptionID) ?? rest else { continue }
                 let tile = layout.tiles[tileIndex]
-                let station = samples[tileIndex].subscriptionID
+                let station = stations[tileIndex] ?? reading.subscriptionID
                 let start = (horizontal ? tile.minX : tile.minY) / length
                 let end = (horizontal ? tile.maxX : tile.maxY) / length
                 result.noticeStationBySubscription[reading.subscriptionID] = station
@@ -2772,11 +2714,10 @@ struct DockHelpInteraction: Equatable {
         }
     }
     private func teStrip() -> DockTEStrip {
-        let mustAct = Set(model?.presentationRows.values.filter(\.needsUser).map { $0.input.id } ?? [])
         let on = preferences.sliverAlert
         return DockTEStrip(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView),
                            edge: edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge),
-                           marks: on ? interactionView.teStripMarks(mustAct: mustAct) : [], unread: on ? teUnreadCount : 0)
+                           marks: on ? interactionView.teStripMarks() : [], unread: on ? teUnreadCount : 0)
     }
     /// Uses the same bounded view preparation in native presentation and no-window checks.
     func prepareSliver(size: CGSize, backingScale: Int? = nil) throws -> DockSliverView {
@@ -3208,7 +3149,7 @@ struct DockHelpInteraction: Equatable {
             if exhausted.allSatisfy({ $0.resetsAt != nil }),
                let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "\(opening) used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
-                reason = english ? "this one is certain" : "这是确定的"
+                reason = ""
             } else {
                 conclusion = english ? "\(opening) used up" : "\(quota)已用完"
                 reason = english ? "Reset time unknown" : "恢复时间未知"
@@ -3229,7 +3170,7 @@ struct DockHelpInteraction: Equatable {
                     && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) != nil
             }
             if lasts {
-                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到恢复"
+                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
                 reason = window.flatMap {
                     TEWidgetCardWords.quotaLeftAndTimeLeft(
                         remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
@@ -3237,12 +3178,17 @@ struct DockHelpInteraction: Equatable {
                         chinese: !english)
                 } ?? ""
             } else {
-                conclusion = english ? "Quota available" : "当前额度可用"
+                conclusion = english ? "Quota available" : "现在有额度可用"
                 reason = quotaAndTime(window)
             }
         } else if let headline {
             let subject = shown.windows.first { $0.id == headline.windowID }
-            if !headline.usedUp {
+            if headline.usedUp, tape != nil, let subject,
+               DockInstrumentProjection.admittedRemaining(subject, in: shown, now: at) == 100 {
+                // The preview has restored this model's quota and cleared its reset date.
+                conclusion = english ? "\(subject.label) 100% left" : "\(subject.label)剩 100%"
+                reason = ""
+            } else if !headline.usedUp {
                 conclusion = headline.text
                 reason = subject.flatMap {
                     TEWidgetCardWords.quotaLeftAndTimeLeft(
@@ -3252,7 +3198,7 @@ struct DockHelpInteraction: Equatable {
                 } ?? ""
             } else if let back = TEWidgetTime.duration(until: subject?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "\(headline.text), back in \(back)" : "\(headline.text)，\(back)后恢复"
-                reason = english ? "this one is certain" : "这是确定的"
+                reason = ""
             } else {
                 conclusion = headline.text
                 reason = english ? "Reset time unknown" : "恢复时间未知"
@@ -3314,10 +3260,10 @@ struct DockHelpInteraction: Equatable {
     /// The window as the hover card's sentences name it.
     private static func teQuotaName(_ window: DockQuotaWindowInput, english: Bool) -> String {
         switch window.period {
-        case .week: return english ? "weekly" : "周额"
+        case .week: return english ? "weekly" : "周额度"
         case .fiveHour: return english ? "5-hour" : "5时额"
-        case .month: return english ? "monthly" : "月额"
-        case .day: return english ? "daily" : "日额"
+        case .month: return english ? "monthly" : "月额度"
+        case .day: return english ? "daily" : "日额度"
         case .other: return window.label
         }
     }
@@ -3351,15 +3297,6 @@ struct DockHelpInteraction: Equatable {
     /// #2587: while the lifecycle holds the widget, that is why the ring is empty, not any one reader.
     private var statedEmptyReason: String? {
         lifecycleSuspended ? statedSuspension.value(preferences.language) : emptyStationReason?()
-    }
-    /// #2088: what an empty TE widget draws for that reason. Only "no subscriptions" offers to add one; a reason that
-    /// is neither that nor a read in progress, or none at all, is held.
-    static func teEmpty(_ reason: String?) -> TEWidgetEmpty {
-        func says(_ text: SettingsText) -> Bool {
-            reason == text.value(.english) || reason == text.value(.chinese)
-        }
-        if says(WidgetCardText.noSubscriptions) { return .noSubscriptions }
-        return says(WidgetCardText.stillReading) ? .reading : .held
     }
     /// G3-136: the empty ring's card, one line saying why there is no data. Only while no subscription has a ring.
     public func emptyCardContent() throws -> DockCardContent? {
@@ -3488,7 +3425,8 @@ struct DockHelpInteraction: Equatable {
         card.onOpenURL = nil
         card.onEnter = { [weak self] id, _ in
             guard let self, id == Self.emptyCardID, self.cardID == Self.emptyCardID, self.cardGeneration == token else { return }
-            self.dismissCard(); self.openSettings()
+            self.dismissCard()
+            if let showConsent = self.showConsent { showConsent() } else { self.openSettings() }
         }
         card.onDismiss = { [weak self] in
             guard let self, self.cardGeneration == token else { return }
@@ -3859,7 +3797,7 @@ struct DockHelpInteraction: Equatable {
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
         collapseGhost.stop(); orderOutDockPanel(); cardShadow?.detach(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil; cardShadow = nil
         reportVisibility(false); visibilityChanged = nil
-        showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
+        showConsole = nil; showSettings = nil; showConsent = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }
 }
 

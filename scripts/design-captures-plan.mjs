@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Turns the "Design-captures:" line of a PR body into the list of registered capture scenarios to run.
-// The workflow runs this from the trusted main checkout, with the registry from that checkout and the PR body
-// read from the API; nothing from the PR's own files is executed or trusted.
+// The trusted parser checks the head's registry. Main's registry is used only to diagnose a missing scene.
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -63,7 +62,7 @@ export function missingDeclaration(body, paths, registry) {
 }
 
 // Returns { ids } or { error }. No declaration selects the registry default.
-export function parseDeclaration(body, registry) {
+export function parseDeclaration(body, registry, main) {
   const problems = registryProblems(registry);
   if (problems.length) return { error: `The design-capture registry is invalid: ${problems.join("; ")}` };
   const lines = String(body ?? "").split(/\r?\n/).filter((l) => /^\s*design-captures\s*:/i.test(l));
@@ -75,6 +74,9 @@ export function parseDeclaration(body, registry) {
     for (const raw of value.split(",")) {
       const id = raw.trim().toLowerCase();
       if (!Object.hasOwn(registry.scenarios, id)) {
+        if (main && Object.hasOwn(main.scenarios, id)) {
+          return { error: `merge main: scene ${id} came after this branch` };
+        }
         const known = Object.keys(registry.scenarios).join(", ");
         return { error: `Unknown design-capture scenario "${raw.trim()}". Registered: ${known}` };
       }
@@ -84,18 +86,19 @@ export function parseDeclaration(body, registry) {
   return { ids };
 }
 
-export function plan(body, registry, paths = []) {
-  const parsed = parseDeclaration(body, registry);
+export function plan(body, registry, paths = [], main) {
+  const parsed = parseDeclaration(body, registry, main);
   if (parsed.error) return parsed;
   const missing = missingDeclaration(body, paths, registry);
   if (missing) return { error: missing };
-  return { scenarios: parsed.ids.map((id) => ({ id, ...registry.scenarios[id] })), npm: parsed.ids.some((id) => registry.scenarios[id].npmBuild) };
+  return { scenarios: parsed.ids.map((id) => ({ ...registry.scenarios[id], id })), npm: parsed.ids.some((id) => registry.scenarios[id].npmBuild) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const registry = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  const main = process.argv[3] && JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
   const paths = process.env.CHANGED_FILES ? fs.readFileSync(process.env.CHANGED_FILES, "utf8").split("\n").filter(Boolean) : [];
-  const result = plan(process.env.PR_BODY ?? "", registry, paths);
+  const result = plan(process.env.PR_BODY ?? "", registry, paths, main);
   if (result.error) {
     console.log(`::error::${result.error}`);
     process.exit(1);

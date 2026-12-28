@@ -3,6 +3,9 @@ package quota_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -10,7 +13,9 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/store"
 )
 
 // The journeys of #3219: the user acts, or the network comes back, and then expects a read. Each runs
@@ -45,8 +50,13 @@ func (r *readAgainRig) Grant(context.Context, wire.ConsentGrantParams) (appserve
 
 func newReadAgainRig(t *testing.T, name, answer string) *readAgainRig {
 	t.Helper()
+	return startReadAgainRig(t, quota.ReadAgainTools[name], answer)
+}
+
+func startReadAgainRig(t *testing.T, tool func(*testing.T, func() time.Time) quota.ReadAgainTool, answer string) *readAgainRig {
+	t.Helper()
 	r := &readAgainRig{t: t}
-	r.tool = quota.ReadAgainTools[name](t, r.clock)
+	r.tool = tool(t, r.clock)
 	r.now = r.tool.Start
 	r.tool.Answer(answer)
 	r.s = appserver.NewRefreshScheduler(context.Background(), appserver.RefreshConfig{Backend: r, Paths: r.tool.Paths, Now: r.clock,
@@ -158,6 +168,40 @@ func TestReadAgainClaude(t *testing.T) {
 	})
 }
 
+func TestPublicAnswerAfterThreeCodexTimeouts(t *testing.T) {
+	r := startReadAgainRig(t, quota.CodexTimeoutTool, "")
+	r.tool.Answer("timeout")
+	for _, minute := range []time.Duration{5, 11, 22} {
+		r.at(minute)
+		r.wantRead("the next timeout")
+	}
+	if wait := quota.CodexFailureWait(r.tool.Cache); wait != 20*time.Minute {
+		t.Fatalf("after three timeouts the wait is %v", wait)
+	}
+	r.tool.Answer("")
+	// The public pointer answers, even though the next request for the manifest fails.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/publications/current.json" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"publicationId":"0123456789abcdef01234567","manifestHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`))
+	}))
+	defer server.Close()
+	r.at(24)
+	client, err := publication.New(server.URL, &store.Store{Dir: t.TempDir()}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Sync(r.s.ObserveNetwork(context.Background()), false); err == nil {
+		t.Fatal("expected the manifest request to fail")
+	}
+	r.after(27*time.Minute - time.Second)
+	r.wantNone("inside the floor")
+	r.at(27)
+	r.wantRead("the public answer ended the wait at the floor")
+}
+
 func TestReadAgainCodex(t *testing.T) {
 	t.Run("A1 signing in again", func(t *testing.T) {
 		r := newReadAgainRig(t, "codex", "")
@@ -189,6 +233,49 @@ func TestReadAgainCodex(t *testing.T) {
 		r.at(36)
 		r.wantRead("after the back-off")
 	})
+}
+
+// #3345: the first reading counts as a change. An unchanged reading an hour later
+// leaves the last change old enough for a 15-minute interval.
+func TestIssue3345RuntimeRhythm(t *testing.T) {
+	for _, tool := range []string{"antigravity", "kiro"} {
+		for _, signal := range []string{"no signal", "wake", "look"} {
+			t.Run(tool+"/"+signal, func(t *testing.T) {
+				r := newReadAgainRig(t, tool, "")
+				r.at(60)
+				r.wantRead("unchanged reading after an hour")
+				r.at(64)
+				r.wantNone("before the signal")
+
+				plan, err := quota.PlanScopeRefresh(r.tool.Paths(consent.Capture()), r.tool.Scope, r.clock())
+				quietDeadline := r.tool.Start.Add(75 * time.Minute)
+				if err != nil || !plan.Admitted || !plan.BudgetKnown || !plan.At.Equal(quietDeadline) {
+					t.Fatalf("quiet deadline %v, want %v (%v)", plan.At, quietDeadline, err)
+				}
+
+				switch signal {
+				case "wake":
+					r.signal(wire.SignalWake)
+				case "look":
+					view := r.s.Looks(appserver.Handler{Handle: func(context.Context, json.RawMessage, appserver.Stamp) (appserver.Reply, error) {
+						return appserver.Reply{}, nil
+					}})
+					if _, err := view.Handle(context.Background(), nil, appserver.Stamp{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.wantNone("inside the floor")
+				r.at(65)
+				if signal == "no signal" {
+					r.wantNone("at the floor without a signal")
+					r.at(75)
+					r.wantRead("at the quiet deadline")
+				} else {
+					r.wantRead("at the floor after " + signal)
+				}
+			})
+		}
+	}
 }
 
 func TestReadAgainAntigravity(t *testing.T) {

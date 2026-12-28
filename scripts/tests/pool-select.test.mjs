@@ -514,6 +514,7 @@ test("#3382: a passing owner train clears only its own deferred commit before a 
   });
   assert.deepEqual(named, [12]);
   assert.match(issue.title, /#12/);
+  assert.match(issue.body, /## Done when\n.*hosted nightly GUI job passes on main/);
   assert.doesNotMatch(out, /#11\b/);
 });
 

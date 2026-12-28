@@ -51,7 +51,7 @@ import AppKit
     /// D376 / D324: the resource plugin's cadence note under its options line.
     static func samplingNote(_ pluginID: String) -> SettingsText? {
         pluginID == "resources"
-            ? .init("Quota Bar ring only: every 10 s. Neither shown: every 60 s.", "只显示额度条上的资源环时每 10 秒；两处都不显示时每 60 秒。")
+            ? .init("Quota Bar ring only: every 10 s. Neither shown: no sampling.", "只显示额度条上的资源环时每 10 秒；两处都不显示时不采样。")
             : nil
     }
     /// The pasteboard type of a plugin row's grip: plugin rows reorder among themselves only.
@@ -122,6 +122,8 @@ import AppKit
             }
         }
     }
+    /// The window's look where it draws controls of its own.
+    private var drawnLook: (any SettingsHostedLook)? { look?.keepsSystemControls == true ? nil : look }
     /// An arrow in a 26 pt column: a picture, so no bordered text button is clipped.
     private func arrow(_ symbol: String, id: String, label: String, action: Selector, pluginID: String, enabled: Bool) -> NSButton {
         let b = SettingsDressableButton(frame: .zero)
@@ -222,7 +224,7 @@ import AppKit
                 control.segmentCount = spec.choices.count; control.trackingMode = .selectOne
                 for (i, choice) in spec.choices.enumerated() {
                     control.setLabel(text("\(choice) s", "\(choice) 秒"), forSegment: i)
-                    control.setWidth(look.map { ($0.switchSize([text("\(choice) s", "\(choice) 秒")]).width - 4) } ?? 0, forSegment: i)
+                    control.setWidth(drawnLook.map { ($0.switchSize([text("\(choice) s", "\(choice) 秒")]).width - 4) } ?? 0, forSegment: i)
                 }
                 control.selectedSegment = spec.choices.firstIndex(of: value) ?? -1
                 control.controlSize = .small
@@ -230,7 +232,7 @@ import AppKit
                 control.target = self; control.action = #selector(chooseSetting(_:))
                 control.setAccessibilityIdentifier(base + "." + spec.key)
                 control.setAccessibilityLabel(spec.title.value(language))
-                control.look = look
+                control.look = drawnLook
                 if let look { look.dress(title, .note) }
                 subViews += [title, control]
                 continue

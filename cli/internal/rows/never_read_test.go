@@ -34,6 +34,30 @@ func TestNeverReadRowNamesTheLastCause(t *testing.T) {
 	}
 }
 
+func TestKiroPausedRowNamesExitAndRejectsUnknownSteps(t *testing.T) {
+	in := failedInput("kiro", "closed")
+	in.Catalogue[0].NeverRead = true
+	exit := &KiroExit{Step: "initialize", ExitCode: 2}
+	in.Sources = []SourceState{{ToolID: "kiro", Source: "native:kiro", ErrorCode: "closed", KiroExit: exit}}
+	out := Build(in)
+	if err := Validate(in, out); err != nil {
+		t.Fatal(err)
+	}
+	row := rowByID(t, out, "kiro")
+	if row.Reason.Text.EN != "Never read successfully; automatic reading is paused. Last try: Kiro CLI exited during startup (exit code 2)." ||
+		row.NextStep.Text.EN != "Update Kiro CLI, then refresh" {
+		t.Fatalf("reason = %+v, step = %+v", row.Reason, row.NextStep)
+	}
+	exit.Step = "untrusted"
+	if Validate(in, out) == nil {
+		t.Fatal("accepted a reason without matching diagnostics")
+	}
+	row = rowByID(t, Build(in), "kiro")
+	if row.Reason != neverReadReason("kiro", CodeClosed, nil) {
+		t.Fatalf("reason = %+v", row.Reason)
+	}
+}
+
 // A paused row with no failed read to name has no cause, and keeps the question.
 func TestNeverReadRowWithoutAFailedRead(t *testing.T) {
 	in := failedInput("kiro", "closed")

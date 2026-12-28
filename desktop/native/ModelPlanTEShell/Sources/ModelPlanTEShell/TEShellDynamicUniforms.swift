@@ -20,7 +20,9 @@ struct TEShellDynamicUniforms {
   var overrides: [String: [Double]] = [:]
   var overlay: [Float] = Array(repeating: 0, count: 8 + 8 * lampSlots)
 
-  init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?, dpr: Double) {
+  init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?, dpr: Double,
+       lamp: TEDeckLight.Lamp = .rest) {
+    if let moved = lamp.uniform(over: scene.uniforms["uRecLamp"]) { overrides["uRecLamp"] = moved }
     // The white line belongs to the physical knob, even before the page has a model.
     let angle = frame.knobAngle ?? 0
     if (frame.knobAngle != nil || layout?.parts.contains(where: { $0.kind == .knob }) == true),
