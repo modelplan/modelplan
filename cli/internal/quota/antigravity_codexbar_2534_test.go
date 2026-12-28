@@ -110,7 +110,7 @@ func TestAntigravityUnscheduledResetKeepsThePerModelQuota(t *testing.T) {
 func TestAntigravityBlockedFiveHourWithUnscheduledReset(t *testing.T) {
 	isolateHome(t)
 	e, _ := parseAntigravityAgy(agyWeeklyExhausted(`"disabled":true,"reset_time":"1970-01-01T00:00:00Z","description":"`+antigravityWeeklyBlockNote+`"`), now)
-	if got, want := antigravityKinds(e), "five_hour 100 -,weekly 100 reset"; e.Status != "ok" || got != want {
+	if got, want := antigravityKinds(e), "five_hour 100 reset,weekly 100 reset"; e.Status != "ok" || got != want {
 		t.Fatalf("status %q, got %q want %q", e.Status, got, want)
 	}
 }

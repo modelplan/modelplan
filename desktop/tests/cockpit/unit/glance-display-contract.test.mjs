@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { quotaEvents, tapeConclusion, tapeInputs } = await import(src + 'display/events.js');
+const { effectiveReset, noticesFor, quotaEvents, tapeConclusion, tapeInputs } = await import(src + 'display/events.js');
 const { quotaRows } = await import(src + 'skins/te/quota.js');
 const { tapeHTML } = await import(src + 'skins/te/tape.js');
 const table = JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json', import.meta.url)));
@@ -19,6 +20,21 @@ function member(state, instant = now) {
   const tool = { ...row, name: { en: state, zh: state }, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay: display }] };
   return quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, instant)[0];
 }
+
+test('the monthly strip projects the announced deadline over both windows and retains their readings', () => {
+  const clock = Date.parse(edgeClock);
+  const day = 86_400_000;
+  const data = teEdgeFixture('30d-announced-monthly');
+  const [row] = quotaRows(data, clock);
+  const notices = noticesFor(tapeInputs(data), row, clock, clock + 30 * day);
+  assert.deepEqual(notices.map(notice => [notice.at, notice.early]), [[clock + 2 * day, true]]);
+  assert.deepEqual(row.windows.map(window => [
+    window.wire.role, window.remaining, window.reset, effectiveReset(window, clock, notices[0].at),
+  ]), [
+    ['weekly', 75, clock + 6 * day, clock + 2 * day],
+    ['monthly', 0, clock + 5 * day, clock + 2 * day],
+  ]);
+});
 
 test('the tape keeps ordinary weekly resets, significant returns and Go forecasts until the timeline withdraws them', () => {
   const model = { tape: tapeInputs({}) };

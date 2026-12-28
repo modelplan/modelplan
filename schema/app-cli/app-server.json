@@ -8148,6 +8148,23 @@
       ],
       "type": "object"
     },
+    "SurfaceGlanceExpiry": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "glance": {
+          "$ref": "#/$defs/Surface"
+        }
+      },
+      "required": [
+        "at",
+        "glance"
+      ],
+      "type": "object"
+    },
     "SurfaceLane": {
       "additionalProperties": false,
       "properties": {
@@ -8384,6 +8401,9 @@
         "reserve": {
           "$ref": "#/$defs/SurfaceReserve"
         },
+        "spokenRead": {
+          "$ref": "#/$defs/Text"
+        },
         "windows": {
           "items": {
             "$ref": "#/$defs/SurfaceWindow"
@@ -8576,6 +8596,12 @@
         },
         "glance": {
           "$ref": "#/$defs/Surface"
+        },
+        "glanceExpiries": {
+          "items": {
+            "$ref": "#/$defs/SurfaceGlanceExpiry"
+          },
+          "type": "array"
         },
         "nextChangeAt": {
           "format": "date-time",

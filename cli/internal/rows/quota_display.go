@@ -203,11 +203,8 @@ func limits(a, b judged) bool {
 
 // PlanWide: the window limits the whole plan, not one model or pool.
 func PlanWide(w Window) bool {
-	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main"
+	return (w.ModelScope == nil || len(w.ModelScope.Models) == 0) && w.PoolKey == "main" && !separatePool(w)
 }
-
-// ZCode's monthly call count shares the main pool but cannot stop the plan.
-func mcpCount(w Window) bool { return w.Role == RoleMonthly && w.LimitKey == "mcp" }
 
 func decideQuota(row Row, a Account, at time.Time) QuotaDisplay {
 	return decideQuotaHeld(row, a, at, nil)
@@ -236,7 +233,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
-		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w) && !mcpCount(w)}
+		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w)}
 		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
 			if *w.RemainingPercent <= 0 {
@@ -340,22 +337,13 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	out.ReadingUsable = !consent && !failed && out.State != QuotaStateNone && (fresh ||
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && at.Sub(*a.ObservedAt) <= RetainedAvailability)
 	out.Available = out.ReadingUsable && plan > 0 && room
-	countOnly := !api && plan == 0 && slices.ContainsFunc(windows, func(w judged) bool { return w.shown && mcpCount(w.Window) })
-	if countOnly {
-		out.ReadingUsable = false
-	}
 	if api {
 		expiredPlan = a.expiredQuotaReading || a.Credits != nil && a.Credits.DisplayUntil != nil && !at.Before(*a.Credits.DisplayUntil)
 	}
 	expired := plan == 0 && expiredPlan ||
-		(plan > 0 || countOnly) && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
+		plan > 0 && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
 	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired && !failed)
 	out.Headline = quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
-	if countOnly && out.Headline != nil && slices.ContainsFunc(windows, func(w judged) bool {
-		return w.ID == out.Headline.WindowID && mcpCount(w.Window)
-	}) {
-		out.Headline = nil
-	}
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
 }
@@ -400,14 +388,6 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			}
 			return 1
 		}
-		if a.shown && b.shown && *a.RemainingPercent == 0 && *b.RemainingPercent == 0 {
-			if limits(a, b) {
-				return -1
-			}
-			if limits(b, a) {
-				return 1
-			}
-		}
 		return tighter(a, b)
 	}
 	short := func(w judged) bool {
@@ -419,13 +399,14 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 		var primary, scoped *judged
 		for i := range windows {
 			w := &windows[i]
-			if mcpCount(w.Window) || short(*w) != (cell == 0) {
+			if short(*w) != (cell == 0) {
 				continue
 			}
 			if w.planWide && (primary == nil || compare(*w, *primary) < 0) {
 				primary = w
 			}
-			if !w.planWide && !w.OneTime && w.usable() && *w.RemainingPercent > 0 && (scoped == nil || compare(*w, *scoped) < 0) {
+			if !w.planWide && !separatePool(w.Window) && !w.OneTime && w.usable() && *w.RemainingPercent > 0 &&
+				(scoped == nil || compare(*w, *scoped) < 0) {
 				scoped = w
 			}
 		}

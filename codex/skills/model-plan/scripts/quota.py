@@ -1,23 +1,8 @@
 #!/usr/bin/env python3
-"""Deprecated: temporary fallback until CLI auto-detection lands; prefer modelplan quota.
+"""Read the engine's agent-facing quota summary using the installed ModelPlan CLI.
 
-Read the user's own usage windows from files the harnesses already write on this machine.
-
-Sources (read-only; nothing is sent anywhere):
-  - Codex: token_count rate_limits in the recent $CODEX_HOME/sessions/**/rollout-*.jsonl, merged
-    per limit id; model and effort from the calling thread (CODEX_THREAD_ID) or the newest
-    interactive one, never from background review threads
-  - Claude Code: the snapshot `modelplan statusline` records in the ModelPlan cache; its model
-    and effort count as this session's only when CLAUDE_CODE_SESSION_ID matches its session key
-  - ~/.config/modelplan/local.json, maintained by the user (no secrets)
-
-Prints one JSON report, the same shape as `modelplan quota --json`. Never reads credential
-files, never prints raw log lines or unknown fields. Mirrors cli/internal/quota.
-
-The CLI applies the user's reader choices; this fallback cannot, so it reads the Codex and Claude
-Code sources only while the profile it reads from has no ModelPlan consent store, its profile root
-is usable and MODELPLAN_READERS / MODELPLAN_HISTORY do not turn reading off, all decided and read
-under the consent store's lock (harness_fence). Otherwise those sources report consent_required.
+The executable entry point delegates to the consent-fenced read-only engine.
+The historical fallback reader helpers below remain for their regression checks.
 """
 import argparse
 import datetime as dt
@@ -879,7 +864,7 @@ def report(cache, codex_home, local_file, now, codex_thread="", claude_session="
                      "sources": sources, "note": NOTE})
 
 
-def main(argv=None):
+def legacy_main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--now", help="evaluate at this ISO time (testing)")
     ap.add_argument("--cache", help="ModelPlan cache folder (default: the profile's, as the CLI resolves it)")
@@ -903,6 +888,58 @@ def main(argv=None):
         out = report(cache or "", args.codex_home, local, now, thread, session, gate)
     json.dump(out, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
+
+
+def find_cli(pin):
+    """Mirror the plugin's pinned copy, search order and minimum version."""
+    import subprocess
+    home = Path.home()
+    cache = home / ".cache" / "modelplan-cli"
+    pinned = cache / pin / "modelplan"
+    if os.name != "nt" and pinned.is_file() and os.access(pinned, os.X_OK):
+        return pinned
+    exe = "modelplan.exe" if os.name == "nt" else "modelplan"
+    search = (os.environ.get("PATH") or os.environ.get("Path") or "").split(os.pathsep)
+    search.extend([os.environ.get("MODELPLAN_BIN") or home / ".local" / "bin",
+                   cache, "/opt/homebrew/bin", "/usr/local/bin"])
+    minimum = tuple(map(int, pin.split(".")))
+    first = None
+    for directory in filter(None, search):
+        candidate = Path(directory) / exe
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            continue
+        if first is None:
+            first = candidate
+        try:
+            result = subprocess.run([candidate, "version"], capture_output=True, text=True,
+                                    timeout=3, check=True)
+            version = re.search(r"\d+\.\d+\.\d+", result.stdout)
+            if version and tuple(map(int, version.group().split("."))) >= minimum:
+                return candidate
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    return first
+
+
+def main(argv=None):
+    """Read the engine's agent summary, with no independent reader fallback."""
+    import subprocess
+    ap = argparse.ArgumentParser(description=main.__doc__)
+    ap.parse_args(argv)
+    unavailable = {"schemaVersion": 1, "status": "unavailable", "reason": "engine_unavailable", "rows": []}
+    # Use the installed CLI or the plugin's pinned copy, without installing anything.
+    pin = json.loads((Path(__file__).resolve().parent.parent / "cli-pin.json").read_text())["version"]
+    cli = find_cli(pin)
+    out = unavailable
+    if cli:
+        try:
+            result = subprocess.run([cli, "agent-quota", "--json"], capture_output=True, text=True, timeout=8, check=True)
+            report = json.loads(result.stdout)
+            if report.get("schemaVersion") == 1 and report.get("status") in ("ok", "unavailable") and isinstance(report.get("rows"), list):
+                out = report
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            pass
+    print(json.dumps(out, ensure_ascii=False))
 
 
 if __name__ == "__main__":
