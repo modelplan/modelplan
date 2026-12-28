@@ -14,9 +14,11 @@ import ModelPlanWire
     let preview: SettingsFramePreview
     var window: NSWindow { preview.hostWindow }
 
-    init(_ manager: TEManagedSubscriptions, entry: ScopeConsentEntry, update: (() -> Void)? = nil) throws {
+    init(_ manager: TEManagedSubscriptions, entry: ScopeConsentEntry, windowForChecks: NSWindow? = nil,
+         update: (() -> Void)? = nil) throws {
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
-        preview = try SettingsFramePreview(editor: manager.editor, presence: presence, consentEntry: entry)
+        preview = try SettingsFramePreview(editor: manager.editor, presence: presence, consentEntry: entry,
+                                            windowForChecks: windowForChecks)
         preview.management = manager
         preview.checkForUpdates = update
         preview.show(paneID: "subscriptions")
@@ -176,23 +178,27 @@ final class TEManagedSubscriptionsTests: XCTestCase {
 
     @MainActor func testPageStopFailureKeepsPermissionNoticeAndRetry() async throws {
         let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
-        for error in [refused, .interrupted(.notSent), .interrupted(.outcomeUnknown)] {
+        for (error, expectedChecks) in [(refused, 0), (.interrupted(.notSent), 0), (.interrupted(.outcomeUnknown), 1)] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
             let (manager, entry, client) = try await Self.manager(.allowed, error: error, directory: root, checkError: nil)
             defer { client.finishInspection() }
-            let page = try SubscriptionPage(manager, entry: entry)
+            let page = try SubscriptionPage(manager, entry: entry, windowForChecks: Self.window())
             defer { page.close() }
             let id = "0000000000000011"
             try page.press("details." + id)
             try page.press("revoke." + id)
             XCTAssertNotNil(page.find("subscriptions.confirm." + id))
+            XCTAssertTrue(page.window.isKeyWindow)
             try page.press("confirm." + id)
             try await page.wait { (try? Self.row(manager)["notice"]) != nil }
             let notice = try XCTUnwrap(try Self.row(manager)["notice"] as? String)
             XCTAssertTrue(try page.words(id).contains(notice))
             let grants = await client.grantRequests
             XCTAssertEqual(grants.map(\.deny), [["codex.runtime_usage"]])
+            if expectedChecks == 1 { try await page.wait { await client.checks == 1 } }
+            let checks = await client.checks
+            XCTAssertEqual(checks, expectedChecks)
             if notice.contains("Checking") {
                 XCTAssertNil(page.find("subscriptions.revoke." + id))
                 XCTAssertNotNil(page.find("subscriptions.inspect." + id))
@@ -303,6 +309,15 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertTrue(words.contains(reason))
             XCTAssertTrue(words.contains(RetryNotice.unanswered.short.value(language)))
             XCTAssertTrue(words.contains("Pro"))
+            // Rendering the retry replaces the row. Let the wrapping label invalidate its
+            // intrinsic height at the new width before measuring the resulting stack.
+            try await page.wait {
+                page.window.contentView?.layoutSubtreeIfNeeded()
+                guard let label = page.find("subscriptions.notice." + id) as? NSTextField else { return false }
+                return label.bounds.width > 0 && label.bounds.height > 0
+                    && abs(label.preferredMaxLayoutWidth - label.bounds.width) <= 0.5
+            }
+            page.window.contentView?.layoutSubtreeIfNeeded()
             let notice = try XCTUnwrap(page.find("subscriptions.notice." + id))
             let row = try XCTUnwrap(page.find("subscriptions.row." + id))
             XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(notice.convert(notice.bounds, to: row)))
@@ -724,9 +739,9 @@ final class TEManagedSubscriptionsTests: XCTestCase {
 
     @MainActor func testDecliningAnUnreadStoreKeyReportsTheChoice() async throws {
         let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
-        for (error, expected) in [(refused, "Your choice was not saved. Try again."),
-                                  (.interrupted(.outcomeUnknown), "Not sure yet whether your choice was saved. Checking.")] {
-            let (panel, entry, client) = try await Self.manager(.unset, error: error)
+        for (error, expected, expectedChecks) in [(refused, "Your choice was not saved. Try again.", 0),
+                (.interrupted(.outcomeUnknown), "Not sure yet whether your choice was saved. Checking.", 1)] {
+            let (panel, entry, client) = try await Self.manager(.unset, error: error, checkError: nil)
             defer { client.finishInspection() }
             let key = "opencodego.account_usage.opencode_store"
             let route = try WireReaderRouteFact(route: "stored-key", scope: key, consent: "unset",
@@ -738,7 +753,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             entry.acceptedFacts(try WireConsentFacts(readerRoutes: [route], consentTextVersion: 17, scopes: [history, scope]))
             var spoken: [String] = []
             panel.announce = { _, message in spoken.append(message) }
-            let page = try SubscriptionPage(panel, entry: entry)
+            let page = try SubscriptionPage(panel, entry: entry, windowForChecks: Self.window())
             defer { page.close() }
             page.preview.reveal("opencodego")
             try page.press("paths.opencodego")
@@ -750,10 +765,14 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let before = await client.grantCount()
             XCTAssertEqual(before, 0)
             try page.press("store-decline.opencodego")
+            XCTAssertTrue(page.window.isKeyWindow)
             try page.press("confirm.opencodego")
             for _ in 0..<100 where spoken.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(try Self.row(panel)["notice"] as? String, expected)
             XCTAssertEqual(spoken, ["OpenCode Go. " + expected])
+            if expectedChecks == 1 { try await page.wait { await client.checks == 1 } }
+            let checks = await client.checks
+            XCTAssertEqual(checks, expectedChecks)
             XCTAssertTrue(entry.controller.isReading(history.scope))
             let grants = await client.grantCount()
             XCTAssertEqual(grants, 1)

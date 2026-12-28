@@ -86,6 +86,7 @@ import ModelPlanTEWindowLayout
     init(editor: SettingsEditor, presence: PulseDockPresence, consentEntry: ScopeConsentEntry? = nil,
          cockpitPlugins: CockpitPluginSettingsModel? = nil,
          replacing previousFrame: CGRect? = nil,
+         windowForChecks: NSWindow? = nil,
          measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
@@ -93,7 +94,12 @@ import ModelPlanTEWindowLayout
         }
         let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
         let frame = TEWindowFrame(surface: surface, finish: Self.finish(editor), navigationTitles: Self.names(english: english))
-        window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
+        if let windowForChecks {
+            frame.install(in: windowForChecks, title: english ? "Settings" : "设置")
+            window = windowForChecks
+        } else {
+            window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
+        }
         titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
         self.frame = frame
         self.surface = surface

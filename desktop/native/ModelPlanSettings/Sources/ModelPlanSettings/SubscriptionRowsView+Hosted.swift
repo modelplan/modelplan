@@ -25,6 +25,9 @@ extension SubscriptionRowsView {
         }
         toggle.setAccessibilityLabel(text(open ? .init("Hide details", "收起详情") : .init("Details", "详情")) + " " + text(row.name))
         styleAsLink(toggle)
+        // Keep the hit area independent of the width of the triangle in the system font.
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+        toggle.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.hostedMark).isActive = true
         return toggle
     }
 
