@@ -41,7 +41,6 @@ import ModelPlanWire
             makeClient: { _, target in WP15Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in WP15NoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in WP15NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in WP15NoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
         app.composition.dock.dockView.appearance = appearance
         await app.prepare()
@@ -575,8 +574,8 @@ import ModelPlanWire
         }
     }
 
-    /// The empty widget explains the absence of readings and keeps the Settings action.
-    func testEmptyWidgetTileExplainsMissingSubscriptionsAndOpensSettings() async throws {
+    /// The empty widget explains the absence of readings and leads to the consent page (#2976).
+    func testEmptyWidgetTileExplainsMissingSubscriptionsAndOpensTheConsent() async throws {
         let (app, view) = try await launch([], language: .english)
         let host = app.composition.dock
         XCTAssertNotNil(view.emptyStationRectForChecks)
@@ -595,11 +594,13 @@ import ModelPlanWire
         try write(card: host.card, "after-card-empty-en.png")
         view.hoverEmptyStationForChecks(atLocal: nil)
         XCTAssertFalse(host.emptyCardShownForChecks, "leaving the empty widget hides the reason card")
-        // Click: the real pointer dispatcher shows the same reason card while Settings opens.
-        var opened = 0; host.showSettings = { opened += 1 }
+        // Click: the real pointer dispatcher shows the same reason card while the consent page opens. Where the page
+        // leads instead when a tool is already allowed is in FirstRunLaunchJourneyTests.
+        var opened = 0, settings = 0
+        host.showConsent = { opened += 1 }; host.showSettings = { settings += 1 }
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: rect.midX, y: rect.midY)))
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 1); XCTAssertEqual(settings, 0)
         XCTAssertTrue(host.emptyCardShownForChecks, "clicking the empty widget also explains why there is no data")
     }
     /// G3-136 (owner 11-18): with nothing to read the widget stays on screen as an empty ring on the regular nozzle
@@ -652,11 +653,13 @@ import ModelPlanWire
         try write(card: host.card, "after-card-empty-en.png")
         view.hoverEmptyStationForChecks(atLocal: nil)
         XCTAssertFalse(host.emptyCardShownForChecks, "leaving the empty widget hides the reason card")
-        // Click: the real pointer dispatcher shows the same reason card while Settings opens.
-        var opened = 0; host.showSettings = { opened += 1 }
+        // Click: the real pointer dispatcher shows the same reason card while the consent page opens. Where the page
+        // leads instead when a tool is already allowed is in FirstRunLaunchJourneyTests.
+        var opened = 0, settings = 0
+        host.showConsent = { opened += 1 }; host.showSettings = { settings += 1 }
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertTrue(view.performPointerPress(atLocal: CGPoint(x: rect.midX, y: rect.midY)))
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened, 1); XCTAssertEqual(settings, 0)
         XCTAssertTrue(host.emptyCardShownForChecks, "clicking the empty widget also explains why there is no data")
     }
 }
