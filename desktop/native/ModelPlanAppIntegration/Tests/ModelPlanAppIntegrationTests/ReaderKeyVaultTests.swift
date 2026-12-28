@@ -244,6 +244,52 @@ private actor VaultEngine: EngineClient {
         XCTAssertTrue(repeated)
     }
 
+    func testAppResetSignalStopsBeforeKeyDeletionAndReportsPreviewFailure() async {
+        let journal = Journal()
+        let items = MemoryItems(journal, [spare: keyA])
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let preview = AppResetConfirmation.preview(reason: .uncaughtSignal, status: 9)
+        if case .ready = preview { _ = await vault.resetKeys() }
+        XCTAssertEqual(preview, .failed(.init("Could not preview the reset.", "无法预览重置。")))
+        XCTAssertEqual(items.key(spare), keyA)
+        XCTAssertTrue(journal.take().isEmpty)
+        XCTAssertEqual(AppResetConfirmation.preview(reason: .exit, status: 1), .reportedByHelper)
+    }
+
+    func testAppResetHandoffAllocationFailureReportsFileResetCouldNotStart() {
+        let message = AppResetConfirmation.startFileReset("modelplan") { _ in nil }
+        XCTAssertEqual(message.english, "Could not start the file reset.")
+        XCTAssertEqual(message.chinese, "无法启动文件重置。")
+    }
+
+    func testAppResetWarningNamesOnlySavedReadPermissions() {
+        guard case .ready(let warning) = AppResetConfirmation.preview(reason: .exit, status: 0) else {
+            return XCTFail("A successful preview should show the warning")
+        }
+        XCTAssertTrue(warning.english.contains("ModelPlan’s saved read permissions"))
+        XCTAssertTrue(warning.chinese.contains("ModelPlan 保存的读取权限"))
+    }
+
+    func testAppResetStopsAtFirstRefusalAndPreservesLaterKeyAndSettings() async throws {
+        let journal = Journal()
+        let first = try XCTUnwrap(ReaderKeyProvider.allCases.first?.rawValue)
+        let later = first + ".replacement"
+        let items = MemoryItems(journal, [first: keyA, later: keyB])
+        items.failDeletes()
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let settings = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("settings".utf8).write(to: settings)
+        defer { try? FileManager.default.removeItem(at: settings) }
+
+        let success = await vault.resetKeys()
+        if success { try FileManager.default.removeItem(at: settings) }
+        XCTAssertFalse(success)
+        XCTAssertEqual(journal.take(), ["delete"])
+        XCTAssertEqual(items.key(first), keyA)
+        XCTAssertEqual(items.key(later), keyB)
+        XCTAssertEqual(try Data(contentsOf: settings), Data("settings".utf8))
+    }
+
     func testAppResetReportsRefusalAndSkipsUnsignedBuilds() async {
         let journal = Journal()
         let items = MemoryItems(journal, [spare: keyA])

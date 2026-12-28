@@ -263,8 +263,10 @@ func TestAppResetFilesAfterKeychainDeletion(t *testing.T) {
 		t.Fatal("an open app must stop the file reset")
 	}
 	resetAppRunning = func() (bool, error) { return false, nil }
-	if code, _, _ := consentRun(args[:1], ""); code != exitUsage || !present(quota.ManualKeyPath(cache)) {
-		t.Fatal("file reset needs confirmation")
+	if code, out, errOut := consentRun(args[:1], ""); code != exitUsage || out != "" ||
+		!strings.Contains(errOut, "usage: modelplan app-reset-files --preview | --confirm") ||
+		!strings.Contains(errOut, "用法") || !present(quota.ManualKeyPath(cache)) {
+		t.Fatalf("file reset needs a mode: exit %d: %s%s", code, out, errOut)
 	}
 	if code, out, errOut := consentRun(args, ""); code != 0 || present(quota.ManualKeyPath(cache)) {
 		t.Fatalf("file reset after app deletion: exit %d: %s%s", code, out, errOut)

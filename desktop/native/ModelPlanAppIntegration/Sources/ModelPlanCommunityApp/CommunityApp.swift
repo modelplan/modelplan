@@ -169,9 +169,11 @@ import ModelPlanWire
             fail(.init("Could not preview the reset.", "无法预览重置。"))
         }
         preview.waitUntilExit()
-        guard preview.terminationReason == .exit, preview.terminationStatus == 0 else { exit(1) }
-        print(SettingsText("This deletes ModelPlan’s settings, permissions, history, caches and pasted API keys, including its Keychain items. There is no undo.",
-                           "这会删除 ModelPlan 的设置、授权、历史记录、缓存和粘贴的 API 密钥，包括钥匙串中的项目。无法撤销。").value(language))
+        switch AppResetConfirmation.preview(reason: preview.terminationReason, status: preview.terminationStatus) {
+        case .failed(let message): fail(message)
+        case .reportedByHelper: exit(1)
+        case .ready(let warning): print(warning.value(language))
+        }
         let confirmation = AppResetConfirmation.word
         print(SettingsText("Quit ModelPlan first. Type \(confirmation) to continue.", "请先退出 ModelPlan。输入 \(confirmation) 继续。").value(language))
         let result = await AppResetConfirmation.run(input: readLine(), language: language) {
@@ -180,12 +182,7 @@ import ModelPlanWire
                            "钥匙串重置未完成。请使用已签名的应用并解锁登录钥匙串后重试。"))
             }
             // Replace this process so the helper's running-app check still protects other instances.
-            let command: [String] = [helper, "app-reset-files", "--confirm"]
-            var arguments: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) }
-            arguments.append(nil)
-            guard arguments.dropLast().allSatisfy({ $0 != nil }) else { exit(1) }
-            _ = execv(helper, arguments)
-            fail(.init("Could not start the file reset.", "无法启动文件重置。"))
+            fail(AppResetConfirmation.startFileReset(helper))
         }
         switch result {
         case .cancelled(let message):

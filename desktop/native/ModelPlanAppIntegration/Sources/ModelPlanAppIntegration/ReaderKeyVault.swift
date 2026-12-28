@@ -169,17 +169,16 @@ protocol ReaderKeyItems: Sendable {
     }
 
     /// A reset can follow an interrupted replacement or a reset of the engine's files.
-    /// Try both names for every provider, even when one deletion fails.
+    /// Stop at the first refusal so later keys remain available for a retry.
     public func resetKeys() async -> Bool {
         await serially {
             await self.run { items in
-                var complete = true
                 for provider in ReaderKeyProvider.allCases {
                     for account in [provider.rawValue, Self.spare(provider.rawValue)] {
-                        if !Self.gone(items.delete(account)) { complete = false }
+                        guard Self.gone(items.delete(account)) else { return false }
                     }
                 }
-                return complete
+                return true
             }
         }
     }

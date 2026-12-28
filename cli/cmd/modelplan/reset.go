@@ -95,6 +95,7 @@ var (
 // This step reports only file removal. The file can still contain the old Keychain records.
 func appResetFiles(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || (args[0] != "--confirm" && args[0] != "--preview") {
+		fmt.Fprintln(stderr, "usage: modelplan app-reset-files --preview | --confirm / 用法：modelplan app-reset-files --preview | --confirm")
 		return exitUsage
 	}
 	plan, err := cleanreset.New()
