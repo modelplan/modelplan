@@ -74,11 +74,10 @@ func TestManagedForgetPreservesFloorAcrossNewGrantAndRestart(t *testing.T) {
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
 	calls := 0
 	const provider = "synthetic-floor"
-	nativeReaders[provider] = &nativeReader{Managed: func(context.Context, *http.Client, readerContext) readerOutcome {
+	installFixtureReader(t, provider, &nativeReader{Managed: func(context.Context, *http.Client, readerContext) readerOutcome {
 		calls++
 		return readerOutcome{Entry: readerEntry{Status: "ok", Account: &Account{Source: "native:" + provider, ObservedAt: now, Windows: []Window{}}}}
-	}}
-	defer delete(nativeReaders, provider)
+	}})
 	root := t.TempDir()
 	p.ReaderAccess = &ReaderAccess{Grants: map[string]ReaderGrant{provider: {SavedLogin: true, Generation: "grant-A", Profiles: []ReaderProfile{{Root: root}}}}}
 	if err := refreshManaged(context.Background(), p, provider, now); err != nil {

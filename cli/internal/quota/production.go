@@ -92,7 +92,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 	}
 	p.ClaudeKeychainPending = claudeKeychainPending(state, mode, version, routes)
 	for id, record := range state.Tools {
-		n := nativeReaders[id]
+		n := nativeFor(id)
 		if n == nil || !record.Allowed || record.ConsentTextVersion != consent.TextVersion || record.Backend != BackendNative || record.BrowserSession ||
 			(record.ReaderID != "native:"+id && !(id == "claude" && record.ReaderID == "native:claude-code")) || !state.Allows(id, consent.Credential, mode) {
 			continue
@@ -168,7 +168,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 	} else if g, granted := p.ReaderAccess.Grants["zai"]; zcodeDefaultApplies(home, state, mode, configured) {
 		// A bare legacy GLM allow (no key, profile or source, and no key in the environment) is
 		// no route any reader can use; it must not hide the cause below (post-merge #711 (2)).
-		bare := granted && g.ConfigSource == nil && state.Tools["zai"].KeyEnv == "" && os.Getenv(nativeReaders["zai"].KeyEnv) == ""
+		bare := granted && g.ConfigSource == nil && state.Tools["zai"].KeyEnv == "" && os.Getenv(nativeFor("zai").KeyEnv) == ""
 		// ZCode is there but keeps no provider file (a Desktop layout, the CLI community
 		// package, or a sign-in that stores no plaintext key). No reader can run, so say so
 		// instead of "not read yet" forever (G3-21, #711 (1)). Presence metadata only; nothing
@@ -286,7 +286,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 		return
 	}
 	// Beside a Claude Code choice the environment key is no route of its own.
-	if env := os.Getenv(nativeReaders["zai"].KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
+	if env := os.Getenv(nativeFor("zai").KeyEnv); keyAllowed && (env != "" && !refused.environment(env) && !claudeGivesWay || pasted()) {
 		p.ZCodeLoginRoute = "env_or_pasted_key"
 		return
 	}
@@ -487,7 +487,7 @@ func zaiRecordChoseSource(r consent.Record) bool {
 // not take the route from ZCode's QR-code sign-in unless a pasted key is also present.
 // Another variable name, a profile or another backend stays a chosen source.
 func zaiStaleDefaultKeyEnv(r consent.Record) bool {
-	name := nativeReaders["zai"].KeyEnv
+	name := nativeFor("zai").KeyEnv
 	return r.KeyEnv == name && len(r.Profiles) == 0 && (r.Backend == "" || r.Backend == BackendNative) &&
 		os.Getenv(name) == ""
 }
