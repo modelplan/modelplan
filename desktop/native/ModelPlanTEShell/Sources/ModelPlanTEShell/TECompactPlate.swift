@@ -54,8 +54,9 @@ import AppKit
       if lamps.count >= 64 { lamps.removeAll() }
       lamps[key] = image
     }
-    lamps[key]?.draw(at: origin, from: .zero, operation: .sourceOver, fraction: CGFloat(opacity),
-                     respectFlipped: true, hints: nil)
+    guard let image = lamps[key] else { return }
+    image.draw(in: CGRect(origin: origin, size: image.size), from: .zero, operation: .sourceOver,
+               fraction: CGFloat(opacity), respectFlipped: true, hints: nil)
   }
 
   private static func lampImage(_ lamp: Lamp, radius: CGFloat) throws -> NSImage {
