@@ -24,6 +24,10 @@ extension EngineDockMenuApplication {
             now: { [weak self] in self?.composition.currentDate() ?? Date() },
             // #3188: Settings follows the Glance this press closes.
             addSubscription: { [weak self] in self?.teGlance?.surfaceFollows(); addSubscription() },
+            manageSubscriptions: { [weak self] in
+                self?.teGlance?.surfaceFollows()
+                self?.openGlanceSubscriptions()
+            },
             reviewConsent: reviewConsent,
             deckPlace: { [weak self] in
                 guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }

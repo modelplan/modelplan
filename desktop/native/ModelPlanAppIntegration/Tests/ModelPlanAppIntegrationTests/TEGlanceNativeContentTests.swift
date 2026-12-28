@@ -12,11 +12,12 @@ import XCTest
     private var acknowledged: [[String]] = []
     private var wanted: [Bool] = []
     private var settings = 0
+    private var managed = 0
     private var reviewed: [String] = []
     private var opened: [TEGlanceWindow] = []
 
     override func setUp() async throws {
-        routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; reviewed = []
+        routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; managed = 0; reviewed = []
         surface = try Self.scene("normal")
     }
 
@@ -46,6 +47,7 @@ import XCTest
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
             chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
             addSubscription: { [unowned self] in settings += 1 },
+            manageSubscriptions: { [unowned self] in managed += 1 },
             reviewConsent: { [unowned self] in reviewed.append($0) }))
         content.enabled = true
         return content
@@ -308,6 +310,16 @@ import XCTest
         try click(alertsKey, panel)
         try click(CGPoint(x: 100, y: 52 + 232 + 37 + 10), panel)
         XCTAssertEqual(routed, [.glanceOpenMember("a")])
+    }
+
+    func testSubscriptionsRowBypassesTheAddFlow() throws {
+        surface = try Self.scene("nothing_to_show")
+        let content = content()
+        let (_, panel) = try open(content)
+        try click(CGPoint(x: 100, y: 52 + 40 + 20), panel)
+        XCTAssertEqual(routed, [.glanceDismiss])
+        XCTAssertEqual(settings, 0, "never enter the add flow")
+        XCTAssertEqual(managed, 1)
     }
 
     func testAddOpensSettingsAndConsentOpensTheDeckOnTheTool() throws {

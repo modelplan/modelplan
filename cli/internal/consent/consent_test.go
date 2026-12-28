@@ -11,6 +11,37 @@ import (
 	"time"
 )
 
+func TestFirstRunKeepsLegacyAndPendingDecisions(t *testing.T) {
+	for _, name := range []string{"legacy", "cleanup"} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "consent.json")
+			if err := Change(file, func(s *State) error {
+				if name == "legacy" {
+					s.Tools["codex"] = Record{Allowed: true, ConsentTextVersion: TextVersion}
+				} else {
+					s.QueueDisconnectCleanup("codex")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := Load(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := PrepareFirstRun(file, ""); err != nil {
+				t.Fatal(err)
+			}
+			after, err := Load(file)
+			if err != nil || after.Fence() != before.Fence() || after.RequireConsent ||
+				(name == "legacy" && !after.Tools["codex"].Allowed) ||
+				(name == "cleanup" && !after.disconnectCleanupPending("codex")) {
+				t.Fatal(after, err)
+			}
+		})
+	}
+}
+
 func TestConsentPersistencePrivacyAndDeny(t *testing.T) {
 	for _, class := range []string{Credential, Bridge, "keychain"} {
 		if Empty().Allows("new-tool", class, Automatic) {

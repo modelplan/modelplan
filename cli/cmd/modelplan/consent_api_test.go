@@ -74,6 +74,85 @@ func grantConsentAPI(t *testing.T, input string) consentResult {
 	return r
 }
 
+func TestFirstRunPreservesAnInterveningDecision(t *testing.T) {
+	for _, decision := range []string{"allow", "deny"} {
+		t.Run(decision, func(t *testing.T) {
+			consentAPIHome(t)
+			initial := readConsentAPI(t)
+			var allow, deny []string
+			if decision == "allow" {
+				allow = []string{"codex"}
+			} else {
+				deny = []string{"codex"}
+			}
+			grantConsentAPI(t, apiRequest(t, 1, initial.Generation, allow, deny, nil))
+			before, err := os.ReadFile(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, out, stderr := consentRun([]string{"consent", "first-run", "--json"}, "")
+			if code != 0 || !strings.Contains(out, `"ok": true`) {
+				t.Fatal(code, out, stderr)
+			}
+			after, err := os.ReadFile(consent.Path())
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("first run replaced a committed %s: %v", decision, err)
+			}
+		})
+	}
+}
+
+func TestFirstRunInitializesOnlyAnUndecidedStore(t *testing.T) {
+	for _, name := range []string{"missing", "empty", "passive", "off", "unreadable"} {
+		t.Run(name, func(t *testing.T) {
+			consentFixtureHome(t)
+			file := consent.Path()
+			if name != "missing" {
+				if _, err := consent.EnsureStore(file); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch name {
+			case "off":
+				t.Setenv("MODELPLAN_READERS", "off")
+			case "passive":
+				if err := consent.Change(file, func(s *consent.State) error {
+					s.Privacy = name
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "unreadable":
+				if err := os.WriteFile(file, []byte("broken"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := os.ReadFile(file)
+			code, out, stderr := consentRun([]string{"consent", "first-run", "--json"}, "")
+			if name == "unreadable" {
+				if code == 0 {
+					t.Fatal(out)
+				}
+			} else {
+				s, err := consent.Load(file)
+				if code != 0 || err != nil || s.StoreEpoch == "" || s.RequireConsent != (name == "empty" || name == "missing") {
+					t.Fatal(code, out, stderr, s, err)
+				}
+				if s.RequireConsent {
+					before, _ = os.ReadFile(file)
+					if code, out, stderr = consentRun([]string{"consent", "first-run", "--json"}, ""); code != 0 {
+						t.Fatal(code, out, stderr)
+					}
+				}
+			}
+			after, err := os.ReadFile(file)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("unexpected store rewrite", err)
+			}
+		})
+	}
+}
+
 func TestConsentAPIReadIsPresenceOnlyAndReadOnly(t *testing.T) {
 	home := consentAPIHome(t)
 	// A credential-content read would fail JSON parsing. Presence is sufficient.

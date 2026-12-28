@@ -124,6 +124,7 @@ func (b *builder) emptyGlance(glance *wire.Surface) {
 			name = glance.Note
 		}
 		row := addRow(name, rows.Text{}, rows.Text{})
+		row.Kind = wire.SurfaceRowSubscriptions
 		row.Spoken = plus(glance.Sentence, text("。", ". "), name)
 		glance.Rows = []wire.SurfaceRow{row}
 		glance.Days, glance.RangeDays, glance.Columns = []wire.SurfaceDay{}, nil, nil
@@ -665,7 +666,7 @@ func (b *builder) spoken(m member) rows.Text {
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && b.plain:
 		out = plus(out, text("，按量付费", ", pay as you go"), running)
-	case m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil:
+	case m.api() && m.balance():
 		out = plus(out, wordf("，按量付费，余额 %s", ", pay as you go, balance %s", same(rows.Money(*m.account.Credits, false))), running)
 	case m.left == nil && m.AvailabilityNotice != nil && m.AvailabilityNotice.ShowWithAvailable:
 		// The engine withdrew a reading that is out of date (#2708).

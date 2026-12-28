@@ -892,9 +892,12 @@ struct StatusNoticePresentation {
     func openEmptyWidgetTarget() {
         if !openConsentFromEmptySurface() { settingsHost.action() }
     }
-    /// The one row of an empty Glance, by the same rule; otherwise it adds a subscription in Settings.
+    /// The add row follows the widget's rule. Management links go straight to Settings.
     func openEmptyGlanceTarget() {
-        if !openConsentFromEmptySurface() { Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } }
+        if !openConsentFromEmptySurface() { openGlanceSubscriptions() }
+    }
+    func openGlanceSubscriptions() {
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
     }
     private func openConsentFromEmptySurface() -> Bool {
         let consent = scopeConsentEntry.controller
