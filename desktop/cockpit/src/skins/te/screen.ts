@@ -33,6 +33,7 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
+  if (c.scope !== 'all') c.glanceOffset = undefined;
   const pending = pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
@@ -48,10 +49,13 @@ export function refresh(c: TE, deliveredAt: number) {
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
-  // The opening shell can arrive before the first display. Apply the selection once, against the Deck's own rows.
-  if (c.model && c.glanceOffset !== undefined) {
-    if (c.scope === 'all') c.page = Math.floor(c.glanceOffset / PAGE_SIZE);
-    c.glanceOffset = undefined;
+  // Cached rows can arrive before the requested subscription page exists. Apply the selection once it does.
+  if (!detectionList && c.glanceOffset !== undefined) {
+    const requested = Math.floor(c.glanceOffset / PAGE_SIZE);
+    if (requested <= maxPage) {
+      c.page = requested;
+      c.glanceOffset = undefined;
+    }
   }
   c.page = Math.min(maxPage, c.page);
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);

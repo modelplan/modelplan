@@ -27,6 +27,24 @@ async function open(page, scenario, selection = {}) {
   return receive;
 }
 
+test('#3844: four cached subscriptions keep the Glance page pending until nine arrive', async ({ page }) => {
+  const receive = await open(page, 'normal', { scopeRevision: 1, glanceOffset: 7 });
+  const keys = page.locator('[data-role=te-subscription]:not([disabled])');
+  await expect(keys).toHaveCount(4);
+  await expect(keys.first()).toHaveAccessibleName('1 · Codex');
+  await receive('display', { data: acceptanceFixture('nine').data });
+  await expect(page.locator('[data-role=page-index]')).toHaveText('2/3');
+  await expect(keys.first()).toHaveAccessibleName(`1 · ${seed.accounts[4].name}`);
+});
+
+test('#3844: a new All selection cancels a pending Glance page', async ({ page }) => {
+  const receive = await open(page, 'normal', { scopeRevision: 1, glanceOffset: 7 });
+  const { load, data } = acceptanceFixture('nine');
+  await receive('shell', { ...load.shell, scopeRevision: 2 });
+  await receive('display', { data });
+  await expect(page.locator('[data-role=page-index]')).toHaveText('1/3');
+});
+
 test('#3844: the Glance overflow opens All on the page containing the first omitted row', async ({ page }) => {
   const selection = { scopeRevision: 1, glanceOffset: 7 };
   const receive = await open(page, 'nine', selection);

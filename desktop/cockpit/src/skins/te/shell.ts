@@ -143,7 +143,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     shell(value: ShellState) {
       const nextRange = value.range ?? INITIAL_RANGE;
       const revision = value.scopeRevision ?? 0;
-      if (revision !== c.hostScopeRevision) c.glanceOffset = value.glanceOffset;
+      if (revision !== c.hostScopeRevision || value.scope !== c.hostScope) c.glanceOffset = value.glanceOffset;
       const reviewsConsent = c.scope.startsWith('consent:');
       const nextScope = (!reviewsConsent || value.scope !== c.hostScope || revision !== c.hostScopeRevision) ? value.scope : c.scope;
       if (c.root.dataset.tourStep === undefined) {
