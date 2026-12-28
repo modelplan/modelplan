@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { assertChartOrder } from '../chart-order.mjs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
 const start = '2026-11-04T10:01:00Z', last = '2026-11-04T12:25:00Z';
@@ -901,6 +902,80 @@ test('#2044: four Where sessions show no count, and an unlisted-session notice s
   await expect(more).toHaveText('More not listed');
   await expect(more).toBeInViewport();
   expect(await sessions.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+});
+
+function withUnassignedSessions(data, sources) {
+  const today = data.history.usage.today;
+  const entries = today.sessions.slice(-sources.length);
+  today.bindings = sources.map((source, index) => {
+    const session = entries[index];
+    Object.assign(session, { source, subscriptionRef: null });
+    return { source, state: 'unbound', subscriptionRef: null, sessions: 1,
+      reason: 'signed_out_at_read', pricedTokens: 0, tokens: session.tokens, costUsd: null };
+  });
+  return data;
+}
+
+test('Where names unassigned tools in both languages', async ({ page }) => {
+  const data = manySessions(4);
+  const [claude, codex] = usageData().history.usage.today.sessions;
+  withUnassignedSessions(data, [codex.source, claude.source, 'claude-code', 'Unknown CLI']);
+  const { receive, sessions } = await openWhere(page, data);
+  for (const locale of ['en', 'zh-CN']) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(sessions.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'Claude Code', 'Unknown CLI']);
+  }
+});
+
+test('Where capture keeps all four tool names whole and clear of the status column', async ({ page }) => {
+  const { receive, sessions } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
+  const rows = sessions.getByRole('row');
+  for (const theme of ['day', 'night']) {
+    for (const locale of ['en', 'zh-CN']) {
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      await expect(rows.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'GitHub Copilot', 'local-cli']);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const measurements = await rows.evaluateAll(nodes => nodes.map(row => {
+        const title = row.querySelector('b');
+        const tool = row.querySelector('.te-where-tool');
+        const text = document.createRange();
+        text.selectNodeContents(tool.querySelector('.te-name'));
+        const bounds = text.getBoundingClientRect();
+        return {
+          mark: !!row.querySelector('.te-vendor'),
+          titleLeft: title.getBoundingClientRect().left,
+          toolLeft: bounds.left,
+          lines: text.getClientRects().length,
+          fits: bounds.right <= tool.getBoundingClientRect().right && tool.scrollWidth <= tool.clientWidth,
+          clear: bounds.right < row.querySelector('.te-where-status').getBoundingClientRect().left,
+        };
+      }));
+      expect(measurements.map(row => row.mark)).toEqual([true, false, false, false]);
+      for (const row of measurements) {
+        expect(row.titleLeft).toBe(measurements[0].titleLeft);
+        expect(row.toolLeft).toBe(row.titleLeft);
+        expect(row.lines).toBe(1);
+        expect(row.fits).toBe(true);
+        expect(row.clear).toBe(true);
+      }
+    }
+  }
+});
+
+test('Where aligns rows without a vendor mark', async ({ page }) => {
+  const data = manySessions(2);
+  withUnassignedSessions(data, [data.history.usage.today.sessions[1].source]);
+  const { receive, sessions } = await openWhere(page, data);
+  const headers = sessions.getByRole('rowheader');
+  for (const theme of ['day', 'night']) {
+    expect(await receive('appearance', { ...appearance, theme, reduceMotion: true })).toBe(true);
+    await expect(headers.first().locator('.te-vendor')).toHaveCount(1);
+    await expect(headers.last().locator('.te-vendor')).toHaveCount(0);
+    const edges = await headers.evaluateAll(nodes => nodes.map(header =>
+      Array.from(header.querySelectorAll('.te-name'), text => text.getBoundingClientRect().left)));
+    expect(edges[0]).toHaveLength(2);
+    expect(edges[1]).toEqual(edges[0]);
+  }
 });
 
 // #3293: the unconfirmed heading takes a row's height, so three sessions and the heading fill the list.

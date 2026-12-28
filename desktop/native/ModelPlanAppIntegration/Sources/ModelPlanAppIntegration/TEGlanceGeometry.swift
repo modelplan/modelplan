@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import ModelPlanTEShell
+import ModelPlanDock
 import CoreGraphics
 import Foundation
 
@@ -105,21 +107,16 @@ enum TEGlancePlate {
         let rect = CGRect(origin: .zero, size: size)
         let path = CGPath(roundedRect: rect.insetBy(dx: 0.25, dy: 0.25), cornerWidth: TEGlanceGeometry.cornerRadius,
                           cornerHeight: TEGlanceGeometry.cornerRadius, transform: nil)
-        let (top, bottom): (UInt32, UInt32) = finish == .silver ? (0xdcdddd, 0xd1d2d2) : (0x2a2c2f, 0x232528)
-        func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-            CGColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
-                    blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
-        }
+        let metal = TEAluminium.finish(dark: finish == .black)
         context.saveGState()
         context.addPath(path); context.clip()
         if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                     colors: [color(top), color(bottom)] as CFArray, locations: [0, 1]) {
+                                     colors: [metal.top.cgColor, metal.middle.cgColor, metal.bottom.cgColor] as CFArray, locations: [0, 0.5, 1]) {
             context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: .zero, options: [])
         }
         context.restoreGState()
-        // #2082: the plate casts the key shadows. Without the Deck material they are drawn here, with the values of
-        // te/deck.css: 0 1.5px 2.5px --te-key-contact, radius 4.
-        let contact = finish == .silver ? color(0x282a2c, 0.22) : color(0x000000, 0.6)
+        let cast = metal.key
+        let contact = CGColor(gray: 0, alpha: cast.alpha)
         for key in keys {
             let face = CGPath(roundedRect: CGRect(x: key.minX, y: size.height - key.maxY, width: key.width, height: key.height),
                               cornerWidth: 4, cornerHeight: 4, transform: nil)
@@ -128,19 +125,29 @@ enum TEGlancePlate {
             context.addRect(rect)
             context.addPath(face)
             context.clip(using: .evenOdd)
-            context.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 2.5, color: contact)
-            context.setFillColor(color(0x000000))
+            context.setShadow(offset: CGSize(width: cast.x, height: -cast.y), blur: 2 * cast.sigma, color: contact)
+            context.setFillColor(CGColor(gray: 0, alpha: 1))
             context.addPath(face)
             context.fillPath()
             context.restoreGState()
         }
-        if finish == .black {
-            context.saveGState()
-            context.addPath(path)
-            context.setStrokeColor(color(0xffffff, 0.22))
-            context.setLineWidth(0.5)
-            context.strokePath()
-            context.restoreGState()
-        }
+        context.saveGState()
+        context.addPath(path)
+        context.setStrokeColor(metal.rim.cgColor)
+        context.setLineWidth(0.5)
+        context.strokePath()
+        context.restoreGState()
     }
+}
+
+@MainActor func applyCardMetal(to style: inout DockCardStyle, dark: Bool, radius: CGFloat) {
+    let metal = TEAluminium.finish(dark: dark)
+    style.aluminiumDark = dark
+    style.plateRadius = radius
+    style.background = metal.middle
+    style.seam = metal.rim
+    style.window = metal.glass
+    style.windowSeam = nil
+    // The glass sits 1.5 inside the plate, so the metal rim stays unbroken round each corner.
+    style.windowRadius = max(0, radius - 1.5)
 }

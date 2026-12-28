@@ -92,7 +92,8 @@ func validRefreshDecision(scope string, outcome refreshOutcome, reason refreshRe
 		consent.ScopeKimiAccountUsageSavedLogin, consent.ScopeGrokAccountUsageSavedLogin,
 		consent.ScopeKiroRuntimeUsage, consent.ScopeAntigravityRuntimeUsage,
 		consent.ScopeZaiAccountUsageAPIKey, consent.ScopeMiniMaxAccountUsageAPIKey, consent.ScopeDeepSeekAccountUsageAPIKey,
-		consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeZaiAccountUsageSavedLogin:
+		consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore,
+		consent.ScopeZaiAccountUsageSavedLogin:
 	default:
 		return false
 	}

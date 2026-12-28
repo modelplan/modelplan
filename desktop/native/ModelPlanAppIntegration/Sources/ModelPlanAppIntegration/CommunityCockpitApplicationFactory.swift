@@ -135,6 +135,7 @@ import ModelPlanTEWindowLayout
         application.selectTEDeckScope = { [weak owner] scope in
             switch scope {
             case .all: owner?.coordinator?.selectScope("all")
+            case .allFromGlance(let offset): owner?.coordinator?.selectScope("all", glanceOffset: offset)
             case .subscription(let key): owner?.coordinator?.selectScope(key)
             }
         }
@@ -212,7 +213,6 @@ import ModelPlanTEWindowLayout
                       let surface = (try? TELayout.decode(data))?.surfaces.first(where: { $0.id == "subscriptions" }) else {
                     return nil
                 }
-                SettingsFramePreview.configureTypography()
                 return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
             application.settingsHost.makeTEWindow = { await window(.subscriptions) }
@@ -308,9 +308,7 @@ import ModelPlanTEWindowLayout
         owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
         owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
         application.resetCockpitPosition = { [weak owner] in owner?.currentPage?.resetPosition() }
-        // macrevb-1096-9 (D324/D327): only the installed app samples this Mac. It asks for the resource plugin
-        // (`installsResourcePlugin`, ModelPlanCommunityApp); every test or fixture app, with or without the SPI flag and
-        // with or without native panels, leaves it out (no SystemResourceReader, no ring in the Dock).
+        // Only an entry with a resource surface opts in. The packaged entry has neither a ring nor a column.
         installCockpitPlugins(application: application, owner: owner, settingsStore: settingsStore,
                               installsResources: installsResourcePlugin, resourceReader: resourceReader)
         return application
@@ -343,6 +341,8 @@ import ModelPlanTEWindowLayout
                 owner?.coordinator?.selectScope(dockID)
                 application?.showConsole()
             }
+            application.settingsHost.attachCockpitPlugins(bridge)
+            application.cockpitPluginModel = bridge.model
             if installsResources {
                 let reader: ResourceReader = resourceReader?() ?? SystemResourceReader()
                 let sampler = ResourceSampler(reader: reader,
@@ -370,8 +370,7 @@ import ModelPlanTEWindowLayout
                 dock.widgetShownChanged = { [weak host] shown in host?.setWidgetShown(shown) }
                 // macrevb-1096-3: the expanded widget, not the ordered-in auto-hide sliver.
                 host.setWidgetShown(dock.isWidgetShown)
-                application.settingsHost.attachCockpitPlugins(bridge)
-                application.resourcePlugin = host; application.cockpitPluginModel = bridge.model
+                application.resourcePlugin = host
             }
             application.cockpitPluginsReady?(bridge)
         }

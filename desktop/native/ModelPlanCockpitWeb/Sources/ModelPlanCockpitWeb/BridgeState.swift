@@ -127,6 +127,8 @@ public struct CockpitShellState: Equatable, Sendable {
   public let scope: String
   /// Explicit app selection, including a repeated selection of the same member on a TE page.
   public let scopeRevision: Int?
+  /// The first subscription omitted by Glance, for this explicit All selection.
+  public let glanceOffset: Int?
   /// CKP-SHELL-50: the app's range, sent with the shell so the page has it before its first render.
   public let range: CockpitRange
   /// A native member read is in flight; the Overview refresh waits for it.
@@ -137,9 +139,12 @@ public struct CockpitShellState: Equatable, Sendable {
   public let updateAvailable: Bool
   public let readersOffText: [String: String]?
   public let attached: Bool, forcedClosed: Bool
-  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil, readersOffText: [String: String]? = nil) {
+  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial,
+              refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil,
+              glanceOffset: Int? = nil, readersOffText: [String: String]? = nil) {
     self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy; self.updateAvailable = updateAvailable
     self.scopeRevision = scopeRevision
+    self.glanceOffset = glanceOffset
     self.readersOffText = readersOffText
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
@@ -148,6 +153,7 @@ public struct CockpitShellState: Equatable, Sendable {
     var out: [String: Any] = ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
     if updateAvailable { out["updateAvailable"] = true }
     if let scopeRevision { out["scopeRevision"] = scopeRevision }
+    if let glanceOffset { out["glanceOffset"] = glanceOffset }
     if let readersOffText { out["readersOffText"] = readersOffText }
     return out
   }
@@ -304,12 +310,17 @@ enum FlatReply {
       while i < a.count, a[i] == 45 || a[i] == 43 || a[i] == 46 || a[i] == 69 || a[i] == 101 || (48...57).contains(a[i]) { i += 1 }
       guard i > start, i - start <= 32 else { throw CockpitBridgeError.invalidMessage }
     }
-    func nested(_ depth: Int) throws {
-      guard depth <= nestedDepth, i - nestedStart <= nestedBytes else { throw CockpitBridgeError.limit }
+    func nested(_ depth: Int, frame: Bool = false) throws {
+      guard i - nestedStart <= nestedBytes else { throw CockpitBridgeError.limit }
       white()
       guard i < a.count else { throw CockpitBridgeError.invalidMessage }
+      let container = a[i] == 123 || a[i] == 91
+      // frame → knobLadder → stops → stop uses all four containers. Its angle and tier or label are scalars.
+      guard depth <= nestedDepth || (frame && depth == nestedDepth + 1 && !container) else {
+        throw CockpitBridgeError.limit
+      }
       if a[i] == 34 { _ = try string(); return }
-      guard a[i] == 123 || a[i] == 91 else { try scalar(); return }
+      guard container else { try scalar(); return }
       let object = a[i] == 123, close: UInt8 = object ? 125 : 93
       i += 1; white()
       if i < a.count, a[i] == close { i += 1; return }
@@ -325,7 +336,7 @@ enum FlatReply {
           guard i < a.count, a[i] == 58 else { throw CockpitBridgeError.invalidMessage }
           i += 1
         }
-        try nested(depth + 1)
+        try nested(depth + 1, frame: frame)
         white()
         guard i < a.count else { throw CockpitBridgeError.invalidMessage }
         let end = a[i]; i += 1
@@ -353,7 +364,7 @@ enum FlatReply {
         // `frame` (P2-22, `hardwareFrame`): a te-hardware v1 frame; acceptHardwareFrame checks its exact shape.
         let start = i
         nestedStart = i
-        try nested(1)
+        try nested(1, frame: key == "frame")
         guard i - start <= nestedBytes else { throw CockpitBridgeError.limit }
       } else if key == "events", i < a.count, a[i] == 91 {
         // D466 `newsLook {events:[{id,status[,atUnixMs]}]}`: one array of small objects; `accept` checks the exact shape.

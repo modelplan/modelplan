@@ -11,6 +11,7 @@ import test, { after, before } from "node:test";
 import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
+import { readCaptures } from "../design-captures-plan.mjs";
 import { summary } from "../data-sync.mjs";
 import { REVERT_BRANCH, renderIncident } from "../train/red.mjs";
 import { render as ownerReport, tellReports } from "../train/owner-evidence.mjs";
@@ -316,7 +317,7 @@ test("#3052: target files alone pass, however they change", (t) => {
     "desktop/tests/shared/states/quota-view.mjs": "view\n",
     "desktop/tests/cockpit/browser/quota-states.spec.mjs": "spec\n",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WidgetStateTableTests.swift": "test\n",
-    "desktop/native/tools/ci/design-capture-registry.json": "{}\n",
+    "desktop/native/tools/ci/design-captures.d/example.json": "{}\n",
     "desktop/official-visuals/cockpit-baselines/README.md": "pictures\n",
     "desktop/cockpit/README.md": "cockpit\n",
     "source-policy.json": "{}\n",
@@ -485,6 +486,27 @@ test("#3052: an issue without an open milestone, or in Later, is red; in an open
   assert.match(red("closed", world({ issues: [issue(5, { milestone: { title: "Release", state: "CLOSED" } })] }), MOVE), /closed milestone/);
   for (const title of ["Later", " later"]) assert.match(red(title, world({ issues: [issue(5, { milestone: { title, state: "OPEN" } })] }), MOVE), /sits in "Later"/);
   green("open", world({ issues: [issue(5, { milestone: { title: "Later fixes", state: "OPEN" } })] }));
+});
+
+const laterIncident = {
+  ...issue(5, { milestone: { title: "Later", state: "OPEN" } }),
+  author: { __typename: "Bot", login: "github-actions" },
+  labels: { nodes: [{ name: "train-red" }] },
+};
+
+test("#4095: a workflow train-red incident in Later is green", (t) => {
+  onPull(t).green("incident", world({ issues: [laterIncident] }));
+  assert.match(requests()[0].query, /labels\(first:\d+\)\{nodes\{name\}\}/);
+});
+
+test("#4095: an ordinary issue in Later is red even from the workflow", (t) => {
+  const ordinary = { ...laterIncident, labels: { nodes: [] } };
+  onPull(t).red("no incident label", world({ issues: [ordinary] }), /Issue #5 sits in "Later"/);
+});
+
+test("#4095: train-red in Later is red for another author", (t) => {
+  const other = { ...laterIncident, author: { __typename: "User", login: "someone" } };
+  onPull(t).red("another author", world({ issues: [other] }), /Issue #5 sits in "Later"/);
 });
 
 test("#3052: no done-when is red, text on the line or below it is green", (t) => {
@@ -920,7 +942,7 @@ test("#3052: what counts as target and as product code", () => {
   // What only tests, lists or describes.
   for (const path of ["desktop/tests/cockpit/fixture.mjs", "desktop/native/ModelPlanSettings/Tests/A.swift", "desktop/native/ShellTests/A.swift",
     "desktop/native/ModelPlanCredentialAgent/tools/tests/a.py", "clients/swift/W/Tests/A.swift", "cli/internal/a_test.go",
-    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-capture-registry.json",
+    "cli/internal/quota/testdata/a.json", ...LEDGERS, "desktop/native/tools/ci/design-captures.d/example.json",
     "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift", "desktop/native/tools/ci/gui_test_selection.py",
     "desktop/native/tools/ci/native_test_partition.py", "desktop/native/tools/ci/test_native_test_partition.py",
     "desktop/official-visuals/cockpit-baselines/README.md", "desktop/cockpit/README.md", "desktop/README.md", "cli/README.md",
@@ -973,7 +995,7 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(mac([PICTURE, "desktop/official-visuals/theme.css"]), "mac=true", "other visuals still do");
   // #3032: the pull request Mac job (compile, tests, captures) starts on every pull request and decides for itself, so
   // its decision is read here, not the paths list of a trigger.
-  const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+  const registry = readCaptures();
   const job = (paths, over = {}) => decide({ pr: { draft: false, labels: [], body: "", ...over }, paths, registry, event: "pull_request" });
   for (const paths of [TARGETS, ...TARGETS.map((path) => [path])]) {
     for (const over of [{}, { labels: [{ name: "pictures" }] }, { draft: true, labels: [{ name: "pictures" }] }]) {

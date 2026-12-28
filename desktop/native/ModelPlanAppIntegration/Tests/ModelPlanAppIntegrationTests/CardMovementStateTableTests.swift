@@ -3,6 +3,7 @@
 // entry with native panels. A movement main does not meet is an expected failure that names its repair. #3048 made the
 // card move to another cell; only closing under Reduce Motion is still expected to fail.
 import AppKit
+import ModelPlanTEShell
 import QuartzCore
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock

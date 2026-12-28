@@ -1,0 +1,25 @@
+{
+  "id": "3515-te-reset-arrival-deck",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "DesignCapture3515/testHostedDesignCapture3515ResetArrivalDeck",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": true,
+  "outputs": [
+    "alerts-arrived-silver-en-US.png",
+    "alerts-arrived-silver-zh-CN.png",
+    "alerts-arrived-black-en-US.png",
+    "alerts-arrived-black-zh-CN.png",
+    "quota-arrived-silver-en-US.png",
+    "quota-arrived-silver-zh-CN.png",
+    "quota-arrived-black-en-US.png",
+    "quota-arrived-black-zh-CN.png"
+  ],
+  "verifier": null
+}

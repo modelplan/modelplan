@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -39,32 +40,32 @@ func TestLiveRefreshScopesHonourDefaultsAndExplicitGrants(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			definition, _ := consent.Definition(scope)
 			state := consent.Empty()
-			if got := liveRefreshScopes(state, consent.Automatic); selected(got, scope) != definition.DefaultCheck {
+			if got := liveRefreshScopes(quota.Paths{}, state, consent.Automatic); selected(got, scope) != definition.DefaultCheck {
 				t.Fatalf("undecided scope selected=%t, default=%t: %v", selected(got, scope), definition.DefaultCheck, got)
 			}
 			required := consent.Empty()
 			required.RequireConsent = true
-			if got := liveRefreshScopes(required, consent.Automatic); len(got) != 0 {
+			if got := liveRefreshScopes(quota.Paths{}, required, consent.Automatic); len(got) != 0 {
 				t.Fatalf("RequireConsent still scheduled defaults: %v", got)
 			}
 			vetoed := consent.Empty()
 			vetoed.Tools[definition.Tool] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
-			if got := liveRefreshScopes(vetoed, consent.Automatic); selected(got, scope) {
+			if got := liveRefreshScopes(quota.Paths{}, vetoed, consent.Automatic); selected(got, scope) {
 				t.Fatalf("tool denial scheduled %s", scope)
 			}
 			state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
-			if got := liveRefreshScopes(state, consent.Automatic); !selected(got, scope) {
+			if got := liveRefreshScopes(quota.Paths{}, state, consent.Automatic); !selected(got, scope) {
 				t.Fatalf("explicit grant not selected: %v", got)
 			}
-			if got := liveRefreshScopes(state, consent.Off); len(got) != 0 {
+			if got := liveRefreshScopes(quota.Paths{}, state, consent.Off); len(got) != 0 {
 				t.Fatalf("readers off selected a scope: %v", got)
 			}
 			state.Scopes[scope] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
-			if got := liveRefreshScopes(state, consent.Automatic); selected(got, scope) {
+			if got := liveRefreshScopes(quota.Paths{}, state, consent.Automatic); selected(got, scope) {
 				t.Fatalf("denied scope selected: %v", got)
 			}
 			state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion - 1}
-			if got := liveRefreshScopes(state, consent.Automatic); selected(got, scope) {
+			if got := liveRefreshScopes(quota.Paths{}, state, consent.Automatic); selected(got, scope) {
 				t.Fatalf("old consent text selected: %v", got)
 			}
 		})
@@ -77,16 +78,24 @@ func TestLiveRefreshScopesSelectOneKimiRoute(t *testing.T) {
 	login, key := consent.ScopeKimiAccountUsageSavedLogin, consent.ScopeKimiAccountUsageAPIKey
 	allowed := consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
 	state.Scopes[login], state.Scopes[key] = allowed, allowed
+	loginAccess := &quota.ReaderAccess{Grants: map[string]quota.ReaderGrant{
+		toolid.Kimi: {SavedLogin: true, Generation: "synthetic-grant"},
+	}}
+	paths := quota.Paths{ReaderAccess: loginAccess}
 	check := func(want string) {
 		t.Helper()
-		if got := liveRefreshScopes(state, consent.Automatic); len(got) != 1 || got[0] != want {
+		admission := consent.NewAdmission(state, consent.Automatic)
+		paths.Admission = &admission
+		if got := liveRefreshScopes(paths, state, consent.Automatic); len(got) != 1 || got[0] != want {
 			t.Fatalf("scheduled %v, want only %s", got, want)
 		}
 	}
 	check(login)
 	state.Tools[toolid.Kimi] = consent.Record{KeyEnv: "KIMI_CODE_API_KEY"}
+	paths.ReaderAccess = nil
 	check(key)
 	state.Scopes[key] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
+	paths.ReaderAccess = loginAccess
 	check(login)
 }
 
@@ -96,7 +105,7 @@ func TestLiveRefreshScopesExcludeLocalHistory(t *testing.T) {
 	for _, scope := range locals {
 		state.Scopes[scope] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
 	}
-	for _, got := range liveRefreshScopes(state, consent.Automatic) {
+	for _, got := range liveRefreshScopes(quota.Paths{}, state, consent.Automatic) {
 		for _, local := range locals {
 			if got == local {
 				t.Fatalf("local history selected as quota: %s", got)

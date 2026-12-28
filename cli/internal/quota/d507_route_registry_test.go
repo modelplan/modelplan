@@ -425,7 +425,7 @@ func TestD507RouteRegistrySchema(t *testing.T) {
 		if c := r.Candidate; c == nil || c.Required == (strings.TrimSpace(c.Reason) != "") {
 			t.Errorf("%s: candidate %+v must be required, or say why it is not", where, c)
 		}
-		if nativeReaders[r.Reader] == nil && r.Reader != "codex" {
+		if nativeFor(r.Reader) == nil && r.Reader != "codex" {
 			t.Errorf("%s: reader %q is not a native reader or Codex", where, r.Reader)
 		}
 		if r.Adapter != "" {
@@ -559,7 +559,7 @@ func TestD507EveryNativeReaderRouteHasARegistryEntry(t *testing.T) {
 			sources[r.ConfigSource] = r.Status
 		}
 	}
-	for provider := range nativeReaders {
+	for provider := range sharedReaders {
 		scopes := 0
 		for _, d := range consent.Definitions() {
 			if d.Tool != provider || d.Class == consent.Local || d.Requires != "" {
@@ -745,7 +745,7 @@ func TestD507EveryShippedProviderHasAPinnedSelection(t *testing.T) {
 		}
 	}
 	want := map[string]bool{"codex": true}
-	for p := range nativeReaders {
+	for p := range sharedReaders {
 		want[p] = true
 	}
 	seen := map[string]bool{}
@@ -841,7 +841,7 @@ func TestIssue3166RhythmAndChoiceArePinned(t *testing.T) {
 		t.Fatal("no pinned rhythm")
 	}
 	var managed []string
-	for p, n := range nativeReaders {
+	for p, n := range sharedReaders {
 		if n.Managed != nil {
 			managed = append(managed, p)
 		}
