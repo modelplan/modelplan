@@ -6,7 +6,7 @@ Read the lookup section for every query. Read time-of-use or personal state only
 
 Default origin: `https://modelplan.ai`. The Skill does not scrape vendors, require a key, or use the old `/v1/explore` and `/v1/recommendations` paths. Fetch only what the question needs, keep responses for the current answer, and report HTTP/schema failures rather than interpreting an error body as data. Use bounded requests and at most one retry of a failed read.
 
-This Skill needs a shell and anonymous HTTPS. No account, key or MCP server is involved, and nothing about the user leaves the machine. In the Codex plugin the prompt hook handles downloads. Its finder prefers the checksum-checked release pinned in the plugin, then an installed CLI while the pin is unavailable. Use the returned absolute path for every command. Elsewhere check `command -v modelplan` (else `~/.local/bin/modelplan` or `~/.cache/modelplan-cli/modelplan`; Homebrew's `bin` too) and `modelplan --help`. CLI commands:
+This Skill needs a shell and anonymous HTTPS. No account, key or MCP server is involved, and nothing about the user leaves the machine. In the Codex plugin the prompt hook handles downloads. Its finder prefers the checksum-checked release pinned in the plugin, then an installed CLI while the pin is unavailable. Use the returned absolute path for every command. Elsewhere check `command -v modelplan` (else `~/.local/bin/modelplan` or `~/.cache/modelplan-cli/<version>/modelplan`; Homebrew's `bin` too) and `modelplan --help`. CLI commands:
 
 ```sh
 modelplan sync
@@ -16,7 +16,7 @@ modelplan windows --plan '<exact plan id>' --json  # cache only, if listed in --
 modelplan plan --dev openai --json --offline       # decision-view alias, if listed in --help
 modelplan models --dev openai --json --offline
 modelplan effort '<exact model id>' --json --offline
-modelplan quota --json            # v0.3+: local quota report, see "Personal state"
+modelplan agent-quota --json      # engine-owned quota summary, see "Personal state"
 modelplan advise --json           # v0.4+: current hints derived from quota + publication
 ```
 
@@ -29,6 +29,8 @@ Speed describes token generation. Tools and tests take their own time. Preserve 
 Codex Fast drawing included usage can make sense with surplus or when time matters. Reserve Ultrafast for urgent work with plenty of allowance and confirmed eligibility. Claude Code fast mode bills usage credits (money) even with allowance left. Enabling it mid-conversation re-bills the whole context once. For local timings see **History and measured speed**.
 
 ## Advice events
+
+The CLI advice already accounts for an announced reset, so follow its recommendation and keep the condition that the reset must cover your account.
 
 Start quota advice with `modelplan advise --json`. It matches the harness's current configuration and picks the next effort that scores higher. Relay the arithmetic as given. Each event has `source`, `window`, `at`/`inMinutes`, `remainingPercent`, the harness `model`/`effort`, and `suggest` = `{action, model, effort, label, recommended, abilityDelta, costRatio}` against the current configuration (`step_up`, `stronger_model`, `step_down`, `switch_back`, `wait`, `use_card`, `none`), plus `text.zh`/`text.en`.
 
@@ -153,11 +155,15 @@ Lead with multipliers. For efforts `lo` → `hi` of one model, both with ability
 Run exactly one of:
 
 ```sh
-modelplan quota --json                              # when the CLI advertises `quota`
-python3 '<this skill directory>/scripts/quota.py'   # deprecated fallback during CLI auto-detection transition
+modelplan agent-quota --json                        # engine-owned row facts
+python3 '<this skill directory>/scripts/quota.py'   # same engine summary; unavailable without the CLI
 ```
 
-The CLI returns readings supported by the installed release. Claude Code quota comes from Claude Code's own saved login when readable (on macOS a Keychain-only login needs the user's permission first), else from the optional ModelPlan status line's snapshot. Without either, Claude Code quota stays unknown while public model/effort advice and other available readings still work. The deprecated Python fallback reads the local files below and has fewer sources:
+The agent summary has `schemaVersion`, `status`, `evaluatedAt` (when known) and `rows`. Each row carries the app engine's state, reason and accounts. Account `valueState`, window `current` and `remainingPercent`, and `quotaDisplay` are the engine's facts. Use these directly. A missing engine produces `status: unavailable` and an empty row list. The raw-report fields described below remain the contract for the standalone `modelplan quota --json` command and existing advice, not the agent summary.
+
+Use each window's label, remaining percentage, reset and observation time. The engine's `quotaDisplay` gives the account and per-window availability verdict, including `normal`, `runs_out`, `used_up`, `stale`, `failed`, `consent` and `none`. A run-out time is an estimate at the recent rate. A window omitted from the summary has no displayable reading.
+
+The standalone raw quota report returns readings supported by the installed release. The following local files were the inputs used by the historical Python reader:
 
 | Source | File | Notes |
 | --- | --- | --- |
@@ -175,7 +181,7 @@ Report shape: `accounts[]` with `source`, `plan`, `generation` (a declared plan'
 
 ## Pace and headroom
 
-Use current readings in the relevant pool. Go and Python share the rules tested against `cli/internal/quota/testdata/pace-cases.json`. Compare `left` = 100 − usedPercent with `timeLeft` = resetsInMinutes ÷ windowMinutes × 100.
+Historical raw-report pace rules (tested against `cli/internal/quota/testdata/pace-cases.json`): one measure, allowance left against time left in the window. `left` = 100 − usedPercent; `timeLeft` = resetsInMinutes ÷ windowMinutes × 100; margin 5 points.
 
 - `exhausted` at ≥100% used.
 - `tight` when `left` < `timeLeft` − 5 and either 20% of the window has passed or ≥50% is used (an early window is noisy: it must be underway), or when `runsOutInMinutes` ≤ 180 (a recent burst that runs the window out within three hours, whatever the average), or when `left` < 10 and `left` < `timeLeft`.
@@ -203,7 +209,7 @@ Measured speed (CLI 0.5.23+, not in the Skill reader): `modelplan history --json
 
 How the user turns readings on, when they ask or when it would change the advice:
 
-- **Claude Code**: the status line remains optional. Offer `/modelplan:statusline` only if the user wants it. The deprecated Python fallback needs the snapshot recorded by `modelplan statusline`.
+- **Claude Code**: the status line remains optional. Offer `/modelplan:statusline` only if the user wants it. The Python helper delegates to the engine summary.
 - **Codex**: nothing to set up. Readings appear after the first turn of a ChatGPT-login session.
 - **Other plans**: create `~/.config/modelplan/local.json` with the schema below. Do not create or overwrite it unless asked.
 
@@ -239,10 +245,10 @@ Harness windows (`claude-code`, `codex`) are fixed until `resetsAt`, so allowanc
 
 When one plan runs low or before a large batch on a tight plan, report the current tool first, then every other account in the same quota report. For each, name the window, remaining allowance, reset and reading age. Percentages of different windows (5-hour, weekly, monthly) are not the same unit.
 
-A plan whose account or window has `stale: true`, whose window has `unknownReason` (`reset_passed`: waiting for a reading of the new cycle), or that is listed in `sources` as not read is **not** "still has quota": say it is unknown and why (`sources[].reason`). Never fill in a number.
+Use each account’s `quotaDisplay` availability and reading usability as provided by the engine. For retained, failed or unavailable readings, give the row reason and observation time when present. Never fill in a number.
 
 Give one recommendation: wait for the reset, or switch to a named plan's model and effort. Compare models only with ModelPlan's published ability and cost (lineup, ladder); when a model has no published data, say so instead of comparing from memory.
 
 ## Packaging
 
-`skills/model-plan` in github.com/modelplan/modelplan is the canonical Skill. `node scripts/package-skill.mjs` copies `SKILL.md`, `reference.md` and `scripts/quota.py` into the Claude Code and Codex plugins; `--check` (run in CI) fails on drift. The Skill does not depend on either plugin, the CLI or an MCP server.
+`skills/model-plan` in github.com/modelplan/modelplan is the canonical Skill. `node scripts/package-skill.mjs` copies `SKILL.md`, `reference.md` and `scripts/quota.py` into the Claude Code and Codex plugins; `--check` (run in CI) fails on drift. Public model data is usable without either plugin, the CLI or an MCP server. Personal quota requires a CLI that supports `agent-quota`.

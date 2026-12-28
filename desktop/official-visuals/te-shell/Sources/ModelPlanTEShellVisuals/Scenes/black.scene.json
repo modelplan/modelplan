@@ -869,10 +869,6 @@
    "fall.depth": 0.28004,
    "edge.crestWidth": 0.42,
    "edge.cornerRun": 55
-  },
-  "window": {
-   "fall.across": 0,
-   "fall.depth": 0
   }
  }
 }

@@ -38,7 +38,7 @@ public struct TEShellScene: Codable, Sendable {
   public let uniforms: [String: [Double]]
   /// Material parameters (D833): every light, shadow and finish constant of the shader, by name.
   public let params: [String: Double]
-  /// What Glance ("glance"), the edge widget ("widget") and the Settings windows ("window") change in `params`.
+  /// What Glance ("glance") and the edge widget ("widget") change in `params`.
   public var surfaces: [String: [String: Double]]?
 
   /// The material of one of those surfaces: the Deck's values with its own on top, nothing else.

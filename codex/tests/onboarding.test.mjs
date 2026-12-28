@@ -35,11 +35,25 @@ test('automatic hints persist off/on and off prevents a fetch', async () => {
     assert.equal(hook(h, { MODELPLAN_PLUGIN_CLI: 'on' }), '', 'off is silent even before the CLI is available');
     await assert.rejects(stat(join(h, '.cache/modelplan-cli')));
     await assert.rejects(stat(join(h, '.cache/modelplan-codex')), 'disabled hook writes nothing');
-    await put(pinnedDir(h), script(pin.version));
+    const own = await put(pinnedDir(h), script(pin.version));
     assert.equal(hook(h), '');
     await assert.rejects(stat(join(h, 'args')), 'disabled hook never executes the CLI');
     assert.match(status(h), /hints: off by choice/);
     assert.doesNotMatch(status(h), /allow the hook/);
+    const { setupStatus } = await import('../setup.mjs');
+    const state = await setupStatus({ home: h, find: () => own });
+    assert.equal(state.automaticHints, false);
+    const { readQuota, readAdvice } = await import('../quota.mjs');
+    const expected = { schemaVersion: 1, status: 'ok', rows: [{ id: 'codex', state: 'fresh', accounts: [] }] };
+    const quota = await readQuota({ cli: own, exec: async () => JSON.stringify(expected) });
+    assert.deepEqual(quota.summary, expected);
+    assert.equal(quota.status, 'ok', 'explicit quota reads remain available');
+    const advice = await readAdvice({ cli: own, exec: async () => JSON.stringify({ schemaVersion: 1, events: [] }) });
+    assert.equal(advice.status, 'ok', 'explicit advice remains available');
+    const { renderQuota } = await import('../render.mjs');
+    const text = renderQuota(quota, 'en', advice, state);
+    assert.match(text, /Automatic hints are off; commands and the panel still work/);
+    assert.doesNotMatch(text, /allow it|not verified|Setup complete/);
     setting('on');
     assert.match(status(h), /automatic-hints: on/);
     assert.deepEqual(JSON.parse(hook(h)), { hints: 1 }, 'turning on restores prompt hints');
@@ -127,6 +141,10 @@ test('quiet until the CLI is there, a failed fetch told at most weekly', async (
   // A CLI the user installed, older than the pin: its own hints meanwhile.
   await put(join(h, '.local/bin'), script('0.5.5'));
   assert.deepEqual(JSON.parse(hook(h)), { hints: 1 });
+  const last = status(h);
+  assert.match(last, /cli: .*older than the plugin/);
+  assert.match(last, /hints: computed on the last run/);
+  assert.doesNotMatch(last, /hints: off/);
   await rm(h, { recursive: true });
 });
 

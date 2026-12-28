@@ -46,7 +46,7 @@ if [ "$hints_status" = 'automatic-hints: off' ]; then
   echo "hints: off by choice; explicit questions still work"
 elif ! hook_current; then
   echo "hints: allow the hook in Codex"
-elif [ -n "$cli" ] && [ -n "$cliv" ] && at_least "$cliv" "$min_cli" && [ -f "$state/hook-ran" ]; then
+elif [ -n "$cli" ] && [ -f "$state/hook-ran" ]; then
   case $r in
     failed*) echo "hints: failing (the last run could not compute them; the next message retries)" ;;
     ok) echo "hints: computed on the last run; missing quota readings remain unknown" ;;

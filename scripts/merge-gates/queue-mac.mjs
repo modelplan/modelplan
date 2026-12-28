@@ -25,6 +25,7 @@
 //     skipped or unfinished macOS prerequisite never hides a Linux job that has not been created yet.
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
+import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryStop, isSharedRun, SHARED_SCOPE_JOB,
   SHARED_SCOPE_WORKFLOW } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
@@ -63,7 +64,7 @@ export const TRAIN_LEGS = Object.freeze([
   { workflow: DESKTOP, key: "native-owner-gui", name: /^native-owner-gui \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
   { workflow: DESKTOP, key: "native-headless", name: /^native-headless \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
   // desktop.yml GUI plumbing on Linux runners: selection, the D488 waiter, pool choice, owner deferral and alerts.
-  ...["gui-scope", "gui-defer", "gui-pool", "gui-owner-deferral", "gui-owner-unavailable", "gui-deferral-alert"]
+  ...["gui-scope", "gui-defer", "gui-pool", "gui-owner-deferral", "gui-deferral-alert"]
     .map((key) => ({ workflow: DESKTOP, key, name: new RegExp(`^${key}$`), kind: WAITER })),
   // The live runner inventory for gui-pool (#2430). It calls runner-inventory.yml, whose jobs skip merge groups.
   { workflow: DESKTOP, key: "gui-inventory", name: /^gui-inventory(?: \/ [^/]+)?$/, kind: WAITER },
@@ -98,10 +99,9 @@ const OK = new Set(["success", "skipped", "neutral"]);
 
 // D587 WP1 (macrevb-1541-1): the required jobs a merge-group run of each queue workflow must show before a train-mode verdict judges
 // it by its jobs. "always": the scope job itself, which runs in every group and must be present and green. {scope, out}: a job
-// whose merge_group condition is `needs.<scope>.outputs.<out> == 'true'`: it must be listed, and it may be skipped only when its
-// scope job succeeded and recorded that output false (step SCOPE_DECISION(out, false), macrevb-1541-1). A skip under a recorded
-// true decision fails; a skip with no recorded decision (a candidate built before the record existed, or an unread step list)
-// stays pending. A job of a reusable call matches with its children; the entry ran when any of them ran. scripts/tests/queue-mac.test.mjs checks this table against main's workflows: every job a
+// whose merge_group condition is `needs.<scope>.outputs.<out> == 'true'`. Every result family must record run=true (#3884).
+// The visual and smoke_mac outputs still allow a skip under a recorded false. Missing decisions stay pending.
+// A job of a reusable call matches with its children. scripts/tests/queue-mac.test.mjs checks this table against main's workflows: every job a
 // merge group can start is either here or in TRAIN_LEGS.
 const ALWAYS = "always";
 const gated = (scope, out = "run") => ({ scope, out });
@@ -245,13 +245,14 @@ export function sharedQueueScope(runs, sha) {
     if (record.sha) { bound = true; continue; }
     const key = `${record.path}:${record.out}`;
     if (decisions.has(key)) return result("failure", `conflicting decisions for ${key}`);
+    if (record.out === "run" && !record.value && Object.hasOwn(resultNames, record.path))
+      return result("failure", `${family(record.path)}.run=false: every result family must run`);
     decisions.set(key, record.value);
   }
   if (!bound) return result("pending", "exact group SHA record missing");
   for (const [path, outputs] of Object.entries(SHARED_SCOPE_OUTPUTS)) {
     for (const out of outputs) if (!decisions.has(`${path}:${out}`)) return result("pending", `${family(path)}.${out} missing`);
   }
-  if (!decisions.get(".github/workflows/repo-checks.yml:run")) return result("failure", "repo checks must run");
   if (decisions.get(`${DESKTOP}:train`) && decisions.get(`${DESKTOP}:gui`)) return result("failure", "desktop GUI cannot be in scope in train mode");
   for (const familyRun of runs) {
     if (!Object.hasOwn(SHARED_SCOPE_OUTPUTS, familyRun.path)) continue;
@@ -321,7 +322,7 @@ export function queueSmokeLayout(runs, sha, now = Date.now()) {
 // desktop.yml's MAC_PATHS (a test keeps them equal): a change here needs the native smoke in its merge group. The evaluator
 // and the lander hold only scripts/ of main, so neither reads the workflow.
 export const MAC_PATHS = /^(desktop\/(native|cockpit|official-visuals|third-party)\/|desktop\/package(-lock)?\.json$|clients\/swift\/|codex\/cli-pin\.json$|schema\/app-cli\/|testdata\/contract-v1\/|cli\/go\.(mod|sum)$|cli\/internal\/(snapshot|digest|desktopcontract|contracttest)\/|(^|\/)Package\.(swift|resolved)$|\.github\/workflows\/(desktop|trusted-mac)\.yml$)/;
-export const touchesSmokeScope = (paths) => paths.some((path) => !path.endsWith(".md") && MAC_PATHS.test(path));
+export const touchesSmokeScope = (paths) => paths.some((path) => !path.endsWith(".md") && !distributionTest(path) && MAC_PATHS.test(path));
 
 // Scope decisions cannot exempt result jobs when the trusted queue diff includes producer changes. The native smoke
 // follows this candidate's own diff, so the trusted path policy judges candidatePaths: the paths changed since the
@@ -378,27 +379,32 @@ function requiredEvidence(entries, jobs, shared = null, exactJobs = false) {
   }
   for (const e of entries) {
     const f = found.get(e.key);
-    if (e.gate === ALWAYS || !f) continue;
+    if (e.gate === ALWAYS) continue;
     if (shared) {
-      const expected = shared.get(`${e.workflow}:${e.gate.out}`) ? "success" : "skipped";
+      if (!f) continue;
+      const inScope = e.gate.out === "run" || shared.get(`${e.workflow}:${e.gate.out}`);
       const complete = f.jobs.every((j) => j.status === "completed");
-      // Reusable calls list their other, intentionally skipped children too. The
-      // applicable task itself must succeed; a skipped caller is the only proof of
-      // an out-of-scope call. A matrix that ran must list all of its shards.
-      if (expected === "success" && complete) {
+      // Reusable calls list their other, intentionally skipped children too.
+      // The applicable task and every matrix shard must succeed.
+      if (inScope && complete) {
         for (const name of requiredJobNames(e)) {
           if (f.jobs.filter((j) => j.name === name && j.conclusion === "success").length !== 1)
             unexpected.push(`${name} must succeed under shared ${e.gate.out}=true`);
         }
-      } else if (expected === "skipped" && f.jobs.some((j) => j.status === "completed" && j.conclusion !== "skipped")) {
+      } else if (!inScope && f.jobs.some((j) => j.status === "completed" && j.conclusion !== "skipped")) {
         unexpected.push(`${e.key} did not match shared ${e.gate.out} decision (expected skipped)`);
       }
       continue;
     }
     const scope = found.get(e.gate.scope);
     if (!scope) continue; // the scope job itself is reported missing above
-    if (!scope.ok) { if (!f.ran) unexpected.push(`${e.key} skipped without a green ${e.gate.scope}`); continue; }
     const d = scopeDecision(scope.jobs, e.gate.out);
+    if (e.gate.out === "run" && d === false) {
+      unexpected.push(`${e.key}: ${e.gate.scope} decided run=false for ${family(e.workflow)}`);
+      continue;
+    }
+    if (!f) continue;
+    if (!scope.ok) { if (!f.ran) unexpected.push(`${e.key} skipped without a green ${e.gate.scope}`); continue; }
     if (!f.ran && d === true) unexpected.push(`${e.key} skipped although ${e.gate.scope} decided ${e.gate.out}=true`);
     else if (d === "conflict") unexpected.push(`${e.key} has malformed or conflicting ${e.gate.scope} ${e.gate.out} decisions`);
     else if (d === null) missing.push(`${e.key}${f.ran ? "" : " skipped"} and ${e.gate.scope} recorded no ${e.gate.out} decision`);

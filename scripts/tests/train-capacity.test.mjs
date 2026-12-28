@@ -64,7 +64,7 @@ test("(b) wiring: a dispatch, a rerun and a reserved candidate keep every leg", 
   const { jobs } = doc("train.yml");
   assert.equal(jobs.plan.needs, undefined, "no job in front of plan: a skipped one would skip every leg");
   assert.deepEqual(silentlySkipped(jobs), []);
-  assert.equal(jobs.plan.steps.length, 1);
+  assert.deepEqual(jobs.plan.steps.map((s) => s.name), ["Record the train commit", "Ordinary train skips hosted performance"]);
   assert.equal(jobs["native-headless"].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
   assert.equal(doc("train.yml").on.push, undefined);
   assert.equal(jobs["shadow-scope"], undefined);
