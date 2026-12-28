@@ -539,20 +539,28 @@ export function wireInput(c: TE) {
   // between neighbours the nearest point or text wins. A press on a drawn mark is that mark's own.
   const levelNear = (event: MouseEvent) => {
     const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');
-    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target) || event.target.closest('[data-act]')) return;
+    if (!svg || !(event.target instanceof Element) || !svg.contains(event.target)) return;
+    const direct = event.target.closest('[data-act]');
+    if (direct && direct !== svg) return;
     const solid = svg.dataset.view === 'wireframe';
     const radius = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
     let nearest: SVGElement | undefined, best = solid ? Math.max(12, radius) : radius;
     for (const mark of svg.querySelectorAll<SVGElement>('[data-level], [data-role=te-model-point]')) {
-      for (const part of mark.querySelectorAll('circle, text')) {
+      for (const part of mark.querySelectorAll('circle, text, .te-pole')) {
         const { left, right, top, bottom } = part.getBoundingClientRect();
+        // A 3D pole is vertical. Its tip is the model's point, even when the rocket takes the place of a dot.
+        if (part.classList.contains('te-pole')) {
+          const away = Math.hypot(event.clientX - (left + right) / 2, event.clientY - top);
+          if (away <= best) { nearest = mark; best = away; }
+          continue;
+        }
         // A point is measured from its centre, so that the larger lit point has no larger claim; a text from its box.
         const away = part.tagName === 'circle' ? Math.hypot(event.clientX - (left + right) / 2, event.clientY - (top + bottom) / 2) :
           Math.hypot(Math.max(left - event.clientX, 0, event.clientX - right), Math.max(top - event.clientY, 0, event.clientY - bottom));
         if (away <= best) { nearest = mark; best = away; }
       }
     }
-    const action = solid ? nearest?.dataset.act ?? 'chart-all' : nearest?.dataset.level ? nearest.dataset.act : undefined;
+    const action = solid ? nearest?.dataset.act : nearest?.dataset.level ? nearest.dataset.act : undefined;
     return action && allowsAction(c, action) ? action : undefined;
   };
   let chartPress: { pointer: number; x: number; y: number; moved: boolean } | undefined;
@@ -574,7 +582,10 @@ export function wireInput(c: TE) {
     }
     chartPress = undefined;
     const action = event.isTrusted ? levelNear(event) : undefined;
-    if (action) c.act(action);
+    if (action) {
+      event.stopPropagation();
+      c.act(action);
+    }
   }, { signal });
   c.top.addEventListener('pointermove', event => {
     const svg = c.top.querySelector<SVGSVGElement>('svg.te-effort-map');

@@ -374,10 +374,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const caption = labels.get(key)!;
     const places: Candidate[] = [[x + 10, y - 8, 'start'], [x - 10, y - 8, 'end'], [x, y - 21, 'middle'], [x + 10, y + 6, 'start'],
       [x - 10, y + 6, 'end'], [x + 10, y - 20, 'start'], [x - 10, y - 20, 'end']];
-    let layout = placeBox(caption, places, key === chosen, key === chosen ? 'first' : 'omit') ??
-      placeBox(caption, [...places, [x, y + 20, 'middle'], [x - 10, y + 20, 'end'], [x + 10, y + 20, 'start']], true, 'spare');
+    let layout = placeBox(caption, places, key === chosen, key === chosen ? 'first' : 'omit');
+    if (key.unused && !layout) {
+      layout = placeBox(caption, [...places, [x, y + 20, 'middle'], [x - 10, y + 20, 'end'], [x + 10, y + 20, 'start']], true, 'spare');
+    }
     // In a crowded chart a name can move further out. Keep it tied to its own point with a leader.
-    if (!layout) {
+    if (!layout && key.unused) {
       const farther: Candidate[] = [];
       for (const gap of [22, 34, 46, 58]) {
         farther.push([x + gap, y, 'start'], [x - gap, y, 'end'], [x, y - gap, 'middle'], [x, y + gap, 'middle']);
@@ -459,7 +461,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const unused = point.effort === referenceEffort(key);
       const open = wireframe && point.speed === null;
       const alone = wireframe && point !== tip && !runs(shown).some(run => run.includes(point));
-      if (wireframe && !focus && point !== tip && !unused && !open && !alone) return '';
+      if (wireframe && !focus && !unused && !open && !alone) return '';
       const ring = wireframe ? previewed || unused : current || previewed || unused;
       const said = open ? detail + ' · ' + words.noSpeed : detail;
       const solid = wireframe && !open;
@@ -584,7 +586,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       label(layout.x, layout.y, words.frontier, anchorHTML(layout) + ' data-role="te-frontier-label"') : ''}</g>`;
   }
 
-  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"
+  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"${wireframe && chosen ? ' data-act="chart-all"' : ''}
     role="${!wireframe && !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(words.chartName(
       wireframe ? words.wireframe : !entry ? words.ladder : levels ? words.levelComparison : words.modelComparison,
       chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? referenceEffort(chosen) ?? '', chosen?.model.recommended ?? '') +

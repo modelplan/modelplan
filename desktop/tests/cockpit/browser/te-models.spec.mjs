@@ -417,7 +417,7 @@ test('D697 and D698: the Models key opens the effort ladder, toggles its wirefra
   await expect(more).toBeEnabled();
   await expect(more.locator('.te-model-window')).toHaveCSS('background-color', 'rgb(10, 10, 11)');
   await more.click({ force: true });
-  await expect(page.getByRole('button', { name: 'Delta' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delta', exact: true })).toBeVisible();
   expect(await page.evaluate(from => window.sent.slice(from).filter(message => message.type === 'action'), messageCount)).toEqual([]);
 });
 
@@ -1320,7 +1320,9 @@ test('b15-owner-15 (D26 map3d19): the 3D view sets a small rocket on the top of 
   await key.click();
   await expect(map).toHaveAttribute('data-view', 'wireframe');
   const rockets = map.locator('[data-role=te-rocket]');
-  await expect(rockets).toHaveCount(await map.locator('g.focus, g.secondary').count());
+  await expect(rockets).toHaveCount(await map.locator('.te-pole').count());
+  await expect(map.locator('g.focus, g.secondary')).toHaveCount(4);
+  await expect(map.locator('[data-catalogue] circle')).toHaveCount(3);
   // The signed glyph: two paths, scaled .9, centred on the pole and standing on its top.
   await expect(rockets.first().locator('path')).toHaveCount(2);
   await expect(rockets.first()).toHaveAttribute('transform', /scale\(\.9\)$/);
@@ -1347,7 +1349,9 @@ for (const lacks of [false, true]) {
     const map = page.locator('[data-role=te-effort-map]');
     await key.click(); await key.click();
     await expect(map).toHaveAttribute('data-view', 'wireframe');
-    const plotted = await map.locator('g.focus, g.secondary').count();
+    const plotted = await map.locator('g.focus, g.secondary:has(.te-pole)').count();
+    await expect(map.locator('g.focus, g.secondary')).toHaveCount(4);
+    await expect(map.locator('[data-catalogue] circle')).toHaveCount(2);
     expect(plotted).toBeGreaterThan(1);
     await expect(map.locator('[data-role=te-rocket]')).toHaveCount(plotted);
     await expect(map.locator('circle.no-speed')).toHaveCount(lacks ? 1 : 0);
@@ -2497,8 +2501,8 @@ test('#4059 in 3D name and point presses win over empty space, and a drag keeps 
   await page.mouse.click(x, y);
   await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
   await still(page);
-  const resting = await second.locator('circle').first().evaluate(node => node.getBoundingClientRect().toJSON());
-  await page.mouse.click(resting.x + resting.width / 2 + 10, resting.y + resting.height / 2);
+  const resting = await second.locator('.te-pole').evaluate(node => node.getBoundingClientRect().toJSON());
+  await page.mouse.click(resting.x + resting.width / 2 + 10, resting.y);
   await expect(second).toHaveAttribute('aria-pressed', 'true');
   await chart.click({ position: { x: 5, y: 5 } });
   await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
@@ -3238,10 +3242,12 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           if (entry.key === null) {
             await expect(page.locator('[data-role=te-model-key]:enabled').filter({ hasText: /\S/ })).toHaveCount(0);
             await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
-            await expect(page.locator('[data-role=te-entry-hint]')).toHaveCount(0);
+            await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(locale === 'en' ? 'Models again = 3D' : '再按「模型」看立体');
+            await page.locator('[data-act=page3]').press('Enter');
+            await expect(chart).toHaveAttribute('data-view', 'wireframe');
+            await expect(chart.getByRole('button', { pressed: false })).toHaveCount(entry.hollow);
             await page.locator('[data-act=page3]').press('Enter');
             await expect(chart).toHaveAttribute('data-view', 'ladder');
-            await page.locator('[data-act=page3]').press('Enter');
           }
           if (entry.absent) await expect(chart.locator(`[data-model-id="${entry.absent}"]`)).toHaveCount(0);
           const verdict = page.locator('[data-role=te-verdict]');
@@ -3599,9 +3605,10 @@ for (const locale of ['en', 'zh-CN']) {
       }
     }
     await openEntry(page, entryNamed('quota-only'), locale);
-    await expect(page.locator('[data-role=te-entry-hint]')).toHaveCount(0);
+    await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(zh ? '再按「模型」看立体' : 'Models again = 3D');
     await page.locator('[data-act=page3]').press('Enter');
-    await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'ladder');
+    await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+    await expect(page.locator('[data-role=te-3d-hint]')).toHaveText(zh ? '点模型名单独看' : 'Press a name to single it out');
     await openEntry(page, entryNamed('all-subscriptions'), locale);
     await expect(page.locator('[data-role=te-entry-hint]')).toHaveText(zh ? /^转旋钮看/ : /^turn = /);
   });
