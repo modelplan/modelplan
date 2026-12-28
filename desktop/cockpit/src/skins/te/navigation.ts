@@ -5,8 +5,8 @@ import type { TEKey } from './input.js';
 import { tePageNames } from '../../strings/te/common.js';
 
 const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
-const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session;
-const rows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session]')]
+const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session ?? row.dataset.readingRow;
+const rows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session], [data-reading-row]')]
   .filter(row => !row.closest('.te-ghost') && getComputedStyle(row).visibility === 'visible');
 
 /** Where the way back leads, from the saved origin: "Back to Quota · All". Empty when there is none. */
@@ -28,16 +28,24 @@ function focusPick(c: TE, list: HTMLButtonElement[], next: HTMLButtonElement) {
   next.scrollIntoView({ block: 'nearest' });
 }
 
-/** Inside the native shell Tab steps between the chart and the open "More models" list before it leaves the glass. */
-export function pickerTab(c: TE, target: Element | null, reverse: boolean) {
-  const list = picks(c);
-  const inside = list.some(item => item === target);
-  if (!list.length || inside !== reverse) return false;
-  if (!reverse) focusPick(c, list, list.find(item => item.tabIndex === 0) ?? list[0]);
+/** The key that leads to the history permission in Settings, beside the chart or in its place. */
+const settingsOffer = (c: TE) => c.alerts ? null : c.top.querySelector<HTMLButtonElement>('.te-focused-consent [data-act=subscriptions]:not(:disabled)');
+
+/** Inside the native shell Tab steps through the chart, the permission key and the open "More models" list before it leaves the glass. */
+export function glassTab(c: TE, target: Element | null, reverse: boolean) {
+  const list = picks(c), pick = list.find(item => item === target) ?? list.find(item => item.tabIndex === 0) ?? list[0];
+  const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"]');
+  const offer = settingsOffer(c);
+  const stops = [point, offer, pick].filter(stop => !!stop);
+  const at = stops.findIndex(stop => stop === target);
+  // From the glass itself the arrows lead into the chart, and Tab to what stands beside it.
+  const next = at >= 0 ? stops[at + (reverse ? -1 : 1)] :
+    reverse || !list.length && target !== c.screen ? undefined : stops[point ? 1 : 0];
+  if (!next) return false;
+  if (next === pick) focusPick(c, list, next);
   else {
-    const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"]');
-    if (!point) return false;
-    point.focus();
+    c.root.dataset.kbdNav = '';
+    next.focus();
   }
   return true;
 }
@@ -114,7 +122,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     }
   }
   if (!c.alerts && c.screenPage === 0 && ['ArrowRight', 'ArrowLeft'].includes(event.key)) {
-    const row = target.closest<HTMLElement>('[data-lead]');
+    const row = target.closest<HTMLElement>('[data-lead], [data-reading-row]');
     const gap = target.closest<HTMLElement>('[data-act=quota-gap]');
     const origin = row ?? (target === c.screen || gap ? c.top : null);
     const gaps = origin ? [...origin.querySelectorAll<HTMLElement>('[data-act=quota-gap]:not(:disabled)')] : [];
@@ -191,14 +199,15 @@ function nameActions(c: TE) {
   }
 }
 
-/** The glass gets one Tab stop. Repainted rows keep the focus of the same reading. */
+/** The glass gets one Tab stop, and one more for the permission key or the list beside the chart. Repainted rows keep the focus of the same reading. */
 export function paintNavigation(c: TE, focused: boolean) {
   nameActions(c);
   const chart = !c.alerts && c.top.querySelector('[data-role=te-model-point][tabindex="0"]');
   const list = picks(c), pick = list.find(item => item === document.activeElement) ?? list[0];
+  const offer = settingsOffer(c);
   c.screen.tabIndex = chart || pick ? -1 : 0;
   for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) {
-    if (control !== chart) control.setAttribute('tabindex', '-1');
+    if (control !== chart && control !== offer) control.setAttribute('tabindex', '-1');
   }
   if (pick) pick.tabIndex = 0;
   if (!focused) return;

@@ -6,7 +6,7 @@ import { teHardwareWords } from '../../strings/te/hardware.js';
 import { ladderAngles } from './controls.js';
 import { effortMark } from './dot.js';
 import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
-import { pickerTab } from './navigation.js';
+import { glassTab } from './navigation.js';
 import type { TE } from './state.js';
 import { leverPosition } from './tape-push.js';
 
@@ -286,7 +286,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const { activeElement } = document;
     if (activeElement !== document.body && !c.screen.contains(activeElement)) return;
     event.preventDefault();
-    if (pickerTab(c, activeElement, event.shiftKey)) return;
+    if (glassTab(c, activeElement, event.shiftKey)) return;
     if (activeElement === document.body) { c.screen.focus({ preventScroll: true }); return; }
     if (activeElement instanceof HTMLElement) activeElement.blur();
     focusPart = undefined;

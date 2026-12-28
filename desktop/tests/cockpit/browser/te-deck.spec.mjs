@@ -478,8 +478,9 @@ for (const locale of ['en', 'zh-CN']) {
     for (const [index, target] of ['today', '7d'].entries()) {
       const row = rows.nth(index);
       await expect(row.locator('.te-home-window-label .te-lead-mark')).toBeVisible();
-      await page.keyboard.press('Home');
-      if (index) await page.keyboard.press('ArrowDown');
+      // The list scrolls, so its quota readings come first and the two usage links last.
+      await page.keyboard.press('End');
+      if (!index) await page.keyboard.press('ArrowUp');
       await expect(row).toBeFocused();
       const offset = await list.evaluate(node => node.scrollTop);
       await page.keyboard.press('Enter');
@@ -682,6 +683,24 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   expect(await windows.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').display)).toBe('none');
   await windows.focus();
   await expect(windows).toHaveCSS('outline-style', 'solid');
+  // #3295: the arrows walk every reading of the list, down to the usage links and back, and each stands whole in the glass.
+  await page.locator('[data-role=te-screen]').focus();
+  const stops = windows.locator('[data-reading-row], [data-lead]');
+  const count = await stops.count();
+  expect(count).toBe(account.windows.length + 2);
+  const whole = row => row.evaluate(node => {
+    const list = node.closest('[data-role=quota-home-window-scroll]').getBoundingClientRect(), box = node.getBoundingClientRect();
+    return box.top >= list.top - 1 && box.bottom <= list.bottom + 1;
+  });
+  for (let i = 0; i < count; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect(stops.nth(i)).toBeFocused();
+    expect(await whole(stops.nth(i)), 'row ' + i).toBe(true);
+  }
+  await page.keyboard.press('Home');
+  await expect(stops.first()).toBeFocused();
+  await expect(stops.first()).toHaveCSS('outline-style', 'solid');
+  expect(await whole(stops.first())).toBe(true);
 });
 
 // #3104: a one-time grant that has lapsed at the previewed instant is not chosen for the Usage column.
