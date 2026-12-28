@@ -144,7 +144,8 @@ extension G1SettingsJourneys {
         let sample = CockpitWindowController.arrivalFrame(flight, destination: target, time: 0.5)
         XCTAssertEqual(flight.keepsOutline, reduced)
         XCTAssertEqual(sample.opacity, reduced ? 0.5 : 0.883, accuracy: 0.001)
-        if reduced { XCTAssertEqual(sample.frame, target) }
+        // A Deck that grows out of a near Glance fades in at its place, without travel.
+        if flight.offset == .zero { XCTAssertEqual(sample.frame, target) }
         else { XCTAssertGreaterThan(sample.frame.midX, target.midX) }
         try picture(name, flight: (sample.frame, sample.opacity, flight.keepsOutline))
         try await g1Wait("the Deck settled") { self.arrived }
