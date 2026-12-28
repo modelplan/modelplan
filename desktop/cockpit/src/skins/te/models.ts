@@ -481,7 +481,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const [floorX, floorY] = tip ? at(tip, 0) : [0, 0];
     const pole = tip ? `<polyline class="te-pole" points="${number(floorX)},${number(floorY)} ${number(tipX)},${number(tipY)}"/>
       <ellipse class="te-floor" cx="${number(floorX)}" cy="${number(floorY)}" rx="6" ry="2.2"/>` : '';
-    const rocket = tip && !referenceEffort(key) ? `<g class="te-rocket of-${focus ? 'focus' : 'secondary'}" data-role="te-rocket" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
+    const rocket = tip && !referenceEffort(key) ? `<g class="te-rocket of-${focus ? 'focus' : 'secondary'}" data-role="te-rocket" data-chart-model="${models.indexOf(key)}" transform="translate(${number(tipX)} ${number(tipY - 9)}) scale(.9)" aria-hidden="true">
       <path d="M0-8.2C2.8-6.2 4.05-2.7 4.05 1.25V5.9H-4.05V1.25C-4.05-2.7-2.8-6.2 0-8.2Z"/>
       <path d="M-4.05 1.5-6.25 4.8V7L-4.05 6.1M4.05 1.5 6.25 4.8V7L4.05 6.1"/></g>` : '';
     const lines = runs(shown).map(run => path(run.map(point => at(point)))).join('');
@@ -491,7 +491,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       words.costAxis + ' ×' + number(target.cost / reference) + ' · ' + words.speed + ' ' +
       (target.speed === null ? words.noSpeed : number(target.speed * 60) + ' ' + words.speedUnit);
     const button = ` data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}"
-      data-cost="${target.cost}" tabindex="${focus || !focused && key === seriesData[0]!.key ? 0 : -1}" role="button" aria-pressed="${focus}" aria-label="${html(description)}"`;
+      data-cost="${target.cost}" tabindex="${focus || !selectedSeries && key === seriesData[0]!.key ? 0 : -1}" role="button" aria-pressed="${focus}" aria-label="${html(description)}"`;
     return { rocket, body: `<g class="${focus ? 'focus' : 'secondary'}"${key.unused && !focus ? ' data-catalogue=""' : ''}${button}>${pole}${lines}${nodes}${name}</g>` };
   });
   const levels = comparison.mode === 'levels';

@@ -2402,7 +2402,7 @@ function comparisonFixture(used, close = false) {
 
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   for (const locale of ['en', 'zh-CN']) {
-    test(`#4059 Models without history and All with eight subscriptions, ${finish} ${locale}`, async ({ page }) => {
+    test(`#4059 Models without history and All with eight subscriptions, ${finish} ${locale}`, async ({ page }, info) => {
       const out = process.env.COCKPIT_TE_VISUAL_OUT;
       if (out) await mkdir(out, { recursive: true });
       const deck = page.locator('[data-role=te-deck]');
@@ -2440,12 +2440,140 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           if (view === 'wireframe') {
             await expect(deck.locator('[data-role=te-3d-hint]')).toHaveText(locale === 'en' ? 'Press a name to single it out' : '点模型名单独看');
           }
-          if (out) await deck.screenshot({ path: join(out, `models-4059-${scope}-${view}-${finish}-${locale}-1x.png`), animations: 'disabled' });
+          const filename = `models-4059-${scope}-${view}-${finish}-${locale}-1x.png`;
+          const path = info.outputPath(filename);
+          await deck.screenshot({ path, animations: 'disabled' });
+          if (out) await deck.screenshot({ path: join(out, filename), animations: 'disabled' });
+          expect(readFileSync(path).length).toBeGreaterThan(0);
         }
       }
     });
   }
 }
+
+test('#4059 D1 a subscription waiting for history permission keeps its chart and Settings action in both languages', async ({ page }) => {
+  const data = comparisonFixture(2);
+  data.details.recentSessions = [];
+  data.history.coverage = 'unavailable';
+  data.history.subscriptions = [];
+  data.history.providerHistory = [{ tool: data.projection.rows[0].id, availability: 'consent_required' }];
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  const chart = page.locator('svg[data-role=te-effort-map]');
+  const settings = page.locator('[data-role=te-screen] [data-act=subscriptions]');
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.locator('[data-act="0"]').press('Enter');
+  for (const locale of ['en', 'zh-CN']) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    for (const view of ['ladder', 'wireframe']) {
+      await expect(chart).toHaveAttribute('data-view', view);
+      await expect(chart.getByRole('button')).toHaveCount(4);
+      expect(await chart.getByRole('button').evaluateAll(nodes => nodes.map(node => node.dataset.modelId).sort()))
+        .toEqual(['comparison-0', 'comparison-2', 'comparison-4', 'comparison-6']);
+      await expect(settings).toHaveText(locale === 'en' ? 'Subscriptions' : '订阅管理');
+      await expect(settings.locator('..').locator('p')).toHaveText(locale === 'en' ? 'Allow local history in Settings' : '请在设置中允许读取本地历史');
+      await expect(settings).toBeVisible();
+      expect(await settings.evaluate(button => {
+        const line = button.parentElement.getBoundingClientRect();
+        const chart = document.querySelector('svg.te-effort-map').getBoundingClientRect();
+        const glass = button.closest('.te-screen').getBoundingClientRect();
+        return line.top >= chart.bottom && line.right <= glass.right - 4 && line.bottom <= glass.bottom - 4;
+      })).toBe(true);
+      await settings.click();
+      await expect(chart).toHaveAttribute('data-view', view);
+      await page.locator('[data-act=page3]').press('Enter');
+    }
+  }
+});
+
+test('#4059 D2 Tab reaches the first plotted model when the unlisted key is lit', async ({ page }) => {
+  await openOwnerModels(page, teEdgeFixture('models-unlisted'), 'day', 'today');
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await page.locator('[data-act=model1]').press('Enter');
+  await expect(page.locator('.te-lower .te-unlisted')).toBeVisible();
+  await models.press('Enter');
+  const chart = page.locator('svg[data-view=wireframe]');
+  const buttons = chart.getByRole('button');
+  await expect(chart.locator('[tabindex="0"]')).toHaveCount(1);
+  await page.locator('[data-act=alerts]').focus();
+  await page.keyboard.press('Tab');
+  await expect(buttons.first()).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  const next = chart.locator('[role=button]:focus');
+  await expect(next).not.toHaveAttribute('data-model-id', await buttons.first().getAttribute('data-model-id'));
+  const id = await next.getAttribute('data-model-id');
+  await page.keyboard.press('Enter');
+  await expect(chart.locator(`[data-model-id="${id}"]`)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('#4059 D3 pressing the nose of a rocket chooses its model and pressing again clears it', async ({ page }) => {
+  await openOwnerModels(page, comparisonFixture(5));
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await models.press('Enter');
+  const chart = page.locator('svg[data-view=wireframe]');
+  const other = chart.locator('[data-model-id=comparison-2]');
+  const pressNose = async rocket => {
+    await still(page);
+    const nose = await rocket.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + 1;
+      const nearby = [...node.closest('svg').querySelectorAll('[data-model-id=comparison-2] text')].filter(text => {
+        const { left, right, top, bottom } = text.getBoundingClientRect();
+        return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom)) <= 12;
+      });
+      return { x, y, hit: document.elementFromPoint(x, y)?.closest('.te-rocket') === node,
+        nearby: nearby.map(text => text.textContent) };
+    });
+    expect(nose.hit, JSON.stringify(nose)).toBe(true);
+    if (await rocket.evaluate(node => node.classList.contains('of-secondary'))) expect(nose.nearby).toEqual([]);
+    await page.mouse.click(nose.x, nose.y);
+  };
+  await pressNose(chart.locator('.te-rocket.of-secondary').nth(1));
+  await expect(other).toHaveAttribute('aria-pressed', 'true');
+  await pressNose(chart.locator('.te-rocket.of-focus'));
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
+});
+
+test('#4059 D4 the 3D name and both hints fit the glass in English and Chinese', async ({ page }) => {
+  const { data } = ownerModels();
+  data.details.recentSessions[0].effort = 'low';
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  const models = page.locator('[data-act=page3]');
+  await models.press('Enter');
+  await models.press('Enter');
+  for (const locale of ['en', 'zh-CN']) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await still(page);
+    const head = page.locator('.te-compare-head');
+    await expect(head.locator('.te-compare-name')).toHaveText('Luna 6');
+    await expect(head.locator('.te-badge')).toContainText('L');
+    await expect(head.locator('[data-role=te-3d-hint]')).toBeVisible();
+    expect(await head.evaluate(node => {
+      const edge = node.closest('.te-screen').getBoundingClientRect().left + 4 + 442;
+      return [...node.children].filter(child => child.scrollWidth > child.clientWidth + 1 ||
+        child.getBoundingClientRect().right > edge + .5).map(child => ({
+        text: child.textContent, width: child.clientWidth, needed: child.scrollWidth, excess: child.getBoundingClientRect().right - edge,
+      }));
+    }), locale).toEqual([]);
+  }
+});
+
+test('#4059 the current low speed marker stays inside the right text edge in both languages', async ({ page }) => {
+  const { data } = ownerModels();
+  data.details.recentSessions[0].effort = 'low';
+  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  await page.locator('[data-act=page3]').press('Enter');
+  await page.locator('[data-act=page3]').press('Enter');
+  for (const locale of ['en', 'zh-CN']) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await still(page);
+    const mark = page.locator('[data-role=comparison-now]').last();
+    await expect(mark).toHaveText(locale === 'en' ? 'now L' : '当前 L');
+    expect(await mark.evaluate(node => node.getBoundingClientRect().right -
+      node.closest('.te-screen').getBoundingClientRect().left), locale).toBeLessThanOrEqual(446.5);
+  }
+});
 
 test('#4059 in 3D arrows walk the models and Return chooses or leaves the focused one', async ({ page }) => {
   await openOwnerModels(page, comparisonFixture(2));
@@ -2488,7 +2616,7 @@ test('#4059 in 3D name and point presses win over empty space, and a drag keeps 
   const name = await second.locator('.model-name').evaluate(node => node.getBoundingClientRect().toJSON());
   await page.mouse.click(name.x + name.width / 2, name.y + name.height / 2);
   await expect(second).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('[data-role=te-3d-hint]')).toHaveText('Press an empty place for all models');
+  await expect(page.locator('[data-role=te-3d-hint]')).toHaveText('Empty area = all');
   await still(page);
   const point = await second.locator('circle').first().evaluate(node => node.getBoundingClientRect().toJSON());
   const x = point.x + point.width / 2, y = point.y + point.height / 2;

@@ -30,7 +30,7 @@ export const teModelWords = {
     current: "Now ", view3D: "3D", ladderLegend: "Ability × relative cost",
     wireframeLegend: "Floor: cost × speed · height: ability", frontier: "Best value",
     compareHint: "Turn to compare", see3D: "Turn to compare · Models again = 3D", seeFlat: "Turn to compare · Models again = flat",
-    singleOut: 'Press a name to single it out', seeAll: 'Press an empty place for all models',
+    singleOut: 'Press a name to single it out', seeAll: 'Empty area = all',
     recommended: 'Recommended ', recommendedMark: 'Recommended ', recommendedDisplay: 'Recommended', recommendedNote: 'rec.',
     previewDisplay: 'Try', emptyModelDisplay: 'Model', currentDisplay: 'now',
     knobHint: {

@@ -543,6 +543,9 @@ export function wireInput(c: TE) {
     if (!svg || !(event.target instanceof Element) || !svg.contains(event.target)) return;
     const direct = event.target.closest('[data-act]');
     if (direct && direct !== svg) return;
+    // Rockets paint behind the series. Their noses belong to their own model even beyond the pole's hit area.
+    const rocket = event.target.closest<SVGElement>('[data-chart-model]');
+    if (rocket) return 'chart-model:' + rocket.dataset.chartModel;
     const solid = svg.dataset.view === 'wireframe';
     const radius = 12 * svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
     let nearest: SVGElement | undefined, best = solid ? Math.max(12, radius) : radius;

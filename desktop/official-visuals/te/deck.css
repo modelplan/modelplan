@@ -612,7 +612,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
 .te-deck .te-comparison em { position:absolute; top:57.01px; left:var(--te-baseline-position); transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
 /* A long recommendation label stays in its column even when the reference cell is near either edge. */
-.te-deck .te-comparison em.te-recommended-basis {
+.te-deck .te-comparison em.te-recommended-basis, .te-deck .te-comparison > div:last-child em {
   transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
@@ -856,6 +856,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top) .te-map-waiting { position:absolute; right:5px; bottom:0; max-width:190px; margin:0;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:13px }
 .te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
+.te-deck .te-effort-map:has(+ .te-focused-consent) { height:164px }
+.te-deck .te-effort-map + .te-focused-consent { min-height:28px; font-size:11px }
+.te-deck .te-effort-map + .te-focused-consent p { margin:0 }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 /* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */
 .te-deck .te-effort-map .guide { stroke:#1e1e20 }
@@ -888,6 +891,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) .secondary .model-name { fill:var(--te-ink) }
 .te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) .secondary > polyline { stroke-dasharray:none; stroke-width:1.6 }
 .te-deck [data-role=te-3d-hint] { flex:none; margin-left:auto; color:var(--te-muted); font:500 10px/15px var(--te-font) }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2.te-compare-head:has([data-role=te-3d-hint]) { margin-right:1px }
+.te-deck .te-compare-head small + [data-role=te-3d-hint] { margin-left:0 }
 .te-deck .te-effort-map tspan.star { fill:var(--te-accent); font-weight:700 }
 
 .te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
