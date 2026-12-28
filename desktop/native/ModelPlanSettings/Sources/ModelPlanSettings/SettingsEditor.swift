@@ -5,6 +5,7 @@ import ModelPlanDock
 public enum TESurfaceEdit: Sendable {
     case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), runLamp(TERunLamp), tourSeen(Bool)
     case dismissSubscription(String, Bool)
+    case removedSubscription(String, Bool)
 
     static let keys: Set<SettingKey> = [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .teRunLamp]
 
@@ -33,6 +34,10 @@ public enum TESurfaceEdit: Sendable {
             var dismissed = Set(preferences.te.dismissedSubscriptions ?? [])
             if dismiss { dismissed.insert(key) } else { dismissed.remove(key) }
             preferences.te.dismissedSubscriptions = dismissed.isEmpty ? nil : dismissed.sorted()
+        case .removedSubscription(let tool, let removed):
+            var tools = Set(preferences.te.removedSubscriptions ?? [])
+            if removed { tools.insert(tool) } else { tools.remove(tool) }
+            preferences.te.removedSubscriptions = tools.isEmpty ? nil : tools.sorted()
         }
     }
 }

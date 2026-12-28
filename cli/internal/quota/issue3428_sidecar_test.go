@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
@@ -24,6 +25,13 @@ func recordSubscriptions(t *testing.T, feeds ...subscriptionFeed) string {
 	t.Helper()
 	testenv.IsolateHome(t)
 	t.Setenv("MODELPLAN_HISTORY", "")
+	// Keep the runtime grant explicit when withdrawing the saved-login extension.
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		s.Scopes[consent.ScopeCodexRuntimeUsage] = consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	cache := t.TempDir()
 	report := quota.Report{Accounts: []quota.Account{{Source: "claude-code", Plan: "max", Windows: []quota.Window{a01Window("weekly", 5, a01Now, "")}}}}
 	for _, f := range feeds {
