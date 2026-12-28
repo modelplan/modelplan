@@ -198,10 +198,29 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
       if (named.length && !named.some(required)) continue;
       const testPath = /\/[^/]*Tests\//.test(f);
       if (!named.length && !testPath) continue;
-      const extensions = !named.length && /\bextension\s+\w+/.test(active) ? testCases(active) ?? [] : [];
-      for (const [name] of extensions) if (required(name)) candidates.push(name);
-      if (named.length || /Tests\.swift$/.test(f) || extensions.length) {
+      const extensions = !named.length && /\bextension\s+\w+/.test(active) ? testCases(active) : [];
+      if (extensions === null) {
+        // Unsupported literals leave the case names unknown. Only an already
+        // selected XCTest class can supply evidence for this extension.
+        for (const [, name] of active.matchAll(/\bextension\s+(\w+)/g)) candidates.push(name);
+      } else {
+        for (const [name] of extensions) if (required(name)) candidates.push(name);
+      }
+      if (named.length || /Tests\.swift$/.test(f) || extensions === null || extensions.length) {
         changedTests.set(f, { candidates, trustedFlags, extensions });
+      }
+    }
+    // AppIntegration reads only touched files. A scanned extension with test
+    // methods touches its owning class even when the declaration is elsewhere.
+    if (limited) {
+      const owners = new Set([...changedTests.values()].filter((item) => item.extensions?.length)
+        .flatMap((item) => item.candidates.filter((name) => !classes.has(name))));
+      if (owners.size) {
+        for (const f of swift) {
+          if (sources.has(f)) continue;
+          const { active } = runnableSource(read(f), flags, false);
+          for (const name of testClasses(active)) if (owners.has(name)) classes.add(name);
+        }
       }
     }
     function* packageSources() {
@@ -219,8 +238,10 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
       if (selected.length) {
         // The class cap defers the whole run, never an empty file.
         if (mode === "build-tests") continue;
-        const cases = extensions.filter(([name]) => classes.has(name)).map(([name, method]) => `${name}/${method}`);
-        evidence.push({ file, classes: selected, ...(cases.length ? { cases } : {}) });
+        const cases = extensions?.filter(([name]) => classes.has(name)).map(([name, method]) => `${name}/${method}`);
+        evidence.push({ file, classes: selected, ...(cases?.length ? { cases } : {}) });
+      } else if (extensions === null) {
+        evidence.push({ file, warning: "could not be scanned" });
       } else if (candidates.length && candidates.every((c) => excluded.includes(c))) {
         evidence.push({ file, excluded: "trusted capture skips" });
       } else if (!candidates.length && trustedFlags?.length) {

@@ -95,6 +95,9 @@ with open(log) as f:
         results.update((name, f"{name}/{method}"))
 missing = False
 for item in files:
+    if "warning" in item:
+        print(f"::warning::{item['file']} {item['warning']}")
+        continue
     if "excluded" in item:
         print(f"{item['file']}: {item['excluded']}")
         continue

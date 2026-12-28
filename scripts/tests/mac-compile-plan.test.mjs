@@ -191,14 +191,41 @@ for (const guard of ["DEBUG && os(macOS)", "canImport(AppKit) // comment"]) {
   });
 }
 
+test("#4079: PluginBridgeTests uses class evidence when raw strings prevent a case scan", () => {
+  const pkg = "desktop/native/ModelPlanCockpitWeb";
+  const dir = `${pkg}/Tests/ModelPlanCockpitWebTests`;
+  const file = `${dir}/PluginBridgeTests.swift`;
+  const paths = [`${pkg}/Package.swift`, file, `${dir}/BridgeTests.swift`];
+  const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+  const rows = plan([file], paths, read);
+  for (const [row] of [rows, forHosted(rows)]) {
+    assert.equal(row.filter, "BridgeTests");
+    assert.deepEqual(row.evidence, [{ file, classes: ["BridgeTests"] }]);
+  }
+});
+
+test("#4079: a scanned AppIntegration extension selects its declared owner and its own cases", () => {
+  const dir = `${AI}/Tests/ModelPlanAppIntegrationTests`;
+  const file = `${dir}/EngineSettingsContextOwnerTestTests.swift`;
+  const paths = [`${AI}/Package.swift`, file, `${dir}/CommunityCockpitEntryTests.swift`];
+  const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+  const [row] = forHosted(plan([file], paths, read));
+  assert.equal(row.filter, "CommunityCockpitEntryTests");
+  assert.deepEqual(row.evidence, [{ file, classes: ["CommunityCockpitEntryTests"],
+    cases: ["CommunityCockpitEntryTests/testOwnerTestBuildShowsItsCliVersionInAbout"] }]);
+});
+
 test("#4079: a changed test file with no selection fails even beside a selected class", () => {
   for (const pkg of [AI, "desktop/native/Sub"]) {
     const file = `${pkg}/Tests/EmptyTests.swift`;
     const sibling = `${pkg}/Tests/OtherTests.swift`;
     const inputs = { [`${pkg}/Package.swift`]: "", [file]: "import XCTest",
       [sibling]: "final class OtherTests: XCTestCase { func testOther() {} }" };
-    for (const changed of [[file], [file, sibling]]) {
-      assert.throws(() => plan(changed, Object.keys(inputs), (f) => inputs[f]), { message: new RegExp(file) });
+    for (const source of ["import XCTest", "extension OtherTests { func helper() {} }"]) {
+      inputs[file] = source;
+      for (const changed of [[file], [file, sibling]]) {
+        assert.throws(() => plan(changed, Object.keys(inputs), (f) => inputs[f]), { message: new RegExp(file) });
+      }
     }
   }
 });

@@ -72,6 +72,22 @@ for (const hosted of [false, true]) {
   });
 }
 
+test("#4079: an unscannable extension without a selected owner warns with its path", () => {
+  const pkg = "desktop/native/Sub";
+  const file = `${pkg}/Tests/UnknownTests.swift`;
+  const inputs = {
+    [`${pkg}/Package.swift`]: "",
+    [file]: 'extension UnknownTests { func testValue() { let value = """\ntext\n""" } }',
+    [`${pkg}/Tests/Suite.swift`]: "final class Suite: XCTestCase { func testOriginal() {} }",
+  };
+  const rows = forHosted(plan([file], Object.keys(inputs), (f) => inputs[f]));
+  const d = setupTests("filter", `echo "Test Case '-[SubTests.Suite testOriginal]' passed (0.1 seconds)."`);
+  fs.writeFileSync(path.join(d, "plan.tsv"), toTsv(rows) + "\n");
+  const result = run(d, { PHASE: "test" });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /::warning::.*UnknownTests\.swift.*could not be scanned/);
+});
+
 test("#4079: an extension needs its own result even when another method of the class passed", () => {
   const pkg = "desktop/native/Sub";
   const file = `${pkg}/Tests/AdditionalTests.swift`;
