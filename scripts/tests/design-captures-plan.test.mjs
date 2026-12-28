@@ -96,7 +96,7 @@ test("the 2404 scenarios run both opt-in captures from the head's harness and re
   const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
-  const retry = ["subscriptions-retry", "subscriptions-manager-retry"].flatMap((surface) =>
+  const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
   assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]

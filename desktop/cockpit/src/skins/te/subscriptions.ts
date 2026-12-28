@@ -18,7 +18,7 @@ type Tool = {
   id: string; name: string; plan: string; last: string; location: string; attached: boolean;
   localLocation?: string; routeFacts?: string[];
   status: typeof states[number]; routes: Route[]; actions: Action[];
-  activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; age?: string; metered?: boolean;
+  activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; held?: boolean; age?: string; metered?: boolean;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
   permissionNotice?: boolean;
   /** False on a dismissed row whose reading is not paused. */
@@ -60,6 +60,7 @@ export function validSubscriptions(value: Record<string, unknown>) {
       (tool.activeRoute === undefined || oneOf(tool.activeRoute, routes)) &&
       (tool.reason === undefined || bounded(tool.reason, 64)) && (tool.reasonLabel === undefined || bounded(tool.reasonLabel, 180)) &&
       (tool.notice === undefined || bounded(tool.notice, 180)) &&
+      (tool.held === undefined || typeof tool.held === 'boolean') &&
       (tool.permissionNotice === undefined || typeof tool.permissionNotice === 'boolean') &&
       (tool.age === undefined || bounded(tool.age, 64)) && (tool.metered === undefined || typeof tool.metered === 'boolean') &&
       Array.isArray(tool.routes) && tool.routes.length <= routes.length && tool.routes.every((route: unknown) => oneOf(route, routes)) &&
@@ -165,30 +166,33 @@ export function subscriptionPanel(post: (message: string) => void) {
       (attached.length ? attached.map(tool => {
         const primary = tool.dismissed ? undefined : actionFor(tool);
         const replaces = !!tool.keyRefused;
-        const selected = expanded === tool.id || pending?.id === tool.id;
+        const selected = !tool.held && (expanded === tool.id || pending?.id === tool.id);
         const signIn = tool.status === 'signed-out';
         const declared = isDeclared(tool);
         const hidden = tool.dismissed === true && !declared;
-        const status = hidden ? tool.hidden === false ? words.hiddenOnly : words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
+        // #3344: only a held press keeps this row. Nothing is known of the tool yet, so it names no state and no route.
+        const held = tool.held === true && !hidden;
+        const status = held ? '' : hidden ? tool.hidden === false ? words.hiddenOnly : words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
           tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] :
             tool.status !== 'reading' ? stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
-        const plate = hidden || tool.status === 'reading' || tool.status === 'stopped' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
+        const plate = held || hidden || tool.status === 'reading' || tool.status === 'stopped' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         // A Retry answer shares the state column with the old reading. Keep its time visible.
         const lastRead = !hidden && tool.notice && !tool.permissionNotice && tool.last && tool.status === 'failed'
           ? `<small>${html(words.last)} ${html(tool.last)}</small>` : '';
         const currentRoute = tool.activeRoute ?? tool.routes[0];
-        const routeLabel = declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
+        const routeLabel = held ? '' : declared ? tool.location : currentRoute ? routeName(currentRoute) : words.noRoute;
         // Prototype row: grip, display checkbox, brand mark and name on one line.
         const handle = tool.actions.includes('move') ? `<button type="button" class="te-sub-grip" draggable="true" data-sub-move="${html(tool.id)}"
           aria-label="${html(words.move.replace('{name}', () => tool.name))}"></button>` : '<span></span>';
         const toggle = hidden ? 'restore' : 'dismiss';
         const visible = tool.actions.includes(toggle) ? `<button type="button" class="te-sub-check" role="checkbox" aria-checked="${!hidden}"
           data-sub-action="${toggle}" data-sub-id="${html(tool.id)}" aria-label="${html((hidden ? words.showRow : words.hideRow).replace('{name}', () => tool.name))}"></button>` : '<span></span>';
-        const summary = `<button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
-            aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>
-            <span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}
-            ${nameHTML([tool.plan, routeLabel].filter(Boolean).join(' · '), 'small')}</span>
+        const identity = `<span class="te-sub-mark">${brand(tool.tool ?? tool.id, tool.name)}</span><span class="te-sub-name">${nameHTML(tool.name, 'b')}
+            ${nameHTML([tool.plan, routeLabel].filter(Boolean).join(' · '), 'small')}</span>`;
+        // A kept row has nothing to open.
+        const summary = held ? `<span class="te-sub-summary">${identity}</span>` : `<button type="button" class="te-sub-summary" data-sub-action="expand" data-sub-id="${html(tool.id)}"
+            aria-expanded="${selected}"${selected ? ` aria-controls="te-sub-${html(tool.id)}"` : ''}>${identity}
           </button>`;
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
