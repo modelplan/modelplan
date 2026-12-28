@@ -313,7 +313,6 @@
 - 操作：Point at each band
 - 不能出现：Included use before the reset
 - 出处：#3829
-- 代码与设计不同处：With paid extra use, main shows one included band across all 30 days, including the five days before the reset.
 
 ## 31. announced-reset
 

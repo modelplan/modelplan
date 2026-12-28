@@ -60,7 +60,8 @@ import ModelPlanWire
         var all: [Element] = []
         if let single = surface.single {
             let spoken = single.windows.map {
-                [local($0.name), local($0.value) + local($0.unit), local($0.period), local($0.detail), local($0.pace)]
+                [local($0.name), local($0.value) + local($0.unit), local($0.period), local($0.detail), local($0.pace),
+                 single.spokenRead.map(local) ?? ""]
             } + (single.reserve.map { [[local($0.name), local($0.value), local($0.expiry)]] } ?? [])
             for (index, words) in spoken.enumerated() {
                 all.append(Element(target: .row("\(single.memberId)#\(index)"), frame: rowFrame(index),
@@ -70,7 +71,7 @@ import ModelPlanWire
             }
         } else {
             for (index, row) in rows.enumerated() {
-                all.append(Element(target: target(row, index), frame: rowFrame(index), spoken: local(row.spoken), action: Self.action(row),
+                all.append(Element(target: target(row, index), frame: rowFrame(index), spoken: local(row.spoken), action: Self.action(row, index: index),
                                    tooltip: row.tooltip.map(local)))
             }
         }
@@ -129,10 +130,10 @@ import ModelPlanWire
 
     private static let consentPrefix = "consent:"
 
-    static func action(_ row: WireSurfaceRow) -> TEGlanceAction? {
+    private static func action(_ row: WireSurfaceRow, index: Int) -> TEGlanceAction? {
         switch row.kind {
         // Its subscriptions are on the Deck: the Glance does not turn pages (D935).
-        case .rest: return .route(.glanceToDeck)
+        case .rest: return .route(.glanceMore(index))
         case .add: return .addSubscription
         case .reading, .front: return nil
         default:

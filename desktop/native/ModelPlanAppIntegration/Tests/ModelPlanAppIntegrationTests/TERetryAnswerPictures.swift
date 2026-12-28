@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #3344 and #3410: two signed-out rows and a retry in progress after a timed-out reading.
+// #3344 and #3410: two signed-out rows and a retry in progress after a timed-out reading, plus six held presses.
 // It is the app's own panel: the native frame, the page of the official web build, and the rows
 // that TEManagedSubscriptions makes of the real answers. Silver and black, English and Chinese, 2x.
 import AppKit
@@ -33,10 +33,12 @@ import ModelPlanWire
         defer { app.appearance = appearance }
         for (finish, theme) in [("silver", "day"), ("black", "night")] {
             app.appearance = NSAppearance(named: theme == "night" ? .darkAqua : .aqua)
-            for (language, suffix) in [(SettingsLanguage.english, "en"), (.chinese, "zh")] {
+            for (held, language, suffix) in [false, true].flatMap({ held -> [(Bool, SettingsLanguage, String)] in
+                [(held, .english, "en"), (held, .chinese, "zh")]
+            }) {
                 let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
                 defer { panel.close() }
-                var state = try await answeredRows(language)
+                var state = try await answeredRows(language, held: held)
                 state["version"] = 1; state["locale"] = language.rawValue; state["theme"] = theme
                 state["reduceMotion"] = true; state["appearance"] = "system"; state["motion"] = "system"; state["contrast"] = false
                 state["channel"] = "stable"; state["canUpdate"] = false; state["keySounds"] = false; state["haptics"] = true
@@ -51,10 +53,12 @@ import ModelPlanWire
                 let time = TEDiagnosticsSection.readTime(try XCTUnwrap(reading.subscription.observedAt))
                 expected.append((language == .english ? "Last read " : "上次读到 ") + time)
                 expected.append(reading.notice.short.value(language))
+                if held { expected = RetryNotice.Wait.allCases.map { RetryNotice.waiting($0).short.value(language) } }
                 try await wait(for: expected, in: web)
                 let drawn = try await snapshot(web)
                 try picture(of: window, web: web, page: drawn)
-                    .write(to: out.appendingPathComponent("subscriptions-manager-retry-\(finish)-\(suffix).png"))
+                    .write(to: out.appendingPathComponent("subscriptions-manager-retry-\(held ? "held-" : "")\(finish)-\(suffix).png"))
+                if held { continue }
                 // #3831: use the same host and page with the manager's answer to a confirmed stop.
                 let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
                 for (result, error) in [("refused", refused), ("unknown", .interrupted(.outcomeUnknown))] {
@@ -180,17 +184,22 @@ import ModelPlanWire
         return try VerifiedCockpitBundle(root: built, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
     }
 
-    /// Kiro waits for a time, Cursor's press got no reply, Codex is retrying after a timeout.
-    private static func answeredRows(_ language: SettingsLanguage) async throws -> [String: Any] {
+    /// The panel's rows as the app sends them: Kiro waits for a time, Cursor's press got no reply, Codex retries after a timeout. `held`:
+    /// six tools whose reads failed, each with one of the notes of a held press.
+    private static func answeredRows(_ language: SettingsLanguage, held: Bool) async throws -> [String: Any] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("te-retry-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         func signedOut(_ tool: String, _ name: String) -> SettingsSubscription {
             SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable, causeCode: "not_signed_in", tool: tool)
         }
+        let failed = [("kiro", "Kiro"), ("cursor", "Cursor"), ("copilot", "GitHub Copilot"), ("codex", "Codex"), ("claude", "Claude"),
+                      ("antigravity", "Antigravity")]
         var context = SettingsPageContext()
         let reading = try Self.reading()
-        context.subscriptions = [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"), reading.subscription]
+        context.subscriptions = held ? failed.map { item in
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
+        } : [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"), reading.subscription]
         let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
         try await editor.store.update { $0.language = language }
         await editor.reload()
@@ -199,6 +208,10 @@ import ModelPlanWire
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
         entry.controller.onRetryTool = { _ in }
+        if held {
+            for (item, wait) in zip(failed, RetryNotice.Wait.allCases) { entry.controller.setRetryNotice(RetryNotice.waiting(wait), tool: item.0) }
+            return TEManagedSubscriptions(entry: entry, editor: editor, focus: nil).snapshot()
+        }
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
         let pressed = try XCTUnwrap(answer.until).addingTimeInterval(-240)

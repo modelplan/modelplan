@@ -1,0 +1,1 @@
+Glance now opens the Deck on the page containing the first subscription beyond its last named row. When an alert arrives while the list is open, the closing hint reflects that the new alert stays unread.
