@@ -100,15 +100,24 @@ test('a path with nothing to select has no status line unless a choice is saved 
   assert.equal(drawn(false, 'unset'), true);
 });
 
-test('a disabled window link is dimmed once: only where it paints its own ink (#3404)', () => {
+test('AppKit dims the disabled licences link once (#3404)', () => {
   const swift = native('ModelPlanTEShell/Sources/ModelPlanTEShell/TEWindowText.swift');
   const link = swift.slice(swift.indexOf('final class TEWindowLink'));
-  const rule = found(link, /didSet \{ alphaValue = (.+); needsDisplay = true \}/).replace('P.disabledControlOpacity', 'dimmed');
-  const alpha = (isEnabled, drawn) => run(rule, { isEnabled, drawn, dimmed: 'dimmed' });
-  assert.equal(alpha(false, true), 'dimmed');
-  assert.equal(alpha(false, false), 1, "AppKit's link takes the system's disabled colour");
-  assert.equal(alpha(true, true), 1);
-  assert.equal(alpha(true, false), 1);
+  assert.match(link, /final class TEWindowLink: NSButton/);
+  assert.match(link, /setAccessibilityRole\(\.link\)/);
+  assert.doesNotMatch(link, /alphaValue|disabledControlOpacity|override (?:func draw|var isEnabled)/);
+  const page = native('ModelPlanTEShell/Sources/ModelPlanTEShell/TESettingsPage.swift');
+  assert.match(page, /if control is TEWindowReadout \{ control\.alphaValue =/);
+  assert.equal(page.match(/alphaValue/g).length, 1, 'only readouts get a separate opacity');
+
+  const about = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEAboutSection.swift');
+  const button = found(about, /notices\.isEnabled = (.+)/);
+  const row = found(about, /id: "licenses".*controls: \[notices\], enabled: (.+)\)\)/);
+  for (const isEmpty of [true, false]) {
+    const names = { c: { licenseNotices: { isEmpty } } };
+    assert.equal(run(button, names), !isEmpty);
+    assert.equal(run(row, names), !isEmpty);
+  }
 });
 
 test("an API account's key field is its one Add key, and is not optional (#3404)", () => {

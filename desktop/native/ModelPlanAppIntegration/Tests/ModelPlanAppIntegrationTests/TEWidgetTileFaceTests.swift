@@ -466,7 +466,7 @@ import XCTest
 
     /// Today's spend of a pay-as-you-go account stands in the engine's row with its word, and VoiceOver says it.
     func testATileWithTodaysSpendShowsAndSaysThatAmount() throws {
-        let (surface, _) = try Self.widget("tile-paid-api")
+        let surface = try teWidgetScene("spent_today")
         let row = try XCTUnwrap(surface.rows.first { $0.label.en == "today" })
         for chinese in [true, false] {
             let face = face(surface, chinese: chinese), value = chinese ? row.value.zh : row.value.en

@@ -145,21 +145,17 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   assert.equal(plan("", registry).npm, false);
 });
 
-test("the 2404 scenarios run both opt-in captures from the head's harness and require their pictures", () => {
-  const p = plan("Design-captures: 2404-te-settings-pages, 2404-te-window-frames", registry);
+test("the 2404 Settings pages run from the head's harness and require their pictures", () => {
+  const p = plan("Design-captures: 2404-te-settings-pages", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
-  const [pages, frames] = p.scenarios;
+  const [pages] = p.scenarios;
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2404.swift";
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
-  for (const s of [pages, frames]) {
-    assert.deepEqual(s.harnessFiles, [file]);
-    const [type, method] = s.filter.split("/");
-    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
-  }
-  // Each capture test reads its own variable; the workflow only sets MODELPLAN_DESIGN_CAPTURE_OUT.
-  for (const needle of ["TEGeneralSectionTests/testCaptureGeneralWhenRequested", 'writingTo: "TEGENERAL_OUTPUT"',
-    "TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested", 'writingTo: "TESHELL_WINDOW_FRAME_OUTPUT"']) {
+  assert.deepEqual(pages.harnessFiles, [file]);
+  const [type, method] = pages.filter.split("/");
+  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), pages.filter);
+  for (const needle of ["TEGeneralSectionTests/testCaptureGeneralWhenRequested", 'writingTo: "TEGENERAL_OUTPUT"']) {
     assert.ok(harness.includes(needle), needle);
   }
   const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
@@ -175,8 +171,6 @@ test("the 2404 scenarios run both opt-in captures from the head's harness and re
   const nativeAnswers = ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)));
   assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry, ...nativeAnswers]);
-  assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
-    .map((name) => `${name}.png`));
 });
 
 test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both finishes and languages", () => {
@@ -326,7 +320,7 @@ test("the widget state scenario names a test of its harness, and every picture t
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 22, 6]);
+  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 21, 6]);
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
@@ -793,8 +787,9 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
   pictures.push("settings-subs-nine-silver-en-US.png");
-  const sections = ["general", "appearance", "widget", "subs", "models", "privacy", "diag", "about", "notify"];
-  pictures.push(...sections.flatMap((name) => ["silver", "black"].map((finish) => `system-${name}-${finish}-en-US.png`)));
+  assert.ok(source.includes("TEWindowFrame.Finish.allCases"));
+  assert.ok(source.includes("finish == .black ? .darkAqua : .aqua"));
+  assert.ok(source.includes('key: "section-notify"'));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
 

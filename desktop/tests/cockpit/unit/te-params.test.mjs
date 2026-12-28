@@ -113,14 +113,14 @@ test('#2981: one light: every part reads the same direction and the same fall, a
   assert.doesNotMatch(shader, /"(deck|mill|lcd\.mill|pocket\.mill|hull\.(edge|cut))\./);
 });
 
-test('#2981: Glance, the edge widget and the Settings windows wear the metal of the Deck and change values only', () => {
+test('#2981: Glance and the edge widget share the Deck material. Settings uses system chrome (#4039)', () => {
   const hull = JSON.parse(readFileSync(resolve(VISUALS, 'deck-scene.source.json'), 'utf8')).hull, out = build(table());
-  const allowed = { glance: ['fall.across', 'fall.depth', 'fall.reach'], widget: ['edge.cornerRun', 'edge.crestWidth', 'fall.across', 'fall.depth'],
-    window: ['fall.across', 'fall.depth'] };
+  const allowed = { glance: ['fall.across', 'fall.depth', 'fall.reach'], widget: ['edge.cornerRun', 'edge.crestWidth', 'fall.across', 'fall.depth'] };
   for (const theme of ['silver', 'black']) {
     const scene = JSON.parse(out[theme + 'Scene']);
     assert.ok(!('compact' in scene));
-    assert.deepEqual(Object.keys(scene.surfaces).sort(), ['glance', 'widget', 'window']);
+    assert.deepEqual(Object.keys(scene.surfaces).sort(), ['glance', 'widget']);
+    assert.deepEqual(Object.keys(hull.surfaces).sort(), ['glance', 'note', 'widget']);
     for (const [surface, values] of Object.entries(scene.surfaces)) {
       assert.deepEqual(values, hull.surfaces[surface][theme]);
       for (const [name, value] of Object.entries(values)) {
@@ -129,8 +129,6 @@ test('#2981: Glance, the edge widget and the Settings windows wear the metal of 
         assert.notEqual(value, scene.params[name], theme + ' ' + surface + ' ' + name + ' needs no entry');
       }
     }
-    // Settings windows print small text all over the plate, so their light does not fall.
-    assert.deepEqual(scene.surfaces.window, { 'fall.across': 0, 'fall.depth': 0 });
     const { glance, widget } = scene.surfaces, deck = scene.params;
     // The light falls over the size of the body, and a small body gets less of it.
     assert.ok(glance['fall.reach'] < deck['fall.reach'] && glance['fall.across'] < deck['fall.across'], theme);
