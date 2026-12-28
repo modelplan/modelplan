@@ -90,7 +90,7 @@ final class TEKnobMachineTests: XCTestCase {
     XCTAssertEqual(k.needleAngle, 120)
     k.pointerDown(at: TEPoint(0, 0), button: .primary, pointerId: 1)
     XCTAssertEqual(shownEvents(k.pointerMove(to: TEPoint(0, 26), pointerId: 1)), [.xhigh])
-    XCTAssertEqual(k.needleAngle, 60)
+    XCTAssertEqual(k.needleAngle, 60, accuracy: 1e-9)
     let back = k.pointerMove(to: TEPoint(0, 0), pointerId: 1)
     XCTAssertEqual(shownEvents(back), [extra])
     XCTAssertEqual(TEKnobInputs.events(for: back, cause: .drag(pointerGen: 1, mode: .capCentre)),
