@@ -2997,6 +2997,13 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(chart).toHaveText(locale === 'en' ? 'No published tiers for models used in this range' : '这段时间用过的型号没有公开的档位数据');
       expect(await receive('display', { data: teEdgeFixture('models-no-chart') })).toBe(true);
       await expect(chart).toHaveText(locale === 'en' ? 'No chart data for these tiers' : '这些档位没有图表数据');
+      expect(await receive('display', { data: teEdgeFixture('models-current-high') })).toBe(true);
+      await expect(page.locator('.te-dial-lamp.observed')).toHaveAttribute('data-level', 'H');
+      await page.locator('[data-role=te-dial]').press('ArrowRight');
+      await expect(badge).toContainText('XH');
+      await expect(page.locator('.te-comparison em')).toHaveText(Array(3).fill(locale === 'en' ? 'now H' : '当前 H'));
+      const caption = locale === 'en' ? /^vs H · / : /^比 H · /;
+      await expect(page.locator('.te-comparison small')).toHaveText(Array(3).fill(caption));
     });
   }
 }

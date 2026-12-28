@@ -295,7 +295,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
-  } else if (['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended', 'models-empty-range', 'models-unscored-range', 'models-no-chart'].includes(scenario)) {
+  } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended', 'models-empty-range', 'models-unscored-range', 'models-no-chart'].includes(scenario)) {
     const used = scenario === 'models-nine' ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
@@ -335,7 +335,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (200 + index).toString(16).padStart(16, '0'),
       subscriptionRef: data.subscriptions[index % data.subscriptions.length].subscriptionRef,
       source: data.projection.rows[index % data.subscriptions.length].id,
-      model: model.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
+      model: model.id, effort: scenario === 'models-current-high' && index === 0 ? 'high' : 'medium',
+      projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
     }));
     if (scenario === 'models-empty-range' || scenario === 'models-unscored-range') {
       data.details.publication.models = [];
