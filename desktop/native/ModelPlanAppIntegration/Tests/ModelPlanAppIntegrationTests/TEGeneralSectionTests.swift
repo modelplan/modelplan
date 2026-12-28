@@ -32,9 +32,9 @@ import ModelPlanWire
         let section = TEGeneralSection(editor: editor, finish: .silver)
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         section.page.layoutSubtreeIfNeeded()
-        // login rocker, language popup, one record/readout per shortcut, two update rockers, the hints key.
+        // login switch, language popup, one record/readout per shortcut, two update rockers, the hints key.
         let kinds = section.page.controls.map { String(describing: type(of: $0)) }
-        XCTAssertTrue(kinds.first?.contains("Rocker") == true, "\(kinds)")
+        XCTAssertTrue(["Open at login", "开机时启动"].contains(section.page.controls.first?.accessibilityLabel() ?? ""), "\(kinds)")
         XCTAssertTrue(section.page.controls.contains { $0 is NSPopUpButton })
         XCTAssertGreaterThan(section.page.contentHeight, 200)
     }
