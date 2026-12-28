@@ -141,6 +141,7 @@ import ModelPlanTEWindowLayout
         application.selectTEDeckScope = { [weak owner] scope in
             switch scope {
             case .all: owner?.coordinator?.selectScope("all")
+            case .allFromGlance(let offset): owner?.coordinator?.selectScope("all", glanceOffset: offset)
             case .subscription(let key): owner?.coordinator?.selectScope(key)
             }
         }
@@ -218,7 +219,6 @@ import ModelPlanTEWindowLayout
                       let surface = (try? TELayout.decode(data))?.surfaces.first(where: { $0.id == "subscriptions" }) else {
                     return nil
                 }
-                SettingsFramePreview.configureTypography()
                 return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
             application.settingsHost.makeTEWindow = { await window(.subscriptions) }

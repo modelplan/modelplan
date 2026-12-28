@@ -1,0 +1,25 @@
+{
+  "id": "te-where-unassigned",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureWhereUnassigned",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "where-unassigned-silver-en-US.png",
+    "where-unassigned-silver-zh-CN.png",
+    "where-unassigned-black-en-US.png",
+    "where-unassigned-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

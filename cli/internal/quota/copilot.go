@@ -41,9 +41,9 @@ func (copilotAdapter) Routes() []contract.Route {
 
 func (copilotAdapter) DiagnosticRoute() string { return "stdio" }
 
-func (copilotAdapter) Read() *nativeReader {
-	return &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
-}
+var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+
+func (copilotAdapter) Read() *nativeReader { return copilotReader }
 
 func (copilotAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
 	return parseCopilot(raw, now)

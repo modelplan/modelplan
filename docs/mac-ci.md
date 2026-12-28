@@ -268,13 +268,14 @@ Rollback is to restore the main push trigger in `train.yml` and disable the cade
 
 The pinned `trusted-mac.yml` runs `native` and `perf` on the owner GUI Mac only for a train dispatched with `owner_gui`
 (see below) and `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, a
-normal train requests **six hosted Macs** and an `owner_gui` train four.
+normal train requests **five hosted Macs** and an `owner_gui` train four. The ordinary train schedules U11 and the
+hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
 | `hosted-mac-checks-v2` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code, notices, cockpit SPI tests and official Dock geometry |
 | `hosted-mac-evidence-v3` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence, packaged app smoke and the neutral build |
-| Separate hosted jobs | U11 native and native-headless (when the owner pool is unavailable) |
+| Separate hosted jobs | U11 native, hosted GUI (ordinary trains) and native-headless (when the owner pool is unavailable) |
 
 The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
 A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
@@ -314,8 +315,9 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 ### GUI legs without a GUI Mac (#2507)
 
-A normal train never asks for the owner GUI Mac (#3250): `train-native` and `train-perf` run on hosted Macs, whatever the
-runner inventory or `MAC_POOL_INVENTORY` say. The train has no pool choice and reads no inventory for these legs.
+A normal train never asks for the owner GUI Mac (#3250). Its hosted `train-native` starts after `hosted-u11-native`,
+even if U11 failed or got no runner. The owner route starts after the plan. Neither route reads inventory for these legs.
+At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
 
 A commit that is to be released needs the owner evidence. The input `owner_gui` of `train.yml` (default false) is the only way
 to that Mac: it sends both GUI legs of that one train there, and again in a rerun. A queued job waits for the Mac. While the
@@ -331,10 +333,11 @@ A release reservation (below) dispatches the same train. Recovery from hosted mi
 | Leg | On a hosted Mac | Owner evidence owed |
 | --- | --- | --- |
 | `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except the two at the right | `D41KeychainJourneyTests` and `DockAccessibilityFrameTests` |
-| `train-perf` | `train-perf-hosted` on `macos-15`: the WP-17 measurement, a report | A passing measurement on owner hardware |
+| `train-perf` | Daily WP-17 report on `macos-15` outside the train | A passing measurement on owner hardware |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
-train and holds `green` back from no commit. A missing, skipped, unfinished, wrong-commit or wrong-runner job still does. A
+train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Owner trains and older
+trains still require the measurement job. A missing, skipped, unfinished, wrong-commit or wrong-runner required job fails the train. A
 failure is told in the train's summary and check, and the sweep below opens or updates one `TRAIN-PERF-FAILED` issue (label
 `train-perf-failed`). The measurement stays owed until an owner Mac measures a pass at that commit; `verify` marks a failed one
 `FAILED on owner hardware`.
