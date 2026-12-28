@@ -267,6 +267,13 @@ final class TEDeckAluminiumTests: XCTestCase {
                                              scale: 2, keys: [], glass: nil, cells: [])
         plates.append((try TECompactPlate.render(request, using: r), 0))
       }
+      // The bare widget exposes the straight cut that the readout cells cover.
+      // Average depths 0.5 and 1.5 px at mid-height. For f = 0.42, add rollShade
+      // * 0.9*f*exp(-depth/3.4), mix toward cutShade by 0.55*f^0.7*[1,0.6],
+      // then toward cutLit by reflA*f^0.6*[0.5,0]. Grain averages to zero.
+      let widget = plates[2].0
+      XCTAssertEqual(mean(widget, [widget.width - 2, widget.height / 2 - 24, 2, 48])[1],
+                     dark ? 44.26 : 202.52, accuracy: 1.5, "floating cut, \(theme)")
       for x in [0.18, 0.5, 0.82] {
         for y in [0.06, 0.5, 0.94] {
           let samples = plates.map { image, pad in
@@ -394,8 +401,11 @@ final class TEDeckAluminiumTests: XCTestCase {
       let docked = try TECompactPlate.render(widgetPlate(dark: dark, dockedTo: .maxXEdge), using: r)
       let plate = mean(docked, [90, 516, 12, 6])[1]
       XCTAssertEqual(mean(docked, [104, 516, 8, 6])[1], plate, accuracy: 3, "dark \(dark): plain plate up to the screen edge")
-      // The new cut reflects light on black and rolls down on silver.
-      XCTAssertEqual(mean(floating, [106, 516, 6, 6])[1], dark ? 51.72 : 206.11, accuracy: 1.5, "floating cut")
+      // At 2x the 9 pt corner is centred at (94,510). For each pixel centre take
+      // depth = 18 - distance to centre and coverage = clamp(depth + 0.5) (mean 0.574).
+      // Apply the approved roll, cut shade and reflection along the radial normal, mix
+      // in the uncovered rim, then average coverage * green (zero-mean grain).
+      XCTAssertEqual(mean(floating, [106, 516, 6, 6])[1], dark ? 23.02 : 113.26, accuracy: 1.5, "floating corner, dark=\(dark)")
       XCTAssertEqual(mean(docked, [40, 0, 30, 3])[1], mean(floating, [40, 0, 30, 3])[1], accuracy: 1.5, "the free sides stay as they are")
     }
   }

@@ -98,7 +98,7 @@ import XCTest
         return try DockInstrumentProjection.evaluate(input, now: base)
     }
 
-    private func pixel(_ view: DockInstrumentView, _ point: CGPoint) throws -> NSColor {
+    private func pixel(_ view: DockInstrumentView, _ point: CGPoint, plate: NSImage? = nil) throws -> NSColor {
         let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
             height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -107,7 +107,11 @@ import XCTest
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        if let plate {
+            plate.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            view.draw(view.bounds)
+        }
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         return try XCTUnwrap(bitmap.colorAt(x: Int(point.x), y: Int(point.y))?.usingColorSpace(.sRGB))
     }
@@ -141,11 +145,20 @@ import XCTest
         for dark in [false, true] {
             try view.applyTEReadings([reading], layout: layout, dark: dark, now: base)
             XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.75, "off is not lit, dark=\(dark)")
-            XCTAssertEqual(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent,
+            // Key grain has sigma 0.28 times the metal's (0.91 silver, 0.42 black in
+            // 8-bit levels). Compare the same pixel before the lens is drawn. Only
+            // the flat fallback can use a different point on the cap as its control.
+            let bare: CGFloat
+            if let plate = view.tePlateForChecks {
+                bare = try pixel(view, bloom, plate: plate).greenComponent
+            } else {
+                bare = try pixel(view, cap).greenComponent
+            }
+            XCTAssertEqual(try pixel(view, bloom).greenComponent, bare,
                            accuracy: 0.005, "off has no glow, dark=\(dark)")
             view.setTEWidgetUnread(true)
             XCTAssertGreaterThan(try pixel(view, lamp).greenComponent, 0.85, "unread is white, dark=\(dark)")
-            XCTAssertGreaterThan(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent + 0.02,
+            XCTAssertGreaterThan(try pixel(view, bloom).greenComponent, bare + 0.02,
                                  "unread glows on the cap, dark=\(dark)")
             view.setTEWidgetDeckOpen(true)
             XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.6, "the open Deck stays orange, dark=\(dark)")

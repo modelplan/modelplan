@@ -26,8 +26,10 @@ import ModelPlanTEShell
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             body.draw(bounds)
             let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            // The fifth point below a key is y=49, the shaded lip just above the glass
+            // at y=50. Keep that lip in both images so only the key cast differs.
             let unshaded = try XCTUnwrap(empty.image(.glance, size: size, radius: TEGlanceGeometry.cornerRadius,
-                dark: finish == .black, scale: 1, keys: []))
+                dark: finish == .black, scale: 1, keys: [], glass: TEGlanceFace.glass))
             let reference = NSBitmapImageRep(cgImage: try XCTUnwrap(unshaded.cgImage(forProposedRect: nil, context: nil, hints: nil)))
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -38,7 +40,7 @@ import ModelPlanTEShell
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
             // The caps end at the keys' own edges. The slot is the first point outside them; a key is low, so its shadow
-            // still shows two points under it and the plate is clear again five points under it.
+            // still shows two points under it and its cast is gone at the screen lip five points under it.
             func points(_ key: CGRect) -> [(Int, Int)] {
                 [(Int(key.minX) + 40, Int(key.maxY)),
                  (Int(key.maxX), Int(key.midY)),
