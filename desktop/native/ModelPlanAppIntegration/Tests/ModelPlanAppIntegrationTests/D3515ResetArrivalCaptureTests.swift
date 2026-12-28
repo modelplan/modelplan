@@ -214,14 +214,19 @@ import ModelPlanWire
         }
         if state == "two-same-plan" { return }
 
-        try await pointAt("[data-mfd=\"page:calendar\"]", web: web, window: window, press: true)
+        try await pressCalendarKey(web: web, window: window)
         try await checkRocket(web, selector: ".cal-page[data-view=today]", count: 1)
         let chip = state == "two-accounts-banked" ? ".ag-chip.credit" : ".ag-chip.official"
         try await checkRocket(web, selector: chip, count: state == "confirmed-yesterday" ? 0 : 1)
         try await picture(window, to: out.appendingPathComponent("calendar-today-" + state + suffix))
         if ["not-arrived", "arrived", "cannot-tell"].contains(state) {
-            try await pointAt(chip, web: web, window: window, press: false)
-            try await checkRocket(web, selector: ".cal-pop[role=tooltip] .cp-h", count: 1)
+            // A window mouse move need not cross a WebKit target boundary. Send the
+            // chip's pointerover through the calendar's delegated hover handler.
+            _ = try await web.evaluateJavaScript("""
+                document.querySelector('.cal-page[data-view=today] \(chip)[data-pop]')
+                    .dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+                """)
+            try await checkRocket(web, selector: ".cal-page[data-view=today] .cal-pop[role=tooltip] .cp-h", count: 1)
             try await picture(window, to: out.appendingPathComponent("calendar-popover-" + state + suffix))
         }
         if state == "two-accounts" {
@@ -244,22 +249,21 @@ import ModelPlanWire
         throw CancellationError()
     }
 
-    // Use the live element's centre. The calendar key accepts only a trusted press, and a chip opens on hover.
-    private func pointAt(_ selector: String, web: WKWebView, window: NSWindow, press: Bool) async throws {
+    // The calendar key accepts only a trusted press at the live element's centre.
+    private func pressCalendarKey(web: WKWebView, window: NSWindow) async throws {
         let centre = try await web.evaluateJavaScript("""
             (() => {
-                const r = document.querySelector('\(selector)').getBoundingClientRect()
+                const r = document.querySelector('[data-mfd="page:calendar"]').getBoundingClientRect()
                 return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]
             })()
             """)
         let xy = try XCTUnwrap(centre as? [Double])
         let point = web.convert(NSPoint(x: CGFloat(xy[0]) * web.bounds.width, y: CGFloat(xy[1]) * web.bounds.height), to: nil)
-        window.acceptsMouseMovedEvents = true
-        let types: [NSEvent.EventType] = press ? [.leftMouseDown, .leftMouseUp] : [.mouseMoved]
+        let types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp]
         for type in types {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 1, clickCount: press ? 1 : 0, pressure: type == .leftMouseDown ? 1 : 0))
+                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
             window.sendEvent(event)
         }
     }
