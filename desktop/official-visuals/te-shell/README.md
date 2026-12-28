@@ -13,6 +13,10 @@ finish:
 
 - `lampLight` is the one light: an even slope across the surface and a fall away from the corner nearest the lamp, read once per pixel and handed to the
   plate, the keys, the knob and the edge.
+- The lamp (`uRecLamp`) can move, on the Deck only (#2083). At its rest place every pixel is the fixed light. Away from it `lampFoot` moves the foot of the
+  fall and the corner highlight by `lampMove.share` of the way, and `lampMove.x` to `lampMove.yy` keep the brightness of the metal even. Both finishes have
+  their own values. Glance, the widget and the Settings windows never move it. The app reads the setting from the stored preference
+  `experimentalDeckLightFollows`; absent means off.
 - `anodised` draws the plate with a grain fixed to the panel (integer hash, no direction, no pattern); `outerEdge` the line, the crest and the fall of
   the outer edge; `screenFrame` the recessed large screen; `shoulder` and `partShade` the low keys and their short shadow; `knobRing` and `knobCap`
   the knob.

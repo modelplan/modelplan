@@ -98,10 +98,9 @@ enum TEGlanceMotion {
 /// The TE body finish (spec 5): silver by day, black by night.
 enum TEGlanceFinish: String, Equatable { case silver, black }
 
-/// The Glance body plate (spec 5 机身 values). Screen and text are drawn by the cockpit page in the Glance form
-/// (D680 renderer); this plate is the native body behind it.
+/// The Glance body plate (spec 5 机身 values): the native body behind the face (`TEGlanceFace`).
 enum TEGlancePlate {
-    /// `keys` are the page's function keys in top-left panel points; the plate casts their shadows.
+    /// `keys` are the Glance's function keys in top-left panel points; the plate casts their shadows.
     static func draw(in context: CGContext, size: CGSize, finish: TEGlanceFinish, keys: [CGRect] = []) {
         let rect = CGRect(origin: .zero, size: size)
         let path = CGPath(roundedRect: rect.insetBy(dx: 0.25, dy: 0.25), cornerWidth: TEGlanceGeometry.cornerRadius,
@@ -118,8 +117,8 @@ enum TEGlancePlate {
             context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: .zero, options: [])
         }
         context.restoreGState()
-        // #2082: the page drops its own key cast shadows for the native plate (`TEGlancePage`). Without the Deck
-        // material they are drawn here, with the values of te/deck.css: 0 1.5px 2.5px --te-key-contact, radius 4.
+        // #2082: the plate casts the key shadows. Without the Deck material they are drawn here, with the values of
+        // te/deck.css: 0 1.5px 2.5px --te-key-contact, radius 4.
         let contact = finish == .silver ? color(0x282a2c, 0.22) : color(0x000000, 0.6)
         for key in keys {
             let face = CGPath(roundedRect: CGRect(x: key.minX, y: size.height - key.maxY, width: key.width, height: key.height),

@@ -12,6 +12,26 @@ import (
 	"time"
 )
 
+func TestCopilotShutdownAcrossLocalMidnight(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.FixedZone("UTC-8", -8*3600)
+	t.Cleanup(func() { time.Local = oldLocal })
+
+	root, cache, a := t.TempDir(), t.TempDir(), historyTestAccess(t)
+	fixtureFile(t, filepath.Join(root, "session", "events.jsonl"), `{"type":"session.start","timestamp":"2026-10-23T07:55:00Z"}
+{"type":"session.shutdown","timestamp":"2026-10-23T08:05:00Z","data":{"modelMetrics":{"test-model":{"usage":{"inputTokens":10}}}}}
+`)
+	utc := RefreshHistory(context.Background(), "copilot", root, cache, a, testNow)
+	if len(utc.Rows) != 1 || utc.Rows[0].Day != "2026-10-23" || copilotNum(utc.Rows[0].Input) != 10 {
+		t.Fatalf("expected one UTC day, got %+v", utc)
+	}
+	local := ReadCockpitHistoryCache(cache, "copilot", a, testNow)
+	if len(local.Rows) != 0 || len(local.Unallocated) != 1 || local.Unallocated[0].Day != "" ||
+		copilotNum(local.Unallocated[0].Input) != 10 {
+		t.Fatalf("expected unallocated usage across local midnight, got %+v", local)
+	}
+}
+
 func TestCopilotReceiptsAndRecordedCredits(t *testing.T) {
 	// Receipt and cumulative shutdown shape from ccusage's
 	// session-recorded-credits and session-receipts fixtures.

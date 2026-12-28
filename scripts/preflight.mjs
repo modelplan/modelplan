@@ -22,7 +22,8 @@ import { fileURLToPath } from "node:url";
 import { findRouteContracts, replayPassed, routeContracts } from "./merge-gates/route-contracts.mjs";
 import { portTouch, referenceGroups } from "./merge-gates/rules.mjs";
 import { parseVisualChange, visualPathsChanged } from "./merge-gates/visual.mjs";
-import { missingDeclaration } from "./design-captures-plan.mjs";
+import { missingDeclaration, readCaptures } from "./design-captures-plan.mjs";
+import { copyTest, selectsCopyTest } from "./desktop-surface-copy.mjs";
 
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
@@ -46,7 +47,7 @@ const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selection
 // What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
 const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
 const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/(native-test-partition\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
-const WORKFLOW_INPUTS = /^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
+const WORKFLOW_INPUTS = /^docs\/install-beta\.md$|^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
 const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
 const SWIFT_TEXTS_INPUTS = /^desktop\/native\/.*\.swift$|^scripts\/swift-texts\.mjs$|^\.github\/workflows\/repo-checks\.yml$/;
 const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
@@ -171,7 +172,10 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
   ];
   const changedSet = new Set(changed);
-  const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
+  // Match the hosted clock for time-of-day assertions. Individual tests can set their own zone.
+  const nodeTest = (name, files) => files.length && checks.push({
+    name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC" },
+  });
 
   if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
@@ -203,8 +207,11 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     scriptRelated = Object.keys(scriptTests)
       .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
       .sort();
-    nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   }
+  if (Object.hasOwn(scriptTests, copyTest) && selectsCopyTest(changed) && !scriptRelated.includes(copyTest)) {
+    scriptRelated.push(copyTest);
+  }
+  nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   let guiTests = [];
   if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
     // The GUI map test plus every script test that reads the map; tests the check above already runs are not run twice.
@@ -367,7 +374,7 @@ export function prFormatReport(body, paths) {
     needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
     if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
   }
-  const captures = JSON.parse(readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+  const captures = readCaptures();
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
   const undeclared = body === null ? null : missingDeclaration(body, paths, captures);
   if (undeclared) fails.push(undeclared);
@@ -443,7 +450,7 @@ async function main() {
   const head = git(["rev-parse", "HEAD"], root);
   const teProtoDiff = teProtoDiffMode(process.argv, process.env);
   const base = git(["merge-base", "origin/main", head], root);
-  const changed = git(["diff", "--name-only", `${base}..${head}`], root).split("\n").filter(Boolean);
+  const changed = git(["diff", "--name-only", "--no-renames", "-z", `${base}..${head}`], root).split("\0").filter(Boolean);
   const goAvailable = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0;
   const userModules = resolve(root, "desktop/cockpit/node_modules");
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));

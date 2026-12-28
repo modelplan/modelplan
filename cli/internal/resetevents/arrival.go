@@ -8,20 +8,46 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 const (
-	Arrived    = "arrived"
-	NotArrived = "not_arrived"
+	Arrived    = deadline.Arrived
+	NotArrived = deadline.NotArrived
 	CannotTell = "cannot_tell"
 	// Allow for a late post or a reset slightly ahead of a published window.
 	earlyAllowance = 6 * time.Hour
 )
 
+type Outlook string
+
+const (
+	Lasts       Outlook = "lasts"
+	Usual       Outlook = "usual"
+	HoldHeavy   Outlook = "hold_heavy"
+	UnknownRate Outlook = "unknown_rate"
+)
+
+// UntilReset compares the recent forecast with the time left to the deadline.
+func UntilReset(now, through time.Time, runout *time.Time) Outlook {
+	if runout == nil {
+		return UnknownRate
+	}
+	shortfall := through.Sub(*runout)
+	switch {
+	case shortfall <= 0:
+		return Lasts
+	case shortfall <= through.Sub(now)/4:
+		return Usual
+	default:
+		return HoldHeavy
+	}
+}
+
 type announcement struct {
-	id, rawID   string
-	post, start time.Time
+	id, rawID            string
+	post, start, expires time.Time
 }
 
 // Assess assigns each observed restart once, even if its announcement has since
@@ -45,7 +71,7 @@ func Assess(records []json.RawMessage, account *quota.Account, now time.Time) ma
 				answer.State = NotArrived
 			}
 			for i, at := range restarts {
-				if at.Before(lower) {
+				if at.Before(lower) || !at.Before(event.expires) {
 					continue
 				}
 				answer.State, answer.ArrivedAt = Arrived, &at
@@ -84,7 +110,11 @@ func announcements(records []json.RawMessage, plan string, now time.Time) []anno
 		if r.Schedule != nil && !r.Schedule.From.IsZero() && r.Schedule.Precision != "deadline" {
 			start = r.Schedule.From
 		}
-		events = append(events, announcement{id, r.ID, r.PublishedAt, start})
+		expires := r.PublishedAt.Add(48 * time.Hour)
+		if r.Schedule != nil && !r.Schedule.Through.IsZero() {
+			expires = scheduleEnd(r.Schedule).Add(awaitingLifetime)
+		}
+		events = append(events, announcement{id, r.ID, r.PublishedAt, start, expires})
 	}
 	sort.Slice(events, func(i, j int) bool {
 		if events[i].post.Equal(events[j].post) {

@@ -15,6 +15,7 @@ public enum DockMemberRefreshAdmission: Equatable, Sendable { case ready, deferr
 /// Uses the existing ordered client/store path; never invents account identities.
 @MainActor final class AppServerMemberRefreshAdapter: EngineStoreEventSink, DockMemberRefreshAdapting {
     private let client: any EngineClient
+    var onStarted: (() -> Void)?
     private var pending: [String: (String, EngineDeliveryContext)] = [:]
     private var replies: [String: WireMemberRefreshResult] = [:]
     private var deadlines: [String: Date] = [:]
@@ -46,6 +47,9 @@ public enum DockMemberRefreshAdmission: Equatable, Sendable { case ready, deferr
         if isHidden(memberID) { withUnsafeCurrentTask { $0?.cancel() } }
     }
     func request(member: EngineAccountMember, delivery: EngineDeliveryContext) async throws {
+        try await request(member: member, delivery: delivery, onStarted: onStarted)
+    }
+    func request(member: EngineAccountMember, delivery: EngineDeliveryContext, onStarted: (() -> Void)?) async throws {
         guard admission(for: member, delivery: delivery, now: Date()) == .ready else { throw EngineClientError.unsupportedCapability }
         let target = try WireRefreshMember(rowId: member.rowID, route: member.account.route,
             subscriptionRef: member.account.subscriptionRef, accountLocator: member.account.accountLocator)
@@ -64,7 +68,9 @@ public enum DockMemberRefreshAdmission: Equatable, Sendable { case ready, deferr
         defer { pending.removeValue(forKey: id); replies.removeValue(forKey: id) }
         guard client.isCurrent(delivery), let reply = replies[id] else { throw EngineClientError.staleValue }
         switch reply.outcome {
-        case .started: deadlines.removeValue(forKey: member.id)
+        case .started:
+            deadlines.removeValue(forKey: member.id)
+            onStarted?()
         case .deferred:
             guard let until = date(reply.notBefore) else { throw EngineClientError.unsupportedCapability }
             switch reply.reason {

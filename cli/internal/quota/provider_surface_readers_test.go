@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,7 +64,27 @@ func TestProviderSurfaceReaderQuotas(t *testing.T) {
 	entry("zai", parseZai(zai, at), nil)
 	entry("claude", (claudeAdapter{}).ParseWindows(json.RawMessage(fmt.Sprintf(`{"five_hour":{"utilization":40,"resets_at":%q}}`, reset.Format(time.RFC3339))), at), nil)
 	entry("kimi", parseKimi([]byte(`{"limits":[{"window":{"duration":5,"timeUnit":"TIME_UNIT_HOUR"},"detail":{"used":40,"limit":100}}]}`), at), nil)
-	entry("cursor", parseCursor([]byte(fmt.Sprintf(`{"membershipType":"pro","billingCycleEnd":%q,"individualUsage":{"plan":{"used":400,"limit":1000,"totalPercentUsed":40},"onDemand":{"used":0}}}`, week.Format(time.RFC3339))), []byte(`{"isMerged":false,"planInfo":{"includedUsagePeriod":"INCLUDED_USAGE_PERIOD_MONTHLY"}}`), nil, nil, at), nil)
+	cursorPaths := nativePaths(t)
+	cursorDB(t, syntheticCursorToken("synthetic-cursor-account", week), false)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/dashboard/get-plan-info":
+			fmt.Fprintf(w, `{"isMerged":false,"planInfo":{"planName":"pro","includedUsagePeriod":"INCLUDED_USAGE_PERIOD_MONTHLY","includedUsageResetsAt":%d}}`, week.UnixMilli())
+		case "/aiserver.v1.DashboardService/GetCurrentPeriodUsage":
+			fmt.Fprint(w, `{"planUsage":{"totalPercentUsed":40}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := readerFixtureClient(t, server, "cursor.com", "api2.cursor.sh")
+	outcome := collectCursorAccount(context.Background(), client, readerContext{
+		Paths: cursorPaths, Profile: cursorProfiles()[0], Now: at,
+	})
+	if outcome.Entry.Status != "ok" || outcome.Entry.Account == nil {
+		t.Fatalf("Cursor reader returned no account: %+v", outcome.Entry)
+	}
+	save("cursor", *outcome.Entry.Account)
 	entry("copilot", parseCopilot(json.RawMessage(`{"quotaSnapshots":{"premium_interactions":{"usedRequests":40,"entitlementRequests":100}}}`), at), nil)
 	entry("kiro", parseKiro(json.RawMessage(`{"success":true,"data":{"planName":"KIRO PRO+","billingCycleReset":"2026-12-01","usageBreakdowns":[{"resourceType":"CREDIT","displayName":"Credits","used":400,"limit":1000,"hasLimit":true}]}}`), at), nil)
 	minimax, _ := parseMiniMax([]byte(fmt.Sprintf(`{"base_resp":{"status_code":0},"data":{"model_remains":[{"model_name":"general","current_interval_status":1,"current_interval_remaining_percent":60,"start_time":%d,"end_time":%d}]}}`, reset.Add(-5*time.Hour).UnixMilli(), reset.UnixMilli())), at)

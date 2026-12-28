@@ -23,9 +23,16 @@ concurrency:
 jobs:
   compile:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # #3737: a pull request's run shares the four pull request Mac lanes, by the last digit of its number; a priority:P0
+    # pull request and a hand start take none (docs/mac-ci.md, "Pull request Mac lanes").
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'priority:P0') && ((endsWith(github.event.pull_request.number, '0') || endsWith(github.event.pull_request.number, '1')) && 'mac-pr-lane-0-3' || (endsWith(github.event.pull_request.number, '2') || endsWith(github.event.pull_request.number, '3')) && 'mac-pr-lane-2-3' || (endsWith(github.event.pull_request.number, '4') || endsWith(github.event.pull_request.number, '5') || endsWith(github.event.pull_request.number, '6')) && 'mac-pr-lane-4-6' || 'mac-pr-lane-7-9') || format('mac-outside-lanes-updater-{0}', github.run_id) }}
+      queue: max
+      cancel-in-progress: false
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
+      # The updater tests the event's merge commit because its check belongs to that pull request event.
       - uses: actions/checkout@v4
       - name: Pin Xcode 26.6 (17F113)
         run: |

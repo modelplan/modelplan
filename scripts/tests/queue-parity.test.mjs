@@ -27,10 +27,10 @@ export const ALLOW = Object.freeze({
   "train.yml:select-fallback": TRAIN_WHY,
   "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
+  "train.yml:native-owner": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:perf-hosted": TRAIN_WHY,
   "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
   "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
@@ -306,7 +306,7 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
     const run = (b, event = "merge_group") => {
       const out = join(repo, "out.txt");
       writeFileSync(out, "");
-      const env = { ...process.env, BASE: b, EVENT: event, GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
+      const env = { ...process.env, BASE: b, EVENT: event, DRAFT: "false", GITHUB_WORKSPACE: root, GITHUB_OUTPUT: out, RUNNER_TEMP: repo, QUEUE_PATHS: qp,
         MAC_PATHS: /^  MAC_PATHS: (.+)$/m.exec(text)?.[1], VISUAL_PATHS: /^\s+VISUAL_PATHS: (.+)$/m.exec(text)?.[1] ?? qp };
       const r = spawnSync("bash", ["-e", "-c", script], { cwd: repo, encoding: "utf8", env });
       return { status: r.status, out: readFileSync(out, "utf8") };
@@ -326,7 +326,7 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
     assert.doesNotMatch(bad.out, /=false/, `${f}: an unreadable base never reports false`);
     if (scopedProducers.delete(`.github/workflows/${f}`)) {
       sh(repo, "git", "reset", "--hard", base);
-      commit("scripts/merge-gates/rules.mjs");
+      commit("scripts/ci-ok/final.mjs");
       const policy = sh(repo, "git", "rev-parse", "HEAD").stdout.trim();
       const onlyPolicy = run(base);
       commit("docs/unwatched-tail.txt");
@@ -410,7 +410,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540, #3250: a normal main train requests six hosted Macs with no headless owner slot, an owner_gui train four", () => {
+test("#2540, #3250, #3757: a normal main train requests five hosted Macs with no headless owner slot, an owner_gui train four", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const count = (inventory, ownerGui = false) => {
   const starts = [];
@@ -428,9 +428,9 @@ test("#2540, #3250: a normal main train requests six hosted Macs with no headles
       if (/^    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@/m.test(job.text) &&
           /^      task: (?:native-headless|u11-native)$/m.test(job.text)) starts.push(name);
       // #3250: the native leg takes a hosted Mac unless the run was dispatched with owner_gui.
-      if (/ 'native' \|\| 'native-hosted-gui' \}\}$/m.test(job.text)) {
-        assert.match(job.text, /^      os: \$\{\{ inputs\.owner_gui && 'macos-latest' \|\| 'macos-15' \}\}$/m);
-        if (!ownerGui) starts.push(name);
+      if (!prefix && /^      task: native-hosted-gui$/m.test(job.text)) {
+        assert.match(job.text, /^      os: macos-15$/m);
+        starts.push(name);
       }
     }
   };
@@ -440,7 +440,7 @@ test("#2540, #3250: a normal main train requests six hosted Macs with no headles
   const four = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native-headless"].sort();
   for (const inventory of ["", "off", "on"]) {
-    assert.deepEqual(count(inventory), [...four, "native", "perf-hosted"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
+    assert.deepEqual(count(inventory), [...four, "native"].sort(), "a normal train never asks for the owner GUI Mac: " + inventory);
     assert.deepEqual(count(inventory, true), four, "owner_gui: the owner GUI Mac runs native and perf: " + inventory);
   }
 });
@@ -547,7 +547,7 @@ export const PUSH_KEPT = Object.freeze({
   "dock-host-port.yml": TRAIN_OFF,
   "macos-distribution.yml": TRAIN_OFF,
   "official-dock.yml": TRAIN_OFF,
-  "repo-checks.yml": "to be decided in #3336",
+  "repo-checks.yml": TRAIN_OFF,
   "u10-candidate.yml": TRAIN_OFF,
   "u11-native.yml": TRAIN_OFF,
   "u14-engine-drive.yml": TRAIN_OFF,
@@ -559,8 +559,8 @@ export const PUSH_KEPT = Object.freeze({
   "u7-helper-producer.yml": "supplies the pinned credential helper, and the pin needs a wholly green run (hosted.mjs keepsPush)",
   "verification-pointer-helper.yml": TRAIN_OFF,
 });
-// The two entries whose push run still does work with the train on.
-const RUNS_WITH_TRAIN = new Set(["repo-checks.yml", "u7-helper-producer.yml"]);
+// The only entry whose push run still does work with the train on.
+const RUNS_WITH_TRAIN = new Set(["u7-helper-producer.yml"]);
 
 // The jobs a push to main can start. canRun lets a `!cancelled()` job outlive a need that cannot run; one whose condition
 // also asks for that need's success (desktop.yml's jobs behind gui-scope) cannot start either.
@@ -577,6 +577,33 @@ export function pushJobs(file, text, train) {
   }
   return [...can].filter(([, v]) => v).map(([k]) => k);
 }
+
+test("repo checks skips standalone main pushes with the train on", () => {
+  const file = "repo-checks.yml";
+  const text = readFileSync(join(dir, file), "utf8");
+  assert.deepEqual(pushJobs(file, text, "on"), []);
+  for (const off of ["", "off"]) assert.deepEqual(pushJobs(file, text, off), ["checks", "notices-macos"]);
+  const { events } = triggers(text);
+  const checks = jobs(text).get("checks").ifExpr;
+  const runs = (event, ref) => evalIf(checks.replaceAll("vars.MAIN_TRAIN", "'on'")
+    .replaceAll("github.workflow_ref", `'${ref}'`), event);
+
+  assert.ok(events.includes("workflow_call"));
+  const train = jobs(readFileSync(join(dir, "train.yml"), "utf8")).get("hosted-repo-checks");
+  const call = `    uses: ./.github/workflows/${file}\n`;
+  assert.ok(train.text.includes(call));
+  assert.equal(runs("push", TRAIN_REF), true);
+  assert.equal(runs("workflow_dispatch", TRAIN_REF), true);
+
+  const group = jobs(readFileSync(join(dir, "ci.yml"), "utf8")).get("repo-checks");
+  assert.ok(group.text.includes(call));
+  assert.equal(evalIf(group.ifExpr, "merge_group"), true);
+  assert.equal(runs("merge_group", "modelplan/modelplan/.github/workflows/ci.yml@refs/heads/gh-readonly-queue/main/pr-1"), true);
+  for (const event of ["pull_request", "workflow_dispatch"]) {
+    assert.ok(events.includes(event));
+    assert.equal(runs(event, `modelplan/modelplan/.github/workflows/${file}@refs/heads/main`), true);
+  }
+});
 
 test("#3336: a kept push trigger starts no job while the main train is on, and its jobs come back with it off", () => {
   for (const file of Object.keys(PUSH_KEPT)) {

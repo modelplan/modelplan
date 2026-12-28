@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/snapshot"
@@ -204,5 +206,55 @@ func TestOtherOnlineBackgroundPathsScheduleNativeAndOfflinePathsDoNot(t *testing
 				}
 			})
 		}
+	}
+}
+
+func TestScheduledHistorySweepLeavesUserRefreshAvailable(t *testing.T) {
+	home := nativeRefreshHome(t)
+	t.Setenv("MODELPLAN_HISTORY", "")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		for _, tool := range []string{"droid", "amp"} {
+			if err := consent.Set(s, tool, true, "native:"+tool, "native", time.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".factory", "sessions", "project", "session.settings.json")
+	for _, dir := range []string{filepath.Dir(path), filepath.Join(home, ".local", "share", "amp", "threads")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(tokens int) {
+		body := fmt.Sprintf(`{"tokenUsage":{"inputTokens":%d,"outputTokens":2}}`, tokens)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(10)
+	ctx := context.Background()
+	now := time.Now()
+	first := localusage.RefreshProductionHistory(localusage.OwnRead(ctx), home, st.Dir, "droid", now)
+	if first.BytesRead == 0 || !first.OwnWait || !nativeRefreshDue(st, now) {
+		t.Fatal("expected an automatic read and another source due")
+	}
+	if code, _, stderr := consentRun([]string{"connections", "refresh", "--scheduled"}, ""); code != 0 {
+		t.Fatal(code, stderr)
+	}
+	if other := localusage.ProductionHistory(home, st.Dir, "amp", true, time.Now()); !other.OwnWait {
+		t.Fatal("scheduled sweep did not read the due source")
+	}
+	write(100)
+	user := localusage.RefreshProductionHistory(ctx, home, st.Dir, "droid", now.Add(time.Minute))
+	if user.BytesRead == 0 || len(user.Unallocated) != 1 || user.Unallocated[0].Input == nil || *user.Unallocated[0].Input != 100 {
+		t.Fatalf("user refresh missed updated history: %+v", user)
 	}
 }

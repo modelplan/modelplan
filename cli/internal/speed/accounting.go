@@ -83,6 +83,7 @@ type usageFile struct {
 	ReviewScanned bool          `json:"reviewScanned,omitempty"` // Codex fork read with review snapshot evidence
 	Markers       bool          `json:"markers,omitempty"`       // the log's fork header and thread markers were read under the current rules (#2741); older Codex entries are rescanned
 	Session       string        `json:"session,omitempty"`
+	Background    bool          `json:"background,omitempty"`
 	Parent        string        `json:"parent,omitempty"`
 	Started       time.Time     `json:"started,omitempty"`
 	Source        string        `json:"source"`
@@ -354,6 +355,7 @@ func observeAccounting(cache, source string, paths []string, now time.Time) erro
 			}
 		}
 		next := usageFile{LiveObserved: true, Tiered: true, Ownership: ownership, Markers: source == toolid.Codex, ReviewScanned: p.parent != "", Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
+		next.Background = p.background
 		// Re-reading a pending file changes nothing until the clock passes its response; an
 		// identical entry is not a change, so the ledger is not rewritten meanwhile.
 		if len(records) == 0 {
@@ -555,9 +557,16 @@ func accountingOverlay(cache string, l PerfLedger) PerfLedger {
 
 // usageScans says what the response accounting has read, so usage views replace timing usage only there.
 type usageScans struct {
+	codex    map[string]codexRollout
 	live     map[string]string          // log key -> source: logs the live observer read for usage
 	imported map[string]bool            // sources whose import read usage; it replaced their timing rows in the same run
 	ended    map[string]map[string]bool // log key -> older sessions it carries to their end (endedIn)
+}
+
+type codexRollout struct {
+	thread     string
+	epoch      *GrantEpoch
+	background bool
 }
 
 func scannedUsage(cache string, sessions []PerfSession) *usageScans {
@@ -566,7 +575,18 @@ func scannedUsage(cache string, sessions []PerfSession) *usageScans {
 		return nil
 	}
 	s := &usageScans{live: map[string]string{}, imported: map[string]bool{}, ended: endedIn(l, sessions)}
+	missingThread := usageHash("")
 	for key, f := range l.Files {
+		if f.Source == toolid.Codex {
+			if s.codex == nil {
+				s.codex = map[string]codexRollout{}
+			}
+			thread := f.Session
+			if thread == missingThread {
+				thread = "" // a missing header ID cannot link two rollouts
+			}
+			s.codex[key] = codexRollout{thread, f.Epoch, f.Background}
+		}
 		// An import reads a log only up to the live ledger's start, so its records say nothing about
 		// the log's live turns; records without a live scan are taken for imported, as elsewhere. A
 		// log without a record has no usage that could repeat its turns.
@@ -733,6 +753,7 @@ type accountingParser struct {
 	headed                       bool                      // Codex: a header was read
 	paired                       map[string]pairedResponse // Codex: the ordinary records that response records were paired with
 	spawned                      bool                      // Codex: the header names the thread that spawned this subagent
+	background                   bool                      // Codex: the header identifies a background thread
 	foreign                      int                       // Codex: 1 + the records read before the first marker naming another thread; 0 none
 	tier                         string                    // Codex: the latest thread_settings_applied service tier
 	reviewStartBlocked           bool
@@ -819,20 +840,18 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		// Claude: kept raw, so an odd shape never rejects the line.
 		ForkedFrom json.RawMessage `json:"forkedFrom"`
 		Payload    struct {
-			ThreadSettings *struct {
-				ServiceTier *string `json:"service_tier"`
-			} `json:"thread_settings"`
-			ThreadID             string           `json:"thread_id"`
-			ForkedFrom           string           `json:"forked_from_id"`
-			HistoryBase          json.RawMessage  `json:"history_base"`
-			Source               json.RawMessage  `json:"source"`
-			Type                 string           `json:"type"`
-			ID                   string           `json:"id"`
-			Model                string           `json:"model"`
-			CompactionResponseID string           `json:"compaction_response_id"`
-			ThreadUsage          map[string]int64 `json:"thread_token_usage"`
-			ResponseID           string           `json:"response_id"`
-			Usage                map[string]int64 `json:"usage"`
+			ThreadSettings       *CodexThreadSettings `json:"thread_settings"`
+			ThreadID             string               `json:"thread_id"`
+			ForkedFrom           string               `json:"forked_from_id"`
+			HistoryBase          json.RawMessage      `json:"history_base"`
+			Source               json.RawMessage      `json:"source"`
+			Type                 string               `json:"type"`
+			ID                   string               `json:"id"`
+			Model                string               `json:"model"`
+			CompactionResponseID string               `json:"compaction_response_id"`
+			ThreadUsage          map[string]int64     `json:"thread_token_usage"`
+			ResponseID           string               `json:"response_id"`
+			Usage                map[string]int64     `json:"usage"`
 			Info                 *struct {
 				Last  map[string]int64 `json:"last_token_usage"`
 				Total map[string]int64 `json:"total_token_usage"`
@@ -969,16 +988,22 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		p.started = e.Timestamp
 		parent := e.Payload.ForkedFrom
 		var source struct {
-			Subagent struct {
-				ThreadSpawn struct {
-					Parent string `json:"parent_thread_id"`
-				} `json:"thread_spawn"`
-			} `json:"subagent"`
+			Subagent json.RawMessage `json:"subagent"`
+			Internal json.RawMessage `json:"internal"`
 		}
-		if json.Unmarshal(e.Payload.Source, &source) == nil {
-			p.spawned = source.Subagent.ThreadSpawn.Parent != ""
+		var origin string
+		_ = json.Unmarshal(e.Payload.Source, &origin)
+		_ = json.Unmarshal(e.Payload.Source, &source)
+		p.background = origin == "subagent" || origin == "internal" || source.Subagent != nil || source.Internal != nil
+		var subagent struct {
+			ThreadSpawn struct {
+				Parent string `json:"parent_thread_id"`
+			} `json:"thread_spawn"`
+		}
+		if json.Unmarshal(source.Subagent, &subagent) == nil {
+			p.spawned = subagent.ThreadSpawn.Parent != ""
 			if parent == "" {
-				parent = source.Subagent.ThreadSpawn.Parent
+				parent = subagent.ThreadSpawn.Parent
 			}
 		}
 		// A fork that refers to its history by a history_base object, and a rotated rollout, hold no
@@ -1671,6 +1696,7 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 	}
 	incoming.LiveObserved = old.LiveObserved
 	if old.LiveObserved {
+		incoming.Background = old.Background
 		incoming.Size, incoming.Modified = old.Size, old.Modified
 		// The live records kept below are as tier-aware as the live scan that wrote them; an import
 		// must not mark an older scan's records as tiered, or the next observation skips the rescan.

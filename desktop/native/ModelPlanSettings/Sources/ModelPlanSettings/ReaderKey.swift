@@ -145,6 +145,10 @@ public struct ReaderKeyReply: Equatable, Sendable {
 /// The engine seam: `readerkey/set`, `readerkey/test` and `readerkey/remove`. `key` is nil to test
 /// the key already stored.
 @MainActor public protocol ReaderKeyBackend: AnyObject {
+    /// Where this backend saves a newly pasted key.
+    var savesInKeychain: Bool { get }
+    /// The last recorded location of this provider's saved key, if any.
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool?
     func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply
@@ -164,6 +168,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
 }
 
 public extension ReaderKeyBackend {
+    var savesInKeychain: Bool { false }
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 
@@ -179,6 +185,8 @@ public extension ReaderKeyBackend {
     public private(set) var message: SettingsText?
     public private(set) var isBusy = false
     public var onChange: (() -> Void)?
+    /// Remove took the key away; called before `onChange` reports that none is saved.
+    public var onRemoved: (() -> Void)?
     private let backend: ReaderKeyBackend
     /// The typed text that last passed a Test.
     private var verifiedKey: String?
@@ -252,7 +260,7 @@ public extension ReaderKeyBackend {
         guard canRemove else { return }
         begin()
         let reply = await backend.remove(provider)
-        if reply.outcome == .removed { typed = "" }
+        if reply.outcome == .removed { typed = ""; onRemoved?() }
         finish(reply)
     }
     /// Drop the typed key, for example when Settings closes.

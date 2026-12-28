@@ -31,7 +31,7 @@ test('D863: unreadable, consent-less and unknown-reset rows may not draw usable 
 });
 test('#2837: a failed lane keeps reset, peak and announced marks only beside the retained band of its last value', () => {
   const failed = ctx({ who: who({ failed: ['A'] }) });
-  const marks = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-glance-announced', 'te-tape-glance-confirmed', 'te-tape-peak'];
+  const marks = ['te-tape-retained-reset', 'te-tape-announced', 'te-tape-peak'];
   const published = ctx({ who: who({ failed: ['A'], peak: ['A'] }) });
   assert.deepEqual(judge({ ...clean(), lanes: [{ label: 'A', classes: ['te-tape-retained', ...marks] }] }, published), []);
   assert.equal(judge({ ...clean(), lanes: [{ label: 'A', classes: marks }] }, published).length, marks.length);
@@ -117,7 +117,7 @@ test('provider contract detects loss of each rendered surface while its wire evi
   const provider = { id: 'codex', name: 'Codex', model: 'gpt', modelName: 'GPT' };
   const withData = { ref: 'member', quota: true, usage: 100, bound: true };
   const facts = { quota: ['member:week'], usage: [['usage:today:member:gpt', 100]],
-    sessions: ['member'], projects: 1, chart: ['GPT · Medium'], keys: ['GPT'], cards: [{ member: 'member', quota: 1 }] };
+    sessions: ['member'], projects: 1, chart: ['GPT · Medium'], keys: ['GPT'] };
   for (const [kind, page, field, otherData, surface] of [
     ['deck', 0, 'quota', ['other:week'], 'Quota'],
     ['deck', 1, 'usage', [['usage:today:other:gpt', 100]], 'Usage'],
@@ -125,7 +125,6 @@ test('provider contract detects loss of each rendered surface while its wire evi
     ['deck', 2, 'projects', 0, 'Destination projects'],
     ['deck', 3, 'chart', ['Claude · Medium'], 'Models chart'],
     ['deck', 3, 'keys', ['Claude'], 'Model keys'],
-    ['glance', 0, 'cards', [{ member: 'other', quota: 1 }], 'Widget card'],
   ]) {
     const state = ctx({ view: { kind, page, range: 'today', scope: 0 }, who: who({ withData }), expect: { provider, variant: 'bound' } });
     assert.deepEqual(judge({ ...clean(), provider: facts }, state), []);
@@ -140,32 +139,25 @@ test('#3239: the fast subset runs the production quota scenario of all 13 quota 
   assert.deepEqual(production.filter(id => !FAST.scenarios.includes(id)), []);
 });
 
-test('#3239: a production quota scenario owes its figure on Quota and on its Glance card', () => {
+test('#3239: a production quota scenario owes its figure on Quota', () => {
   const provider = { name: 'Kimi' };
   const judged = (scenario, view, facts) => judge({ ...clean(), provider: { quota: ['member:week'], usage: [], sessions: [],
-    projects: 0, keys: [], nonRingPoints: 0, figures: [], cards: [], ...facts } }, ctx({ scenario, view,
+    projects: 0, keys: [], nonRingPoints: 0, figures: [], ...facts } }, ctx({ scenario, view,
     who: who({ withData: { ref: 'member', quota: true, usage: 0, bound: false } }), expect: { provider, variant: 'quota-only' } }))
     .map(v => v.detail);
-  const card = (figures, member = 'member') => ({ member, quota: 1, figures });
   for (const [scenario, right, wrong] of [
     ['provider-kimi-production-quota-only', '60%', ['61%', '40%', 'US$60.00']],
     ['provider-deepseek-production-quota-only', 'US$60.00', ['US$61.00', 'US$160.00', '60%']],
   ]) {
-    const quota = { kind: 'deck', page: 0, range: 'today', scope: 'all' }, glance = { ...quota, kind: 'glance' };
+    const quota = { kind: 'deck', page: 0, range: 'today', scope: 'all' };
     assert.deepEqual(judged(scenario, quota, { figures: [right] }), []);
-    assert.deepEqual(judged(scenario, glance, { cards: [card([right])] }), []);
-    for (const text of wrong) {
-      assert.deepEqual(judged(scenario, quota, { figures: [text] }), ['Quota figure'], text);
-      assert.deepEqual(judged(scenario, glance, { cards: [card([text])] }), ['Glance card figure'], text);
-    }
+    for (const text of wrong) assert.deepEqual(judged(scenario, quota, { figures: [text] }), ['Quota figure'], text);
     assert.deepEqual(judged(scenario, quota, {}), ['Quota figure']);
-    // The figure has to stand on this subscription's own card, not anywhere on the Glance.
-    assert.deepEqual(judged(scenario, glance, { figures: [right], cards: [card([]), card([right], 'other')] }), ['Glance card figure']);
   }
-  // A windowed plan owes its figure on the selected page too; a pay-as-you-go balance is judged on All.
+  // A windowed plan and a pay-as-you-go balance owe their figure on the selected page too.
   const selected = { kind: 'deck', page: 0, range: 'today', scope: 0 };
   assert.deepEqual(judged('provider-kimi-production-quota-only', selected, {}), ['Quota figure']);
-  assert.deepEqual(judged('provider-deepseek-production-quota-only', selected, {}), []);
+  assert.deepEqual(judged('provider-deepseek-production-quota-only', selected, {}), ['Quota figure']);
 });
 
 test('quota-only Models allows unused rings and rejects usage points and enabled keys', () => {
@@ -353,7 +345,7 @@ for (const [scenario, fixture, variant, model] of [
     const explicitImport = variant === 'imported' && !!data.history.usage.recent30d.bindings;
     if (explicitImport) {
       assert.doesNotMatch(renderedUsage, /data-reading-value="9300"/);
-      assert.match(renderedUsage, /can’t be linked to an account/);
+      assert.match(renderedUsage, /Records without an account/);
       const allKeys = modelKeys(data, rows, '30d', now, true);
       const allUsage = usageHTML(data, rows, rows, undefined, allKeys, now, now, '30d', 'en', blank, blank, blank).top;
       assert.match(allUsage, /usage:30d:unbound:zcode/);
@@ -362,7 +354,7 @@ for (const [scenario, fixture, variant, model] of [
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
-    if (variant === 'imported' && !/unattributed|can.t be linked to an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
+    if (variant === 'imported' && !/unattributed|(sessions?|records) without an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
@@ -409,7 +401,7 @@ for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => sp
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, '30d', 'en', blank, blank, blank).top;
     if (!usage.includes('data-reading-value="9300"')) finding('deck', 1, 'Local-count Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
-    if (!/unattributed|can.t be linked to an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
+    if (!/unattributed|(sessions?|records) without an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
     if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
     if (rows.length) {
       const originalDocument = globalThis.document;
@@ -559,8 +551,8 @@ test('mixed ZCode reader sessions retain usage without attributing the unbound s
     assert.ok(allUsage.includes('data-reading-value="9300"'));
     const destination = whereHTML(data, rows, rows, selected, range, { locale: 'en', showProjectNames: true }, now, now, blank).top;
     assert.ok(destination.includes(`where:${range}:1234567890abcdef`));
-    assert.ok(!destination.includes('1234567890abcdee'));
-    assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 1);
+    assert.match(destination, /1234567890abcdee" data-reading-owner="unbound"/);
+    assert.equal((destination.match(/data-reading-owner=/g) ?? []).length, 2);
   }
 });
 

@@ -71,6 +71,8 @@ type appServerSources struct {
 	Reported func(func(quota.Report, time.Time)) func(quota.Report, time.Time)
 	// Clock paces history discovery (the idle-work gates' test clock); nil is time.Now.
 	Clock func() time.Time
+	// Refresh lets tests supply the scheduler clock and provider plan.
+	Refresh func(*appserver.RefreshConfig)
 	// Built receives the shared backend and scheduler the server was built from.
 	Built func(*appserver.SharedBackend, *appserver.RefreshScheduler)
 }
@@ -98,7 +100,14 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		p.Admission, p.CodexIndex = &a, &codexIndex // the appserver hands in the ticket it took before a
 		return p
 	}
-	detectTools := func() detect.Report { return detection(st) }
+	var scheduler *appserver.RefreshScheduler
+	detectTools := func() detect.Report {
+		p := quota.Paths{Cache: st.Dir}
+		if scheduler != nil {
+			p.ProjectionHidden = scheduler.HiddenMember
+		}
+		return detectionWithEnv(st, p.DetectionEnv())
+	}
 	// D238: tool ids only; a read-only engine keeps the ledger in memory.
 	seen := detect.NewSeenLedger(filepath.Join(st.Dir, "detected-tools.json"), options.ReadOnly)
 	loadResetPublication := func() (*digest.Digest, store.State, error) {
@@ -118,7 +127,6 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 	broker := &appserver.CredentialBroker{PathsFor: rawPaths, Offline: options.Offline, ReadOnly: options.ReadOnly}
 	paths := broker.Paths
 	var importer *appserver.ImportController
-	var scheduler *appserver.RefreshScheduler
 	// D559: while the publication is stale or its last sync failed, reset events reported by the
 	// AIhot API are added (anonymous GET, at most every 15 minutes, never offline or read-only).
 	aihot := aihotfallback.New("modelplan-cli/" + version)
@@ -201,18 +209,26 @@ func newAppServerWithSources(ctx context.Context, options appServerOptions, sour
 		if err != nil {
 			return nil, func() {}, err
 		}
-		handlers["cockpit/query"] = cockpit
-		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{State: shared, Peaks: surfacePeaks(st), Spent: local.spentToday})
-		if err != nil {
-			return nil, func() {}, err
-		}
-		handlers["surfaces/query"] = nativeForms
-		scheduler = appserver.NewRefreshScheduler(ctx, appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, NetworkChanged: netproxy.Default.Refresh, CredentialHold: func(provider string) (bool, time.Time) {
+		refresh := appserver.RefreshConfig{Backend: shared, Paths: paths, Ticket: codexIndex.Ticket, Run: quota.ExecuteScopeRefresh, Observe: observeForAppIn(st, inventory), ObserveAfter: appserver.ObserveFirstDelay, Offline: options.Offline, ReadOnly: options.ReadOnly, Changed: shared.Notify, NetworkChanged: netproxy.Default.Refresh, CredentialHold: func(provider string) (bool, time.Time) {
 			if server == nil {
 				return false, time.Time{}
 			}
 			return server.CredentialHold(provider)
-		}})
+		}}
+		if sources.Refresh != nil {
+			sources.Refresh(&refresh)
+		}
+		scheduler = appserver.NewRefreshScheduler(ctx, refresh)
+		nativeForms, err := queries.SurfacesHandler(queries.SurfacesConfig{
+			State: shared, Peaks: surfacePeaks(st), Spent: local.surfaceSpend, GlanceOpened: scheduler.Looked,
+		})
+		if err != nil {
+			scheduler.Close()
+			return nil, func() {}, err
+		}
+		handlers["surfaces/query"] = nativeForms
+		ctx = scheduler.ObserveNetwork(ctx)
+		aihot.ObserveNetwork = scheduler.ObserveNetwork
 		handlers["refresh/request"] = scheduler.Handler()
 		handlers["cockpit/query"] = scheduler.Looks(cockpit)
 		handlers["system/signal"] = scheduler.SignalHandler()

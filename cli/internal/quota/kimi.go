@@ -24,7 +24,29 @@ import (
 // Original implementation. The legacy explicit-key route is separate from the
 // consent-admitted, China-only saved-login route below; neither refreshes auth.
 var kimiHosts = map[string]string{"china": "https://api.kimi.com", "international": "https://api.kimi.ai"}
-var kimiReader = &nativeReader{Name: "Kimi Code", Regions: []string{"china", "international"}, KeyEnv: "KIMI_CODE_API_KEY", Fetch: fetchKimi, Managed: collectKimiLogin, Profiles: kimiLoginProfiles, BudgetPath: kimiBudgetPath, LoginFiles: kimiLoginFiles}
+
+const kimiKeyName = "KIMI_CODE_API_KEY"
+
+var kimiReader = &nativeReader{
+	Name:            "Kimi Code",
+	Regions:         []string{"china", "international"},
+	KeyEnv:          kimiKeyName,
+	Fetch:           fetchKimi,
+	Managed:         collectKimiLogin,
+	Profiles:        kimiLoginProfiles,
+	BudgetPath:      kimiBudgetPath,
+	LoginFiles:      kimiLoginFiles,
+	AttemptRecorded: true,
+}
+
+// KimiKeyEnv returns only the route name, and only for a non-blank key.
+// Used at grant time and to reject a competing login mode during a read.
+func KimiKeyEnv() string {
+	if strings.TrimSpace(os.Getenv(kimiKeyName)) == "" {
+		return ""
+	}
+	return kimiKeyName
+}
 
 func kimiLoginFiles(profile ReaderProfile) []string {
 	return []string{filepath.Join(profile.Root, "credentials", "kimi-code.json")}
@@ -47,7 +69,7 @@ func fetchKimi(ctx context.Context, c *http.Client, region, key string, now time
 		e.Error = "unknown region"
 		return e
 	}
-	if key == "" {
+	if strings.TrimSpace(key) == "" {
 		e.Error = "no API key in the environment; Kimi quota is unknown. The plan-key quota endpoint is undocumented; see docs/kimi-code-quota.md"
 		return e
 	}
@@ -230,7 +252,10 @@ func collectKimiLogin(ctx context.Context, c *http.Client, r readerContext) read
 	if r.Grant.Region != "" && r.Grant.Region != "china" {
 		return fail("unavailable", "Kimi Code saved login is supported in China only")
 	}
-	for _, name := range []string{"KIMI_CODE_API_KEY", "KIMI_CODE_BASE_URL", "KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST", "KIMI_AUTH_TOKEN", "kimi_auth_token"} {
+	if KimiKeyEnv() != "" {
+		return fail("unavailable", "This Kimi Code selected login/endpoint is not supported yet", "unsupported_login")
+	}
+	for _, name := range []string{"KIMI_CODE_BASE_URL", "KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST", "KIMI_AUTH_TOKEN", "kimi_auth_token"} {
 		if os.Getenv(name) != "" {
 			return fail("unavailable", "This Kimi Code selected login/endpoint is not supported yet", "unsupported_login")
 		}
@@ -253,9 +278,11 @@ func collectKimiLogin(ctx context.Context, c *http.Client, r readerContext) read
 	if credential.Access == "" || len(credential.Access) > 16<<10 || strings.ContainsAny(credential.Access, " \t\r\n") {
 		return fail("unavailable", "No supported Kimi Code saved login", "unsupported_login")
 	}
+	// CodexBar 0b23a3d6c KimiAPIError.isAuthenticationFailure: an expired
+	// credential needs a renewed sign-in, even when its format is supported.
 	expires := kimiNumber(credential.Expiry, false)
 	if expires == nil || *expires <= float64(r.Now.Add(time.Minute).Unix()) {
-		out := fail("expired", "Open Kimi Code to refresh")
+		out := fail("expired", "Open Kimi Code to refresh", "login_expired")
 		out.Entry.NextStep = out.Entry.Notice
 		return out
 	}
@@ -273,7 +300,7 @@ func collectKimiLogin(ctx context.Context, c *http.Client, r readerContext) read
 			return fail("unavailable", "Unsupported Kimi Code saved token", "unsupported_login")
 		}
 		if claims.Expiry > 0 && claims.Expiry <= r.Now.Add(time.Minute).Unix() {
-			return fail("expired", "Open Kimi Code to refresh")
+			return fail("expired", "Open Kimi Code to refresh", "login_expired")
 		}
 		if kimiLoginID.MatchString(claims.Subject) {
 			subject = claims.Subject

@@ -32,7 +32,9 @@ func TestReadAgainRule(t *testing.T) {
 		{"nothing happened", next, last, "network", time.Time{}, false, nil, next, floor, false},
 		{"the network returned", next, last, "network", last.Add(time.Second), false, nil, floor, floor, true},
 		{"after a timeout", next, last, "timeout", last.Add(time.Second), false, nil, floor, floor, true},
-		{"the network returned before the attempt", next, last, "network", last, false, nil, next, floor, false},
+		{"a response before the attempt", next, last, "network", last.Add(-time.Second), false, nil, next, floor, false},
+		{"a response at the same instant", next, last, "timeout", last, false, nil, next, floor, false},
+		{"a response during Retry-After", next, last, "timeout", last.Add(time.Second), false, &hold, hold, hold, true},
 		{"another failure", next, last, "http_5xx", last.Add(time.Second), false, nil, next, floor, false},
 		{"after a good read", next, last, "", last.Add(time.Second), false, nil, next, floor, false},
 		{"a new sign-in", next, last, "login_expired", time.Time{}, true, nil, floor, floor, true},
@@ -112,6 +114,8 @@ func newReadAgainKeyRoute(t *testing.T, scope, provider, good string) *readAgain
 			return nil, errors.New("synthetic: no network")
 		case "refused":
 			res.StatusCode = http.StatusUnauthorized
+		case "http_5xx":
+			res.StatusCode = http.StatusServiceUnavailable
 		case "limited", "retry-after":
 			res.StatusCode = http.StatusTooManyRequests
 			if r.answer == "retry-after" {
@@ -174,6 +178,23 @@ func TestReadAgainKimiKey(t *testing.T) {
 		r.read("a refresh inside the floor", 4, true, false)
 		r.read("an automatic read at the floor", 5, false, false)
 		r.read("a refresh at the floor", 5, true, true)
+	})
+	t.Run("a retained reading keeps its time but the automatic attempt failed", func(t *testing.T) {
+		r := start(t, "")
+		r.answer = "http_5xx"
+		r.read("automatic read after a success", 11, false, true)
+		entry := loadNative(r.cache).Providers[0]
+		if !entry.ObservedAt.Equal(now) || len(entry.Windows) == 0 || entry.ErrorCode != "http_5xx" {
+			t.Fatalf("expected the earlier quota and the new failure, got %+v", entry)
+		}
+		at := now.Add(11 * time.Minute)
+		if got := ScopeRefreshOutcome(r.paths(), r.scope, at); got != "failed" {
+			t.Fatalf("automatic attempt reported %q, want failed", got)
+		}
+		r.read("inside the back-off", 12, false, false)
+		if got := ScopeRefreshOutcome(r.paths(), r.scope, at.Add(time.Minute)); got != "not_attempted" {
+			t.Fatalf("skipped read reported %q, want not_attempted", got)
+		}
 	})
 	t.Run("a refresh after a failure", func(t *testing.T) {
 		r := start(t, "refused")

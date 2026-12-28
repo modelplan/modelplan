@@ -19,7 +19,7 @@ import (
 
 var opencodegoHosts = map[string]string{"global": "https://opencode.ai"}
 
-var opencodegoReader = &nativeReader{Regions: []string{"global"}, KeyEnv: "OPENCODE_API_KEY", Fetch: fetchOpenCodeGo}
+var opencodegoReader = &nativeReader{Regions: []string{"global"}, KeyEnv: "OPENCODE_API_KEY", Fetch: fetchOpenCodeGo, AttemptRecorded: true}
 
 func fetchOpenCodeGo(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
 	return fetchOpenCodeGoScoped(ctx, consent.ScopeOpenCodeGoAccountUsageAPIKey, c, region, key, now)

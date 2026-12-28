@@ -38,9 +38,8 @@ import XCTest
     page.verificationWebView?.navigationDelegate = nil // the headless synthetic load must not discard the window
     defer { page.discard() }
     let window = try XCTUnwrap(page.window)
-    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: short.visibleFrame, anchor: icon, shutterClosed: false, screenWidth: short.frame.width))
-    let away = try XCTUnwrap(CockpitShellLayout.fit(usable: tall.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: tall.visibleFrame),
-                                                   shutterClosed: false, screenWidth: tall.frame.width))
+    let home = try XCTUnwrap(CockpitShellLayout.fit(usable: short.visibleFrame, anchor: icon, screenWidth: short.frame.width))
+    let away = try XCTUnwrap(CockpitShellLayout.fit(usable: tall.visibleFrame, anchor: CockpitShellLayout.hiddenIconAnchor(usable: tall.visibleFrame), screenWidth: tall.frame.width))
     XCTAssertGreaterThan(hypot(home.frame.minX - away.frame.minX, home.frame.minY - away.frame.minY), 200, "two distinct attached places")
 
     // First drag: off the icon's display onto the tall one, and drop.
@@ -59,8 +58,6 @@ import XCTest
     page.titleDrag(.moved, point: target)
     XCTAssertEqual(window.frame.origin, away.frame.origin, "the drag reached the tall display's attached place")
     XCTAssertFalse(page.inCatchZone(window.frame), "the tall display's attached place is not home")
-    XCTAssertEqual(page.verificationRack.target, 0, "so the rack does not reach for it")
-    XCTAssertFalse(page.verificationRack.ignited)
     page.titleDrag(.ended, point: target)
     XCTAssertFalse(page.isAttached, "a release outside the catch zone keeps the cockpit detached where it was dropped")
     XCTAssertTrue(tall.visibleFrame.contains(window.frame), "it stays on the tall display")

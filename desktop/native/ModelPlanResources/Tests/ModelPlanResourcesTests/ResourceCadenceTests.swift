@@ -3,7 +3,7 @@ import XCTest
 @testable import ModelPlanResources
 
 /// D324 sampling cadence: cockpit visible with the column on the current page = the column setting (2 / 5 / 10 s,
-/// default 5); widget shown = 10 s; neither visible = 60 s; plugin disabled = no sampling at all.
+/// default 5); widget shown = 10 s; neither visible or plugin disabled = no sampling.
 final class ResourceCadenceTests: XCTestCase {
     private func visibility(enabled: Bool = true, column: Bool = false, widget: Bool = false, setting: Int = 5) -> ResourceVisibility {
         ResourceVisibility(pluginEnabled: enabled, columnShown: column, widgetShown: widget, columnSetting: setting)
@@ -17,7 +17,7 @@ final class ResourceCadenceTests: XCTestCase {
         XCTAssertEqual(ResourceCadence.interval(visibility(column: true, setting: 10)), 10)
         XCTAssertEqual(ResourceCadence.interval(visibility(column: true, widget: true, setting: 2)), 2, "the column's cadence wins while it is shown")
         XCTAssertEqual(ResourceCadence.interval(visibility(widget: true)), 10)
-        XCTAssertEqual(ResourceCadence.interval(visibility()), 60)
+        XCTAssertNil(ResourceCadence.interval(visibility()))
         // Other saved values snap to the nearest choice; a tie takes the slower one.
         XCTAssertEqual(ResourceCadence.columnInterval(1), 2)
         XCTAssertEqual(ResourceCadence.columnInterval(3), 2)
@@ -34,10 +34,16 @@ final class ResourceCadenceTests: XCTestCase {
         var schedule = ResourceSchedule()
         XCTAssertNil(schedule.update(visibility(enabled: false), now: 0))
         XCTAssertFalse(schedule.admit(now: 0), "disabled: never")
-        XCTAssertEqual(schedule.update(visibility(), now: 0), 0, "first sample right away")
+        XCTAssertNil(schedule.update(visibility(), now: 0))
+        XCTAssertFalse(schedule.admit(now: 0), "hidden: no reads")
+        XCTAssertEqual(schedule.update(visibility(widget: true), now: 0), 0, "first sample right away")
         XCTAssertTrue(schedule.admit(now: 0))
-        XCTAssertFalse(schedule.admit(now: 30), "hidden: not before 60 s")
+        XCTAssertFalse(schedule.admit(now: 9.9), "widget: not before 10 s")
+        XCTAssertTrue(schedule.admit(now: 10))
+        XCTAssertNil(schedule.update(visibility(), now: 30))
         XCTAssertFalse(schedule.admit(now: 59.9))
+        XCTAssertFalse(schedule.admit(now: 60))
+        XCTAssertEqual(schedule.update(visibility(widget: true), now: 60), 0)
         XCTAssertTrue(schedule.admit(now: 60))
         XCTAssertEqual(schedule.update(visibility(column: true), now: 62), 3, "the column shows: next at last + 5 s")
         XCTAssertEqual(schedule.update(visibility(column: true), now: 70), 0, "overdue: right away")
@@ -53,24 +59,28 @@ final class ResourceCadenceTests: XCTestCase {
         XCTAssertEqual(reader.reads, [], "a disabled plugin is never sampled")
         XCTAssertEqual(timers.armed, 0, "and no timer is armed")
         sampler.setVisibility(visibility())
-        timers.run(until: 3_725)
-        XCTAssertEqual(reader.reads, [3_600, 3_660, 3_720])
+        timers.run(until: 3_720)
+        XCTAssertTrue(reader.reads.isEmpty, "enabled but hidden")
+        XCTAssertEqual(timers.armed, 0)
+        sampler.setVisibility(visibility(widget: true))
+        timers.run(until: 3_745)
+        XCTAssertEqual(reader.reads, [3_720, 3_730, 3_740])
         sampler.setVisibility(visibility(enabled: false))
         timers.run(until: 10_000)
         XCTAssertEqual(reader.reads.count, 3, "turned off: no further sample")
         XCTAssertEqual(timers.armed, 0)
-        sampler.setVisibility(visibility())
+        sampler.setVisibility(visibility(widget: true))
         timers.run(until: 10_000)
-        XCTAssertEqual(reader.reads.count, 4, "back on: sampled right away once the last one is 60 s old")
-        sampler.setVisibility(visibility(enabled: false)); sampler.setVisibility(visibility())
-        timers.run(until: 10_059)
-        XCTAssertEqual(reader.reads.count, 4, "off and on again: still not sooner than 60 s while hidden")
+        XCTAssertEqual(reader.reads.count, 4, "back on: sampled right away after a long gap")
+        sampler.setVisibility(visibility(enabled: false)); sampler.setVisibility(visibility(widget: true))
+        timers.run(until: 10_009)
+        XCTAssertEqual(reader.reads.count, 4, "off and on again: still not sooner than 10 s")
         sampler.stop()
     }
 
-    /// Fails if a sample happens while disabled, or less than 60 s after the previous one while nothing is visible,
+    /// Fails if a sample happens while disabled or hidden, or sooner than the visible cadence allows,
     /// over random visibility changes (with late, coalesced timer firings).
-    @MainActor func testNeverFasterThanSixtySecondsWhenNothingIsVisible() {
+    @MainActor func testOnlySamplesVisibleSurfacesAtTheirCadence() {
         var generator = SystemRandomNumberGenerator()
         for round in 0..<20 {
             let timers = ManualTimers(), reader = CountingReader()
@@ -91,11 +101,9 @@ final class ResourceCadenceTests: XCTestCase {
             XCTAssertEqual(reader.reads.count, sampledUnder.count)
             for (i, (time, under)) in sampledUnder.enumerated() {
                 XCTAssertTrue(under.pluginEnabled, "round \(round): sampled at \(time) while disabled")
+                XCTAssertTrue(under.columnShown || under.widgetShown, "round \(round): sampled at \(time) while hidden")
                 guard i > 0 else { continue }
                 let gap = time - sampledUnder[i - 1].0
-                if !under.columnShown && !under.widgetShown {
-                    XCTAssertGreaterThanOrEqual(gap, 60 - 1e-9, "round \(round): \(gap) s gap while nothing is visible")
-                }
                 if let interval = ResourceCadence.interval(under) { XCTAssertGreaterThanOrEqual(gap, interval - 1e-9, "round \(round): faster than \(interval) s") }
             }
             sampler.stop()

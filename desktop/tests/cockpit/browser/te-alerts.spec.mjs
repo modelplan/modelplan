@@ -140,7 +140,7 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   const list = page.locator('[data-role=te-reminder-list]');
   await expect(list).toContainText('2天23时后恢复', { timeout: 2000 });
   await expect(list).toContainText('1时30分后进入高峰，持续 4 小时');
-  await expect(list).toContainText('1 未读');
+  await expect(list).toContainText('1 条未读');
   await expect(list).toContainText('再按「提醒」收起');
   await expect(list.locator('time').first()).toHaveText('10:42');
   await expect(list.locator('li[data-unread=true]')).toHaveCount(1);
@@ -154,7 +154,7 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   expect(await receive('display', { data })).toBe(true);
   await expect(list.locator('li[data-forecast=true] i')).toHaveText('!');
   // #2068: the approved run-out sentence gives the clock time, not the time left.
-  await expect(list.locator('li[data-forecast=true]')).toContainText('Codex 周额约 14:00 用完');
+  await expect(list.locator('li[data-forecast=true]')).toContainText('Codex 周额度约 14:00 用完');
   const name = page.getByRole('row').filter({ hasText: 'Claude Code' }).locator('.te-reading-name');
   await expect(name).toHaveText('Claude Code');
   await expect(name).toHaveCSS('white-space', 'nowrap');
@@ -339,7 +339,7 @@ test('D712 round 2: Alerts labels an all-read list and keeps empty quota reading
   const title = list.getByRole('heading');
 
   await key.press('Enter');
-  await expect.soft(title).toContainText('提醒 1 未读', { timeout: 1500 });
+  await expect.soft(title).toContainText('提醒 1 条未读', { timeout: 1500 });
   await key.press('Enter');
   await key.press('Enter');
   data.projection.unread.records = [];
@@ -373,7 +373,7 @@ test('P2-28: a reminder predicts a run-out only from a trusted forecast', async 
 });
 
 const offer = '00000000-0000-4000-8000-000000000123';
-for (const [locale, title, label] of [['en', 'All read', 'App update available'], ['zh-CN', '全部已读', '有可用的应用更新']]) {
+for (const [locale, title, label] of [['en', 'All read', 'A ModelPlan update is available'], ['zh-CN', '全部已读', 'ModelPlan 有新版本']]) {
   test(`D831 (${locale}): an acknowledged update stays listed as read until it is no longer offered`, async ({ page }) => {
     const data = reminderFixture();
     data.projection.unread = { records: [] };
@@ -404,3 +404,38 @@ for (const [locale, title, label] of [['en', 'All read', 'App update available']
     await expect(update).toHaveCount(0);
   });
 }
+
+test('D667: a visible non-key Deck reads the lamp from the engine display', async ({ page }) => {
+  const receive = await openReminders(page, reminderFixture());
+  const key = reminderKey(page);
+  const clear = reminderFixture();
+  clear.projection.unread.records = [];
+  expect(await receive('display', { data: clear })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  expect(await receive('shell', { ...shell, attached: false })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  expect(await receive('display', { data: reminderFixture() })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '1');
+  expect(await receive('display', { data: clear })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  expect(await page.evaluate(() => window.sent.filter(message => message.type === 'action'))).toEqual([]);
+});
+
+test('F06: Alerts follows the shared news clock for a published reset', async ({ page }) => {
+  const data = reminderFixture();
+  const id = 'published-reset';
+  data.details.resetEvents = [{ version: 1, id, provider: 'openai', rowId: data.projection.rows[0].id, status: 'announced',
+    publishedAt: '2026-11-04T11:00:00Z', expiresAt: '2026-11-05T11:00:00Z',
+    source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+  const receive = await openReminders(page, reminderFixture());
+  const news = until => receive('news', { items: [{ id, status: 'announced', untilUnixMs: until }] });
+  expect(await news(null)).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
+  await reminderKey(page).press('Enter');
+  const reset = page.locator('[data-role=te-reminder-list] li[data-level=blue]');
+  await expect(reset).toHaveCount(0);
+  expect(await news(String(now.getTime() + 60_000))).toBe(true);
+  await expect(reset).toContainText(data.projection.rows[0].name.en);
+  expect(await news(null)).toBe(true);
+  await expect(reset).toHaveCount(0);
+});

@@ -83,6 +83,108 @@ func TestMemberRefreshStartsAndDefersFloor(t *testing.T) {
 	}
 }
 
+func TestSavedLoginMemberRefreshReplacesQueuedAutomaticRead(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		manual time.Duration
+		press  time.Duration
+	}{
+		{"after the floor", 5 * time.Minute, 6 * time.Minute},
+		{"inside the floor", 5 * time.Minute, 4 * time.Minute},
+		{"Retry-After", 15 * time.Minute, 6 * time.Minute},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := newScheduleRig(t)
+			t.Setenv("KIMI_CODE_HOME", t.TempDir())
+			ctx := context.Background()
+			admission := consent.Capture()
+			paths := r.paths(admission)
+			// Allocate the real profile locator with an empty login directory, then
+			// seed an unchanged reading with the persisted floor and provider hold.
+			if err := quota.ExecuteScopeRefresh(ctx, paths, scheduleScope, r.start); err != nil {
+				t.Fatal(err)
+			}
+			var input rows.Input
+			quota.AppendManagedRows(&input, paths)
+			if len(input.Profiles) != 1 || input.Profiles[0].AccountLocator == nil {
+				t.Fatal("missing saved-login profile")
+			}
+			locator := input.Profiles[0].AccountLocator
+			member := wire.RefreshMember{RowID: "kimi", Route: rows.RouteSavedLoginAPI, AccountLocator: *locator}
+			projection := &r.backend.view.Projection
+			projection.Rows = []rows.Row{{ID: member.RowID, State: rows.StateFresh, Accounts: []rows.Account{{Route: member.Route, AccountLocator: locator}}}}
+
+			auto, manual := r.start.Add(30*time.Minute), r.start.Add(test.manual)
+			observed := filepath.Join(r.cache, "observed")
+			path := filepath.Join(observed, "readers", member.RowID+".json")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var state map[string]any
+			if err := json.Unmarshal(data, &state); err != nil {
+				t.Fatal(err)
+			}
+			state["nextAttemptAt"], state["earlyFloorAt"] = auto, manual
+			state["failures"], state["localBackoff"] = 0, false
+			state["entries"] = []map[string]any{{"profileKey": input.Profiles[0].ProfileKey, "status": "ok", "attemptedAt": r.start}}
+			data, err = json.Marshal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeRetryFile(t, path, string(data), 0600)
+			// The reader's own reservation tracks the stored deadline. The shared
+			// budget tracks the earliest permitted read across both login routes.
+			writeRetryFile(t, filepath.Join(observed, "reader-attempts", member.RowID+".json"),
+				`{"schemaVersion":1,"nextAttemptAt":"`+auto.Format(time.RFC3339)+`"}`, 0600)
+			writeRetryFile(t, filepath.Join(observed, "kimi-attempt-v1.json"),
+				`{"schemaVersion":1,"nextAttemptAt":"`+manual.Format(time.RFC3339)+`"}`, 0600)
+
+			r.clock.set(r.start.Add(test.press))
+			reads := make(chan string, 1)
+			r.s = NewRefreshScheduler(ctx, RefreshConfig{Backend: r.backend, Paths: r.paths, Now: r.clock.read,
+				Run: func(ctx context.Context, _ quota.Paths, scope string, at time.Time) error {
+					if scope != scheduleScope || !quota.IsManualRefresh(ctx) {
+						t.Error("expected a manual saved-login read")
+					}
+					if !at.Equal(r.clock.read()) {
+						t.Errorf("read at %v, want %v", at, r.clock.read())
+					}
+					reads <- scope
+					return nil
+				},
+			})
+			queued, _, err := r.s.request(ctx, wire.RefreshRequestParams{Scopes: []string{scheduleScope}}, true)
+			if err != nil || len(queued) != 1 || !queued[0].At.Equal(auto) {
+				t.Fatalf("automatic queue: %+v %v", queued, err)
+			}
+			shared := SharedBackend{RefreshDeadline: r.s.PendingDeadline}
+			shared.populateRefreshDeadlines(projection, paths, admission, r.backend.view.Scopes, r.clock.read())
+			deadline := projection.Rows[0].Accounts[0].RefreshNotBefore
+			if deadline == nil || *deadline == nil {
+				t.Fatal("missing published deadline")
+			}
+			if !(**deadline).Equal(manual) {
+				t.Errorf("published deadline %v, want %v", **deadline, manual)
+			}
+			result, _, err := r.s.RequestMember(ctx, member)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.press < test.manual {
+				if result.Outcome != wire.MemberRefreshDeferred || result.NotBefore == nil || !result.NotBefore.Equal(manual) {
+					t.Fatalf("expected deferral until %v: %+v", manual, result)
+				}
+				return
+			}
+			if result.Outcome != wire.MemberRefreshStarted {
+				t.Fatalf("member refresh: %+v", result)
+			}
+			expectScope(t, reads, scheduleScope)
+		})
+	}
+}
+
 func TestMemberRefreshDeniesUngrantedAndAmbiguous(t *testing.T) {
 	backend, paths, _, member := memberFixture(t)
 	s := NewRefreshScheduler(context.Background(), RefreshConfig{Backend: backend, Paths: paths, Run: func(context.Context, quota.Paths, string, time.Time) error {

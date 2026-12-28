@@ -207,7 +207,7 @@ struct DockHelpInteraction: Equatable {
     public private(set) var lastAppearanceError: Error?
     public var visibilityChanged: (() -> Void)?
     /// D324 / macrevb-1096-3: the widget's rings are on screen, i.e. the widget is expanded. The auto-hide sliver is
-    /// ordered in (`isVisible`) but shows no ring, so it does not count: the resource sampler then drops to 60 s.
+    /// ordered in (`isVisible`) but shows no ring, so it does not count toward resource sampling.
     public private(set) var isWidgetShown = false
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
@@ -328,6 +328,8 @@ struct DockHelpInteraction: Equatable {
         }
     }
     public var showSettings: (() -> Void)?
+    /// #2976: where the empty widget leads: the consent page while a tool waits, otherwise Settings.
+    public var showConsent: (() -> Void)?
     /// Widget context menu "Reset Position"; the app host supplies it.
     public var resetPosition: (() -> Void)?
     var openCardSourceURL: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
@@ -1103,7 +1105,7 @@ struct DockHelpInteraction: Equatable {
         let rows = Dictionary(uniqueKeysWithValues: model.inputs.map { ($0.id, $0) })
         let entries = value.overflowIDs.compactMap { id -> DockOverflowEntry? in
             guard let input = rows[id], let reading = try? DockInstrumentProjection.evaluate(memberSafePreferences.applying(to: input), now: currentDate(), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow) else { return nil }
-            let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "使用 ⌥ 方向键调整此订阅的顺序。"
+            let help = preferences.language == .english ? "Use Option-arrow keys to reorder this subscription." : "按 ⌥ 加方向键可调整顺序。"
             return DockOverflowEntry(id: id, label: reading.alias ?? reading.name, value: reading.readout, dragHelp: help)
         }
         do { try overflowTray.apply(entries) } catch { overflowPanel?.orderOut(nil); return }
@@ -1435,10 +1437,10 @@ struct DockHelpInteraction: Equatable {
         }
         view.onEmptyAction = { [weak self, weak view] in
             guard let self, let view, self.permitted, !self.retired, !self.rendering,
-                  view.emptyStationRectForChecks != nil, let showSettings = self.showSettings else { return false }
-            // G3-136: a click (or press) also says why there is no data, next to the ring, while Settings opens.
+                  view.emptyStationRectForChecks != nil, let open = self.showConsent ?? self.showSettings else { return false }
+            // G3-136: a click (or press) also says why there is no data, next to the ring, while the window opens.
             if self.interactionView === view { self.showEmptyCard() }
-            showSettings(); return true
+            open(); return true
         }
         view.onEmptyHover = { [weak self, weak view] over in
             guard let self, let view, self.interactionView === view else { return }
@@ -3147,7 +3149,7 @@ struct DockHelpInteraction: Equatable {
             if exhausted.allSatisfy({ $0.resetsAt != nil }),
                let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "\(opening) used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
-                reason = english ? "this one is certain" : "这是确定的"
+                reason = ""
             } else {
                 conclusion = english ? "\(opening) used up" : "\(quota)已用完"
                 reason = english ? "Reset time unknown" : "恢复时间未知"
@@ -3168,7 +3170,7 @@ struct DockHelpInteraction: Equatable {
                     && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) != nil
             }
             if lasts {
-                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到恢复"
+                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
                 reason = window.flatMap {
                     TEWidgetCardWords.quotaLeftAndTimeLeft(
                         remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
@@ -3176,12 +3178,17 @@ struct DockHelpInteraction: Equatable {
                         chinese: !english)
                 } ?? ""
             } else {
-                conclusion = english ? "Quota available" : "当前额度可用"
+                conclusion = english ? "Quota available" : "现在有额度可用"
                 reason = quotaAndTime(window)
             }
         } else if let headline {
             let subject = shown.windows.first { $0.id == headline.windowID }
-            if !headline.usedUp {
+            if headline.usedUp, tape != nil, let subject,
+               DockInstrumentProjection.admittedRemaining(subject, in: shown, now: at) == 100 {
+                // The preview has restored this model's quota and cleared its reset date.
+                conclusion = english ? "\(subject.label) 100% left" : "\(subject.label)剩 100%"
+                reason = ""
+            } else if !headline.usedUp {
                 conclusion = headline.text
                 reason = subject.flatMap {
                     TEWidgetCardWords.quotaLeftAndTimeLeft(
@@ -3191,7 +3198,7 @@ struct DockHelpInteraction: Equatable {
                 } ?? ""
             } else if let back = TEWidgetTime.duration(until: subject?.resetsAt, now: at, chinese: !english) {
                 conclusion = english ? "\(headline.text), back in \(back)" : "\(headline.text)，\(back)后恢复"
-                reason = english ? "this one is certain" : "这是确定的"
+                reason = ""
             } else {
                 conclusion = headline.text
                 reason = english ? "Reset time unknown" : "恢复时间未知"
@@ -3253,10 +3260,10 @@ struct DockHelpInteraction: Equatable {
     /// The window as the hover card's sentences name it.
     private static func teQuotaName(_ window: DockQuotaWindowInput, english: Bool) -> String {
         switch window.period {
-        case .week: return english ? "weekly" : "周额"
+        case .week: return english ? "weekly" : "周额度"
         case .fiveHour: return english ? "5-hour" : "5时额"
-        case .month: return english ? "monthly" : "月额"
-        case .day: return english ? "daily" : "日额"
+        case .month: return english ? "monthly" : "月额度"
+        case .day: return english ? "daily" : "日额度"
         case .other: return window.label
         }
     }
@@ -3418,7 +3425,8 @@ struct DockHelpInteraction: Equatable {
         card.onOpenURL = nil
         card.onEnter = { [weak self] id, _ in
             guard let self, id == Self.emptyCardID, self.cardID == Self.emptyCardID, self.cardGeneration == token else { return }
-            self.dismissCard(); self.openSettings()
+            self.dismissCard()
+            if let showConsent = self.showConsent { showConsent() } else { self.openSettings() }
         }
         card.onDismiss = { [weak self] in
             guard let self, self.cardGeneration == token else { return }
@@ -3789,7 +3797,7 @@ struct DockHelpInteraction: Equatable {
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
         collapseGhost.stop(); orderOutDockPanel(); cardShadow?.detach(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil; cardShadow = nil
         reportVisibility(false); visibilityChanged = nil
-        showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
+        showConsole = nil; showSettings = nil; showConsent = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }
 }
 
