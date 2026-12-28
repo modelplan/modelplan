@@ -209,7 +209,7 @@ struct StatusNoticePresentation {
     private var statusMenuComponent: DockStatusMenu?
     let noticeIndicator = DockNoticeIndicatorView(frame: .zero)
     public let cockpitEntryEnabled: Bool
-    private var terminating = false
+    private(set) var terminating = false
     /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
     private var uncleanQuitMarker: UncleanQuitMarker?
     private var lifecycleCoordinator: AppLifecycleCoordinator?
@@ -736,7 +736,7 @@ struct StatusNoticePresentation {
             activateMember(member.id, batch: batch)
         }
     }
-    private func isVisibleForRefresh(_ id: String) -> Bool {
+    func isVisibleForRefresh(_ id: String) -> Bool {
         // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
         let snapshot = composition.presentedContent.snapshot
         guard let preferences = settings.editor.snapshot?.preferences else { return false }
@@ -1252,33 +1252,7 @@ struct StatusNoticePresentation {
         context.capabilities.loginTranslocated = loginServiceAdapter?.observedTranslocated ?? false
         context.notificationAuthorization = observedAuthorization
         context.observeWidgetConsumers(StaticDockPreviewHost.consumedSettingKeys)
-        // D41: the Keychain card still asks for Keychain access. DOCK-3.8-53 (WP-15): any other unreadable card's button is
-        // "重新读取", one foreground refresh, the same request as the menu's Refresh and a Settings row's Retry.
-        composition.dock.cardActionRequested = { [weak self] id in
-            guard let self else { return }
-            let vendor = self.settings.editor.context.subscriptions.first { $0.id == id }?.vendor
-            if self.scopeConsentEntry.controller.needsKeychainAccess, vendor == nil || vendor == "claude" {
-                Task { await self.scopeConsentEntry.controller.allowKeychain() }
-            } else if let vendor, self.scopeConsentEntry.controller.needsKeychainAccess(tool: vendor), vendor != "claude" {
-                // D380: ZCode's Keychain card asks for its own Keychain choice the same way.
-                Task { await self.scopeConsentEntry.controller.allowKeychain(tool: vendor) }
-            } else if let tool = self.composition.accountMembers.members.first(where: { $0.id == id })?.rowID ?? vendor {
-                self.retryReading(tool)
-            } else {
-                Task { await self.composition.refresh() }
-            }
-        }
-        composition.dock.retryAnswer = { [weak self] id in
-            guard let self, let tool = self.composition.accountMembers.members.first(where: { $0.id == id })?.rowID else { return nil }
-            return self.retryAnswer(tool: tool, member: id)?.text
-        }
-        scopeConsentEntry.controller.onRetryNoticesChanged = { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, !self.terminating, self.liveStatusMenu != nil else { return }
-                self.composition.dock.refreshOpenCard()
-                self.renderMenu()
-            }
-        }
+        installRetryNotices()
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
         scopeConsentEntry.view.rowActions.retry = { [weak self] tool in self?.retryReading(tool) }
         context.loginServiceObserved = true
@@ -2441,20 +2415,6 @@ struct StatusNoticePresentation {
             let provider = english ? member.row.name.en : member.row.name.zh
             diagnosticFacts.append(.init(providerID: member.rowID, name: provider, condition: condition))
         }
-        let everyTool = scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool)
-        var answers = [String: String]()
-        for fact in diagnosticFacts where answers[fact.providerID] == nil {
-            let own = composition.accountMembers.members.filter { $0.rowID == fact.providerID }.map(\.id)
-            let visible = own.first { isVisibleForRefresh($0) }
-            let answer = retryAnswer(tool: fact.providerID, member: visible ?? own.first)?.short ?? visible.flatMap { _ in everyTool?.next(of: fact.providerID) }
-            answers[fact.providerID] = answer?.value(language)
-        }
-        let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, answers: answers, english: english)
-        let answered = ProviderDiagnosticSummary.lines(diagnosticFacts.filter { $0.condition != .permission && answers[$0.providerID] != nil },
-                                                       answers: answers, english: english).first
-        let general = answered == nil ? everyTool : nil
-        let problems = Set(diagnosticFacts.filter { $0.condition.rawValue >= ProviderDiagnosticCondition.stale.rawValue }.map(\.providerID))
-        let beside = general?.besideProblem(of: problems)?.value(language)
         // Master spec S2 / S17 (D474): the grey health line opens Settings › 订阅, where each subscription shows its fix.
         let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
@@ -2463,15 +2423,8 @@ struct StatusNoticePresentation {
         else if lifecyclePaused {
             menuItems.append(.init(title: recovery.value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
-        } else if diagnostics.count == 1 {
-            let title = [diagnostics[0], beside].compactMap { $0 }.joined(separator: " · ")
-            menuItems.append(.init(title: title, action: openDiagnostics))
-        } else if diagnostics.count > 1 {
-            let count = EngineRowsText.subscriptionProblems(diagnostics.count).value(language)
-            let title = [count, answered ?? beside].compactMap { $0 }.joined(separator: " · ")
-            menuItems.append(.init(title: title, action: openDiagnostics))
-        } else if let general {
-            menuItems.append(.init(title: general.text.value(language)))
+        } else if let item = diagnosticMenuItem(diagnosticFacts, language: language, openDiagnostics: openDiagnostics) {
+            menuItems.append(item)
         } else if let offer = DetectedToolOffer.offers(content.menuRows, english: english).first {
             menuItems.append(.init(title: offer.title, accessibilityID: "status.detected." + offer.rowID,
                 action: available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil))
@@ -2974,34 +2927,9 @@ struct StatusNoticePresentation {
             })
         }
     }
-    private func retryAnswer(tool: String, member: String?) -> RetryNotice? {
-        guard let notice = scopeConsentEntry.controller.retryNotice(tool: tool) else { return nil }
-        if notice.promisesRead, let member, !isVisibleForRefresh(member) { return nil }
-        return notice
-    }
-
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
-        let controller = scopeConsentEntry.controller
-        let failed = composition.provider.dockContent.settingsRows.filter { row in
-            row.state == .failed || row.state == .needsAction ||
-                row.accounts.contains { $0.lastFailure.map { $0.code.rawValue != "ok" } ?? false }
-        }.map(\.id)
-        let tools = Set(failed + [ScopeConsentController.everyTool])
-        controller.setRetryNotice(nil, tool: ScopeConsentController.everyTool)
-        var running: [String: RetryNotice] = [:]
-        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
-        let answer: @MainActor (Result<EngineMenuRefreshResult, Error>) -> Void = { result in
-            for tool in tools {
-                switch result {
-                case .success(let reply):
-                    let notice = RetryNotice.reply(reply.scheduled, tool: tool == ScopeConsentController.everyTool ? nil : tool)
-                    controller.setRetryNotice(notice, tool: tool, continuing: running[tool])
-                case .failure:
-                    controller.setRetryNotice(.unanswered, tool: tool)
-                }
-            }
-        }
+        let answer = beginMenuRefreshAnswers()
         Task {
             #if MODELPLAN_U6_DRIVE
             if let driveGuard {
