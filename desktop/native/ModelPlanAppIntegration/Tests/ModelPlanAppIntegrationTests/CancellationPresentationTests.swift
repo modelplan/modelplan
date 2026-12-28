@@ -38,8 +38,7 @@ import ModelPlanCore
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let application = SettingsApplicationCoordinator(store: try SettingsStore(url: root.appendingPathComponent("settings.json")), apply: { _ in })
         await application.reload()
-        _ = try await application.editor.completeFirstRun(options: .init(preferences: application.editor.snapshot!.preferences),
-            action: .done, host: .standalone, expectedRevision: application.editor.snapshot!.revision)
+        try await application.editor.recordFirstRunShown()
         let port = try Port(), desktop = Desktop()
         let backend = CommunityConnectionBackend(port: port, desktop: .init(readOnly: desktop, normal: desktop))
         let base = CommunitySettingsSession(application: application, canPresent: { false }, environment: { .init() }, activate: {})
@@ -195,5 +194,4 @@ import ModelPlanCore
         XCTAssertEqual(application.editor.connections.snapshot, before)
         XCTAssertEqual(port.mutations, 0)
     }
-
 }
