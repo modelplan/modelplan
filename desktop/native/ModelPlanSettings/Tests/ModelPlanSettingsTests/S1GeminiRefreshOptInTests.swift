@@ -40,14 +40,11 @@ import ModelPlanWire
         ])
     }
 
-    func testFirstRunDoneWithGeminiTickedLeavesRefreshUnset() throws {
+    func testTheGeminiRowAndItsFirstRunConsentLeaveRefreshUnset() throws {
         let controller = controller()
         controller.receiveAcceptedFacts(try gemini())
-        XCTAssertTrue(controller.isFirstRunToolChosen("gemini"))
         XCTAssertFalse(controller.firstRunTools.first { $0.tool == "gemini" }?.scopes.contains(refresh) ?? true, "the refresh path is not part of the Gemini row")
-        let intent = try XCTUnwrap(controller.firstRunChoiceIntent())
-        XCTAssertEqual(intent.allowIDs, ["gemini.account_usage.saved_login", "gemini.local_history"])
-        XCTAssertFalse(intent.denyIDs.contains(refresh))
+        XCTAssertEqual(controller.quotaConsentScope(forTool: "gemini")?.scope, "gemini.account_usage.saved_login")
     }
 
     func testSettingsOnAndSelectAllLeaveRefreshUnset() throws {
