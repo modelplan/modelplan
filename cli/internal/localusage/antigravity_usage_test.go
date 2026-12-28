@@ -1092,6 +1092,10 @@ func TestAntigravityProductionConsentOffReadsNothingOnShowsRowsInSnapshot(t *tes
 	if !ProductionHistoryDue(home, cache, testNow) {
 		t.Fatal("consented Antigravity usage never due")
 	}
+	scope := consent.ScopeAntigravityLocalHistory
+	if SavedUsage(cache, consent.Capture())[scope] {
+		t.Fatal("permission alone reported saved Antigravity usage")
+	}
 	r := ProductionHistory(home, cache, antigravityTool, false, testNow)
 	if r.Availability != "ok" || len(r.Rows) != 2 {
 		t.Fatalf("%+v", r)
@@ -1113,6 +1117,9 @@ func TestAntigravityProductionConsentOffReadsNothingOnShowsRowsInSnapshot(t *tes
 	if !got {
 		t.Fatalf("snapshot lacks Antigravity rows: %+v", snap)
 	}
+	if !SavedUsage(cache, consent.Capture())[scope] {
+		t.Fatal("recorded Antigravity rows missing from saved usage")
+	}
 	_, acc := ProductionHistoryAccess(home, antigravityTool, false)
 	sess := ReadAntigravityCache(cache, acc, testNow.Add(time.Minute)).Sessions
 	if len(sess) != 1 || len(sess[0].SessionRef) != 64 {
@@ -1121,6 +1128,18 @@ func TestAntigravityProductionConsentOffReadsNothingOnShowsRowsInSnapshot(t *tes
 	b, _ := json.Marshal(snap)
 	if strings.Contains(string(b), "prod.db") || strings.Contains(string(b), home) {
 		t.Fatal("snapshot leaks a path")
+	}
+	state := consent.Capture().State()
+	_, err := consent.ApplyGrant(consent.Path(), consent.Grant{
+		RequestID: "stop-history", ExpectStoreEpoch: state.StoreEpoch, ExpectGeneration: state.Generation,
+		ConsentTextVersion: consent.TextVersion, StopHistory: []string{scope},
+	}, consent.GrantHooks{Cleanup: func(string, bool) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := consent.Capture()
+	if stopped.State().AllowsScope(scope, stopped.Mode()) || !SavedUsage(cache, stopped)[scope] {
+		t.Fatal("stopped Antigravity history should retain usage without read permission")
 	}
 	// Revocation removes the cached view.
 	if err := consent.Change(consent.Path(), func(s *consent.State) error {
@@ -1132,6 +1151,9 @@ func TestAntigravityProductionConsentOffReadsNothingOnShowsRowsInSnapshot(t *tes
 	after := ProductionHistory(home, cache, antigravityTool, true, testNow.Add(2*time.Minute))
 	if len(after.Rows) != 0 {
 		t.Fatalf("rows survived revocation: %+v", after)
+	}
+	if SavedUsage(cache, consent.Capture())[scope] {
+		t.Fatal("revoked Antigravity history reported saved usage")
 	}
 }
 
