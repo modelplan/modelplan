@@ -905,19 +905,20 @@ test("te-params permits only the three prototype skips without TE_PROTO_DIR", as
   const file = "desktop/tests/cockpit/unit/te-params.test.mjs";
   const step = { cmd: "node", args: ["--test", file] };
   const env = { ...process.env, NODE_TEST_CONTEXT: undefined, TE_PROTO_DIR: undefined };
-  const source = fileURLToPath(new URL("../../" + file, import.meta.url));
-  symlinkSync(source, join(dir, file));
+  // Script-only snapshots have no cockpit dependencies. Mirror the three declared TAP skips.
+  const fixture = `import test from "node:test";
+    test("local", () => {});
+    const skip = "no prototype (set TE_PROTO_DIR)";
+    test("first", { skip }, () => {});
+    test("second", { skip }, () => {});
+    test("third", { skip }, () => {});`;
+  write(file, fixture);
   const result = await runStep(dir, step, env);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.notEqual((await runStep(dir, step, { ...env, TE_PROTO_DIR: dir })).status, 0);
 
   // A missing tool must still fail even when the total skip count is the same.
-  rmSync(join(dir, file));
-  write(file, `import test from "node:test";
-    test("local", () => {});
-    test("first", { skip: "no prototype (set TE_PROTO_DIR)" }, () => {});
-    test("second", { skip: "no prototype (set TE_PROTO_DIR)" }, () => {});
-    test("tool", { skip: "missing tool" }, () => {});`);
+  write(file, fixture.replace('"third", { skip }', '"tool", { skip: "missing tool" }'));
   const missing = await runStep(dir, step, env);
   assert.notEqual(missing.status, 0);
   assert.match(missing.stdout, /skipped tests/);
