@@ -168,7 +168,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.seed == 'true' && github.sha || 'main' }}
           path: .mac-compile-main
-          sparse-checkout: scripts/mac-compile
+          sparse-checkout: |
+            scripts/mac-compile
+            desktop/native/tools/ci/native-test-partition.json
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Check out the build commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

@@ -669,8 +669,12 @@ test("#3781: the author token's recorded train revert passes at its exact head o
     const accepted = f.step(event);
     assert.equal(accepted.status, 0, accepted.log);
     assert.match(accepted.log, /not asked, opened by a workflow of this repository/);
+    const off = f.step(event, { ISSUE_CHECK: "off" });
+    assert.equal(off.status, 0, off.log);
+    assert.match(off.log, /Approved target of #7: not asked, opened by a workflow of this repository/);
     serve(world({ pulls: [{ ...pr, headRefOid: SHA }], issues: [incident()] }));
     assert.equal(f.step(event).status, 1, "a later push requires the ordinary checks");
+    assert.match(f.step(event, { ISSUE_CHECK: "off" }).log, /changes the approved target/);
     for (const invalid of [incident({ revertPr: 8 }), incident({ revertHead: SHA }), incident({ revertHead: null }),
       { ...incident(), author: pr.author }]) {
       serve(world({ pulls: [pr], issues: [invalid] }));
@@ -691,6 +695,10 @@ test("#3645: a person on a train revert branch still needs both checks", (t) => 
   assert.equal(result.status, 1, result.log);
   assert.match(result.log, /names no issue/);
   assert.match(result.log, /changes the approved target/);
+  const off = f.step(pullEvent("Refs #5", from), { ISSUE_CHECK: "off" });
+  assert.equal(off.status, 1, off.log);
+  assert.match(off.log, /changes the approved target/);
+  assert.doesNotMatch(off.log, /names no issue/);
 });
 
 test("#3052: the workflows still open their pull requests from the exempt branches", () => {

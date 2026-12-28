@@ -87,6 +87,7 @@ export function teRunsOutAt(locale: keyof typeof teCopy, { text: time, dated }: 
 
 export const teQuotaWords = {
   en: {
+    usedPercent: 'used',
     unknownReset: 'Time unknown', unknownBesideLabel: 'Time unknown', unknownAfterLabel: 'unknown', noNewReading: 'No current reading',
     slowerPace: 'Below even pace',
     fasterPace: 'Above even pace',
@@ -114,6 +115,7 @@ export const teQuotaWords = {
     openSystemSettings: 'Open System Settings',
   },
   'zh-CN': {
+    usedPercent: '已用',
     unknownReset: '恢复时间未知', unknownBesideLabel: '时间未知', unknownAfterLabel: '时间未知', noNewReading: '没有当前读数',
     slowerPace: '比匀速用得慢',
     fasterPace: '比匀速用得快',

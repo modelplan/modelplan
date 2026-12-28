@@ -42,7 +42,8 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const unused = unusedEffort(key);
   const baseEffort = key.base ?? unused;
   const effort = showing ? c.preview : baseEffort;
-  const recommended = !!key.base && !key.current && key.base === key.model.recommended;
+  const current = !!key.base && key.current === key.base && key.ladder?.current === key.base;
+  const recommended = !current && !!key.base && key.base === key.model.recommended;
   const targets = key.ladder?.targets ?? [];
   const baseline = targets.find(target => target.effort === baseEffort);
   const target = targets.find(target => target.effort === effort);
@@ -57,12 +58,12 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '') {
   const star = '<i class="star">★</i>';
   const baseStar = key.base && key.base === key.model.recommended ? star : '';
   const badgeStar = !showing && (recommended || markCurrent) ? baseStar : '';
-  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : recommended || unused ? '' : words.current;
+  const badgeText = showing ? teCommonWords[c.appearance.locale].previewBadge : current ? words.current : '';
   const badge = effort ? `<span class="te-badge">${badgeText}${badgeStar}${html(effortMark(effort))}</span> ` : '';
   const note = showing ? words.compareOnly : hint;
   const base = html(effortMark(baseEffort));
   const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
-  const marker = recommended ? words.recommendedMark : unused ? '' : words.nowMark;
+  const marker = recommended ? words.recommendedMark : current ? words.nowMark : '';
   const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + (provisional ? words.provisional : '') + ' · ' : '';
   return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
