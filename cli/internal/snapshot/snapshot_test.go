@@ -78,6 +78,14 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+func TestCodexSessionSpeed(t *testing.T) {
+	for _, tier := range []string{"fast", "priority"} {
+		if got := speedOf(&quota.Harness{ServiceTier: tier}); got != "fast" {
+			t.Errorf("session tier %q displayed as %q", tier, got)
+		}
+	}
+}
+
 func TestEmptySnapshotHasNoNulls(t *testing.T) {
 	s := Build(Input{Now: now})
 	b, _ := json.Marshal(s)
