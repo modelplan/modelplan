@@ -93,19 +93,26 @@ import WebKit
 
     private func mount(_ frame: TEWindowFrame, browser: WKWebView) {
         self.frame = frame
-        browser.frame = glassRect
+        // The surface includes the title bar. AppKit supplies it outside the flipped content view.
+        browser.frame = glassRect.offsetBy(dx: 0, dy: -frame.titlebarHeight)
         frame.addSubview(browser)
-        let key = TEWindowFrame.makeKey("", style: .light, finish: frame.finish)
-        key.frame = NSRect(x: surface.width - 88, y: 8, width: 76, height: 24)
-        key.target = self
-        key.action = #selector(toggleAdding)
-        key.nextKeyView = browser
-        frame.addSubview(key)
-        addKey = key
+        // Keep the button above the web view, also when a theme change replaces the content view.
+        if addKey == nil, let window = frame.window {
+            let key = TEWindowFrame.makeKey("", style: .light, finish: frame.finish)
+            key.frame = NSRect(x: 0, y: 0, width: 76, height: 24)
+            key.target = self
+            key.action = #selector(toggleAdding)
+            let accessory = NSTitlebarAccessoryViewController()
+            accessory.layoutAttribute = .right
+            accessory.view = key
+            window.addTitlebarAccessoryViewController(accessory)
+            addKey = key
+        }
+        addKey?.nextKeyView = browser
         let footer = NSTextField(wrappingLabelWithString: "")
         footer.font = .systemFont(ofSize: 11, weight: .medium)
         footer.textColor = .secondaryLabelColor
-        footer.frame = NSRect(x: 20, y: glassRect.maxY + 16, width: surface.width - 40, height: 32)
+        footer.frame = NSRect(x: 20, y: browser.frame.maxY + 16, width: surface.width - 40, height: 32)
         frame.addSubview(footer)
         self.footer = footer
     }

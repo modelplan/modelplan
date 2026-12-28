@@ -9,8 +9,7 @@ private typealias P = WindowDesign.Page
   private var systemLines: [NSTextField] = []
   public override var isFlipped: Bool { true }
   public init(version: String, summary: String, finish: TEWindowFrame.Finish) {
-    addSubview(systemLine)
-  }
+    super.init(frame: .zero)
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(["ModelPlan", version, summary].joined(separator: ", "))
@@ -45,6 +44,7 @@ private typealias P = WindowDesign.Page
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)
     addSubview(systemLine)
+  }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
   public override func layout() {
     super.layout()

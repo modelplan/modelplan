@@ -66,7 +66,7 @@ import ModelPlanShellInterface
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
   /// The layout measures from the top of the window, above the system content area.
-  private var titlebarHeight: Double { surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0 }
+  public var titlebarHeight: Double { surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0 }
   private var minimumContentSize: NSSize { NSSize(width: surface.width, height: surface.height - titlebarHeight) }
   private let windowStyle: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
 
