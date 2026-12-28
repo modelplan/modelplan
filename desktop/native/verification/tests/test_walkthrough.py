@@ -1045,8 +1045,7 @@ class Script(unittest.TestCase):
             self.assertLess(w.FIRST_RUN_PLATE[1] * height, bottom + gap - 2, own)
 
     def first_run_closed(self, focuses, lost=0):
-        """Close the page on a host where another application is in front. Cmd-W reaches only the focused window. The
-        first `lost` clicks do nothing."""
+        """Cmd-W reaches only the focused window. The first `lost` clicks do nothing."""
         page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
 
         class Host(FakeHost):
@@ -1066,7 +1065,11 @@ class Script(unittest.TestCase):
         host = Host(tree={"windows": [page]})
         with tempfile.TemporaryDirectory() as out:
             walk = walker(host, Path(out), [])
-            walk.close_first_run(5)
+            if lost:
+                with self.assertRaisesRegex(w.WalkthroughError, "1 click in first-run-window"):
+                    walk.close_first_run(5)
+            else:
+                walk.close_first_run(5)
         host.measures = walk.measures
         return host
 
@@ -1076,66 +1079,88 @@ class Script(unittest.TestCase):
         self.assertEqual([c[0] for c in host.calls if c[0] in ("click", "key")], ["click", "key"])
         self.assertEqual(host.measures["focusClicks:first-run-window"], 1)
 
-    def test_a_lost_first_click_is_clicked_again_and_counted(self):
-        host = self.first_run_closed(focuses=True, lost=2)
-        self.assertEqual([c[0] for c in host.calls if c[0] in ("click", "key")], ["click", "click", "click", "key"])
-        self.assertEqual(host.measures["focusClicks:first-run-window"], 3)
+    def test_a_lost_first_click_fails_without_retry_or_cmd_w(self):
+        host = self.first_run_closed(focuses=True, lost=1)
+        self.assertEqual([c[0] for c in host.calls if c[0] in ("click", "key")], ["click"])
+        self.assertEqual(host.measures["focusClicks:first-run-window"], 1)
+        self.assertTrue(host.tree["windows"])
 
     def test_a_page_that_takes_no_focus_fails_before_the_key_is_typed(self):
         with self.assertRaisesRegex(w.WalkthroughError, "did not give it the keyboard focus"):
             self.first_run_closed(focuses=False)
 
-    def test_only_the_second_synthetic_start_uses_launch_services(self):
+    def test_all_synthetic_starts_use_launch_services_with_separate_logs(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
             host = w.Host("input")
-            fake = FakeHost(windows=[{"id": 1, "onScreen": True}])
+            fake = FakeHost(tree={"windows": [widget()]}, windows=[{"id": 1, "onScreen": True}])
             host.helper, host.now, host.sleep = fake.helper, fake.now, fake.sleep
+            host.capture = fake.capture
+            host.process_table = mock.Mock(return_value={})
             walk = walker(host, out, [])
             walk.seed = profile("synthetic")
-            walk.first_start = {42: "ModelPlan"}
             exe = out / "ModelPlan.app/Contents/MacOS/ModelPlan"
             walk.app = exe.parents[2]
+            fresh_home = out / "profile-fresh"
+            fresh_env = w.child_environment(fresh_home)
             env = w.child_environment(out / "profile")
             launcher = mock.Mock(pid=49)
             launcher.poll.return_value = None
             old = {"pid": 42, "startSeconds": 1, "startMicroseconds": 0}
             new = {"pid": 50, "startSeconds": 2, "startMicroseconds": 0}
-            listing = "ModelPlan PRIVATE=unrelated " + " ".join(f"{k}={v}" for k, v in env.items())
-            host.run = mock.create_autospec(host.run, return_value=argparse.Namespace(returncode=0, stdout=listing))
+            restarted = {"pid": 60, "startSeconds": 3, "startMicroseconds": 0}
+
+            def listing(command, env, stdin=None, timeout=120):
+                values = " ".join(f"{k}={v}" for k, v in env.items())
+                return argparse.Namespace(returncode=0, stdout="ModelPlan PRIVATE=unrelated " + values)
+
+            host.run = mock.create_autospec(host.run, side_effect=listing)
 
             def start(command, supplied, log):
                 if command[0] == "/usr/bin/open":
-                    Path(command[command.index("--stdout") + 1]).write_text("app output\n")
-                    Path(command[command.index("--stderr") + 1]).write_text("app error\n")
+                    output = Path(command[command.index("--stdout") + 1])
+                    output.write_text(f"{output.name} output\n")
+                    # The walk emits a diagnostic; the fresh probe and restart have quiet stderr.
+                    Path(command[command.index("--stderr") + 1]).write_text(
+                        "app error\n" if output.name == "app.log" else "")
                 return launcher
 
-            with mock.patch.object(w.process_scan, "scan", side_effect=[[old], [old], [old, new]]) as scan, \
+            scans = [[], [old], [old], [old], [old, new], [], [restarted]]
+            with mock.patch.object(w.process_scan, "scan", side_effect=scans) as scan, \
                     mock.patch.object(host, "launch", side_effect=start) as launch, \
+                    mock.patch.object(w.guardian, "identity", return_value=None), \
+                    mock.patch.object(w, "seed_profile", return_value=fresh_env), \
+                    mock.patch.object(w, "FRESH_SECONDS", 0), mock.patch.object(walk, "close_first_run"), \
                     mock.patch.object(w, "doctor", return_value=(0, {}, 0)), \
-                    mock.patch.object(w, "quit_app", return_value=(0, False)) as quit_app, \
-                    mock.patch.object(w, "restart_checks", return_value=[]) as restart:
-                checks = w.walk_app(host, walk, exe, "cli", env, out)
-                command, supplied, diagnostics = launch.call_args.args
-                self.assertEqual(command, ["/usr/bin/open", "-n", "-W",
-                                           *[arg for k, v in env.items() for arg in ("--env", f"{k}={v}")],
-                                           "--stdout", str(out / "app.log"), "--stderr", str(out / "app.stderr.log"),
-                                           str(walk.app)])
-                self.assertEqual(supplied, env)
-                self.assertEqual(Path(diagnostics.name), out / "open.log")
+                    mock.patch.object(w, "quit_app", return_value=(0, False)) as quit_app:
+                fresh = w.fresh_profile_probe(host, walk, exe, "cli", fresh_home, walk.seed, out)
+                checks = {c["check"]: c for c in w.walk_app(host, walk, exe, "cli", env, out)}
+                details = [fresh["detail"]["launch"], checks["launch"]["detail"], checks["restart-launch"]["detail"]]
+                self.assertEqual(launch.call_count, 3)
+                for call, name, expected, pid, detail in zip(
+                        launch.call_args_list, ["fresh-app.log", "app.log", "restart-app.log"],
+                        [fresh_env, env, env], [42, 50, 60], details):
+                    command, supplied, diagnostics = call.args
+                    output = out / name
+                    self.assertEqual(command, ["/usr/bin/open", "-n", "-W",
+                                               *[arg for k, v in expected.items() for arg in ("--env", f"{k}={v}")],
+                                               "--stdout", str(output), "--stderr", str(output.with_suffix(".stderr.log")),
+                                               str(walk.app)])
+                    self.assertEqual(supplied, expected)
+                    self.assertEqual(Path(diagnostics.name), out / "open.log")
+                    self.assertEqual((detail["mode"], detail["pid"], detail["launcherPid"]), ("launchservices", pid, 49))
+                    self.assertEqual(detail["environmentMatches"], dict.fromkeys(expected, True))
+                    self.assertEqual(output.read_text(), f"{name} output\n" + ("app error\n" if name == "app.log" else ""))
                 self.assertEqual(scan.call_args.args[0]["executable"], str(exe.resolve()))
-                self.assertEqual(walk.pid, 50)
-                self.assertEqual(quit_app.call_args.args[2].pid, 50)
-                self.assertEqual(restart.call_args.args[3], env)
-                detail = checks[0]["detail"]
-                self.assertEqual((detail["mode"], detail["pid"], detail["launcherPid"]), ("launchservices", 50, 49))
-                self.assertEqual(detail["environmentMatches"], dict.fromkeys(env, True))
-                self.assertEqual((out / "app.log").read_text(), "app output\napp error\n")
-                self.assertNotIn("unrelated", (out / "open.log").read_text())
-                host.run.assert_called_once_with(["/bin/ps", "eww", "-p", "50", "-o", "command="], env, timeout=2)
-                with (out / "app.log").open("a") as log:
-                    w.launch_app(host, walk, exe, env, log, wait_reading=False)
-                    launch.assert_called_with([str(exe)], env, log)
+                self.assertEqual(walk.pid, 60)
+                self.assertEqual([call.args[2].pid for call in quit_app.call_args_list], [50, 60])
+                open_log = (out / "open.log").read_text()
+                self.assertNotIn("unrelated", open_log)
+                self.assertEqual([json.loads(line)["pid"] for line in open_log.splitlines() if line.startswith("{")],
+                                 [42, 50, 60])
+                self.assertEqual(host.run.call_args_list, [
+                    mock.call(["/bin/ps", "eww", "-p", str(pid), "-o", "command="], expected, timeout=2)
+                    for pid, expected in [(42, fresh_env), (50, env), (60, env)]])
 
     def test_launch_services_signals_only_the_original_subject(self):
         identity = {"pid": 50, "startSeconds": 2, "startMicroseconds": 0}
@@ -1169,6 +1194,9 @@ class Script(unittest.TestCase):
         class Host(FakeHost):
             active = second = False
 
+            def environment_matches(self, pid, env):
+                return dict.fromkeys(env, True)
+
             def process_table(self):
                 if self.second:
                     return {7: (1, "Finder"), 44: (1, "worker"), 50: (1, "ModelPlan")}
@@ -1188,24 +1216,28 @@ class Script(unittest.TestCase):
 
         host = Host(tree={"windows": [page]})
         process = mock.Mock(pid=42)
+        process.launcher.pid = 41
         process.poll.return_value = 0
         action = {"op": "focusWindow", "target": "first-run-window", "at": w.FIRST_RUN_PLATE}
         step = {"id": "first-run-done", "title": "Close", "expected": "Closed", "actions": [action]}
         with tempfile.TemporaryDirectory() as out:
             walk = walker(host, Path(out), [step])
             walk.seed = profile("synthetic")
-            with mock.patch.object(w, "seed_profile"), mock.patch.object(w, "launch_app", return_value=(process, 0, 0)), \
+            Path(out, "fresh-app.stderr.log").touch()
+            with mock.patch.object(w, "seed_profile", return_value=w.child_environment(Path(out))), \
+                    mock.patch.object(w, "launch_app", return_value=(process, 0, 0)), \
                     mock.patch.object(w, "FRESH_SECONDS", 0):
                 fresh = w.fresh_profile_probe(host, walk, Path("ModelPlan"), None, Path(out), walk.seed, Path(out))
             host.second, host.active, walk.pid = True, False, 50
             host.tree = {"windows": [page]}
             failed = walk.run_step(1, step)
             self.assertEqual(failed["status"], "fail")
-            self.assertIn("3 clicks", failed["reason"])
+            self.assertIn("1 click", failed["reason"])
+            self.assertEqual(failed["measures"]["focusClicks:first-run-window"], 1)
             first = fresh["measures"]["focusFacts"]
             second = failed["measures"]["focusFacts"]
             self.assertEqual([(r["start"], r["click"]) for r in first + second],
-                             [("fresh", 1), ("walk", 1), ("walk", 2), ("walk", 3)])
+                             [("fresh", 1), ("walk", 1)])
             self.assertEqual(first[0]["before"]["frontmost"], finder)
             self.assertEqual(first[0]["after"]["frontmost"], modelplan)
             self.assertTrue(first[0]["after"]["isActive"])
@@ -1228,6 +1260,7 @@ class Script(unittest.TestCase):
                 walk.seed = profile(name)
                 process = mock.Mock(pid=42)
                 process.poll.return_value = 0
+                Path(out, "fresh-app.stderr.log").touch()
                 with mock.patch.object(w, "seed_profile"), mock.patch.object(w, "launch_app", return_value=(process, 0, 0)), \
                         mock.patch.object(w, "FRESH_SECONDS", 0), mock.patch.object(walk, "await_target"), \
                         mock.patch.object(walk, "op_click"), mock.patch.object(walk, "await_front"), \
@@ -2236,7 +2269,8 @@ class KeychainLeg(unittest.TestCase):
                 return 0 if self.presses(self.host) > self.before else None  # exits on the Quit menu item
 
         class App(FakeHost):
-            def launch(self, command, env, log):
+            def launch_services(self, app, exe, args, env, log, deadline):
+                Path(log.name).with_suffix(".stderr.log").touch()
                 return Process(self)
 
             def run(self, command, env=None, stdin=None, timeout=None):
