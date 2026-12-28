@@ -53,6 +53,9 @@ const key = page => page.locator('[data-role=te-alert]');
 const list = page => page.locator('[data-role=te-reminder-list]');
 /** Each row's sentence, without its time. */
 const lines = page => list(page).locator('li > span').evaluateAll(spans => spans.map(span => span.firstChild.textContent.trim()));
+// #2704 also lists long-dated reserves in grey; D63's within-48-hour rows are amber.
+const amberLines = page => list(page).locator('li[data-level=amber] > span')
+  .evaluateAll(spans => spans.map(span => span.firstChild.textContent.trim()));
 
 for (const [name, hours, en, zh] of [
   ['one card inside 48 h', [30, 72], 'Codex: 1 spare reset · expires in 1d 6h', 'Codex 可重置 1 次 · 1天6时后到期'],
@@ -60,9 +63,9 @@ for (const [name, hours, en, zh] of [
 ]) test(`D63 banked resets expiring soon are listed: ${name}`, async ({ page }) => {
   const receive = await open(page, cards(hours));
   await key(page).press('Enter');
-  await expect.poll(() => lines(page)).toEqual([en]);
+  await expect.poll(() => amberLines(page)).toEqual([en]);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect.poll(() => lines(page)).toEqual([zh]);
+  await expect.poll(() => amberLines(page)).toEqual([zh]);
 });
 
 for (const [name, hours, state] of [['cards later than 48 h', [49, 200], 'complete'], ['an expiry already passed', [-1], 'complete'],
@@ -72,8 +75,14 @@ for (const [name, hours, state] of [['cards later than 48 h', [49, 200], 'comple
     await key(page).press('Enter');
     await expect.poll(async () => (await lines(page)).length).toBe(1);
     expect(await receive('display', { data: cards(hours, state) })).toBe(true);
-    await expect(list(page)).toContainText('No reminders');
-    await expect(list(page).locator('li')).toHaveCount(0);
+    if (name === 'cards later than 48 h') {
+      await expect(list(page).locator('li[data-level=grey]')).toHaveCount(1);
+      await expect(list(page).locator('li[data-level=grey]')).toContainText('first expires in 2d 1h');
+      await expect(list(page).locator('li:not([data-level=grey])')).toHaveCount(0);
+    } else {
+      await expect(list(page)).toContainText('No reminders');
+      await expect(list(page).locator('li')).toHaveCount(0);
+    }
   });
 
 test('D63 the lamp opens the full list with the expiring resets in it', async ({ page }) => {
