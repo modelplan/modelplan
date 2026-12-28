@@ -12,7 +12,7 @@ import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
 import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, headlineOf, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
+import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, headlineOf, PAGE_SIZE, planWide, quotaCells, sharedKeySuffix, stopsFirst } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
@@ -357,7 +357,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
   return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}">${lineHTML}</h2>${navigation}` +
-    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
+    (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, { ...tapeView(c), members: c.rows, strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 
 type Reserve = ReturnType<typeof cardFacts>;
@@ -431,7 +431,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     planWide(window) && index === 1 && monthlyQuota(window.wire) ? long === 'both' && teLongColumn[c.appearance.locale].prefix :
       !planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly'));
   return (selected ? [selected] : visible).map((row, index) => {
-    const name = c.local(row.row.name);
+    const name = c.local(row.row.name) + sharedKeySuffix(c.rows, row, c.local);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
     const spare = reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : '';

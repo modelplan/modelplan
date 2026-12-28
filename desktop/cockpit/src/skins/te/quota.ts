@@ -51,6 +51,15 @@ export interface QuotaRow {
 
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 
+/** Use the same physical key on the row, strip and alert when the tool and plan both coincide. */
+export function sharedKeySuffix(rows: readonly QuotaRow[], row: QuotaRow, local: (name: WireRow['name']) => string) {
+  if (!row.account) return '';
+  const plan = row.account.plan.name ? local(row.account.plan.name) : '';
+  const shared = rows.some(other => other !== row && other.row.id === row.row.id && other.account &&
+    (other.account.plan.name ? local(other.account.plan.name) : '') === plan);
+  return shared ? ' ' + subscriptionKeyNumber(rows.indexOf(row)) : '';
+}
+
 /** #2607: a subscription's monthly quota. ZCode's MCP call count is monthly too, but it is a count of its own. */
 export const monthlyQuota = (window: WireWindow): boolean => window.role === 'monthly' && window.limitKey !== 'mcp';
 const mcpCount = (window: WireWindow): boolean => window.role === 'monthly' && window.limitKey === 'mcp';

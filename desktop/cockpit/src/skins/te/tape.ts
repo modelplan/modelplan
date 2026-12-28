@@ -9,7 +9,7 @@ import { resetArrival } from '../../reset-lifecycle.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireText } from '../../../generated/wire.js';
-import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, sharedKeySuffix, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -51,7 +51,7 @@ export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : rang
 const PEAK_LINE = 330;
 const peakLineWidth = (text: string) => [...text].reduce((width, char) => width + (char > '\u2e80' ? 11 : ' ,:1'.includes(char) ? 3.7 : 7.6), 0);
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
-export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean }
+export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; members?: readonly QuotaRow[] }
 export { escapeHTML } from './label.js';
 
 function unavailable(window: QuotaWindow, at: number, now: number): boolean {
@@ -257,7 +257,8 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       ? rows.filter(other => other !== row && other.row.id === row.row.id && other.account)
       : [];
     const plan = twins.length && row.account?.plan.name ? local(row.account.plan.name) : '';
-    const label = plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
+    const suffix = selected ? '' : sharedKeySuffix(view.members ?? rows, row, local);
+    const label = (plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain) + suffix;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const rules = (data.details?.peaks ?? []).filter(peak => peak.rowId === row.row.id);
@@ -355,7 +356,7 @@ export function tapeHTML(data: WireCockpitData, rows: QuotaRow[], selected: Quot
       retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (failedRead ? marks : '') :
       monthBands + bands + peaks + gapBand + resets + marks;
     const laneName = plan
-      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])))}</span></span>`
+      ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])) + suffix)}</span></span>`
       : nameHTML(label);
     return `<div class="te-tape-lane" data-role="tape-lane" role="group" aria-label="${spoken}"${missingRules ? ` title="${spoken}" data-tip="${spoken}"` : ''}>${laneName}
       <div class="te-tape-track">${track}</div></div>`;

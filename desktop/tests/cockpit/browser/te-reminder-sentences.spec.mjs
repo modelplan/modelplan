@@ -82,7 +82,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const row = data.projection.rows[0], first = row.accounts[0], second = structuredClone(first);
     second.subscriptionRef = 'fedcba9876543210';
     second.accountLocator = second.subscriptionRef;
-    first.plan.name = second.plan.name = { en: 'Pro', zh: 'Pro' };
+    first.plan.name = second.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
     if (state === 'different-plans') second.plan.name = { en: 'Plus', zh: 'Plus' };
     for (const account of [first, second]) for (const window of account.windows) window.remainingPercent = 80;
     row.accounts = [first, second];
@@ -105,13 +105,35 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const alert = list.locator('[data-news]');
     await expect(alert).toHaveCount(1);
     const key = await page.locator('[data-role=te-subscription] b').nth(state === 'offset-key' ? 2 : 1).innerText();
-    const name = state === 'both-waiting' ? 'Codex' : state === 'different-plans' ? 'Codex Plus' : 'Codex Pro ' + key;
+    const name = state === 'both-waiting' ? 'Codex' : state === 'different-plans' ? 'Codex Plus' : 'Codex Pro 200 ' + key;
     const sentence = locale === 'en' ? name + ' announced reset ~12:30' : name + ' 官方公告约 12:30 重置';
     await expect(alert.locator('span')).toHaveText(sentence);
     expect(await wrapped(list)).toEqual([]);
+    await page.locator('[data-role=te-alert]').press('Enter');
+    const rows = page.locator('.te-quota-home-row .te-reading-name').filter({ hasText: 'Codex' });
+    const lanes = page.locator('[data-role=tape-lane] > span').filter({ hasText: 'Codex' });
+    const keys = await page.locator('[data-role=te-subscription] b').allInnerTexts();
+    const numbers = keys.slice(state === 'offset-key' ? 1 : 0, state === 'offset-key' ? 3 : 2);
+    if (state === 'different-plans') {
+      await expect(rows).toHaveText(['Codex', 'Codex']);
+      await expect(lanes).toHaveText(['Codex Pro 200', 'Codex Plus']);
+    } else {
+      await expect(rows).toHaveText(numbers.map(number => 'Codex ' + number));
+      await expect(lanes).toHaveText(numbers.map(number => 'Codex 200 ' + number));
+      for (const label of [...await rows.all(), ...await lanes.all()]) {
+        expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth &&
+          [...node.children].every(part => part.scrollWidth <= part.clientWidth))).toBe(true);
+      }
+    }
     const directory = process.env.MODELPLAN_ROCKET_RESET_CAPTURE_OUT;
     const suffix = (theme === 'day' ? 'silver' : 'black') + '-' + (locale === 'en' ? 'en-US' : locale);
-    if (directory && (state === 'arrived' || state === 'both-waiting')) await page.screenshot({ path: join(directory, '3515-te-reset-arrival-deck', 'alerts-' + state + '-' + suffix + '.png') });
+    if (directory && (state === 'arrived' || state === 'both-waiting')) {
+      const file = view => join(directory, '3515-te-reset-arrival-deck', view + '-' + state + '-' + suffix + '.png');
+      await page.screenshot({ path: file('quota') });
+      await page.locator('[data-role=te-alert]').press('Enter');
+      await expect(alert).toBeVisible();
+      await page.screenshot({ path: file('alerts') });
+    }
   });
 }
 

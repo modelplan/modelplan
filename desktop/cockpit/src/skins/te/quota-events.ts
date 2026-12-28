@@ -5,7 +5,7 @@ import { resetArrival } from '../../reset-lifecycle.js';
 import type { WireResetEvent } from '../../../generated/wire.js';
 import { teGlanceConclusion, teGlanceWords } from '../../strings/te/quota.js';
 import { readAt } from './page.js';
-import { planWide, readingCurrent, returnsWithinQuota, subscriptionKeyNumber } from './quota.js';
+import { planWide, readingCurrent, returnsWithinQuota, sharedKeySuffix } from './quota.js';
 import type { QuotaRow, QuotaWindow } from './quota.js';
 import type { TE } from './state.js';
 import { HOUR, nextUnblockedReset, tapeSpan } from './tape.js';
@@ -21,9 +21,7 @@ export function resetAlertName(c: TE, member: string, language: 'en' | 'zh-CN') 
   const row = c.rows.find(other => other.id === member);
   if (!row) return undefined;
   const local = (name: {en: string; zh: string}) => language === 'en' ? name.en : name.zh;
-  const label = memberName(c, row, local);
-  const shared = c.rows.some(other => other !== row && other.row.id === row.row.id && memberName(c, other, local) === label);
-  return shared ? label + ' ' + subscriptionKeyNumber(c.rows.indexOf(row)) : label;
+  return memberName(c, row, local) + sharedKeySuffix(c.rows, row, local);
 }
 
 type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
