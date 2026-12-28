@@ -47,16 +47,19 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const step = failure?.nextStep ?? (sameCause ? selected.row.nextStep?.text : undefined);
   const guidance = step ? html(c.local(step)) : '';
   const prefix = label + ' · ';
-  const hint = guidance.startsWith(prefix) ? guidance.slice(prefix.length) : guidance;
+  const stepHint = guidance.startsWith(prefix) ? guidance.slice(prefix.length) : guidance;
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   if (keptAfterFailure(selected)) {
     const update = code === 'update_required' && c.appearance.teCanUpdate;
-    return `${heading}${label}${last}</h2>${hint ? `<p>${hint}</p>` : ''}<button type="button" data-primary data-act="${update ? 'update' : 'retry'}">${c.text(update ? 'checkUpdates' : 'retry')}</button>`;
+    return `${heading}${label}${last}</h2>${stepHint ? `<p>${stepHint}</p>` : ''}<button type="button" data-primary data-act="${update ? 'update' : 'retry'}">${c.text(update ? 'checkUpdates' : 'retry')}</button>`;
   }
   const action = savedKey || keychain || privacy || linked || (format && !c.appearance.teCanUpdate) ? 'subscriptions' : permission ? 'permission' : format ? 'update' : 'retry';
   // #2592: only where the page draws kept numbers: a window's, or the wallet balance (#3289).
   const kept = !!selected.display.balance || selected.windows.some(window => window.remaining !== null);
   const note = kept ? words.greyedUntilRead : '';
+  // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
+  const expired = !kept && (code === 'login_expired' || code === 'http_401');
+  const hint = expired ? words.expiredUntilSignIn : stepHint;
   return `${heading}<span class="te-badge">?</span> ${label}${last}</h2>
       ${note ? `<p class="te-muted">${note}</p>` : ''}
       ${hint ? `<p>${hint}</p>` : ''}<button type="button" data-primary data-act="${action}">${action === 'subscriptions' ? subscriptions :

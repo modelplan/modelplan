@@ -24,6 +24,7 @@ type Tool = {
   activeRoute?: Route; reason?: string; reasonLabel?: string; notice?: string; held?: boolean; age?: string; metered?: boolean;
   reasonStep?: string; reasonClass?: string;
   tool?: string; dismissed?: boolean; keyRefused?: boolean; detected?: boolean;
+  savedInKeychain?: boolean;
   /** #2976, first-run page only: the last press on "Allow reading" for this tool was not saved. */
   notSaved?: boolean;
   permissionNotice?: boolean;
@@ -32,6 +33,7 @@ type Tool = {
 };
 export type TESubscriptionSnapshot = {
   subscriptionTools?: Tool[];
+  savesInKeychain?: boolean;
   subscriptionFocus?: string;
   /** Which of the host's requests named `subscriptionFocus`: a repeated snapshot keeps it, a new request has a new one. */
   subscriptionFocusRequest?: string;
@@ -78,6 +80,7 @@ export function validSubscriptions(value: Record<string, unknown>, open = false)
       (tool.dismissed === undefined || typeof tool.dismissed === 'boolean') &&
       (tool.hidden === undefined || typeof tool.hidden === 'boolean') &&
       (tool.keyRefused === undefined || typeof tool.keyRefused === 'boolean') &&
+      (tool.savedInKeychain === undefined || typeof tool.savedInKeychain === 'boolean') &&
       (tool.detected === undefined || typeof tool.detected === 'boolean') &&
       (tool.notSaved === undefined || typeof tool.notSaved === 'boolean') &&
       bounded(tool.last, 64) && bounded(tool.location, 512) && oneOf(tool.status, states) && typeof tool.attached === 'boolean' &&
@@ -101,6 +104,7 @@ export function validSubscriptions(value: Record<string, unknown>, open = false)
   }
   if (value.firstRunEngine !== undefined && !oneOf(value.firstRunEngine, firstRunEngines)) return false;
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
+  if (value.savesInKeychain !== undefined && typeof value.savesInKeychain !== 'boolean') return false;
   if (value.subscriptionFocusRequest !== undefined && !bounded(value.subscriptionFocusRequest, 64)) return false;
   const pending = value.subscriptionPending;
   return pending === undefined || !!pending && typeof pending === 'object' &&
@@ -134,8 +138,8 @@ export function subscriptionPanel(post: (message: string) => void) {
     const dismissed = tools.filter(entry => !entry.attached && entry.dismissed);
     const available = tools.filter(entry => !entry.dismissed && !isDeclared(entry));
     const routeName = (route: Route) => route === 'key' ? words.keyName : words.localName;
-    const routeDetails = (tool: Tool, mode: Route | undefined) =>
-      mode === 'key' ? words.secure : tool.location || words.signIn;
+    const routeDetails = (tool: Tool, mode: Route | undefined, inKeychain = state.savesInKeychain) =>
+      mode === 'key' ? (inKeychain ? words.secureKeychain : words.secure) : tool.location || words.signIn;
     const host = state.systemWindowControls === true;
     const heading = (title: string, tip: string) => `<div class="te-sub-heading"><h2>${html(title)}</h2><small>${html(tip)}</small></div>`;
     const definition = (term: string, value: string) => `<div><dt>${term}</dt><dd>${html(value)}</dd></div>`;
@@ -177,7 +181,7 @@ export function subscriptionPanel(post: (message: string) => void) {
     const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}">
       ${!tool.dismissed && (tool.reasonClass || tool.reasonStep) && tool.reasonLabel && tool.status === 'failed' ? `<p class="te-sub-cause">${html(tool.reasonLabel)}</p>` : ''}
       ${!tool.dismissed && tool.reasonStep ? `<p>${html(tool.reasonStep)}</p>` : ''}<dl>
-      ${definition(words.reads, routeDetails(tool, currentRoute))}${definition(words.keeps, words.storage)}
+      ${definition(words.reads, routeDetails(tool, currentRoute, tool.savedInKeychain))}${definition(words.keeps, words.storage)}
       ${tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
       ${definition(words.last, tool.last || words.dash)}
       ${(tool.routeFacts ?? []).map(fact => definition(words.reads, fact)).join('')}
@@ -202,13 +206,14 @@ export function subscriptionPanel(post: (message: string) => void) {
         const replaces = !!tool.keyRefused;
         const selected = !tool.held && (expanded === tool.id || pending?.id === tool.id);
         const signIn = tool.status === 'signed-out';
+        const signInLine = (tool.reason === 'not_signed_in' ? tool.reasonLabel : tool.reasonStep) || words.relogin;
         const declared = isDeclared(tool);
         const hidden = tool.dismissed === true && !declared;
         // #3344: only a held press keeps this row. Nothing is known of the tool yet, so it names no state and no route.
         const held = tool.held === true && !hidden;
         const status = held ? '' : hidden ? tool.hidden === false ? words.hiddenOnly : words.hiddenNotRead : declared ? (tool.status === 'reading' ? tool.age || tool.last || words.dash : words.noManualReading) :
           tool.status === 'failed' ? failure(tool) : tool.status === 'not-open' ? tool.reasonLabel || words['not-open'] :
-            tool.status !== 'reading' ? signIn && (tool.reasonClass || tool.reasonStep) && tool.reasonLabel || stateWord(tool) :
+            tool.status !== 'reading' ? signIn && tool.reason !== 'not_signed_in' && (tool.reasonClass || tool.reasonStep) && tool.reasonLabel || stateWord(tool) :
             [words.reading, tool.metered ? words.metered : tool.age].filter(Boolean).join(' · ');
         const plate = held || hidden || tool.status === 'reading' || tool.status === 'stopped' ? '' : `<i aria-hidden="true">${tool.status === 'waiting' || tool.status === 'not-open' || nothingToDo(tool) ? '·' : '?'}</i>`;
         // A Retry answer shares the state column with the old reading. Keep its time visible.
@@ -231,7 +236,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
           <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
-            ${signIn && !hidden ? `<small>${html(tool.reasonStep || words.relogin)}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
+            ${signIn && !hidden ? `<small>${html(signInLine)}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',
             signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : words[primary]) : ''}</div>${permission(tool)}</div>${selected ? opened(tool, currentRoute, primary) : ''}`;

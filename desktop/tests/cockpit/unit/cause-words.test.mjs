@@ -12,6 +12,16 @@ import {scene,sub} from '../quota-states-fixture.mjs';
 linkCompiledStudy();
 const {unread}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
 const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',import.meta.url),'utf8'));
+const quotaStates=JSON.parse(readFileSync(new URL('../../shared/states/quota.json',import.meta.url),'utf8'));
+const expired=quotaStates.find(state=>state.id==='failed-no-valid-reading-must-act');
+function expectedStep(cause,language){
+ if(['login_expired','http_401'].includes(cause.code)){
+  const separator=language==='en'?'; ':'；';
+  return expired[language].slice(expired[language].indexOf(separator)+separator.length);
+ }
+ const step=cause.nextStep[language],prefix=cause.text[language]+' · ';
+ return step.startsWith(prefix)?step.slice(prefix.length):step;
+}
 const plain=html=>html.replace(/<small>.*?<\/small>|<[^>]+>/g,'').replaceAll('&#39;',"'").replaceAll('&amp;','&').trim();
 
 test('every cause, every tool, both languages: the Deck says the sentence of the engine, and "?" only for the user to act on',()=>{
@@ -27,9 +37,7 @@ test('every cause, every tool, both languages: the Deck says the sentence of the
    failed:must,stale:!must,observed:NaN,windows:[],display:{state:must?'failed':'stale'}};
   const body=unread(c,selected,Date.parse('2026-12-15T02:30:00Z'));
   const heading=body.match(/<h2[^>]*>([\s\S]*?)<\/h2>/)[1];
-  const prefix=cause.text[language]+' · ';
-  const step=cause.nextStep[language];
-  assert.ok(plain(body).includes(step.startsWith(prefix)?step.slice(prefix.length):step),where);
+  assert.ok(plain(body).includes(expectedStep(cause,language)),where);
   const said=plain(heading.replace('<span class="te-badge">?</span>',''));
   assert.equal(said,cause.text[language],where);
   assert.equal(heading.includes('te-badge'),must,where);
@@ -39,14 +47,14 @@ test('every cause, every tool, both languages: the Deck says the sentence of the
  }
 });
 
-test('every cause uses the same engine step on a failed account and on a row without one',()=>{
+test('a failed account and a row without one use the same approved explanation or engine step',()=>{
  const seen=new Set();
  for(const locale of ['en','zh-CN'])for(const cause of causes)for(const tool of cause.tools){
   const language=locale==='en'?'en':'zh',where=[tool,cause.code,locale].join(', ');
   const failure={code:cause.code,class:cause.class,text:cause.text,nextStep:cause.nextStep,at:'2026-12-15T02:30:00Z'};
   const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
   const row={id:tool,reason:{code:'stale_reading',text:{en:'the row',zh:'这一行'}},nextStep:null,accounts:[]},common={failed:true,stale:false,observed:NaN,windows:[],display:{state:'failed'}};
-  const step=cause.nextStep[language],said=cause.text[language]+' · ',rest=step.startsWith(said)?step.slice(said.length):step;
+  const rest=expectedStep(cause,language);
   for(const [from,selected] of [['account',{row,account:{lastFailure:failure,valueState:'none'},...common}],
    ['row',{row:{...row,reason:{code:cause.code,text:cause.text},nextStep:{action:'none',text:cause.nextStep}},account:undefined,...common}]]){
    const page=unread(c,selected,0),hints=[...page.matchAll(/<p>([\s\S]*?)<\/p>/g)].map(match=>plain(match[1]));

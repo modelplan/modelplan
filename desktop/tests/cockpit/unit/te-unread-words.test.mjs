@@ -114,11 +114,11 @@ for(const locale of locales)test('Alerts lists a retained reading after a tempor
 });
 
 test('failed-no-valid-reading-must-act: the date of the last good read, and no number, bar or time',()=>{
- const words={en:`?|Sign-in expired|last ok ${day}|Sign in to Codex again|Retry ⏎`,
-  'zh-CN':`?|登录过期|上次成功 ${day}|重新登录 Codex 后再读|重试 ⏎`};
+ const words={en:`?|Sign-in expired|last ok ${day}|The last numbers have expired; sign in to read again|Retry ⏎`,
+  'zh-CN':`?|登录过期|上次成功 ${day}|那次读到的数已经过期，重新登录后会再读|重试 ⏎`};
  const permission={en:`?|No permission to read|last ok ${day}|System Settings › Privacy & Security › Full Disk Access › ModelPlan|Open System Settings ⏎`,
   'zh-CN':`?|没有读取权限|上次成功 ${day}|系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan|打开系统设置 ⏎`};
- for(const locale of locales)for(const [code,expected] of [['login_expired',words],['file_unreadable',permission]]){
+ for(const locale of locales)for(const [code,expected] of [['login_expired',words],['http_401',words],['file_unreadable',permission]]){
   const seen=scene('read before, '+code),{upper,lower}=page(seen,locale,{selected:seen.rows[0]});
   assert.equal(flat(lower),expected[locale]);
   assert.doesNotMatch(upper,/data-remaining|data-reading|te-bar|\d:\d\d|%/);
@@ -130,7 +130,7 @@ test('failed-no-valid-reading-must-act: the date of the last good read, and no n
  const seen=scene('read before, login_expired');
  seen.data.projection.rows[0].accounts[0].observedAt=null;
  const rows=quotaRows(seen.data,now,true);
- assert.equal(flat(page({...seen,rows},'en',{selected:rows[0]}).lower),'?|Sign-in expired|Sign in to Codex again|Retry ⏎');
+ assert.equal(flat(page({...seen,rows},'en',{selected:rows[0]}).lower),'?|Sign-in expired|The last numbers have expired; sign in to read again|Retry ⏎');
 });
 
 test('failed-without-last-reading and failed-no-information-no-action have no row',()=>{

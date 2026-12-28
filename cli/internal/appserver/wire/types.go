@@ -300,7 +300,7 @@ type ConsentScope struct {
 	Keychain       *KeychainChoice      `json:"keychain" null:"coalesced"`
 	CleanupPending bool                 `json:"cleanupPending"`
 	Disabled       *ScopeDisabledReason `json:"disabledReason,omitempty" null:"coalesced"`
-	// HistoryKept marks a stopped local-history path whose saved usage is still on this Mac.
+	// HistoryKept reports recorded local usage that Remove would keep on this Mac.
 	HistoryKept bool `json:"historyKept,omitempty" null:"coalesced"`
 }
 

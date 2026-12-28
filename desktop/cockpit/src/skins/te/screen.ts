@@ -33,6 +33,7 @@ export function refresh(c: TE, deliveredAt: number) {
   const quota = c.model?.quota(c.managedSubscriptions, c.scope);
   c.rows = quota?.rows ?? [];
   const selected = quota?.selected;
+  if (c.scope !== 'all') c.glanceOffset = undefined;
   const pending = pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
@@ -48,6 +49,11 @@ export function refresh(c: TE, deliveredAt: number) {
     !(!c.rows.length && pages.hidden(c.detected));
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
+  // Cached rows can arrive before the requested subscription page exists. Apply the selection once it does.
+  if (!detectionList && c.glanceOffset !== undefined && c.glanceOffset < Math.max(1, c.rows.length)) {
+    c.page = Math.floor(c.glanceOffset / PAGE_SIZE);
+    c.glanceOffset = undefined;
+  }
   const { page, visible, maxPage } = quotaPage(c.rows, selected, c.page, detectionList ? pending.length : undefined);
   c.page = page;
   const visiblePending = pending.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);

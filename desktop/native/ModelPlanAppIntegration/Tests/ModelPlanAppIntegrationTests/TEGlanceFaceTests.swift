@@ -246,7 +246,7 @@ import XCTest
     }
 
     /// The pictures of the design capture scenario `glance-face`
-    /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
+    /// (desktop/native/tools/ci/design-captures.d/glance-face.json), from the scenes the state table names.
     private static let picturesByRow = [
         "one": "rows-1", "four": "current", "six": "rows-5-8", "eight": "prepaid-balance",
         "kept": "failed-reading-user-must-act", "used-up": "used-up", "nine": "rows-9-plus",
@@ -1178,7 +1178,7 @@ import XCTest
         }
         let normal = try Self.shows("current").0
         XCTAssertEqual(try actions("current"), normal.rows.map { .route(.glanceOpenMember($0.memberId)) })
-        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceToDeck), "the others are on the Deck")
+        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceMore(7)), "the others are on the Deck")
         XCTAssertEqual(try actions("no-tool"), [.addSubscription])
         XCTAssertEqual(try actions("consent-first-run"), try Self.shows("consent-first-run").0.rows.map { .reviewConsent(tool: $0.rowId) })
         XCTAssertEqual(try actions("reading"), [])
