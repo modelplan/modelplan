@@ -387,7 +387,7 @@ public enum EngineDeadlineFacts {
                     successfulReads[member.id] = previous
                 }
             }
-            let failedAfterSuccess = failed && successfulReads[member.id] != nil
+            // A last successful date supplies card copy only. It cannot grant a widget slot.
             // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
             // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
             let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
@@ -400,10 +400,10 @@ public enum EngineDeadlineFacts {
                 // The account keeps its slot; makeInput still checks whether its quota is current.
                 let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
                 if !establishedPlaceholder && (needsConsent || inactive || row.state == .unsupported ||
-                    (unreadable && !hasReading && !failedAfterSuccess)) { continue }
+                    (unreadable && !hasReading)) { continue }
             }
             if let seen = seenSubscriptions, value.status == .ready,
-               !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder || failedAfterSuccess) { continue }
+               !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let message = message(row, now: context.now)
             let account=member.account
