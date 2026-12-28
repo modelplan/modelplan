@@ -19,7 +19,7 @@ import {workingLampFadersForDeck} from '../../session-activity.js';
 import {sessionMember,sessionMembers,sessionAdmittedBy,memberColours,toolDevelopers,vendorPalette} from '../../session-binding.js';
 import {engineMarkFile} from '../../provider-marks.js';
 import {cautionItems,longDated} from '../../caution.js';
-import {prototypeEngineSupplement,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from '../../prototype-data-adapter.js';
+import {prototypeEngineSupplement,deckResetCards,currentWindow,displayWindow,scopedWindow,runOutMinutes,runOutFields,forecastOf,moneyText,deckWindow,isAPIAccount} from '../../prototype-data-adapter.js';
 import {apiPlanText,apiBasisText,apiBaselineSinceText} from '../../api-account-text.js';
 import {historyView,resetHistory,usageStats,scopedCardUsage} from './prototype-history.js';
 import {costView,windowTokens} from '../../prototype-cost.js';
@@ -521,9 +521,17 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   for(const e of page.querySelectorAll<SVGElement>('svg.cy-chart[data-study-style]')){const m=/--cv:\s*(#[0-9a-f]{3,8})/i.exec(e.getAttribute('data-study-style')??'');e.removeAttribute('data-study-style');if(m)e.style.setProperty('--cv',m[1]!);}
   // The page CSP drops inline styles: the 订阅 page's accent and label column are set through CSSOM (b8-owner-45).
   for(const e of page.querySelectorAll<HTMLElement>('.sp-now[data-study-style],.sp-h[data-study-style]')){const css=e.getAttribute('data-study-style')??'';e.removeAttribute('data-study-style');const acc=/--acc:\s*(#[0-9a-f]{6})/i.exec(css)?.[1],lbl=/--sp-lbl:\s*(\d+px)/.exec(css)?.[1];if(acc)e.style.setProperty('--acc',acc);if(lbl)e.style.setProperty('--sp-lbl',lbl);}
-  // The reserve row ("储备") holds chips: banked resets and the reported credits balance. Both are personal observations, joined only by a verified reference.
+  // The reserve row ("储备") holds chips for banked resets and the reported credits balance.
   const reserveChips=():HTMLElement|null=>{const now=page.querySelector<HTMLElement>('.sp-now');if(!now)return null;let chips=now.querySelector<HTMLElement>('.sp-rs .chips');if(!chips){const row=document.createElement('div');row.innerHTML=inertStyles(reserveRowHtml(''));const el=row.firstElementChild as HTMLElement;now.insertBefore(el,now.querySelector('.sp-stats')??null);chips=el.querySelector<HTMLElement>('.chips');}return chips;};
-  if(selected===1&&subId&&uiSubTab==='now'){const index=Number(subId.slice('member'.length)),entry=d.members[index],ref=entry?.account.subscriptionRef,verified=ref!=null&&data?.subscriptions.some(s=>s.subscriptionRef===ref),matches=verified?data?.details?.subscriptions.filter(s=>s.subscriptionRef===ref)??[]:[],cards=matches.length===1?matches[0].resetCards:null;if(cards&&cards.state!=='unknown'){const items=(cards.items??[]).flatMap(item=>item.expiresAt&&Number.isFinite(Date.parse(item.expiresAt))?[Date.parse(item.expiresAt)]:[]),html=bankedChip(cards.count,items,{now:d.now,lang:locale});if(html){const chips=reserveChips();if(chips)chips.insertAdjacentHTML('afterbegin',html);}}}
+  if(selected===1&&subId&&uiSubTab==='now'){
+   const entry=d.members[Number(subId.slice('member'.length))];
+   const cards=entry?deckResetCards(entry.account,data??undefined):null;
+   if(cards&&cards.state!=='unknown'){
+    const items=(cards.items??[]).flatMap(item=>item.expiresAt&&Number.isFinite(Date.parse(item.expiresAt))?[Date.parse(item.expiresAt)]:[]);
+    const html=bankedChip(cards.count,items,{now:d.now,lang:locale});
+    if(html)reserveChips()?.insertAdjacentHTML('afterbegin',html);
+   }
+  }
   // The prototype's credits chart assumes 30-day history. Show only an actual reported balance instead of fabricating that history or a zero.
   if(selected===1&&subId&&uiSubTab==='now'){const index=Number(subId.slice('member'.length)),entry=d.members[index],credits=entry?prototypeEngineSupplement(entry.account,data??undefined).reserveCredits:null;if(credits?.balance!==null&&credits?.balance!==undefined&&['credits','points'].includes(credits.unit)){const ref=entry?.account.subscriptionRef,verified=ref!=null&&data?.subscriptions.some(s=>s.subscriptionRef===ref),matches=verified?data?.details?.subscriptions.filter(s=>s.subscriptionRef===ref)??[]:[],observed=matches.length===1?matches[0].credits?.observedAt:null,readAt=observed&&Number.isFinite(Date.parse(observed))?Date.parse(observed):null,since=entry?.account.observedAt&&Number.isFinite(Date.parse(entry.account.observedAt))?(d.now-Date.parse(entry.account.observedAt))/6e4:null,chips=reserveChips();if(chips&&!chips.querySelector('.pill.cr'))chips.insertAdjacentHTML('beforeend',creditsChipHtml(credits.balance,readAt,false,{now:d.now,lang:locale},since));}}
   // D667: the time range is only the strip's hardware keys (global), so a page's range key is not repeated here (nor the 模型
