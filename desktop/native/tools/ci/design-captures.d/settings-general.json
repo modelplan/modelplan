@@ -1,0 +1,19 @@
+{
+  "id": "settings-general",
+  "default": true,
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "settings-general.png",
+    "manifest.json"
+  ],
+  "verifier": null
+}

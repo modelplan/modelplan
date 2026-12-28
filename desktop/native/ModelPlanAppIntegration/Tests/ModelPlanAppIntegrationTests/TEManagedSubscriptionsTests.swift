@@ -865,21 +865,23 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             .hasPrefix("停止所有读取，删除它在这台 Mac 上的额度记录。以后可以在"))
     }
 
-    /// #3621: history is there when a history path is read now, or was stopped with its saved usage kept.
-    @MainActor func testLocalHistoryIsReadNowOrKeptFromAStop() throws {
+    /// #3958: permission alone does not establish that any usage was recorded.
+    @MainActor func testLocalHistoryRequiresSavedUsage() throws {
         func scope(_ id: String, _ state: WireConsentState, kept: Bool? = nil) throws -> WireConsentScope {
             try WireConsentScope(scope: id, tool: "codex", route: .localLog, detected: true, retired: false, state: state,
                                  defaultCheck: false, cleanupPending: false, historyKept: kept)
         }
         let allowed = try scope("codex.local_history", .allowed)
+        let recorded = try scope("codex.local_history", .allowed, kept: true)
         let neverAllowed = try scope("codex.local_history", .unset)
         let erased = try scope("codex.local_history", .denied)
         let kept = try scope("codex.local_history", .denied, kept: true)
         let quota = try scope("codex.runtime_usage", .allowed)
         let has = { (scopes: [WireConsentScope]) in
-            TEManagedSubscriptions.hasLocalHistory(scopes) { id in scopes.contains { $0.scope == id && $0.state == .allowed } }
+            TEManagedSubscriptions.hasLocalHistory(scopes)
         }
-        XCTAssertTrue(has([quota, allowed]))
+        XCTAssertFalse(has([quota, allowed]))
+        XCTAssertTrue(has([quota, recorded]))
         XCTAssertTrue(has([quota, kept]))
         XCTAssertFalse(has([quota, neverAllowed]))
         XCTAssertFalse(has([quota, erased]))

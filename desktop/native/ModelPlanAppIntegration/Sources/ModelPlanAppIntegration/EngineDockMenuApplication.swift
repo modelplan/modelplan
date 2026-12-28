@@ -819,23 +819,52 @@ struct StatusNoticePresentation {
     }
 
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
-    private var pendingDesktopNotice: (WireDesktopNoticeForm, String)?
+    private var pendingDesktopNotice: (WireDesktopNoticeForm, String, String?)?
 
-    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String) {
-        pendingDesktopNotice = (form, subscription)
+    func openDesktopNotice(_ form: WireDesktopNoticeForm, subscription: String, locator: String? = nil) {
+        pendingDesktopNotice = (form, subscription, locator)
         revealDesktopNoticeIfReady()
     }
 
+    private func noticeScope(subscription: String, locator: String?) -> TEDeckScope {
+        guard let member = composition.accountMembers.members.first(where: { $0.id == subscription }),
+              member.isStable, member.subscriptionRef != nil || locator != nil,
+              locator == nil || (member.account.accountLocator ?? "") == locator,
+              member.account.lastFailure?.code != .notSignedIn,
+              !composition.isHidden(member.id), !composition.isHidden(member.rowID),
+              !member.row.invalid, member.row.state != .needsConsent, member.row.state != .needsKeychain,
+              member.row.consent == .allowed || member.row.consent == .implicit || member.row.consent == .notRequired
+        else { return .all }
+        return .subscription(member.id)
+    }
+
     private func revealDesktopNoticeIfReady() {
-        guard let (form, subscription) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
-              lifecycleCoordinator != nil, settingsAvailable, form == .diagnostics || !lifecyclePaused else { return }
-        if form == .deck, composition.store.snapshot.rows == nil { return }
+        guard let (form, subscription, locator) = pendingDesktopNotice, !terminating, !firstRunHoldsLaunch,
+              let lifecycle = lifecycleState, settingsAvailable else { return }
+        if lifecyclePaused, form != .diagnostics {
+            // Only an overview can open without readings. Keep a named click until the
+            // current delivery arrives or the engine reports that it cannot read.
+            guard form == .deck, cockpitEntryEnabled, !onboardingUnresolved else { return }
+            switch lifecycle.presentation {
+            case .unavailable: break
+            case .recovering where subscription.isEmpty: break
+            default: return
+            }
+            pendingDesktopNotice = nil
+            presentConsole(rackEntrance: false, openPoint: nil, acted: actedNow(openPoint: nil), fromMenu: false)
+            selectTEDeckScope?(.all)
+            return
+        }
+        if form == .deck, !subscription.isEmpty {
+            let snapshot = composition.store.snapshot
+            guard let delivery = snapshot.delivery, snapshot.acceptedRows?.delivery == delivery,
+                  composition.client.isCurrent(delivery) else { return }
+        }
         pendingDesktopNotice = nil
         switch form {
         case .deck:
-            guard let member = composition.accountMembers.members.first(where: { $0.subscriptionRef == subscription }),
-                  composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(member.id) != true else { return }
-            teEntry.handle(.widgetTile(member.id), display: teStatusDisplay)
+            let scope = subscription.isEmpty ? TEDeckScope.all : noticeScope(subscription: subscription, locator: locator)
+            teEntry.handle(.noticeDeck(scope), display: teStatusDisplay)
         case .glance:
             teEntry.handle(.menuOpenGlance, display: teStatusDisplay)
         case .diagnostics:
@@ -1073,10 +1102,14 @@ struct StatusNoticePresentation {
         let acted = kept ?? actedNow(openPoint: openPoint)
         // Opened before the lifecycle started: its launch pause hides the console, so the ready reopens it.
         if !lifecycleEverReady { launchOpen = (rackEntrance, openPoint); launchActed = acted }
+        presentConsole(rackEntrance: rackEntrance, openPoint: openPoint, acted: acted, fromMenu: kept != nil)
+    }
+
+    private func presentConsole(rackEntrance: Bool, openPoint: CGPoint?, acted: StatusItemAnchor.Acted, fromMenu: Bool) {
         cockpitOpenPoint = openPoint
         // A Deck whose close still runs is closed, as the entry rule counts it: this open aims at its own display.
         let showing = console?.isShowing == true && console?.isClosing != true
-        if console?.isDetached == true, !usesTEMenuBar, kept == nil || showing {
+        if console?.isDetached == true, !usesTEMenuBar, !fromMenu || showing {
             // D627: a detached cockpit's attached home (put back, catch zone, rack) is the widget's display, whatever
             // opened it. The TE Deck has a place on every display, so it opens on the display of the press (#2624).
             cockpitActed = nil
@@ -1232,7 +1265,7 @@ struct StatusNoticePresentation {
             } else if let tool = self.composition.accountMembers.members.first(where: { $0.id == id })?.rowID ?? vendor {
                 self.retryReading(tool)
             } else {
-                self.refreshRows()
+                Task { await self.composition.refresh() }
             }
         }
         composition.dock.retryAnswer = { [weak self] id in
@@ -1240,10 +1273,10 @@ struct StatusNoticePresentation {
             return self.retryAnswer(tool: tool, member: id)?.text
         }
         scopeConsentEntry.controller.onRetryNoticesChanged = { [weak self] in
-            // In the next turn: a new frame drops an answered notice while it is still being drawn.
             Task { @MainActor [weak self] in
                 guard let self, !self.terminating, self.liveStatusMenu != nil else { return }
-                self.composition.dock.refreshOpenCard(); self.renderMenu()
+                self.composition.dock.refreshOpenCard()
+                self.renderMenu()
             }
         }
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
@@ -1470,6 +1503,14 @@ struct StatusNoticePresentation {
             allowDockPresentation()
             renderMenu()
             if setupActive || firstRunFlow?.interrupted == true { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
+        } else if previous.presentation != current.presentation, current.osGateOpen {
+            // A failure or another attempt can change the message while presentation stays paused.
+            renderMenu()
+        }
+        if case .unavailable = current.presentation, previous.presentation != current.presentation {
+            revealDesktopNoticeIfReady()
+        } else if current.presentation == .recovering, previous.presentation != .recovering {
+            revealDesktopNoticeIfReady()
         }
     }
 
@@ -2161,14 +2202,30 @@ struct StatusNoticePresentation {
         return page
     }
 
+    private var menuFailure: SettingsText? {
+        guard let state = lifecycleState, case .unavailable = state.presentation else { return nil }
+        return EngineRowsText.suspended(state.reason)
+    }
+
     static func teStatusMenu(language: SettingsLanguage, deck: (() -> Void)?, glance: (() -> Void)?,
                              close: (() -> Void)?, quotaBarShown: Bool, toggleQuotaBar: (() -> Void)?,
                              reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
                              help: (() -> Void)?, feedback: @escaping () -> Void,
-                             update: DockMenuPresentationItem? = nil) -> [DockMenuPresentationItem] {
+                             update: DockMenuPresentationItem? = nil, recovering: Bool = false,
+                             failure: SettingsText? = nil, answer: SettingsText? = nil,
+                             retry: (() -> Void)? = nil) -> [DockMenuPresentationItem] {
         func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
         var items: [DockMenuPresentationItem] = []
+        if !recovering, let answer { items.append(.init(title: answer.value(language))) }
         if let update { items += [update, .init(title: nil)] }
+        if recovering {
+            let message = failure ?? (retry == nil ? EngineRowsText.paused : EngineRowsText.waitingForFresh)
+            items += [
+                .init(title: message.value(language)),
+                .init(title: EngineRowsText.refresh.value(language), action: retry),
+                .init(title: nil),
+            ]
+        }
         items += [
             .init(title: label("Open Deck", "打开完整面板"), accessibilityID: "status.openDeck", action: deck),
             .init(title: label("Open Glance", "打开速览"), accessibilityID: "status.openGlance", keyEquivalent: "\r", action: glance),
@@ -2233,14 +2290,13 @@ struct StatusNoticePresentation {
         let menu = component.menu
         let canRetry = lifecyclePaused && dockPresentationGateOpen
         let helpError = helpMapUnavailable ? SettingsText("Help is unavailable. Try again when the Quota Bar is visible.", "帮助暂时打不开，请先显示额度条再试。").value(language) : nil
-        let normalDetail = helpError ?? showFeedbackText(language) ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
+        let feedback = helpError ?? showFeedbackText(language)
+        let recovery = menuFailure ?? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused)
+        let normalDetail = feedback ?? (lifecyclePaused ? recovery.value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuTip).value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
         if cleared { LivePrivateMenus.scrub(menu) }
-        let english = language == .english
-        func label(_ en: String, _ zh: String) -> String { english ? en : zh }
-        let available = !lifecyclePaused
-        let settingsTitle = label("Settings…", "设置…")
+        let settingsTitle = SettingsText("Settings…", "设置…").value(language)
         // HIG: "Quit AppName" and "About AppName" in a menu bar extra's menu.
         let quitTitle = EngineRowsText.quit.value(language)
         applicationSettingsItem.title = settingsTitle
@@ -2249,13 +2305,94 @@ struct StatusNoticePresentation {
         applicationQuitItem.title = quitTitle
         applicationCloseItem.title = EngineRowsText.closeWindow.value(language)
         applicationMinimizeItem.title = EngineRowsText.closeCockpit.value(language)
+        let menuItems = statusMenuItems(language: language, settingsTitle: settingsTitle, quitTitle: quitTitle,
+                                        feedback: feedback, recovery: recovery, canRetry: canRetry)
+        LivePrivateMenus.scrubItems(menu)
+        component.replace(with: menuItems)
+        liveStatusMenu = menu
+        if let status { component.attach(to: status) }
+        if let button = status?.button {
+            let alerts = cleared ? 0 : Self.teUnreadAlerts(composition.store.snapshot.rows?.projection.unread,
+                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
+            let unread = teUpdateReminder != nil || alerts > 0
+            composition.dock.teUnread = unread
+            composition.dock.teUnreadCount = alerts
+            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
+            button.contentTintColor = nil
+        }
+        if let status, let button = status.button {
+            applyStatusContent(to: button, item: status, detail: detail)
+            composition.traceProjectionInstalled(.menu)
+            // MENU-06: place the dot after the title is set, against the icon, not the text end.
+            if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
+            else { noticeIndicator.attach(to: button) }
+        }
+        dockHelp?.refresh()
+        #if MODELPLAN_U6_DRIVE
+        if let button = status?.button { driveGuard?.observeStatusButton(button) }
+        #endif
+    }
+
+    private func statusMenuItems(language: SettingsLanguage, settingsTitle: String, quitTitle: String,
+                                 feedback: String?, recovery: SettingsText, canRetry: Bool) -> [DockMenuPresentationItem] {
+        let available = !lifecyclePaused
+        let presented = composition.presentedContent
+        let admitted = presented.snapshot.presentationRows
+        unavailableMemberRefreshes.formIntersection(Set(admitted.keys))
+        statusRangeSelector = nil
+        if setupActive {
+            // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
+            return [
+                .init(title: (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuSettingUp).value(language)),
+                .init(title: (consentGateFailed ? FirstRunCopy.menuRetry : FirstRunCopy.menuContinue).value(language), accessibilityID: "status.continueSetup",
+                      action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
+                .init(title: nil),
+                .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),
+                .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
+            ]
+        }
         let showAvailability = ShowQuotaWidgetRequest.availability(paused: terminating,
             loaded: settings.editor.snapshot != nil, saving: settings.editor.isSaving || showRequestInFlight)
         // Owner HIG decision (11-06): one checkable item with a constant title. The checkmark
         // shows the stored switch (the same one as Settings); choosing it toggles show/hide.
         // While Settings load or save the item stays put and is only disabled.
-        let showTitle = EngineRowsText.showQuotaWidget.value(language)
         let widgetShown = settings.editor.snapshot?.preferences.showDock ?? false
+        if usesTEMenuBar {
+            return Self.teStatusMenu(language: language,
+                deck: available && cockpitEntryEnabled ? { [weak self] in
+                    guard let self, self.teStatusInputOwner == nil else { return }
+                    self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
+                } : nil,
+                // The Deck never turns into the Glance (#2624): no Open Glance where the Deck stands.
+                glance: available && teGlance != nil && (teEntry.glanceOpen || teEntry.canHandle(.menuOpenGlance, display: teStatusDisplay)) ? { [weak self] in
+                    guard let self, self.teStatusInputOwner == nil else { return }
+                    self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
+                } : nil,
+                close: teEntry.canHandle(.menuClose) ? { [weak self] in
+                    guard let self else { return }
+                    if let owner = self.teStatusInputOwner { owner.closeThroughInputOwner(); return }
+                    self.teEntry.handle(.menuClose)
+                    self.refreshStatusTooltip()
+                } : nil,
+                quotaBarShown: widgetShown,
+                toggleQuotaBar: showAvailability == .ready ? { [weak self] in
+                    Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
+                } : nil,
+                reset: available ? { [weak self] in if self?.teStatusInputOwner == nil { self?.resetPositions(restoreDockDefaults: true) } } : nil,
+                settings: settingsAvailable ? { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } } : nil,
+                about: { [weak self] in self?.showAbout() },
+                help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
+                feedback: { [weak self] in self?.openFeedback() },
+                update: teUpdateMenuItem(language: language),
+                recovering: lifecyclePaused,
+                failure: menuFailure,
+                answer: scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool)?.text,
+                retry: canRetry ? { [weak self] in self?.refreshRows() } : nil)
+        }
+
+        let english = language == .english
+        func label(_ en: String, _ zh: String) -> String { english ? en : zh }
+        let showTitle = EngineRowsText.showQuotaWidget.value(language)
         var menuItems: [DockMenuPresentationItem] = []
         let content = composition.provider.dockContent
         // MENU-50 (WP-09), top to bottom: the range selector; a grey line with the range's total across every
@@ -2270,15 +2407,12 @@ struct StatusNoticePresentation {
         let total = rangeTotalLine(range, language: language)
         menuItems.append(.init(title: total ?? "", accessibilityID: "status.rangeTotal", hidden: total == nil))
         // Master spec S2 (D474, C30): the worst quota alert in the SHORT sentence form, under the total line.
-        let presented = composition.presentedContent
         if !lifecyclePaused, content.status == .ready,
            let alert = MenuAlertLine.text(presented, redBelow: Double(composition.latestSettings?.effective.redBelow ?? SettingsPreferences().redBelow),
                                       yellowBelow: Double(composition.latestSettings?.effective.yellowBelow ?? SettingsPreferences().yellowBelow),
                                           now: composition.currentDate(), language: language) {
             menuItems.append(.init(title: alert, accessibilityID: "status.alert"))
         }
-        let admitted = presented.snapshot.presentationRows
-        unavailableMemberRefreshes.formIntersection(Set(admitted.keys))
         // Some reader failures publish an admitted provider row without any
         // account. Such failures still need the same Diagnostics action.
         var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
@@ -2307,46 +2441,37 @@ struct StatusNoticePresentation {
             let provider = english ? member.row.name.en : member.row.name.zh
             diagnosticFacts.append(.init(providerID: member.rowID, name: provider, condition: condition))
         }
-        // #3313: a press of Refresh that started no read is answered in the same one line.
         let everyTool = scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool)
         var answers = [String: String]()
         for fact in diagnosticFacts where answers[fact.providerID] == nil {
             let own = composition.accountMembers.members.filter { $0.rowID == fact.providerID }.map(\.id)
             let visible = own.first { isVisibleForRefresh($0) }
-            // An old reading gets no answer of its own; its time is in the one for every tool.
             let answer = retryAnswer(tool: fact.providerID, member: visible ?? own.first)?.short ?? visible.flatMap { _ in everyTool?.next(of: fact.providerID) }
             answers[fact.providerID] = answer?.value(language)
         }
         let diagnostics = ProviderDiagnosticSummary.lines(diagnosticFacts, answers: answers, english: english)
         let answered = ProviderDiagnosticSummary.lines(diagnosticFacts.filter { $0.condition != .permission && answers[$0.providerID] != nil },
                                                        answers: answers, english: english).first
-        // #3496: with no failed tool to answer for, the line says when the next of all quota reads comes. Beside a problem
-        // that waits for the user, that time is the other subscriptions', and the line says so.
         let general = answered == nil ? everyTool : nil
         let problems = Set(diagnosticFacts.filter { $0.condition.rawValue >= ProviderDiagnosticCondition.stale.rawValue }.map(\.providerID))
         let beside = general?.besideProblem(of: problems)?.value(language)
-        var answerLine: DockMenuPresentationItem?
         // Master spec S2 / S17 (D474): the grey health line opens Settings › 订阅, where each subscription shows its fix.
         let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
         // one subscription's own line, or a count when more than one has a problem; then a newly detected tool (D238).
-        if let feedback = helpError ?? showFeedbackText(language) { menuItems.append(.init(title: feedback)) }
+        if let feedback { menuItems.append(.init(title: feedback)) }
         else if lifecyclePaused {
-            menuItems.append(.init(title: (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language),
+            menuItems.append(.init(title: recovery.value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
         } else if diagnostics.count == 1 {
-            let line = DockMenuPresentationItem(title: [diagnostics[0], beside].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
-            menuItems.append(line)
-            if answered != nil || general != nil { answerLine = line }
+            let title = [diagnostics[0], beside].compactMap { $0 }.joined(separator: " · ")
+            menuItems.append(.init(title: title, action: openDiagnostics))
         } else if diagnostics.count > 1 {
             let count = EngineRowsText.subscriptionProblems(diagnostics.count).value(language)
-            let line = DockMenuPresentationItem(title: [count, answered ?? beside].compactMap { $0 }.joined(separator: " · "), action: openDiagnostics)
-            menuItems.append(line)
-            if answered != nil || general != nil { answerLine = line }
+            let title = [count, answered ?? beside].compactMap { $0 }.joined(separator: " · ")
+            menuItems.append(.init(title: title, action: openDiagnostics))
         } else if let general {
-            let line = DockMenuPresentationItem(title: general.text.value(language))
-            menuItems.append(line)
-            answerLine = line
+            menuItems.append(.init(title: general.text.value(language)))
         } else if let offer = DetectedToolOffer.offers(content.menuRows, english: english).first {
             menuItems.append(.init(title: offer.title, accessibilityID: "status.detected." + offer.rowID,
                 action: available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil))
@@ -2383,73 +2508,7 @@ struct StatusNoticePresentation {
             .init(title: nil),
             .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
         ]
-        if setupActive {
-            // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
-            statusRangeSelector = nil
-            menuItems = [
-                .init(title: (consentGateFailed ? FirstRunCopy.menuFailed : FirstRunCopy.menuSettingUp).value(language)),
-                .init(title: (consentGateFailed ? FirstRunCopy.menuRetry : FirstRunCopy.menuContinue).value(language), accessibilityID: "status.continueSetup",
-                      action: { [weak self] in Task { @MainActor [weak self] in await self?.reopenSetup() } }),
-                .init(title: nil),
-                .init(title: EngineRowsText.about.value(language), action: { [weak self] in self?.showAbout() }),
-                .init(title: quitTitle, keyEquivalent: "q", target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))),
-            ]
-        }
-        if usesTEMenuBar && !setupActive {
-            statusRangeSelector = nil
-            menuItems = Self.teStatusMenu(language: language,
-                deck: available && cockpitEntryEnabled ? { [weak self] in
-                    guard let self, self.teStatusInputOwner == nil else { return }
-                    self.teEntry.handle(.menuOpenDeck, display: self.teStatusDisplay)
-                } : nil,
-                // The Deck never turns into the Glance (#2624): no Open Glance where the Deck stands.
-                glance: available && teGlance != nil && (teEntry.glanceOpen || teEntry.canHandle(.menuOpenGlance, display: teStatusDisplay)) ? { [weak self] in
-                    guard let self, self.teStatusInputOwner == nil else { return }
-                    self.teEntry.handle(.menuOpenGlance, display: self.teStatusDisplay)
-                } : nil,
-                close: teEntry.canHandle(.menuClose) ? { [weak self] in
-                    guard let self else { return }
-                    if let owner = self.teStatusInputOwner { owner.closeThroughInputOwner(); return }
-                    self.teEntry.handle(.menuClose)
-                    self.refreshStatusTooltip()
-                } : nil,
-                quotaBarShown: widgetShown,
-                toggleQuotaBar: showAvailability == .ready ? { [weak self] in
-                    Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
-                } : nil,
-                reset: available ? { [weak self] in if self?.teStatusInputOwner == nil { self?.resetPositions(restoreDockDefaults: true) } } : nil,
-                settings: settingsAvailable ? { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } } : nil,
-                about: { [weak self] in self?.showAbout() },
-                help: available && cockpitEntryEnabled ? { [weak self] in self?.showTEHelp() } : nil,
-                feedback: { [weak self] in self?.openFeedback() },
-                update: teUpdateMenuItem(language: language))
-            // This menu has no problem line of its own; a press of Refresh is still answered.
-            if let answerLine { menuItems.insert(answerLine, at: 0) }
-        }
-        LivePrivateMenus.scrubItems(menu)
-        component.replace(with: menuItems)
-        liveStatusMenu = menu
-        if let status { component.attach(to: status) }
-        if let button = status?.button {
-            let alerts = cleared ? 0 : Self.teUnreadAlerts(composition.store.snapshot.rows?.projection.unread,
-                hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [])
-            let unread = teUpdateReminder != nil || alerts > 0
-            composition.dock.teUnread = unread
-            composition.dock.teUnreadCount = alerts
-            configureStatusImage(button, te: usesTEMenuBar, unread: unread)
-            button.contentTintColor = nil
-        }
-        if let status, let button = status.button {
-            applyStatusContent(to: button, item: status, detail: detail)
-            composition.traceProjectionInstalled(.menu)
-            // MENU-06: place the dot after the title is set, against the icon, not the text end.
-            if usesTEMenuBar { noticeIndicator.removeFromSuperview() }
-            else { noticeIndicator.attach(to: button) }
-        }
-        dockHelp?.refresh()
-        #if MODELPLAN_U6_DRIVE
-        if let button = status?.button { driveGuard?.observeStatusButton(button) }
-        #endif
+        return menuItems
     }
     /// MENU-50: "全部订阅 ≈$383 · 788M" for the range, from the last cockpit reply; nothing once a privacy clear ran.
     /// The ≈cost segment arrives with WP-06.
@@ -2883,8 +2942,10 @@ struct StatusNoticePresentation {
     }
 
     private func refreshRetries(_ tools: Set<String>) {
+        let controller = scopeConsentEntry.controller
         let delivery = lifecycleState?.delivery, closures = gateClosures
-        let answer = awaitAnswer(tools)
+        var running: [String: RetryNotice] = [:]
+        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
         // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
         let proceed: @MainActor () -> Bool = { [weak self] in
             // A gate that closed since then dropped the press, also when it is open again by now.
@@ -2903,55 +2964,47 @@ struct StatusNoticePresentation {
                 switch result {
                 case .success(let reply):
                     DiagnosticsLog.shared.info("retry", "reply")
-                    answer(.success(reply))
+                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool]) }
                 case .failure:
                     DiagnosticsLog.shared.info("retry", "failed")
                     // The reader went down with the request: the press waits for it, and no row says it did not answer.
                     if self.lifecyclePaused { return self.sendOrHoldRetries(tools) }
-                    answer(result)
+                    for tool in tools { controller.setRetryNotice(.unanswered, tool: tool) }
                 }
             })
         }
     }
-
-    /// Takes the last answers away and gives each of these tools the one of this press. `everyTool` stands for the whole menu.
-    private func awaitAnswer(_ tools: Set<String>) -> @MainActor (Result<EngineMenuRefreshResult, Error>) -> Void {
-        let controller = scopeConsentEntry.controller
-        controller.setRetryNotice(nil, tool: ScopeConsentController.everyTool)
-        var running: [String: RetryNotice] = [:]
-        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
-        return { result in
-            for tool in tools {
-                switch result {
-                case .success(let reply):
-                    let notice = RetryNotice.reply(reply.scheduled, tool: tool == ScopeConsentController.everyTool ? nil : tool)
-                    controller.setRetryNotice(notice, tool: tool, continuing: running[tool])
-                case .failure: controller.setRetryNotice(RetryNotice.unanswered, tool: tool)
-                }
-            }
-        }
-    }
-    /// The answer as a widget card or the menu may show it. The engine does not read a hidden subscription, so its row
-    /// never says that a read follows.
     private func retryAnswer(tool: String, member: String?) -> RetryNotice? {
         guard let notice = scopeConsentEntry.controller.retryNotice(tool: tool) else { return nil }
         if notice.promisesRead, let member, !isVisibleForRefresh(member) { return nil }
         return notice
     }
-    /// The tools whose last read failed: the ones a press of Refresh owes an answer.
-    private var toolsWithoutAReading: [String] {
-        composition.provider.dockContent.settingsRows.filter { row in
+
+    @objc func refreshRows() {
+        if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let controller = scopeConsentEntry.controller
+        let failed = composition.provider.dockContent.settingsRows.filter { row in
             row.state == .failed || row.state == .needsAction ||
                 row.accounts.contains { $0.lastFailure.map { $0.code.rawValue != "ok" } ?? false }
         }.map(\.id)
-    }
-    @objc func refreshRows() {
-        if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
-        let tools = Set(toolsWithoutAReading + [ScopeConsentController.everyTool])
-        #if MODELPLAN_U6_DRIVE
-        if let driveGuard {
-            let answer = awaitAnswer(tools)
-            Task {
+        let tools = Set(failed + [ScopeConsentController.everyTool])
+        controller.setRetryNotice(nil, tool: ScopeConsentController.everyTool)
+        var running: [String: RetryNotice] = [:]
+        for tool in tools { running[tool] = controller.beginRetry(tool: tool) }
+        let answer: @MainActor (Result<EngineMenuRefreshResult, Error>) -> Void = { result in
+            for tool in tools {
+                switch result {
+                case .success(let reply):
+                    let notice = RetryNotice.reply(reply.scheduled, tool: tool == ScopeConsentController.everyTool ? nil : tool)
+                    controller.setRetryNotice(notice, tool: tool, continuing: running[tool])
+                case .failure:
+                    controller.setRetryNotice(.unanswered, tool: tool)
+                }
+            }
+        }
+        Task {
+            #if MODELPLAN_U6_DRIVE
+            if let driveGuard {
                 // The product handler owns the one RPC; the test hook only observes its result.
                 var observer: U6DriveGuard.RefreshObservation?
                 for _ in 0..<25 where observer == nil {
@@ -2960,12 +3013,11 @@ struct StatusNoticePresentation {
                 }
                 guard let observer else { return }
                 await composition.refresh(prepared: observer.prepared, onResult: { result in observer.result(result); answer(result) })
+                return
             }
-            return
+            #endif
+            await composition.refresh(onResult: answer)
         }
-        #endif
-        let answer = awaitAnswer(tools)
-        Task { [weak self] in await self?.composition.refresh(onResult: answer) }
     }
     private func retireApplicationSurfaces() {
         helpRevealTask?.cancel(); helpRevealTask = nil

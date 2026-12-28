@@ -1,0 +1,35 @@
+{
+  "id": "3576-te-quota-status",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3576",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "quota-all-named-countdown-silver-en-US.png",
+    "quota-all-named-countdown-silver-zh-CN.png",
+    "quota-all-named-countdown-black-en-US.png",
+    "quota-all-named-countdown-black-zh-CN.png",
+    "quota-all-failed-silver-en-US.png",
+    "quota-all-failed-silver-zh-CN.png",
+    "quota-all-failed-black-en-US.png",
+    "quota-all-failed-black-zh-CN.png",
+    "quota-all-spare-resets-silver-en-US.png",
+    "quota-all-spare-resets-silver-zh-CN.png",
+    "quota-all-spare-resets-black-en-US.png",
+    "quota-all-spare-resets-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

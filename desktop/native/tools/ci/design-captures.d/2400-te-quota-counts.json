@@ -1,0 +1,27 @@
+{
+  "id": "2400-te-quota-counts",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture2400QuotaCounts",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "deck-counts-quota-all-silver-en-US.png",
+    "deck-counts-quota-all-silver-zh-CN.png",
+    "deck-counts-quota-all-black-en-US.png",
+    "deck-counts-quota-all-black-zh-CN.png",
+    "deck-counts-quota-single-silver-en-US.png",
+    "deck-counts-quota-single-silver-zh-CN.png",
+    "deck-counts-quota-single-black-en-US.png",
+    "deck-counts-quota-single-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

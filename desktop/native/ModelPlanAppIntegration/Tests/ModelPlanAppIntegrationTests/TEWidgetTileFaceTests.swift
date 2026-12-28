@@ -819,7 +819,7 @@ import XCTest
                                         "eight", "nine", "empty", "peak", "counted_used", "peak_third", "spent_today", "all_hidden",
                                         "loading", "causes", "kept_used"]
 
-    /// The pictures of the design capture scenario `widget-medium-face` (desktop/native/tools/ci/design-capture-registry.json),
+    /// The pictures of the design capture scenario `widget-medium-face` (desktop/native/tools/ci/design-captures.d/widget-medium-face.json),
     /// at the three sizes. The app gets one scene's readings and its finished rows through its normal entry.
     static func drawCaptureScenes(into folder: URL) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
