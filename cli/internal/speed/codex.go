@@ -90,6 +90,10 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 		}
 		if json.Unmarshal(b, &c) == nil && c.Payload.Settings.ServiceTier != nil {
 			p.tier = codexSpeed(*c.Payload.Settings.ServiceTier)
+			// The first usage fixes the turn's speed. Later settings carry into the next turn.
+			if t != nil && len(t.reqs) == 0 {
+				t.cfg.speed = p.tier
+			}
 		}
 	case kind == "session_meta":
 		var c struct {
