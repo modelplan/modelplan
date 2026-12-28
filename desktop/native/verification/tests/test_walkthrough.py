@@ -1044,7 +1044,7 @@ class Script(unittest.TestCase):
         glass, bar = parts["lcd-main"], parts["titlebar"]["h"]
         source = (ROOT.parents[2] / "native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/TEAuxiliaryPanel.swift").read_text(encoding="utf-8")
         self.assertIn("browser.frame = glassRect.offsetBy(dx: 0, dy: -frame.titlebarHeight)", source)
-        gap = int(re.search(r"footer\.frame = NSRect\(x: 20, y: browser\.frame\.maxY \+ (\d+)", source).group(1))
+        gap = int(re.search(r"footerTop: CGFloat = browser\.frame\.maxY \+ (\d+)\s+footer\.frame = NSRect\(x: 20, y: footerTop,", source).group(1))
         for own in (bar, 28, 32):
             height, bottom = surface["height"] - bar + own, glass["y"] + glass["h"] - bar + own
             self.assertGreater(w.FIRST_RUN_PLATE[1] * height, bottom + 2, own)
