@@ -14,6 +14,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -27,6 +28,10 @@ import check_cli_pin_consistency as cli_pin
 import acceptance_seed
 import dogfood_seed
 from silhouette_gaps import check_window, plate_luma, read_pixels
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import guardian
+import process_scan
 
 APP_EXECUTABLE = "ModelPlan"
 # D57: a ref from before the rename packages "ModelPlan Community.app" with this executable; the walkthrough
@@ -314,6 +319,34 @@ class HelperTimeout(WalkthroughError):
     """The helper did not answer within its time limit."""
 
 
+class LaunchServicesProcess:
+    """open -W waits for the app. Only the app's registered identity may receive a signal."""
+
+    def __init__(self, launcher, identity):
+        self.launcher = launcher
+        self.identity = identity
+        self.pid = identity["pid"]
+
+    def poll(self):
+        return self.launcher.poll()
+
+    def wait(self):
+        return self.launcher.wait()
+
+    def send(self, sig):
+        if guardian.cleanup.matches(guardian.identity(self.pid), self.identity):
+            try:
+                os.kill(self.pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def terminate(self):
+        self.send(signal.SIGTERM)
+
+    def kill(self):
+        self.send(signal.SIGKILL)
+
+
 class Host:
     """The real Mac. Tests replace it."""
 
@@ -379,6 +412,51 @@ class Host:
 
     def launch(self, command, env, log):
         return subprocess.Popen(command, env=env, stdout=log, stderr=log)
+
+    def launch_services(self, app, exe, args, env, log, deadline):
+        """Find the newly opened executable within the existing first-window budget."""
+        scope = process_scan.scope_for(executable=exe)
+        existing = process_scan.scan(scope, guardian.identity)
+        output = Path(log.name)
+        stderr = output.with_suffix(".stderr.log")
+        stderr.touch()
+        command = ["/usr/bin/open", "-n", "-W"]
+        for key, value in env.items():
+            command.extend(["--env", f"{key}={value}"])
+        command.extend(["--stdout", str(output), "--stderr", str(stderr), str(app)])
+        if args:
+            command.extend(["--args", *args])
+        with output.with_name("open.log").open("w", encoding="utf-8") as diagnostics:
+            launcher = self.launch(command, env, diagnostics)
+            print(f"open pid={launcher.pid} executable={Path(exe).name}", file=diagnostics, flush=True)
+            found = []
+            while self.now() < deadline:
+                status = launcher.poll()
+                if status is not None:
+                    raise WalkthroughError(f"open exited ({status}) before the app appeared")
+                found = [item for item in process_scan.scan(scope, guardian.identity) if item not in existing]
+                if len(found) == 1:
+                    return LaunchServicesProcess(launcher, found[0])
+                if len(found) > 1:
+                    break
+                self.sleep(0.25)
+            # Only the waiting helper is ours to stop without an unambiguous app identity.
+            launcher.terminate()
+            launcher.wait()
+            if len(found) > 1:
+                raise WalkthroughError("ambiguous new Launch Services app")
+            raise WalkthroughError("Launch Services app did not appear within the launch deadline")
+
+    def environment_matches(self, pid, env):
+        """Compare only the supplied synthetic keys. Never persist the process listing."""
+        try:
+            result = self.run(["/bin/ps", "eww", "-p", str(pid), "-o", "command="], timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode or not result.stdout:
+            return None
+        listing = " " + result.stdout.strip() + " "
+        return {key: f" {key}={value} " in listing for key, value in env.items()}
 
     def cover(self, frame):
         """Start another application with one ordinary window at `frame`; it runs until `stop_stream`."""
@@ -1451,13 +1529,16 @@ def await_reading(host, walkthrough, since, process=None, seconds=45):
         host.sleep(0.25)
 
 
-def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
+def launch_app(host, walkthrough, exe, env, log, wait_reading=True, launch_services=False):
     """Start the app and time the first status item and, unless a first run comes first, the first reading on the widget."""
     started = host.now()
-    process = host.launch([str(exe)] + list(walkthrough.launch_args), env, log)
+    deadline = started + 45
+    if launch_services:
+        process = host.launch_services(walkthrough.app, exe, walkthrough.launch_args, env, log, deadline)
+    else:
+        process = host.launch([str(exe)] + list(walkthrough.launch_args), env, log)
     walkthrough.pid = process.pid
     first_window = first_reading = None
-    deadline = started + 45
     while host.now() < deadline and process.poll() is None and (first_reading is None and wait_reading or first_window is None):
         if first_window is None and window_ids(walkthrough.windows()):
             first_window = round(host.now() - started, 2)
@@ -1598,8 +1679,11 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
             process.kill()
             process.wait()
     check = {"check": "publication-fresh-profile", "status": "info", "detail": detail}
-    if walkthrough.first_start and walkthrough.measures:
-        check["measures"] = dict(walkthrough.measures)
+    if walkthrough.first_start:
+        detail["launch"] = {"mode": "direct", "pid": process.pid, "executable": Path(exe).name,
+                            "environmentKeys": sorted(env)}
+        if walkthrough.measures:
+            check["measures"] = dict(walkthrough.measures)
     return check
 
 
@@ -1809,12 +1893,21 @@ def stop_stream(stream):
 
 def walk_app(host, walkthrough, exe, cli, env, out):
     checks = []
-    with (out / "app.log").open("w", encoding="utf-8") as log:
+    # Only the synthetic walk has a recorded fresh start. The later restart stays direct.
+    launch_services = bool(walkthrough.first_start) and walkthrough.seed.get("walk", {}).get("profile") == "synthetic"
+    with (out / "app.log").open("a" if launch_services else "w", encoding="utf-8") as log:
         # A fresh profile opens the first-run page over the widget, so the first reading is timed from the step
         # that closes the page, not from launch.
-        process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False)
-        checks.append(outcome("launch", first_window is not None and process.poll() is None,
-                              {"firstWindowSeconds": first_window}))
+        process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False,
+                                              launch_services=launch_services)
+        detail = {"firstWindowSeconds": first_window}
+        if launch_services:
+            detail.update(mode="launchservices", pid=process.pid, launcherPid=process.launcher.pid,
+                          executable=Path(exe).name, environmentKeys=sorted(env),
+                          environmentMatches=host.environment_matches(process.pid, env))
+            with (out / "open.log").open("a", encoding="utf-8") as diagnostics:
+                print(json.dumps(detail), file=diagnostics)
+        checks.append(outcome("launch", first_window is not None and process.poll() is None, detail))
         readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
         reading = {}
         if readings_expected:
@@ -1841,6 +1934,11 @@ def walk_app(host, walkthrough, exe, cli, env, out):
         before = widget_frame(walkthrough)
         code, forced = quit_app(host, walkthrough, process)
         checks.append(outcome("quit", code == 0 and not forced, {"exit": code, "forced": forced}))
+        if launch_services:
+            # open uses independent file descriptors. Keep both streams in app.log before the direct restart.
+            with (out / "app.stderr.log").open(encoding="utf-8", errors="replace") as stderr:
+                shutil.copyfileobj(stderr, log)
+            log.flush()
         checks.extend(restart_checks(host, walkthrough, exe, env, log, before))
     return checks
 

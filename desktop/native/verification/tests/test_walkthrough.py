@@ -1085,6 +1085,82 @@ class Script(unittest.TestCase):
         with self.assertRaisesRegex(w.WalkthroughError, "did not give it the keyboard focus"):
             self.first_run_closed(focuses=False)
 
+    def test_only_the_second_synthetic_start_uses_launch_services(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            host = w.Host("input")
+            fake = FakeHost(windows=[{"id": 1, "onScreen": True}])
+            host.helper, host.now, host.sleep = fake.helper, fake.now, fake.sleep
+            walk = walker(host, out, [])
+            walk.seed = profile("synthetic")
+            walk.first_start = {42: "ModelPlan"}
+            exe = out / "ModelPlan.app/Contents/MacOS/ModelPlan"
+            walk.app = exe.parents[2]
+            env = w.child_environment(out / "profile")
+            launcher = mock.Mock(pid=49)
+            launcher.poll.return_value = None
+            old = {"pid": 42, "startSeconds": 1, "startMicroseconds": 0}
+            new = {"pid": 50, "startSeconds": 2, "startMicroseconds": 0}
+            listing = "ModelPlan PRIVATE=unrelated " + " ".join(f"{k}={v}" for k, v in env.items())
+            host.run = mock.Mock(return_value=argparse.Namespace(returncode=0, stdout=listing))
+
+            def start(command, supplied, log):
+                if command[0] == "/usr/bin/open":
+                    Path(command[command.index("--stdout") + 1]).write_text("app output\n")
+                    Path(command[command.index("--stderr") + 1]).write_text("app error\n")
+                return launcher
+
+            with mock.patch.object(w.process_scan, "scan", side_effect=[[old], [old], [old, new]]) as scan, \
+                    mock.patch.object(host, "launch", side_effect=start) as launch, \
+                    mock.patch.object(w, "doctor", return_value=(0, {}, 0)), \
+                    mock.patch.object(w, "quit_app", return_value=(0, False)) as quit_app, \
+                    mock.patch.object(w, "restart_checks", return_value=[]) as restart:
+                checks = w.walk_app(host, walk, exe, "cli", env, out)
+                command, supplied, diagnostics = launch.call_args.args
+                self.assertEqual(command, ["/usr/bin/open", "-n", "-W",
+                                           *[arg for k, v in env.items() for arg in ("--env", f"{k}={v}")],
+                                           "--stdout", str(out / "app.log"), "--stderr", str(out / "app.stderr.log"),
+                                           str(walk.app)])
+                self.assertEqual(supplied, env)
+                self.assertEqual(Path(diagnostics.name), out / "open.log")
+                self.assertEqual(scan.call_args.args[0]["executable"], str(exe.resolve()))
+                self.assertEqual(walk.pid, 50)
+                self.assertEqual(quit_app.call_args.args[2].pid, 50)
+                self.assertEqual(restart.call_args.args[3], env)
+                detail = checks[0]["detail"]
+                self.assertEqual((detail["mode"], detail["pid"], detail["launcherPid"]), ("launchservices", 50, 49))
+                self.assertEqual(detail["environmentMatches"], dict.fromkeys(env, True))
+                self.assertEqual((out / "app.log").read_text(), "app output\napp error\n")
+                self.assertNotIn("unrelated", (out / "open.log").read_text())
+                host.run.assert_called_once_with(["/bin/ps", "eww", "-p", "50", "-o", "command="], timeout=2)
+                with (out / "app.log").open("a") as log:
+                    w.launch_app(host, walk, exe, env, log, wait_reading=False)
+                    launch.assert_called_with([str(exe)], env, log)
+
+    def test_launch_services_signals_only_the_original_subject(self):
+        identity = {"pid": 50, "startSeconds": 2, "startMicroseconds": 0}
+        launcher = mock.Mock(pid=49)
+        process = w.LaunchServicesProcess(launcher, identity)
+        with mock.patch.object(w.guardian, "identity", side_effect=[identity, {**identity, "startSeconds": 3}]), \
+                mock.patch.object(w.os, "kill") as send:
+            process.terminate()
+            process.kill()
+            send.assert_called_once_with(50, w.signal.SIGTERM)
+        launcher.terminate.assert_not_called()
+        launcher.kill.assert_not_called()
+
+    def test_launch_services_does_not_guess_between_new_processes(self):
+        with tempfile.TemporaryDirectory() as directory, (Path(directory) / "app.log").open("w") as log:
+            host = w.Host("input")
+            launcher = mock.Mock(pid=49)
+            launcher.poll.return_value = None
+            with mock.patch.object(host, "launch", return_value=launcher), \
+                    mock.patch.object(w.process_scan, "scan", side_effect=[[], [{"pid": 50}, {"pid": 51}]]):
+                with self.assertRaisesRegex(w.WalkthroughError, "ambiguous"):
+                    host.launch_services("ModelPlan.app", "ModelPlan", (), {}, log, host.now() + 45)
+            launcher.terminate.assert_called_once_with()
+            launcher.wait.assert_called_once_with()
+
     def test_synthetic_focus_facts_survive_the_failed_second_start(self):
         page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
         finder = {"pid": 7, "name": "Finder", "bundleId": "com.apple.finder"}
