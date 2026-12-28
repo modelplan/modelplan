@@ -305,8 +305,9 @@ import WebKit
         let displayed = frame.previewLevel ?? frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
         let level = known ? input.knob.shown : displayed
         let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
+        let scale = TEControlParameters.d26.knob
         let angle = local || (input.knob.enabled && level == input.knob.shown)
-            ? input.knob.needleAngle : level.map { TEControlParameters.d26.knob.angle(of: $0) }
+            ? input.knob.needleAngle : level.map { min(scale.maxAngle, max(scale.minAngle, scale.angle(of: $0))) }
         let hardware = HardwareFrame(context: frame.context, viewRevision: frame.viewRevision, lamps: lamps,
                                      disabled: frame.disabled, a11ySummary: frame.a11ySummary)
         controls.range = frame.sliderPosition
