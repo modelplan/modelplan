@@ -123,6 +123,18 @@ func TestAdviceLines(t *testing.T) {
 		{advise.Event{Type: advise.WindowExhausted, Source: "codex", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "wait"}, Credits: &quota.Credits{Unlimited: true}},
 			"Codex 每周额度已用完，5天5时后重置：继续用会扣点数（不限量）",
 			"Codex week window used up, resets in 5d5h: further use draws on credits (unlimited)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "codex", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}},
+			"Codex 每周额度已用完，5天5时后重置：有额外重置次数可用（需在 Codex 里自己使用）",
+			"Codex week window used up, resets in 5d5h: a banked reset is available (use it in Codex)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "claude-code", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}},
+			"Claude Code 每周额度已用完，5天5时后重置：有额外重置次数可用（需在 Claude Code 里自己使用）",
+			"Claude Code week window used up, resets in 5d5h: a banked reset is available (use it in Claude Code)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "claude-code", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}, Credits: &quota.Credits{Unlimited: true}},
+			"Claude Code 每周额度已用完，5天5时后重置：继续用会扣点数（不限量）；另有额外重置次数可用（需在 Claude Code 里自己使用）",
+			"Claude Code week window used up, resets in 5d5h: further use draws on credits (unlimited); a banked reset is also available (use it in Claude Code)"},
+		{advise.Event{Type: advise.WindowExhausted, Source: "user", Window: "weekly", InMinutes: n(7500), Suggest: &advise.Step{Action: "use_card"}},
+			"手填 每周额度已用完，5天5时后重置：有额外重置次数可用",
+			"manual week window used up, resets in 5d5h: a banked reset is available"},
 	}
 	for _, c := range cases {
 		if got := (Style{T: ZH}).AdviceLine(c.e); got != c.zh {

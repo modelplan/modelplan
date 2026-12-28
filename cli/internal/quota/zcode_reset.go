@@ -160,15 +160,19 @@ func liveCards(cards []Card, now time.Time) []Card {
 	return out
 }
 
-// zcodeResetFacts: the rows view of the same cards (widget "Reserve ↺N"). Items carry an id
+// accountResetFacts: the rows view of the same cards (widget "Reserve ↺N"). Items carry an id
 // derived from kind, expiry and position, so two resets with one expiry stay two items. Nil when
 // there is nothing to say; "partial" never applies because the endpoint lists every opportunity.
-func zcodeResetFacts(cards []Card, observed, now time.Time) *rows.ResetCards {
+func accountResetFacts(source rows.ResetCardSourceKind, cards []Card, observed, now time.Time) *rows.ResetCards {
 	cards = liveCards(cards, now) // the same instant as Account.Cards, so both surfaces drop the same expired card
 	if len(cards) == 0 || observed.IsZero() {
 		return nil
 	}
-	facts := &rows.ResetCards{State: rows.ResetCardComplete, Sources: []rows.ResetCardSource{{Source: rows.ResetCardZCodeAccount, ObservedAt: observed.UTC()}}}
+	facts := &rows.ResetCards{State: rows.ResetCardComplete, Sources: []rows.ResetCardSource{{Source: source, ObservedAt: observed.UTC()}}}
+	prefix := "zcode-reset|"
+	if source == rows.ResetCardClaudeAccount {
+		prefix = "claude-reset|"
+	}
 	total, allExpiring := 0, true
 	for _, c := range cards {
 		n := 1
@@ -189,7 +193,7 @@ func zcodeResetFacts(cards []Card, observed, now time.Time) *rows.ResetCards {
 				facts.Truncated, facts.State = true, rows.ResetCardPartial
 				continue
 			}
-			sum := sha256.Sum256([]byte("zcode-reset|" + c.Kind + "|" + when + "|" + strconv.Itoa(i)))
+			sum := sha256.Sum256([]byte(prefix + c.Kind + "|" + when + "|" + strconv.Itoa(i)))
 			facts.Items = append(facts.Items, rows.ResetCardItem{ID: hex.EncodeToString(sum[:]), ExpiresAt: at})
 			if at != nil && (facts.EarliestExpiresAt == nil || at.Before(*facts.EarliestExpiresAt)) {
 				facts.EarliestExpiresAt = at

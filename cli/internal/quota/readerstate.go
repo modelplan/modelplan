@@ -1188,6 +1188,9 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		out.SubscriptionRef = readerString(existingReaderSubscription(cache, provider, a.Subscription))
 	}
 	out.ResetCards = a.ResetCards
+	if provider == toolid.Claude {
+		out.ResetCards = accountResetFacts(rows.ResetCardClaudeAccount, a.Cards, a.ObservedAt, now)
+	}
 	if c := a.Credits; c != nil {
 		out.Credits = &rows.CreditsInput{Balance: c.Balance, Unit: c.Unit, Currency: c.Currency, Peak: c.Peak, PeakSince: c.PeakSince, ObservedAt: readerTime(c.ObservedAt), KeepUntil: retentionCeiling(c.ObservedAt)}
 	}
@@ -1467,6 +1470,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			if !seen[key] && !a.ObservedAt.Before(newest[key]) {
 				seen[key] = true
 				if provider == "claude" {
+					a.Cards = liveCards(a.Cards, now)
 					if stand, ok := claudeStandIn(a, e, line, now); ok {
 						a = stand
 					}

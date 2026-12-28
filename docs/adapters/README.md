@@ -15,6 +15,8 @@ L3 is declared as three capabilities per tool in levels.json (`capabilities`): *
 
 A level is **met** when the code exists and Go tests cover it, **partial** when it works with a known hole, **missing** when absent and **n/a** when no reference app has the concept (for example quota for Qwen Code). A tool's **current** level is the highest level reached with every applicable level below it met. Each tool has two targets (D542, 2026-12-03): **v1Target** is what v1 ships with and **postV1Target** is where the tool goes next. v1 focuses on six common tools: Claude Code L3, Codex L3, ZCode L2, Antigravity L2, Kiro L2 and Copilot L2. Every other tool has v1Target equal to its current level, so it is not a v1 gap. A **v1 gap** is a tool whose current level is below its v1Target.
 
+The independent `savedResets` entry records whether the reader reports resets the account holds, with count and expiry. It contributes to no level or target. Beside any displayed level, show a missing part and its reason. A met entry cites Go tests. A missing entry gives the reason and open issue number. An inapplicable entry names the reference app, commit and review date. The saved reset review was on 2026-12-25.
+
 ## Evidence
 
 - Tests that use the reference app's fixtures or documented record shapes (the reference app and its pinned commit are in the row).
