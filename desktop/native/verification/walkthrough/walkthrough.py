@@ -450,7 +450,7 @@ class Host:
     def environment_matches(self, pid, env):
         """Compare only the supplied synthetic keys. Never persist the process listing."""
         try:
-            result = self.run(["/bin/ps", "eww", "-p", str(pid), "-o", "command="], timeout=2)
+            result = self.run(["/bin/ps", "eww", "-p", str(pid), "-o", "command="], env, timeout=2)
         except (OSError, subprocess.SubprocessError):
             return None
         if result.returncode or not result.stdout:

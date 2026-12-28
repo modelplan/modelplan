@@ -1102,7 +1102,7 @@ class Script(unittest.TestCase):
             old = {"pid": 42, "startSeconds": 1, "startMicroseconds": 0}
             new = {"pid": 50, "startSeconds": 2, "startMicroseconds": 0}
             listing = "ModelPlan PRIVATE=unrelated " + " ".join(f"{k}={v}" for k, v in env.items())
-            host.run = mock.Mock(return_value=argparse.Namespace(returncode=0, stdout=listing))
+            host.run = mock.create_autospec(host.run, return_value=argparse.Namespace(returncode=0, stdout=listing))
 
             def start(command, supplied, log):
                 if command[0] == "/usr/bin/open":
@@ -1132,7 +1132,7 @@ class Script(unittest.TestCase):
                 self.assertEqual(detail["environmentMatches"], dict.fromkeys(env, True))
                 self.assertEqual((out / "app.log").read_text(), "app output\napp error\n")
                 self.assertNotIn("unrelated", (out / "open.log").read_text())
-                host.run.assert_called_once_with(["/bin/ps", "eww", "-p", "50", "-o", "command="], timeout=2)
+                host.run.assert_called_once_with(["/bin/ps", "eww", "-p", "50", "-o", "command="], env, timeout=2)
                 with (out / "app.log").open("a") as log:
                     w.launch_app(host, walk, exe, env, log, wait_reading=False)
                     launch.assert_called_with([str(exe)], env, log)
