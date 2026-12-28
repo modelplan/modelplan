@@ -8,6 +8,8 @@ extension SubscriptionRowsView {
     static let hostedMark: CGFloat = 20
     static let hostedGap: CGFloat = 3
     static let hostedPadding: CGFloat = 7
+    /// The name's left edge: the mark, the disclosure triangle and a gap after each. Everything under a name starts here.
+    static let hostedTextInset: CGFloat = 2 * (hostedMark + hostedGap)
 
     func styleAsLink(_ button: NSButton) {
         if let look = configuration.look, let button = button as? SettingsDressableButton {
@@ -28,7 +30,7 @@ extension SubscriptionRowsView {
         styleAsLink(toggle)
         // Keep the hit area independent of the width of the triangle in the system font.
         toggle.translatesAutoresizingMaskIntoConstraints = false
-        toggle.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.hostedMark).isActive = true
+        toggle.widthAnchor.constraint(equalToConstant: Self.hostedMark).isActive = true
         return toggle
     }
 
@@ -105,7 +107,14 @@ extension SubscriptionRowsView {
                       item?.pending != true, item?.actions.contains("restore") != true {
                 links.append(offered)
             } else if let primary, let shortcut = managementButton(primary, row: row) {
-                links.append(shortcut)
+                // A named fix (install Node.js, check the sign-in) comes first; Retry stays beside it for the press after
+                // the fix. A fix that is itself Retry stands for both.
+                if primary == "retry", item?.pending != true, let offered {
+                    links.append(offered)
+                    if row.withCapabilityFix.fix?.target != .retry { links.append(shortcut) }
+                } else {
+                    links.append(shortcut)
+                }
             } else if item?.pending != true, item?.actions.contains("restore") != true {
                 if let offered { links.append(offered) }
             }
@@ -182,7 +191,7 @@ extension SubscriptionRowsView {
         if !below.isEmpty {
             let column = NSStackView(views: below); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
             column.translatesAutoresizingMaskIntoConstraints = false
-            let inset = Self.hostedMark + SettingsGrid.gap
+            let inset = Self.hostedTextInset
             column.edgeInsets = .init(top: 0, left: inset, bottom: 0, right: 0)
             line.addArrangedSubview(column)
             column.widthAnchor.constraint(equalTo: line.widthAnchor).isActive = true

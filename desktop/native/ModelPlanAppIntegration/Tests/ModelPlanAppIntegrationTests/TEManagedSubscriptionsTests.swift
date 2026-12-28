@@ -240,7 +240,11 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertEqual(updates, 3)
             for cause in ["network", "timeout", "not_signed_in", "login_expired"] {
                 fail(cause)
-                try page.press("retry." + id)
+                // A fix that is itself Retry is the one button; a named fix keeps Retry beside it.
+                let own = ["network", "timeout"].contains(cause)
+                XCTAssertEqual(page.find("subscriptions.retry." + id) == nil, own, cause)
+                XCTAssertNotNil(page.find("subscriptions.fix." + id), cause)
+                try page.press((own ? "fix." : "retry.") + id)
                 XCTAssertFalse(try page.words(id).isEmpty)
             }
             XCTAssertEqual(retries, Array(repeating: "codex", count: 4))
@@ -304,6 +308,11 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let status = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
             let reason = status.stringValue
             XCTAssertFalse(reason.isEmpty)
+            let plan = try XCTUnwrap(page.find("subscriptions.plan." + id))
+            func edge(_ view: NSView) throws -> CGFloat {
+                try XCTUnwrap(view.superview).convert(view.alignmentRect(forFrame: view.frame), to: nil).minX
+            }
+            XCTAssertEqual(try edge(status), try edge(plan), accuracy: 1, "the reason starts under the name")
             let retry = try page.button("retry." + id)
             XCTAssertGreaterThanOrEqual(retry.bounds.width + 0.5, retry.fittingSize.width, retry.title)
             XCTAssertGreaterThanOrEqual(retry.bounds.width, retry.attributedTitle.size().width, retry.title)
@@ -906,7 +915,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             entry.controller.receiveAcceptedFacts(on)
             let page = try SubscriptionPage(panel, entry: entry)
             defer { page.close() }
-            try page.press("retry." + tool)
+            try page.press("fix." + tool)
             page.preview.reveal(tool)
             XCTAssertTrue(try page.words(tool).contains(answer.short.value(language)))
             let time = try XCTUnwrap(row()["last"] as? String)

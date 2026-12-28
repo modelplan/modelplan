@@ -73,7 +73,7 @@ import ModelPlanShell
         frame.scrollBodyToTop()
         frame.layoutSubtreeIfNeeded()
         let ids = views(frame).map { $0.accessibilityIdentifier() }
-        let retry = "subscriptions.retry." + failed
+        let retry = "subscriptions.fix." + failed
         let add = "subscriptions.add." + available.id
         let stopped = "subscriptions.status." + paused
         XCTAssertTrue(try button(retry).isEnabled)

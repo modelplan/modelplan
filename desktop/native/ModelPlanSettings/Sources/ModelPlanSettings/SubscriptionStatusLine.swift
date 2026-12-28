@@ -43,7 +43,8 @@ import AppKit
         super.layout()
         measure(bounds.width)
         let placed = arrangement(width: bounds.width)
-        reason.frame = placed.reason
+        // The label's text starts on the name's left edge (a label's frame overhangs its alignment rect).
+        reason.frame = placed.reason.offsetBy(dx: -reason.alignmentRectInsets.left, dy: 0)
         for (link, rect) in zip(links, placed.links) { link.frame = rect }
     }
 
