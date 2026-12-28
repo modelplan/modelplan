@@ -464,15 +464,21 @@ import XCTest
         }
     }
 
-    /// Today's spend of a pay-as-you-go account stands in the engine's row with its word, and VoiceOver says it.
-    func testATileWithTodaysSpendShowsAndSaysThatAmount() throws {
-        let (surface, _) = try Self.widget("tile-paid-api")
-        let row = try XCTUnwrap(surface.rows.first { $0.label.en == "today" })
+    /// The shared Glance scene has spend, but the widget has no wallet balance for this account.
+    func testATileWithoutABalanceShowsADashAndOmitsSpend() throws {
+        let surface = try teWidgetScene("spent_today")
+        let row = try XCTUnwrap(surface.rows.first { $0.memberId == "0000000000000001" })
+        XCTAssertEqual(row.tile, .nothing)
         for chinese in [true, false] {
-            let face = face(surface, chinese: chinese), value = chinese ? row.value.zh : row.value.en
-            for side in Self.sides { XCTAssertTrue(try picture(face, row, side: side).texts.contains(value), "\(side)") }
+            let face = face(surface, chinese: chinese), today = chinese ? "今天" : "today"
+            for side in Self.sides {
+                let texts = try picture(face, row, side: side).texts
+                XCTAssertTrue(texts.contains("—"), "\(side)")
+                XCTAssertFalse(texts.contains(today), "\(side)")
+            }
             let spoken = try XCTUnwrap(face.tiles.facts.first { $0.tile == .subscription(row.memberId) }).spoken
-            XCTAssertTrue(spoken.contains(chinese ? "今天" : "today"), spoken)
+            XCTAssertFalse(spoken.contains(today), spoken)
+            XCTAssertFalse(spoken.contains("$"), spoken)
         }
     }
 

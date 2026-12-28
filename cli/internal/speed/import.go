@@ -20,6 +20,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
@@ -88,9 +89,17 @@ type RetryFile struct {
 	Spans []Span `json:"spans"`
 }
 
-// importSources: the sources the history importer reads. ZCode's history is its database
-// (zcode.go); the others are log files.
-var importSources = []string{"claude-code", "codex", "zcode"}
+// Keep the importer's existing order independent of the cockpit projection order.
+var importSources = func() []string {
+	var ids []string
+	for _, spec := range historysource.All() {
+		if spec.Importer != "" {
+			ids = append(ids, spec.ID)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}()
 
 // ImportsHistoryScope reports whether the importer has a reader for this scope.
 func ImportsHistoryScope(scope string) bool {
@@ -298,7 +307,7 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (source != "codex" || c.Archived && c.Background) {
+	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (historysource.Importer(source) != "rollout" || c.Archived && c.Background) {
 		return time.Time{}, false // imported
 	}
 	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
@@ -504,13 +513,19 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	if live == nil && o.Admission == nil {
 		live = consent.Capture
 	}
-	jobs := []*importJob{
-		{source: "claude-code", root: o.Claude, dirs: []string{"projects"}, newP: func() parser { return newClaude(now) }, parser: ParserClaude},
-		// G3-112: Codex moves archived threads to archived_sessions; their turns are history too.
-		{source: "codex", root: o.Codex, dirs: CodexImportDirs, prefix: "rollout-", newP: func() parser { return newCodex() }, parser: ParserCodex},
-	}
-	if o.ZCode != nil {
-		jobs = append(jobs, &importJob{source: "zcode", root: o.ZCode, parser: ParserZCode, db: true})
+	var jobs []*importJob
+	for _, source := range importSources {
+		switch historysource.Importer(source) {
+		case "transcript":
+			jobs = append(jobs, &importJob{source: source, root: o.Claude, dirs: []string{"projects"}, newP: func() parser { return newClaude(now) }, parser: ParserClaude})
+		case "rollout":
+			// G3-112: Codex moves archived threads to archived_sessions; their turns are history too.
+			jobs = append(jobs, &importJob{source: source, root: o.Codex, dirs: CodexImportDirs, prefix: "rollout-", newP: func() parser { return newCodex() }, parser: ParserCodex})
+		case "model_usage":
+			if o.ZCode != nil {
+				jobs = append(jobs, &importJob{source: source, root: o.ZCode, parser: ParserZCode, db: true})
+			}
+		}
 	}
 	if Off() {
 		for _, j := range jobs {
@@ -546,7 +561,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			}
 			c, j.reread = Span{}, true
 		}
-		if j.source == "codex" && !c.From.IsZero() && !c.Archived {
+		if j.isRollout() && !c.From.IsZero() && !c.Archived {
 			// Written before archived threads were read: import the whole span again from both
 			// folders and replace its rows, so each turn counts once wherever its log now lies.
 			if c.From.Before(jfrom) {
@@ -597,7 +612,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			found, complete := j.walk(ctx, time.Time{})
 			for _, f := range found {
 				// Codex may have compressed (or restored) the log since it failed: it is still owed.
-				if other := otherRolloutEncoding(f); other != "" && j.source == toolid.Codex {
+				if other := otherRolloutEncoding(f); other != "" && j.isRollout() {
 					byKey[RetryKey(other)] = f
 				}
 			}
@@ -748,6 +763,8 @@ func (p *importProgress) report() {
 	}
 }
 
+func (j *importJob) isRollout() bool { return historysource.Importer(j.source) == "rollout" }
+
 func (j *importJob) earliest() time.Time {
 	var e time.Time
 	for _, r := range append([]span{j.projectRescan, j.backgroundRescan}, j.ranges...) {
@@ -796,7 +813,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		if _, err := os.Lstat(r.Path); errors.Is(err, os.ErrNotExist) {
 			// Codex may have compressed (or restored) it since the listing: it is read under its new name.
 			other := ""
-			if j.source == toolid.Codex {
+			if j.isRollout() {
 				other = otherRolloutEncoding(r.Path)
 			}
 			if _, err := os.Lstat(other); other == "" || errors.Is(err, os.ErrNotExist) {
@@ -809,7 +826,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		// second replace the first one's usage. The two listings may hold it under either encoding.
 		at := -1
 		for k := range work {
-			if work[k].path == r.Path || j.source == toolid.Codex && work[k].path == otherRolloutEncoding(r.Path) {
+			if work[k].path == r.Path || j.isRollout() && work[k].path == otherRolloutEncoding(r.Path) {
 				at = k
 				break
 			}
@@ -848,10 +865,10 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 				}
 			}
 		}
-		if j.source == toolid.Codex {
+		if j.isRollout() {
 			p = existingRolloutEncoding(p)
 		}
-		if j.root.Background != nil && j.source == "codex" && j.root.Background(p) {
+		if j.root.Background != nil && j.isRollout() && j.root.Background(p) {
 			if err := j.readBackground(admitted, p, it.ranges); errors.Is(err, errGrantWithdrawn) {
 				return withdraw(i)
 			} else if err != nil {
@@ -906,7 +923,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			}
 			owned := inRange(it.ranges, t.at)
 			key := codexTurnKey{t.np.Thread, t.at.UnixNano(), t.out}
-			known := j.source == toolid.Codex && key.thread != "" // without a thread id nothing proves a copy
+			known := j.isRollout() && key.thread != "" // without a thread id nothing proves a copy
 			if owned && !(known && countedTurns[key]) {
 				tmp.addTurn(j.source, j.parser, t, false)
 				j.turns++
@@ -1095,7 +1112,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 		if !strings.HasSuffix(path, ".jsonl") {
 			// ccusage codex reader.rs: Codex compresses cold rollouts to .jsonl.zst. The plain copy
 			// wins while both exist (resuming restores it before the .zst is removed).
-			if j.source != toolid.Codex || !isZstRollout(path) {
+			if !j.isRollout() || !isZstRollout(path) {
 				return nil
 			}
 			if twin, e := os.Lstat(strings.TrimSuffix(path, ".zst")); e == nil && twin.Mode().IsRegular() && !twin.ModTime().Before(since) {
@@ -1107,7 +1124,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 			return nil
 		}
 		if fi.ModTime().Before(since) {
-			if j.source != "claude-code" {
+			if historysource.Importer(j.source) != "transcript" {
 				return nil
 			}
 			if (j.walkAdmission != nil && j.walkAdmission() != nil) ||
@@ -1283,8 +1300,8 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	if !j.namesUnread {
 		c.ProjectsVersion = projectsVersion
 	}
-	c.Archived = j.source == "codex"
-	c.Background = j.source == toolid.Codex && !j.backgroundUnread
+	c.Archived = j.isRollout()
+	c.Background = j.isRollout() && !j.backgroundUnread
 	c.Complete = true
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
 	// again (and new failures) are in j.failed.

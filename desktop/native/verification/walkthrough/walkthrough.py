@@ -125,8 +125,13 @@ def resolve_all(tree, target):
         bar = (tree.get("extras") or {}).get("children") or []
         return [bar[0]] if bar else []
     if target in SURFACE_TITLES:
-        return [window for window in tree.get("windows", [])
-                if window.get("role") == "AXWindow" and window.get("title") in SURFACE_TITLES[target]]
+        windows = [window for window in tree.get("windows", []) if window.get("role") == "AXWindow"]
+        # The system title is the selected page, even on reopening. The sidebar identifies Settings.
+        def has_sidebar(window):
+            return any(node.get("id") == "section-general" for node, _ in walk(window))
+        if target == "settings-window":
+            return [window for window in windows if window.get("title") in SURFACE_TITLES[target] or has_sidebar(window)]
+        return [window for window in windows if window.get("title") in SURFACE_TITLES[target] and not has_sidebar(window)]
     if target.startswith("window-of:"):
         test = matcher(target[len("window-of:"):])
         found = []

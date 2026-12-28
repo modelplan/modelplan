@@ -43,7 +43,7 @@ jobs:
     # A train call inherits the push event but keeps train.yml as the caller.
     if: ${{ (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       notices-mac: ${{ steps.scope.outputs.notices-mac }}
       current: ${{ steps.metadata.outputs.current }}

@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 )
 
 // ScopeDefinition is compiled authority. Catalogue detection is presence only;
@@ -143,9 +145,10 @@ func ValidScope(id string) bool {
 // bridge route; they do not prove access to a native saved-login path.
 func schemaOneScopes(tool string, r Record) []string {
 	var ids []string
-	local := map[string]string{"claude": ScopeClaudeLocalHistory, "codex": ScopeCodexLocalHistory, "gemini": ScopeGeminiLocalHistory, "grok": ScopeGrokLocalHistory, "kimi": ScopeKimiLocalHistory, "copilot": ScopeCopilotLocalHistory, "zai": ScopeZaiLocalHistory, "opencodego": ScopeOpenCodeGoLocalHistory, "amp": ScopeAmpLocalHistory, "droid": ScopeDroidLocalHistory, "qwen": ScopeQwenLocalHistory}
-	if id := local[tool]; id != "" {
-		ids = append(ids, id)
+	for _, spec := range historysource.All() {
+		if spec.SchemaOneGrant && spec.Owner == tool {
+			ids = append(ids, spec.Scope)
+		}
 	}
 	if (r.Backend == "codexbar" || r.Backend == "codexbar-compat") && r.ReaderID == "codexbar:"+tool {
 		return append(ids, HelperScope(tool, r.BrowserSession))

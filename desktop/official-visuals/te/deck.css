@@ -612,7 +612,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-comparison .needle::after { left:-1.5px; top:-1.5px; width:13px; height:8px; background:none; outline:none; border:1.2px solid var(--te-accent); box-sizing:border-box }
 .te-deck .te-comparison em { position:absolute; top:57.01px; left:var(--te-baseline-position); transform:translateX(-50%); color:var(--te-accent); font:500 11px/12px var(--te-font); font-style:normal; white-space:nowrap }
 /* A long recommendation label stays in its column even when the reference cell is near either edge. */
-.te-deck .te-comparison em.te-recommended-basis {
+.te-deck .te-comparison em.te-recommended-basis, .te-deck .te-comparison > div:last-child em {
   transform:translateX(clamp(calc(0px - var(--te-baseline-position)), -50%, calc(var(--te-comparison-width) - var(--te-baseline-position) - 100%)));
 }
 .te-deck .te-comparison em .star { color:var(--te-accent) }
@@ -635,8 +635,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-verdict-answers, .te-entry-pair) { position:absolute; inset:0; white-space:nowrap }
 .te-deck .te-entry-columns span { position:absolute; top:32px; color:var(--te-muted); font:500 11px/12px var(--te-font) }
 .te-deck .te-entry-columns span:nth-child(1) { left:150px }
-.te-deck .te-entry-columns span:nth-child(2) { left:var(--te-cost-left, 246px) }
-.te-deck .te-entry-columns span:nth-child(3) { left:var(--te-speed-left, 342px) }
+.te-deck .te-entry-columns span:nth-child(2) { left:270px }
+.te-deck .te-entry-columns span:nth-child(3) { left:366px }
 .te-deck .te-entry-columns::after { content:''; position:absolute; left:30px; right:6px; top:48px; height:1px; background:#222221 }
 .te-deck .te-entry-row { position:absolute; left:0; right:0; top:51px; height:16px }
 .te-deck .te-entry-row:nth-child(3) { top:73px }
@@ -646,16 +646,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-entry-name i, .te-deck .te-entry-figure em { font-style:normal }
 .te-deck .te-entry-name i.star { color:var(--te-accent) }
 .te-deck .te-entry-figure { position:absolute; top:0; width:94px; overflow:hidden; line-height:16px; display:flex; align-items:baseline; gap:5px }
-.te-deck .te-entry-figure:nth-of-type(1) { left:150px; width:var(--te-ability-width, 94px) }
-.te-deck .te-entry-figure:nth-of-type(2) { left:var(--te-cost-left, 246px) }
-.te-deck .te-entry-figure:nth-of-type(3) { left:var(--te-speed-left, 342px); width:var(--te-speed-width, 94px) }
-/* When both figures have reasons, "cheapest" needs room beside the gain. */
-.te-deck .te-verdict-answers:has([data-deciding]:first-of-type + [data-deciding]) {
-  --te-ability-width:102px;
-  --te-cost-left:254px;
-  --te-speed-left:350px;
-  --te-speed-width:92px;
-}
+/* Give +200% and its reason room together, keeping the name and the right edge of the table fixed. */
+.te-deck .te-entry-figure:nth-of-type(1) { left:150px; width:118px }
+.te-deck .te-entry-figure:nth-of-type(2) { left:270px }
+.te-deck .te-entry-figure:nth-of-type(3) { left:366px; width:76px }
 .te-deck .te-entry-figure strong { color:var(--te-muted); font:600 14px/16px var(--te-font) }
 .te-deck .te-entry-figure[data-deciding] strong { color:var(--te-ink) }
 .te-deck .te-entry-figure em { color:var(--te-muted); font:500 11px/12px var(--te-font) }
@@ -856,6 +850,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-top,.te-snapshot-top) .te-map-waiting { position:absolute; right:5px; bottom:0; max-width:190px; margin:0;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:13px }
 .te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
+.te-deck .te-effort-map:has(+ .te-focused-consent) { height:164px }
+.te-deck .te-effort-map + .te-focused-consent { min-height:28px; font-size:11px }
+.te-deck .te-effort-map + .te-focused-consent p { margin:0 }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
 /* Ruling 1216 A5 (prototype map19 / map3d19): quiet grid so the data lines lead; the vertical axis of the 3D view is the brightest of them. */
 .te-deck .te-effort-map .guide { stroke:#1e1e20 }
@@ -880,6 +877,16 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-effort-map .focus text.model-name { fill:#f0f0ec }
 .te-deck .te-effort-map .focus text.model-name,
 .te-deck .te-effort-map .focus > polyline { pointer-events:none }
+.te-deck .te-effort-map[data-view=wireframe] .model-name { pointer-events:auto }
+.te-deck .te-effort-map[data-view=wireframe] [role=button] { cursor:pointer }
+.te-deck .te-effort-map[data-view=wireframe] [data-catalogue] { opacity:1 }
+.te-deck .te-screen-title:has(.te-map-header) [data-role=page-index] { margin-left:8px }
+.te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) :is(.secondary,.of-secondary) { opacity:1; color:var(--te-ink) }
+.te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) .secondary .model-name { fill:var(--te-ink) }
+.te-deck .te-effort-map[data-view=wireframe]:not(:has(.focus)) .secondary > polyline { stroke-dasharray:none; stroke-width:1.6 }
+.te-deck [data-role=te-3d-hint] { flex:none; margin-left:auto; color:var(--te-muted); font:500 10px/15px var(--te-font) }
+.te-deck :is(.te-lower,.te-snapshot-lower) h2.te-compare-head:has([data-role=te-3d-hint]) { margin-right:1px }
+.te-deck .te-compare-head small + [data-role=te-3d-hint] { margin-left:0 }
 .te-deck .te-effort-map tspan.star { fill:var(--te-accent); font-weight:700 }
 
 .te-deck .te-effort-map .frontier { stroke-dasharray:3 3 }
@@ -1293,3 +1300,4 @@ button.te-first-open { cursor:pointer }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
 .te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }
+#cockpit.te-deck[data-kbd-nav] .te-effort-map[data-view=wireframe] [role=button]:focus .model-name { text-decoration:underline }

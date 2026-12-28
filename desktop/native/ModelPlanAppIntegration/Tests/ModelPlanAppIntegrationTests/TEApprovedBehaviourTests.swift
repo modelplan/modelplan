@@ -98,7 +98,7 @@ import XCTest
         return try DockInstrumentProjection.evaluate(input, now: base)
     }
 
-    private func pixel(_ view: DockInstrumentView, _ point: CGPoint) throws -> NSColor {
+    private func pixel(_ view: DockInstrumentView, _ point: CGPoint, plate: NSImage? = nil) throws -> NSColor {
         let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width),
             height: Int(view.bounds.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -107,7 +107,11 @@ import XCTest
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        if let plate {
+            plate.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            view.draw(view.bounds)
+        }
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         return try XCTUnwrap(bitmap.colorAt(x: Int(point.x), y: Int(point.y))?.usingColorSpace(.sRGB))
     }
@@ -141,18 +145,27 @@ import XCTest
         for dark in [false, true] {
             try view.applyTEReadings([reading], layout: layout, dark: dark, now: base)
             XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.75, "off is not lit, dark=\(dark)")
-            XCTAssertEqual(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent,
+            // Key grain has sigma 0.28 times the metal's (0.91 silver, 0.42 black in
+            // 8-bit levels). Compare the same pixel before the lens is drawn. Only
+            // the flat fallback can use a different point on the cap as its control.
+            let bare: CGFloat
+            if let plate = view.tePlateForChecks {
+                bare = try pixel(view, bloom, plate: plate).greenComponent
+            } else {
+                bare = try pixel(view, cap).greenComponent
+            }
+            XCTAssertEqual(try pixel(view, bloom).greenComponent, bare,
                            accuracy: 0.005, "off has no glow, dark=\(dark)")
             view.setTEWidgetUnread(true)
             XCTAssertGreaterThan(try pixel(view, lamp).greenComponent, 0.85, "unread is white, dark=\(dark)")
-            XCTAssertGreaterThan(try pixel(view, bloom).greenComponent, try pixel(view, cap).greenComponent + 0.02,
+            XCTAssertGreaterThan(try pixel(view, bloom).greenComponent, bare + 0.02,
                                  "unread glows on the cap, dark=\(dark)")
             view.setTEWidgetDeckOpen(true)
             XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.6, "the open Deck stays orange, dark=\(dark)")
         }
     }
 
-    /// Read at 2x, where the lens's rim, face and lip each have pixels of their own.
+    /// Read at 2x, where the dark face and its lower lip have separate pixels.
     func testWidgetTopLampOffIsASmallLensOnBothBodies() throws {
         let reading = try workingReading()
         let view = DockInstrumentView(frame: .zero)
@@ -176,15 +189,10 @@ import XCTest
                 try XCTUnwrap(bitmap.colorAt(x: Int((key.maxX - fromRight) * 2), y: Int((key.minY + fromTop) * 2))?
                     .usingColorSpace(.sRGB)).greenComponent
             }
-            let cap = try green(12, 9), rim = try green(7.25, 7.75), face = try green(7.25, dark ? 9.75 : 9.25)
+            let cap = try green(12, 9), face = try green(7.25, 9.25)
             let lip = try green(7.25, 10.75)
-            XCTAssertLessThan(rim, cap - 0.02, "a dark rim, dark=\(dark)")
-            XCTAssertGreaterThan(lip, cap + 0.06, "a lit lower lip, dark=\(dark)")
-            if dark {
-                XCTAssertLessThan(face, cap - 0.02, "the smoked face is darker than the cap")
-            } else {
-                XCTAssertGreaterThan(face, cap + 0.15, "the face is pale on silver")
-            }
+            XCTAssertLessThan(face, cap - 0.05, "the unlit lens stays dark on the rocket key, dark=\(dark)")
+            XCTAssertGreaterThan(lip, try green(12, 10.75), "the lower lip catches light, dark=\(dark)")
         }
     }
 

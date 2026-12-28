@@ -8,7 +8,7 @@ The Mac App, plugins, Skill and CLI use the same engine. This guide covers detec
 |---|---|---|---|---|
 | **CLI** (`modelplan`) | The single data engine | Everyone, usually without knowing it; terminal and Linux users directly | Verified publication sync, tool detection, quota readers, history, advice, consent records | A UI of its own beyond the terminal |
 | **Mac App** | A dashboard for people | Mac users who want quota at a glance outside any agent | Dock, cockpit, notifications, Settings, consent, Keychain access and plugin install | Reading quota or computing advice itself |
-| **Plugins** (Claude Code, Codex) | Automatic in-agent help | People who use Claude Code or Codex | Prompt-time hints and the task-start brief (hooks), slash commands, Codex's panel; bundle the Skill and fetch the pinned CLI | Duplicating CLI logic; the Codex panel is feature-frozen |
+| **Plugins** (Claude Code, Codex) | Automatic in-agent help | People who use Claude Code or Codex | Prompt-time hints and the task-start brief (hooks), Claude Code commands and text answers in Codex. Bundle the Skill and fetch the pinned CLI | Duplicating CLI logic |
 | **Skill** (`model-plan`) | The playbook an agent follows | Any coding agent; also the light option for people who do not want hooks | How to answer model/effort questions and how to call the CLI | Installing anything without asking once |
 
 The Skill can use public data alone or ask the CLI for personal quota. Plugins provide automatic hints. The App works independently of both.

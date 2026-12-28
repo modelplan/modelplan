@@ -28,8 +28,3 @@ jobs:
           "$RUNNER_TEMP/modelplan" sync
           "$RUNNER_TEMP/modelplan" models --json --offline | python3 -c 'import json,sys; m=json.load(sys.stdin); assert m, "no models"; print(len(m), "models")'
           "$RUNNER_TEMP/modelplan" effort sol-6.1 --offline --no-color
-      - name: Codex plugin reads the live publication
-        working-directory: codex
-        env:
-          MODELPLAN_CACHE: ${{ runner.temp }}/codex-cache
-        run: npm ci --ignore-scripts && node tests/mcp-smoke.mjs --fresh

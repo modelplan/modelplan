@@ -3,18 +3,16 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-// Each file with how many leading "version" lines name the plugin (package-lock.json has two).
-const files = [["claude-code/.claude-plugin/plugin.json", 1], ["codex/.codex-plugin/plugin.json", 1], ["codex/package.json", 1], ["codex/package-lock.json", 2]];
-const line = /"version": "(\d+)\.(\d+)\.(\d+)"/g;
+const files = ["claude-code/.claude-plugin/plugin.json", "codex/.codex-plugin/plugin.json"];
+const line = /"version": "(\d+)\.(\d+)\.(\d+)"/;
 
-export const pluginVersions = text => Object.fromEntries(files.map(([f]) => [f, JSON.parse(text(f)).version]));
+export const pluginVersions = text => Object.fromEntries(files.map(f => [f, JSON.parse(text(f)).version]));
 
 // Moves every plugin version up one patch release.
 export async function bumpPlugins(root) {
-  for (const [f, count] of files) {
+  for (const f of files) {
     const p = path.join(root, f);
-    let left = count;
-    const text = (await readFile(p, "utf8")).replace(line, (m, a, b, c) => (left-- > 0 ? `"version": "${a}.${b}.${+c + 1}"` : m));
+    const text = (await readFile(p, "utf8")).replace(line, (_, a, b, c) => `"version": "${a}.${b}.${+c + 1}"`);
     await writeFile(p, text);
   }
 }

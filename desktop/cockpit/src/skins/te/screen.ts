@@ -76,7 +76,8 @@ export function refresh(c: TE, deliveredAt: number) {
   // (quota only), no key lights and the chart alone marks the strongest.
   const lit = c.modelID;
   const entering = !c.tapeOffset && performance.now() < c.entryUntil;
-  if (c.screenPage === 3 && !c.pickedModelID) {
+  if (c.screenPage !== 3 || !c.pages.models.wireframe || c.pickedModelID) c.allModels3D = false;
+  if (c.screenPage === 3 && !c.pickedModelID && !c.allModels3D) {
     const nothingUsed = !c.chartModels.some(entry => !entry.unused && !entry.chartExcluded);
     if (nothingUsed && (entering || !c.chartModels.some(entry => entry.model.id === c.modelID))) {
       const usage = modelUsage(c.model?.data, scopedRows, !all, c.tapeHome ?? c.range, now);
@@ -89,7 +90,7 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const wanted = c.pickedModelID || (entering ? '' : c.modelID);
-  if (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID)) {
+  if (!c.allModels3D && (wanted !== c.modelID || !c.models.some(entry => entry.model.id === c.modelID))) {
     const chosen = c.model ? selectedModelID(wanted, c.models, c.model.data, scopedRows, all, now) : '';
     if (chosen !== c.modelID) { c.modelID = chosen; c.preview = null; }
   }
