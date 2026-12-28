@@ -28,6 +28,15 @@ test('the copied count-only capture wait matches the Swift source (#2400)', () =
   assert.equal(/edgeCountsShown = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgeCountsShown);
 });
 
+test('#3820 the first failed sign-in returns the bilingual cause without a last-read date', () => {
+  const swift = native('ModelPlanDock/Logic/TEWidgetCardWords.swift');
+  const failure = swift.match(/func failedRead\([\s\S]*?\n    \}/)?.[0];
+  assert.ok(failure);
+  assert.match(failure, /let date = failure\.lastSuccessfulReadAt\b/);
+  assert.match(failure, /let cause = signInCause\.flatMap[^\n]*\s*\?\? \(chinese \? "\? 登录过期" : "\? Sign-in expired"\)/);
+  assert.match(failure, /guard let date else \{ return \(cause, step\) \}[\s\S]*return \(cause \+ label \+ TEWidgetTime\.lastRead\(date,/);
+});
+
 test('the copied short answers to Retry match the Swift source (#3344)', () => {
   const swift = native('ModelPlanSettings/Sources/ModelPlanSettings/RetryNotice.swift');
   const answers = [...swift.matchAll(/short: \.init\("([^"]+)", "([^"]+)"\)/g)].map(match => match.slice(1).map(text => text.replace('\\(at)', '{at}')));
