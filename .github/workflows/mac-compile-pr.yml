@@ -71,7 +71,7 @@ jobs:
           [[ $SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::need the full 40-character head SHA"; exit 1; }
           git fetch -q --no-tags --filter=blob:none origin "$SHA"
           # Bootstrap only: until the change that adds this plan is on main, the scripts come from the head.
-          [ -f scripts/mac-compile/pr.mjs ] || git checkout -q "$SHA" -- scripts desktop/native/tools/ci/design-capture-registry.json
+          [ -f scripts/mac-compile/pr.mjs ] || git checkout -q "$SHA" -- scripts desktop/native/tools/ci/design-captures.d
           node scripts/mac-compile/pr.mjs
 
   mac:

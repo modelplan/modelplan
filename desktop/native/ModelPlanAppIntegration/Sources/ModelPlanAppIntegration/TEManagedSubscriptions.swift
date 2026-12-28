@@ -12,6 +12,7 @@ import ModelPlanWire
         let metered: Bool, quotaConsent: String?
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
+        let savedInKeychain: Bool?
         let notice: String?
         /// A held press alone keeps this row: nothing is known of the tool yet, so the panel shows its name and note.
         let keptForPress: Bool
@@ -32,6 +33,7 @@ import ModelPlanWire
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
             if keyRefused { result["keyRefused"] = true }
+            if let savedInKeychain { result["savedInKeychain"] = savedInKeychain }
             if let quotaConsent { result["quotaConsent"] = quotaConsent }
             if let notice { result["notice"] = notice }
             if notSaved { result["notSaved"] = true }
@@ -143,10 +145,9 @@ import ModelPlanWire
     private func admittedScopes(_ tool: String) -> [WireConsentScope] {
         scopes(tool).filter { entry.controller.isReading($0.scope) }
     }
-    /// #3621: a tool has local usage history when a history path of it is read now, or when the engine says that a
-    /// stopped one still has its saved usage on this Mac.
-    static func hasLocalHistory(_ scopes: [WireConsentScope], isReading: (String) -> Bool) -> Bool {
-        scopes.contains { $0.scope.hasSuffix(".local_history") && ($0.historyKept == true || isReading($0.scope)) }
+    /// The engine reports saved local usage for both active and stopped history paths.
+    static func hasLocalHistory(_ scopes: [WireConsentScope]) -> Bool {
+        scopes.contains { $0.scope.hasSuffix(".local_history") && $0.historyKept == true }
     }
     private func toolTitle(_ tool: String) -> String {
         let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
@@ -339,6 +340,7 @@ import ModelPlanWire
                            reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
+                           savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
                            notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID))
             }
         }.enumerated().sorted {
@@ -410,6 +412,7 @@ import ModelPlanWire
     func snapshot() -> [String: Any] {
         let entries = rows()
         var result: [String: Any] = ["subscriptionTools": entries.map(\.wire)]
+        if let keys = entry.readerKeys { result["savesInKeychain"] = keys.savesInKeychain }
         if let focus, let row = entries.first(where: { $0.id == focus || $0.tool == focus }) {
             result["subscriptionFocus"] = row.panelID
             if firstRun { result["subscriptionFocusRequest"] = focusRequest }
@@ -625,7 +628,7 @@ import ModelPlanWire
             // Every consent scope of the tool goes in one confirmation; the sheet below is the only way to confirm it.
             guard window.attachedSheet == nil,
                   let confirmation = controller.requestRemoval(forTool: tool) else { return }
-            let hasHistory = Self.hasLocalHistory(scopes(tool)) { controller.isReading($0) }
+            let hasHistory = Self.hasLocalHistory(scopes(tool))
             let alert = Self.removalAlert(name: row.name, language: language, hasLocalHistory: hasHistory, canHide: row.canChangeVisibility)
             alert.beginSheetModal(for: window) { [weak self, weak window] reply in
                 Task { @MainActor in

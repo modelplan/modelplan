@@ -39,7 +39,7 @@ func TestReview1356UpgradeKeepsSameKeyReadingOnFailure(t *testing.T) {
 				}
 				switch change {
 				case "key":
-					t.Setenv(nativeReaders[id].KeyEnv, "synthetic-key-b-"+id)
+					t.Setenv(nativeFor(id).KeyEnv, "synthetic-key-b-"+id)
 				case "consent":
 					productionConsent(t, id, false)
 					productionConsent(t, id, true)

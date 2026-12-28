@@ -3,7 +3,27 @@
   "title": "TE hardware v1",
   "oneOf": [{"$ref": "#/$defs/HardwareInput"}, {"$ref": "#/$defs/HardwareFrame"}],
   "$defs": {
-    "HardwareTier": {"type": "string", "enum": ["L", "M", "H", "XH", "MAX"]},
+    "HardwareTier": {"type": "string", "enum": ["L", "M", "H", "XH", "MAX", "UNMARKED"]},
+    "HardwareKnobStop": {
+      "type": "object",
+      "required": ["angle"],
+      "additionalProperties": false,
+      "properties": {
+        "tier": {"$ref": "#/$defs/HardwareTier"},
+        "label": {"type": "string", "description": "Short display name for an unmarked stop."},
+        "angle": {"type": "number", "description": "Drag angle in degrees, before clamping the needle to the printed scale."}
+      }
+    },
+    "HardwareKnobLadder": {
+      "type": "object",
+      "required": ["stops"],
+      "additionalProperties": false,
+      "properties": {
+        "stops": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/HardwareKnobStop"}},
+        "currentIndex": {"type": "integer", "minimum": 0},
+        "previewIndex": {"type": "integer", "minimum": 0}
+      }
+    },
     "HardwareCancelReason": {"type": "string", "enum": ["pointerCancel", "lostCapture", "windowResignedKey", "formChanged", "systemSleep", "controlRemoved", "controlDisabled", "escape", "slidOff", "travelled", "releasedOutside", "disabled", "objectChanged", "wrongButton", "superseded"]},
     "HardwareDragMode": {"type": "string", "enum": ["rim", "capCentre"]},
     "HardwareDragPhase": {"type": "string", "enum": ["began", "changed", "ended", "cancelled"]},
@@ -42,6 +62,7 @@
       "properties": {
         "kind": {"const": "knobStep"},
         "partId": {"type": "string", "minLength": 1},
+        "ladderIndex": {"type": "integer", "minimum": 0, "description": "Zero-based stop for UNMARKED."},
         "tier": {"$ref": "#/$defs/HardwareTier"}
       }
     },
@@ -55,6 +76,7 @@
         "pointerGen": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
         "mode": {"$ref": "#/$defs/HardwareDragMode"},
         "phase": {"$ref": "#/$defs/HardwareDragPhase"},
+        "ladderIndex": {"type": "integer", "minimum": 0, "description": "Zero-based stop for UNMARKED."},
         "tier": {"$ref": "#/$defs/HardwareTier"}
       }
     },
@@ -66,6 +88,7 @@
         "kind": {"const": "knobScroll"},
         "partId": {"type": "string", "minLength": 1},
         "source": {"$ref": "#/$defs/HardwareScrollSource"},
+        "ladderIndex": {"type": "integer", "minimum": 0, "description": "Zero-based stop for UNMARKED."},
         "tier": {"$ref": "#/$defs/HardwareTier"}
       }
     },
@@ -258,6 +281,7 @@
         "lamps": {"type": "array", "items": {"$ref": "#/$defs/HardwareLamp"}},
         "disabled": {"type": "array", "items": {"$ref": "#/$defs/HardwareDisabledPart"}},
         "legends": {"type": "array", "items": {"$ref": "#/$defs/HardwareLegend"}},
+        "knobLadder": {"$ref": "#/$defs/HardwareKnobLadder", "description": "Model order and zero-based positions when the ladder contains unmarked stops."},
         "currentTier": {"$ref": "#/$defs/HardwareTier"},
         "previewTier": {"$ref": "#/$defs/HardwareTier"},
         "recommendedTier": {"$ref": "#/$defs/HardwareTier", "description": "Where the star stands on the knob's scale."},

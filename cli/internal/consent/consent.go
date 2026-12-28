@@ -49,8 +49,8 @@ type Record struct {
 	// Profiles are opaque descriptors, never account identities or token paths.
 	Profiles      []string        `json:"profiles,omitempty"`
 	DeniedSources map[string]bool `json:"deniedSources,omitempty"`
-	// HistoryKeptAt is the generation of a stop that kept this history path's saved usage.
-	// A later revocation of the scope voids it; see State.HistoryKept.
+	// HistoryKeptAt is the generation of a stop that preserved the capture epoch.
+	// A later revocation of the scope voids it; see State.HistoryStopped.
 	HistoryKeptAt uint64 `json:"historyKeptAt,omitempty"`
 }
 type State struct {
