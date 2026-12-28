@@ -11,9 +11,9 @@
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
+import { declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
 import { git as runGit, isAncestor } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
@@ -28,7 +28,6 @@ export const CAPTURE_STEP = "Capture the declared scenarios";
 export const CAPTURES_DONE_STEP = "The captures are made and kept";
 // Runs after a good build whenever captures were asked for, made or not.
 export const CAPTURES_TRIED_STEP = "Say what the captures gave";
-const REGISTRY = "desktop/native/tools/ci/design-capture-registry.json";
 const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
 const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
 
@@ -49,7 +48,7 @@ export function jobRows(rows) {
 export function decide({ pr, paths, registry, event }) {
   const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
   const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
-  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length }))
+  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length, labels: pr.labels }))
     return { mac: false, captures: false, why: "no changed file can affect the Mac build or its tests (the web cockpit has its Linux checks), or only the approved target changed (#3052), and no capture is declared" };
   if (event === "pull_request" && pr.draft && !(pictures && (native || declares(pr.body))))
     return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change or a declared capture does)" };
@@ -112,8 +111,10 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   if (pr.base.ref === "main") return git("merge-base", "origin/main", sha).trim();
 
   const membership = await readStackMembership({ gh, repo, pr });
-  const [parent, upper] = membership.stack?.members ?? [];
-  if (membership.state !== "success" || upper?.number !== Number(number) || parent.sha !== pr.base.sha) {
+  const members = membership.stack?.members ?? [];
+  const index = members.findIndex(m => m.number === Number(number));
+  const parent = members[index - 1];
+  if (membership.state !== "success" || !parent || parent.sha !== pr.base.sha) {
     throw new Error(`PR #${number}: ${membership.why ?? "base is not main: retarget it to main, then re-run this run"}`);
   }
 
@@ -165,7 +166,7 @@ async function main() {
   const comparison = macComparison(pr, base);
   const list = (...args) => git(...args).split("\0").filter(Boolean);
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
-  const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
+  const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac) {
     const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison);

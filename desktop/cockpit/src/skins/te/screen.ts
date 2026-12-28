@@ -33,6 +33,7 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tapeNow = now;
   c.rows = c.model ? quotaRows(c.model.data, now, c.managedSubscriptions) : [];
   const selected = c.rows.find(row => row.id === c.scope);
+  if (c.scope !== 'all') c.glanceOffset = undefined;
   const pending = pendingTools(c);
   const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
   if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
@@ -48,6 +49,14 @@ export function refresh(c: TE, deliveredAt: number) {
   const allQuotaTitle = !c.rows.length ? tePageNames[c.appearance.locale][0] : !detectionList && c.rows.length > PAGE_SIZE ?
     c.text('quotaAllCount').replace('{n}', String(c.rows.length)) : c.text('quotaAll');
   const maxPage = Math.max(0, Math.ceil((detectionList ? pending.length : c.rows.length) / PAGE_SIZE) - 1);
+  // Cached rows can arrive before the requested subscription page exists. Apply the selection once it does.
+  if (!detectionList && c.glanceOffset !== undefined) {
+    const requested = Math.floor(c.glanceOffset / PAGE_SIZE);
+    if (requested <= maxPage) {
+      c.page = requested;
+      c.glanceOffset = undefined;
+    }
+  }
   c.page = Math.min(maxPage, c.page);
   if (selected && !detectionList) c.page = Math.floor(c.rows.indexOf(selected) / PAGE_SIZE);
   const visible = c.rows.slice(c.page * PAGE_SIZE, (c.page + 1) * PAGE_SIZE);
@@ -184,6 +193,10 @@ export function refresh(c: TE, deliveredAt: number) {
     c.top.dataset.html = topHTML;
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
+  if (repaintTop) {
+    fitQuotaLines(c.top);
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaLines(c.top));
+  }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' ? c.model?.data : undefined;
   const shownLower = touringTape ? tapeHTML(touringTape, visible, selected, now, c.range, c.appearance.locale, c.local) : lowerHTML;
@@ -239,6 +252,31 @@ export function refresh(c: TE, deliveredAt: number) {
   c.tour.show(c.active && !!c.model && !c.alerts && !c.root.hasAttribute('data-keyboard-help-open'), c.appearance.teTour === true, c.appearance.locale);
   c.syncKnobHint?.();
   if (repaintTop) c.modelChartRepainted?.(focusedChartModel);
+}
+
+/** Whether a line's text is wider than its box. scrollWidth and clientWidth are whole pixels: less than a pixel of overflow
+ *  passes them and is still drawn with an ellipsis. Both widths are read in fractions and as drawn, so a scaled Deck compares
+ *  like with like. The measured lines have no padding or border: the box is the room for the text. */
+function cut(line: Element) {
+  const text = document.createRange();
+  text.selectNodeContents(line);
+  // A thousandth of a pixel is arithmetic noise; a line exactly as wide as its box fits.
+  return text.getBoundingClientRect().width - line.getBoundingClientRect().width > 0.001;
+}
+
+function fitQuotaLines(top: HTMLElement) {
+  // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
+  for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
+    const name = time.previousElementSibling!;
+    time.textContent = ' · ' + time.dataset.spelled;
+    if (cut(name)) time.textContent = ' · ' + time.dataset.compact;
+  }
+  // Keep the date beside a failure. Shorten the reserve wording before giving up the plan name.
+  for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
+    status.textContent = status.title;
+    if (cut(status)) status.textContent = status.dataset.compact!;
+    if (status.dataset.spare && cut(status)) status.textContent = status.dataset.spare;
+  }
 }
 
 export function fitQuotaConclusion(c: TE) {
