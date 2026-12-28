@@ -93,6 +93,10 @@ import ModelPlanWire
         let folder = ProcessInfo.processInfo.environment["TEFIRSTRUN_WINDOW_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         let official = repository().appendingPathComponent("desktop/cockpit/.tmp/official")
+        // The GUI leg does not build the official cockpit; cockpit-spi-tests builds it and requires this test to pass.
+        guard folder != nil || FileManager.default.fileExists(atPath: official.appendingPathComponent("bundle-manifest.json").path) else {
+            throw XCTSkip("needs the canonical official cockpit build")
+        }
         let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let layout = try TELayout.decode(Data(contentsOf: repository().appendingPathComponent("desktop/shared/te/layout/windows.layout.json")))
