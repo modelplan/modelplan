@@ -28,12 +28,12 @@ function band(){
  data.details.subscriptions[0].resetCards={state:'complete',count:1,truncated:false,sources:[],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(local(4,12,0,11)).replace('.000Z','Z')}]};
  return data;
 }
-async function open(page,{locale='zh-CN',range='today',data=band()}={}){
- await page.clock.setFixedTime(new Date(NOW));
+async function open(page,{locale='zh-CN',range='today',data=band(),now=NOW,skin='graphite'}={}){
+ await page.clock.setFixedTime(new Date(now));
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
- expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range},redBelow:25}))).toBe(true);
+ expect(await receive(send('load',{appearance:{...appearance,locale},skin,shell:{...shell,range},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
@@ -252,4 +252,43 @@ test('#3493 the day shows the arrival time and only the waiting account counts d
  expect(await receive(send('display',{data}))).toBe(true);
  await expect(upcoming).toHaveCount(0);
  await expect(cal.locator('.ag-rc.official.news')).toHaveCount(0);
+});
+
+// #3493: the Rocket captures start at 07:00, ten minutes after the first account's arrival.
+for(const skin of ['graphite','grey'])for(const locale of ['en','zh-CN'])
+test('#3493 the clock leaves the arrival clear in day and week ('+skin+', '+locale+')',async({page})=>{
+ await page.setViewportSize({width:636,height:951});
+ const now=local(30,7),data=band(),row=data.projection.rows[0],a=row.accounts[0];
+ const b={...structuredClone(a),subscriptionRef:'00000000000000cc'};
+ row.accounts.push(b);data.subscriptions.push({subscriptionRef:b.subscriptionRef,accounts:[]});
+ const at=iso(local(30,10)),event={version:1,id:'direct-1130',provider:'openai',rowId:row.id,kind:'direct_reset',status:'announced',
+  publishedAt:iso(now-H),expiresAt:iso(now+24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'},
+  schedule:{from:at,through:at,precision:'window'},arrivals:[{subscriptionRef:a.subscriptionRef,state:'arrived',arrivedAt:iso(now-600e3)},
+   {subscriptionRef:b.subscriptionRef,state:'not_arrived'}]};
+ data.details.resetEvents=[event];
+ const {cal,send,receive}=await open(page,{locale,skin,data,now});
+ await expect(page.locator('html')).toHaveAttribute('data-skin',skin);
+ const check=async prefix=>{
+  const chip=cal.locator('.'+prefix+'-rc.official.past'),badge=cal.locator('.'+prefix+'-nt');
+  await expect(badge).toHaveText('07:00');
+  await expect(chip).toBeVisible();
+  const [c,t]=await Promise.all([chip.boundingBox(),badge.boundingBox()]);
+  expect(t.x+t.width,'clock badge ends before the chip').toBeLessThanOrEqual(c.x);
+  const lines=await cal.locator('.'+prefix+'-now').evaluateAll(es=>es.map(el=>Number(getComputedStyle(el).zIndex)));
+  expect(lines).toHaveLength(prefix==='ag'?1:2);
+  expect(await chip.evaluate(el=>Number(getComputedStyle(el).zIndex)),'the opaque chip paints above the clock lines').toBeGreaterThan(Math.max(...lines));
+  await expect(chip).toHaveCSS('background-color','rgb(13, 16, 21)');
+ };
+ await check('ag');
+ expect(await receive(send('shell',{...shell,range:'7d'}))).toBe(true);
+ await expect(cal).toHaveAttribute('data-view','7d');
+ await check('w7');
+ expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
+ a.valueState='retained';a.freshUntil=iso(now-H);
+ expect(await receive(send('display',{data}))).toBe(true);
+ await check('ag');
+ a.valueState='current';a.freshUntil=b.freshUntil;
+ event.arrivals[1]={...event.arrivals[0],subscriptionRef:b.subscriptionRef};
+ expect(await receive(send('display',{data}))).toBe(true);
+ await check('ag');
 });
