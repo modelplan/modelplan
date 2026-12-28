@@ -298,7 +298,7 @@ func places(home string) (items []Item, otherCache string, err error) {
 		}
 	}
 	items = append(items, data)
-	// The Codex plugin's launcher looks for its Node setting under $XDG_CONFIG_HOME (codex/launch.cjs).
+	// The former Codex plugin launcher stored its Node setting under $XDG_CONFIG_HOME.
 	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) && filepath.Join(x, "modelplan") != config {
 		items = append(items, Item{Kind: NodeSetting, Path: filepath.Join(x, "modelplan", "runtime.json")})
 	}

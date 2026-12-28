@@ -334,7 +334,6 @@ jobs:
       # Child go-build inputs are outside Go's test-cache dependency tracking.
       - name: Real-binary app contract schemas and fixture drift (uncached)
         run: make app-cli-contract-check
-  # Both supported Node versions in one job: two setups cost seconds, a second runner costs a queue slot.
   codex:
     needs: [shared-queue-scope, queue-reuse]
     if: ${{ !cancelled() && (github.event_name != 'merge_group' || needs.shared-queue-scope.outputs.ci-run == 'true') && !(github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && needs.queue-reuse.outputs.draft-reuse == 'true') && (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
@@ -343,23 +342,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: codex/package-lock.json
-      - name: Codex plugin on Node 22
-        working-directory: codex
-        run: npm ci --ignore-scripts && npm test && npm run build
-      - name: The Node 22 bundle and its notices are committed as built
-        run: git diff --exit-code -- codex/server.bundle.mjs codex/THIRD-PARTY-NOTICES.md
-      - uses: actions/setup-node@v4
-        with:
           node-version: "24"
-      - name: Codex plugin on Node 24
-        working-directory: codex
-        run: npm ci --ignore-scripts && npm test && npm run build
-      - name: The Node 24 bundle and its notices are committed as built
-        if: ${{ !cancelled() }}
-        run: git diff --exit-code -- codex/server.bundle.mjs codex/THIRD-PARTY-NOTICES.md
+      - name: Codex plugin skills, setup and hooks
+        run: node --test codex/tests/*.test.mjs
   # The small Linux checks in one job (they were mac-scope, claude-code on Linux, data and skill). Each check
   # step runs even when an earlier one failed, so one run reports every failure.
   checks:
