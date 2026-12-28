@@ -468,9 +468,12 @@ const f = JSON.parse(readFileSync(process.env.FAKE_API, "utf8"));
 globalThis.fetch = async (url, init) => {
   const u = new URL(url), ok = (body) => ({ ok: true, json: async () => body });
   if (init.method === "POST") { console.log("ISSUE " + init.body); return ok({}); }
+  if (f.unavailable && u.pathname.endsWith(f.unavailable)) return { ok: false, status: 503 };
   if (u.pathname.endsWith("/jobs")) {
-    const jobs = f.jobs[u.pathname.split("/").at(-2)] ?? f.queueJobs, page = Number(u.searchParams.get("page") ?? 1);
-    console.log("JOBS " + u.pathname.split("/").at(-2));
+    const id = u.pathname.split("/").at(-2), page = Number(u.searchParams.get("page") ?? 1);
+    const latest = u.searchParams.get("filter") === "all" ? undefined : f.latestJobs?.[id];
+    const jobs = latest ?? f.jobs[id] ?? f.queueJobs;
+    console.log("JOBS " + id);
     return ok({ total_count: jobs.length, jobs: jobs.slice((page - 1) * 100, page * 100) });
   }
   const [, base, head] = /\\/compare\\/(\\w+)\\.\\.\\.(\\w+)$/.exec(u.pathname) ?? [];
@@ -495,6 +498,51 @@ const sha = (c) => c.repeat(40);
 const queued = (id, pr, head, created_at) => ({ id, event: "merge_group", head_branch: `gh-readonly-queue/main/pr-${pr}-abc`, head_sha: head, created_at });
 const nightlyRun = (id, conclusion, head, committed, created_at) => ({ id, event: "schedule", conclusion, head_sha: head, head_commit: { timestamp: committed }, created_at });
 const ownerJob = (conclusion) => [{ name: "native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", labels: [L], conclusion }];
+
+function deferredPair() {
+  const head_sha = sha("d");
+  const train = { id: 701, head_sha, head_branch: "main", event: "workflow_dispatch",
+    status: "completed", conclusion: "success", run_attempt: 1, created_at: at("08:00:00") };
+  const native = { name: "train-native / native (macos-latest)", head_sha, labels: ["self-hosted", L],
+    runner_name: "owner", runner_group_name: "macs", status: "completed", conclusion: "success", run_attempt: 1 };
+  return {
+    history: [head_sha, sha("e")],
+    queue: [queued(1, 11, head_sha, at("07:00:00")), queued(2, 12, sha("e"), at("07:30:00"))],
+    trains: [train], jobs: { 701: [native] },
+    nightly: [nightlyRun(900, "failure", sha("e"), at("07:30:00"), at("09:23:00"))],
+  };
+}
+
+for (const [request, unavailable] of [["train list", "/train.yml/runs"], ["train jobs", "/runs/701/jobs"]]) {
+  test("#3382: a 503 from the " + request + " still reports unverified PRs and tries the issue", (t) => {
+    const { named, issue, out } = runAlert(t, { ...deferredPair(), unavailable });
+    assert.deepEqual(named, [12, 11]);
+    assert.match(issue.title, /unverified for #12, #11/);
+    assert.match(out, /unverified.*evidence lookup is incomplete/i);
+    assert.match(issue.body, /unverified.*evidence lookup is incomplete/i);
+  });
+}
+
+test("#3382: train proof comes before 400 two-page queue runs exhaust the job budget", (t) => {
+  const fixture = deferredPair();
+  const firstPage = Array.from({ length: 100 }, (_, i) => ({ name: "job " + i }));
+  const deferred = [...firstPage, { name: "gui-owner-deferral", conclusion: "success" }];
+  const other = [...firstPage, { name: "gui-owner-deferral", conclusion: "skipped" }];
+  const queue = [...fixture.queue, ...Array.from({ length: 398 }, (_, i) => queued(i + 3, i + 13, sha("c"), at("06:00:00")))];
+  const { named, out } = runAlert(t, { ...fixture, queue, queueJobs: other, jobs: { ...fixture.jobs, 1: deferred, 2: deferred } });
+  assert.deepEqual(named, [12]);
+  assert.match(out, /^JOBS 701\nJOBS 2/m, "train jobs are read before queue jobs");
+});
+
+test("#3382: filter=all finds the owner GUI pass omitted from the latest partial rerun", (t) => {
+  const fixture = deferredPair();
+  fixture.trains[0].run_attempt = 2;
+  const retry = { name: "train-native-headless / native-headless (macos-latest)", head_sha: sha("d"),
+    status: "completed", conclusion: "success", run_attempt: 2 };
+  fixture.jobs[701].push({ ...retry, conclusion: "failure", run_attempt: 1 }, retry);
+  const { named } = runAlert(t, { ...fixture, latestJobs: { 701: [retry] } });
+  assert.deepEqual(named, [12]);
+});
 
 test("#3382: a passing owner train clears only its own deferred commit before a hosted nightly fails", (t) => {
   const train = (id, head_sha) => ({ id, head_sha, head_branch: "main", event: "workflow_dispatch",
