@@ -42,7 +42,7 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
       ['/src/bridge.js', '/src/deck-model.js', '/src/skins/te/index.js'].map(path => import(path)));
     window.sent = []; window.frames = [];
     const root = document.getElementById('cockpit');
-    const skin = createTESkin('deck', native ? { frame: (frame, input) => window.frames.push(structuredClone({ frame, input })) } : undefined);
+    const skin = createTESkin(native ? { frame: (frame, input) => window.frames.push(structuredClone({ frame, input })) } : undefined);
     let bridge;
     const mounted = skin.mount(root, { action: (...call) => bridge.action(...call), acknowledge: ids => bridge.acknowledgeCautions(ids), pin() {}, plugins: {} });
     bridge = new CockpitBridge(pageId, location.origin, raw => window.sent.push(JSON.parse(raw)),
@@ -866,6 +866,33 @@ test('D26: hiding or losing Deck focus releases the comparison before another ha
   }
 });
 
+test('#3663: native frames locate an unmarked current and preview on the model ladder', async ({ page }) => {
+  const { data } = fixture('knob');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.map(level => level.effort === 'max' ? { ...level, effort: 'extra', label: 'extra' } : level);
+  for (const session of data.details.recentSessions) session.effort = 'extra';
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const drag = (phase, tier, ladderIndex) => input({ kind: 'knobDrag', partId: 'knob', pointerGen: 1, mode: 'capCentre', phase,
+    ...(tier ? { tier } : {}), ...(ladderIndex === undefined ? {} : { ladderIndex }) });
+  const frame = await lastFrame(page);
+  expect(frame.recommendedTier).toBe('H');
+  expect(frame.knobLadder).toEqual({ currentIndex: 4, stops: [
+    { tier: 'L', angle: -120 }, { tier: 'M', angle: -60 }, { tier: 'H', angle: 0 },
+    { tier: 'XH', angle: 60 }, { label: 'EXTR', angle: 120 },
+  ] });
+  await drag('began');
+  await drag('changed', 'XH');
+  expect((await lastFrame(page)).previewTier).toBe('XH');
+  await drag('changed', 'UNMARKED', 4);
+  await drag('ended');
+  expect(await lastFrame(page)).toEqual(frame);
+
+  for (const session of data.details.recentSessions) session.effort = 'high';
+  const deck = await open(page, { native: true, data: withEffortComparisons(data) });
+  await deck.input({ kind: 'knobStep', partId: 'knob', tier: 'UNMARKED', ladderIndex: 4 });
+  expect((await lastFrame(page)).knobLadder).toMatchObject({ currentIndex: 2, previewIndex: 4 });
+});
+
 test('a tier the model does not publish is named and refused', async ({ page }) => {
   const { data } = fixture('knob');
   const model = data.details.publication.models[0];
@@ -1385,9 +1412,9 @@ test('the design captures read the same lamps from the page as the native frame 
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });
 
-test('the count-only design captures wait for each page to show its local counts, and for the quota on Glance (#2400)', async ({ page }) => {
+test('the count-only design captures wait for each page to show its local counts (#2400)', async ({ page }) => {
   const script = edgeCountsShown;
-  const states = ['glance', 'quota-all', 'quota-single', 'usage', 'where', 'models'];
+  const states = ['quota-all', 'quota-single', 'usage', 'where', 'models'];
   // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
   const shown = expected => expect.poll(() => page.evaluate(([source, states, names]) =>
     states.filter(state => new Function('state', 'names', source)(state, names)), [script, states, countTools])).toEqual(expected);
@@ -1413,19 +1440,6 @@ test('the count-only design captures wait for each page to show its local counts
   await shown([]);
   expect(await receive('display', { data: teEdgeFixture('local-counts-unsubscribed') })).toBe(true);
   await shown(['models']);
-
-  // Glance draws the quota of the same data on its own page, and no usage (#2607).
-  await page.setViewportSize({ width: 368, height: 424 });
-  await page.addInitScript(() => { window.webkit = { messageHandlers: { cockpit: { postMessage() {} } } }; });
-  await page.goto('/?skin=te&form=glance&pageId=' + pageId);
-  const send = commands();
-  const glance = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await glance('load', { appearance: { ...appearance, theme: 'day' }, shell })).toBe(true);
-  expect(await glance('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  await shown([]);
-  expect(await glance('display', { data })).toBe(true);
-  await shown(['glance']);
-  await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', 'silver');
 });
 
 test('local counts keep their captions in their own rows, stay out of the total aloud, and keep the Where note whole', async ({ page }) => {
@@ -1456,4 +1470,39 @@ test('local counts keep their captions in their own rows, stay out of the total 
   await expect(note).toHaveText('Local counts cannot be linked to an account’s sessions (unattributed).');
   expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
+});
+
+for (const part of ['key-page-quota', 'key-sub-1', 'key-alert']) {
+  test(`#3288: Enter after leaving a preview on Usage ignores the old ${part} focus`, async ({ page }) => {
+    const { do: web } = await open(page, { native: false, name: 'knob' });
+    await page.locator('[data-act=page1]').click();
+    const oldKey = page.locator('[data-role=' + PARTS[part][0] + ']').nth(PARTS[part][1] ?? 0);
+    await oldKey.focus();
+    await expect(oldKey).toBeFocused();
+    const before = await trace(page);
+    await page.locator('[data-role=te-dial]').hover();
+    await page.mouse.wheel(0, -80);
+    await expect.poll(async () => (await trace(page)).preview).toBe('XH');
+    await web.key('Escape');
+    await expect.poll(async () => (await trace(page)).preview).toBeNull();
+    await web.key('Enter');
+    expect(await trace(page)).toEqual(before);
+  });
+}
+
+test('#3288: scrolling the native knob on Usage transfers focus before Enter', async ({ page }) => {
+  const { input, do: hardware } = await open(page, { native: true, name: 'knob' });
+  await hardware.press('key-page-usage');
+  await hardware.release();
+  await input({ kind: 'focusChanged', partId: 'key-alert' });
+  await input({ kind: 'knobScroll', partId: 'knob', tier: 'XH', source: 'wheel' });
+  const preview = await lastFrame(page);
+  expect(preview.previewTier).toBe('XH');
+  expect(preview.focus).toEqual({ kind: 'focusRequest', partId: 'knob' });
+  await input({ kind: 'focusChanged', partId: 'knob' });
+  await hardware.key('Escape');
+  expect((await lastFrame(page)).previewTier).toBeUndefined();
+  const before = await trace(page);
+  await hardware.key('Enter');
+  expect(await trace(page)).toEqual(before);
 });

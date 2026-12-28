@@ -2,11 +2,10 @@
 package surfaces
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -16,48 +15,30 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-// #3141: the rows of the widget's state table name their scenes in the table itself (the field "scene"). This holds the
-// card and strip rows and the large tile to them: the scene holds what the row needs, or the gap is recorded here.
+// #3141: each widget row names the scenes whose display objects must supply its facts.
 const widgetTableFile = "../../../desktop/tests/shared/states/widget.json"
-
-// widgetFaceRows are the rows of the widget's face at size M (tiles, the widget's shape, its key and its spoken
-// labels). The pull request that draws that face brings their facts (#2971), so this check leaves them alone. A row may
-// only leave this list; a new row of the table is checked.
-var widgetFaceRows = []string{
-	"tile-current-s-m", "tile-run-out", "tile-used-up", "tile-used-up-unknown", "tile-old", "tile-failed-must-act-no-reading",
-	"tile-failed-must-act-kept-reading", "tile-failed-nothing-to-show", "tile-no-consent", "tile-paid-api", "tile-overage",
-	"tile-prepaid", "tile-monthly-only", "tile-peak", "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
-	"key-unread", "widget-one", "widget-many", "widget-overflow", "widget-twins", "widget-none", "widget-all-hidden",
-	"widget-reading", "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
-}
 
 // widgetSceneGap is the name of the gap of a row that no scene shows yet.
 const widgetSceneGap = "a scene"
 
-// widgetGaps are today's gaps, each with the open issue that brings the fact. An issue is no proof that the data exists:
-// a recorded gap whose fact is there is refused too.
-var widgetGaps = func() map[string]map[string]int {
-	out := map[string]map[string]int{
-		"card-permission-system": {widgetSceneGap: 3051},
-		"card-paid-api":          {widgetSceneGap: 3051},
-		"card-long-names":        {widgetSceneGap: 3051},
-		"strip-unread":           {"the unread alerts": 3051},
-		"strip-label":            {"the unread alerts": 3051},
+// A scene reference may be a single name, a list of names, or null.
+type sceneNames []string
+
+func (names *sceneNames) UnmarshalJSON(raw []byte) error {
+	var name string
+	if err := json.Unmarshal(raw, &name); err == nil {
+		*names = nil
+		if name != "" {
+			*names = sceneNames{name}
+		}
+		return nil
 	}
-	// The engine has no object for the card: the client builds it.
-	for _, id := range []string{"card-current", "card-all-windows", "card-reserve", "card-peak", "card-run-out", "card-used-up",
-		"card-used-up-unknown", "card-old", "card-failed-no-action-kept", "card-failed-must-act-kept",
-		"card-failed-must-act-no-reading", "card-permission-keychain", "card-overage", "card-prepaid", "card-monthly-only",
-		"card-announced-reset", "card-confirmed-reset"} {
-		out[id] = map[string]int{"the card in the display object": 3051}
-	}
-	return out
-}()
+	return json.Unmarshal(raw, (*[]string)(names))
+}
 
 type widgetTableRow struct {
 	ID, ZH, EN string
-	// Scenes is the field "scene": one name, several, or null.
-	Scenes []string
+	Scenes     sceneNames `json:"scene"`
 }
 
 func readWidgetTable(t *testing.T) []widgetTableRow {
@@ -66,36 +47,112 @@ func readWidgetTable(t *testing.T) []widgetTableRow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var table []struct {
-		ID, ZH, EN string
-		Scene      any
-	}
+	var table []widgetTableRow
 	if err := json.Unmarshal(raw, &table); err != nil {
 		t.Fatal(err)
 	}
-	out := []widgetTableRow{}
-	for _, row := range table {
-		next := widgetTableRow{ID: row.ID, ZH: row.ZH, EN: row.EN}
-		switch scene := row.Scene.(type) {
-		case nil:
-		case string:
-			next.Scenes = []string{scene}
-		case []any:
-			for _, name := range scene {
-				next.Scenes = append(next.Scenes, fmt.Sprint(name))
-			}
-		default:
-			t.Fatalf("%s: the scene %v is no name", row.ID, scene)
-		}
-		out = append(out, next)
-	}
-	return out
+	return table
 }
 
-// widgetFact is one thing a row needs from its scene.
-type widgetFact struct {
-	name  string
-	holds func(scene) bool
+type widgetFact = sceneFact
+
+// The native capture substitutes the arrival time. Check the approved templates
+// independently of the Mac capture, including the position of the placeholder.
+func TestAccountResetCardWording(t *testing.T) {
+	for _, row := range readWidgetTable(t) {
+		if row.ID != "card-reset-on-account" {
+			continue
+		}
+		if want := "Reset on this account since {time}"; row.EN != want {
+			t.Errorf("English reset wording: got %q, want %q", row.EN, want)
+		}
+		if want := "本账号 {time} 起已重置"; row.ZH != want {
+			t.Errorf("Chinese reset wording: got %q, want %q", row.ZH, want)
+		}
+		return
+	}
+	t.Fatal("missing card-reset-on-account in the widget table")
+}
+
+// DesignCapture3051 draws this native card from the account's arrival, not the
+// engine's announcement text. Check the same inputs without adding a Glance scene.
+func widgetScenes(t *testing.T) map[string]scene {
+	t.Helper()
+	scenes := goldenScenes(t)
+	p := project(sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{week(80, 100*hour)}})
+	event := announcedReset("codex", hour)
+	event.Schedule = &rows.ResetSchedule{Precision: "window", From: now.Add(-hour), Through: now.Add(hour)}
+	event.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "arrived", ArrivedAt: in(-10 * time.Minute)}}
+	scenes["reset-on-account"] = scene{Name: "reset-on-account", Projection: p, ResetEvents: []rows.ResetEvent{event},
+		Surfaces: at(p, now, told(event))}
+	for _, status := range []string{"announced", "confirmed"} {
+		s := arrivedResetScene(status)
+		scenes[s.Name] = s
+	}
+	return scenes
+}
+
+// The table's noon is local time in the Shanghai zone used by at.
+func arrivedResetScene(status string) scene {
+	arrival := time.Date(2026, 12, 25, 4, 0, 0, 0, time.UTC)
+	read := arrival.Add(time.Minute)
+	ref := "0000000000000001"
+	weekly := week(80, 0)
+	weekly.ObservedAt = &read
+	weekly.ResetsAt = ptr(arrival.Add(7 * day))
+	p := rows.Build(rows.Input{
+		Now:       read,
+		Catalogue: []rows.CatalogueEntry{{ToolID: "codex", Detected: true, ReaderExists: true}},
+		Consents:  []rows.ConsentRecord{{ToolID: "codex", State: rows.ConsentAllowed}},
+		Profiles: []rows.ProfileState{{ToolID: "codex", ProfileKey: ref, LatestAttempt: rows.AttemptResultSucceeded,
+			AttemptedAt: &read, ObservedAt: &read, WithinFreshness: true, FreshUntil: ptr(read.Add(30 * time.Minute))}},
+		Accounts: []rows.AccountInput{{ToolID: "codex", ProfileKey: ref, Route: rows.RouteSavedLoginAPI,
+			SubscriptionRef: &ref, PlanID: "pro", Windows: []rows.WindowInput{weekly}}},
+	})
+	event := announcedReset("codex", arrival.Sub(now))
+	event.PublishedAt = arrival.Add(-hour)
+	event.Arrivals = []rows.ResetArrival{{SubscriptionRef: ref, State: "arrived", ArrivedAt: &arrival}}
+	if status == "confirmed" {
+		event.Status = status
+		event.ConfirmedAt = &arrival
+	}
+	return scene{Name: "arrived-" + status, Projection: p, ResetEvents: []rows.ResetEvent{event},
+		Surfaces: at(p, read, told(event))}
+}
+
+func arrivedResetCard(s scene) bool {
+	if len(s.ResetEvents) != 1 {
+		return false
+	}
+	event := s.ResetEvents[0]
+	if event.Kind != "direct_reset" || s.Name != "arrived-"+event.Status {
+		return false
+	}
+	switch event.Status {
+	case "announced":
+		if event.ConfirmedAt != nil {
+			return false
+		}
+	case "confirmed":
+		if event.ConfirmedAt == nil {
+			return false
+		}
+	default:
+		return false
+	}
+	weekly := func(w wire.SurfaceWindow) bool {
+		return w.Name == text("周", "Week") && w.Value != (rows.Text{}) && w.Detail != (rows.Text{})
+	}
+	return slices.ContainsFunc(event.Arrivals, func(a rows.ResetArrival) bool {
+		if a.State != "arrived" || a.ArrivedAt == nil || a.SubscriptionRef == "" ||
+			event.Schedule == nil || !a.ArrivedAt.Equal(event.Schedule.From) {
+			return false
+		}
+		return slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+			return r.RowID == event.RowID && r.MemberID == a.SubscriptionRef && r.Card != nil &&
+				r.Card.Name == r.Name && slices.ContainsFunc(r.Card.Windows, weekly)
+		})
+	})
 }
 
 // widgetFacts lists what each checked row needs. The strip's words are read from the table.
@@ -110,32 +167,17 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		return text(table[i].ZH, table[i].EN)
 	}
 	fact := func(name string, holds func(scene) bool) widgetFact { return widgetFact{name, holds} }
-	account := func(name string, holds func(rows.Account) bool) widgetFact {
-		return fact(name, func(s scene) bool {
-			return slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool { return slices.ContainsFunc(r.Accounts, holds) })
-		})
-	}
-	window := func(name string, holds func(rows.Window) bool) widgetFact {
-		return account(name, func(a rows.Account) bool { return slices.ContainsFunc(a.Windows, holds) })
-	}
-	failure := func(name string, state rows.ValueState, codes ...rows.Code) widgetFact {
-		return account(name, func(a rows.Account) bool {
-			return a.ValueState == state && a.LastFailure != nil && slices.Contains(codes, a.LastFailure.Code)
-		})
-	}
 	tile := func(name string, holds func(wire.SurfaceRow) bool) widgetFact {
 		return fact(name, func(s scene) bool { return slices.ContainsFunc(s.Surfaces.Widget.Rows, holds) })
 	}
 	tiles := tile("a widget with subscriptions", func(r wire.SurfaceRow) bool { return r.Kind == wire.SurfaceRowSubscription })
-	// The object has no card and no unread alerts: each check is for a field named after them.
-	field := func(name, key string) widgetFact {
-		return fact(name, func(s scene) bool {
-			raw, err := json.Marshal(s.Surfaces)
-			return err == nil && bytes.Contains(raw, []byte(`"`+key))
-		})
+	card := func(name string, holds func(wire.SurfaceRow, wire.SurfaceCard) bool) widgetFact {
+		return tile(name, func(r wire.SurfaceRow) bool { return r.Card != nil && r.Card.Name == r.Name && holds(r, *r.Card) })
 	}
-	card := field("the card in the display object", "card")
-	unread := field("the unread alerts", "unread")
+	unread := fact("the unread alerts", func(s scene) bool { return s.Surfaces.Widget.Unread == 2 })
+	refill := tile("a refill of the shown window", func(r wire.SurfaceRow) bool {
+		return r.Refill != nil && r.Refill.WindowID != "" && !r.Refill.At.IsZero() && r.Bar != nil && r.Bar.Lit == 12
+	})
 	// sentence is the widget's line for the strip: it holds the words of those rows.
 	sentence := func(name string, ids ...string) widgetFact {
 		return fact(name, func(s scene) bool {
@@ -146,19 +188,141 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 			})
 		})
 	}
-	reading := window("a window with its share and reset", func(w rows.Window) bool { return w.RemainingPercent != nil && w.ResetsAt != nil })
-	spent := func(known bool) widgetFact {
-		return window("a used up window", func(w rows.Window) bool {
-			return w.RemainingPercent != nil && *w.RemainingPercent == 0 && (w.ResetsAt != nil) == known
+	fresh := func(r wire.SurfaceRow) bool {
+		return r.Tile == wire.SurfaceTileNormal && r.RowID != "" && r.MemberID != "" && r.Value != (rows.Text{}) && r.Unit == same("%") && r.Bar != nil && r.Bar.Needle != nil && r.Label != (rows.Text{})
+	}
+	used := func(known bool) widgetFact {
+		return tile("an empty bar and the return", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileUsedUp && r.Bar != nil && r.Bar.Lit == 0 && r.Label == text("恢复", "back") && (r.Bar.Needle != nil) == known && (r.Value != same("—")) == known && (r.Unit != (rows.Text{})) == known
 		})
 	}
-	daysLeft := regexp.MustCompile(`^in \d+d$`)
-
+	failure := func(id string, kept bool) widgetFact {
+		want := said(id)
+		if !kept {
+			// The scene clock is December 15, with the last successful reading three days earlier.
+			date := now.Add(-3 * day).Format("1/2")
+			want = text(strings.Replace(want.ZH, "12/18", date, 1), strings.Replace(want.EN, "12/18", date, 1))
+		}
+		return card("the cause, last good reading and next step", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			if c.Cause == (rows.Text{}) || !strings.Contains(want.EN, c.Cause.EN) || !strings.Contains(want.ZH, c.Cause.ZH) || c.LastOK == (rows.Text{}) || !strings.Contains(want.EN, c.LastOK.EN) || !strings.Contains(want.ZH, c.LastOK.ZH) {
+				return false
+			}
+			if kept != (len(c.Windows) > 0) || kept && (c.Windows[0].Bar == nil || c.Windows[0].Emphasis != wire.SurfaceEmphasisNone || c.Windows[0].Value != same("34")) {
+				return false
+			}
+			if id == "card-failed-no-action-kept" {
+				return r.Mark == wire.SurfaceMarkNone && c.NextStep == (rows.Text{})
+			}
+			return r.Mark == wire.SurfaceMarkQuestion && c.NextStep != (rows.Text{}) && strings.Contains(want.EN, c.NextStep.EN) && strings.Contains(want.ZH, c.NextStep.ZH)
+		})
+	}
+	permission := func(id string) widgetFact {
+		return card("the permission and its remedy", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			want := said(id)
+			return r.Mark == wire.SurfaceMarkQuestion && c.Cause != (rows.Text{}) && c.NextStep != (rows.Text{}) && strings.Contains(want.EN, c.Cause.EN) && strings.Contains(want.ZH, c.Cause.ZH) && strings.Contains(want.EN, c.NextStep.EN) && strings.Contains(want.ZH, c.NextStep.ZH)
+		})
+	}
+	speech := func(name string, holds func(wire.SurfaceSpeech) bool) widgetFact {
+		return tile(name, func(r wire.SurfaceRow) bool {
+			return r.Speech != nil && r.Speech.Name == r.Name && r.Speech.Tag == r.Plan && holds(*r.Speech)
+		})
+	}
 	return map[string][]widgetFact{
+		"tile-current-s-m": {tile("the provider, limiting number, word, bar and tick", fresh)},
+		"tile-run-out": {tile("the warning beside the number", func(r wire.SurfaceRow) bool {
+			return fresh(r) && r.Mark == wire.SurfaceMarkInverted && r.Label == text("周", "wk")
+		})},
+		"tile-used-up":         {used(true)},
+		"tile-used-up-unknown": {used(false)},
+		"tile-old": {tile("the grey number without a warning or lamp", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileKept && r.Label == text("旧", "old") && r.Emphasis == wire.SurfaceEmphasisNone && r.Mark == wire.SurfaceMarkNone && r.Bar != nil && r.Unit == same("%") && r.RunningUntil == nil
+		})},
+		"tile-failed-must-act-no-reading": {tile("the dash, question and no data word", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileUnreadable && r.NeedsUser && r.Value == same("—") && r.Mark == wire.SurfaceMarkQuestion && r.Label == text("读不到", "No data") && r.Bar == nil && r.Reset == nil
+		})},
+		"tile-failed-must-act-kept-reading": {tile("the kept figure with a question", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileKept && r.NeedsUser && r.Mark == wire.SurfaceMarkQuestion && r.Bar != nil && r.Unit == same("%") && r.Emphasis == wire.SurfaceEmphasisNone && r.Label == text("旧", "old") && r.RunningUntil == nil
+		})},
+		"tile-failed-nothing-to-show": {fact("no cell for either failed read", func(s scene) bool {
+			return len(s.Surfaces.Widget.Rows) == 1 && s.Surfaces.Widget.Rows[0].RowID == "kimi" && len(s.Projection.Rows) == 3 && s.Projection.Rows[0].State == rows.StateFailed && s.Projection.Rows[1].State == rows.StateFailed
+		})},
+		"tile-no-consent": {fact("no tile for the waiting tools", func(s scene) bool {
+			return s.Surfaces.Glance.State == wire.SurfaceConsent && len(s.Surfaces.Widget.Rows) == 1 && s.Surfaces.Widget.Rows[0].Kind == wire.SurfaceRowAdd
+		})},
+		"tile-paid-api": {tile("today's amount and word alone", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileAmount && r.Value == same("≈$3.4") && r.Detail == text("今天", "today") && r.Bar == nil && r.Reset == nil
+		})},
+		"tile-overage": {tile("overage without a bar", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTilePaidUse && r.Label == text("恢复", "back") && r.Detail == text("超额", "Overage") && r.Bar != nil && r.Bar.Lit == 0 && r.Value != same("—") && r.Unit != (rows.Text{})
+		})},
+		"tile-prepaid": {tile("the wallet amount and word alone", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileAmount && r.Value == same("$18.46") && r.Detail == text("余额", "Balance") && r.Bar == nil && r.Reset == nil
+		})},
+		"tile-monthly-only": {tile("a monthly quota", func(r wire.SurfaceRow) bool { return fresh(r) && r.Label == text("月", "mo") && r.Reset != nil })},
+		"tile-peak": {tile("a peak over a partially lit bar", func(r wire.SurfaceRow) bool {
+			return fresh(r) && r.Peak && r.Bar.Lit < 12 && r.Bar.Lit > 0 && r.Card != nil && r.Card.PeakUntil != nil
+		})},
+		"tile-announced-reset": {tile("the ordinary tile with an announcement on its card", func(r wire.SurfaceRow) bool {
+			return fresh(r) && r.Card != nil && strings.Contains(r.Card.ResetEvent.EN, "unconfirmed")
+		})},
+		"tile-refill":      {refill},
+		"tile-running":     {tile("the lamp on a fresh tile", func(r wire.SurfaceRow) bool { return fresh(r) && r.RunningUntil != nil && r.RunningUntil.After(now) })},
+		"tile-orange-line": {tile("the subscription to select", func(r wire.SurfaceRow) bool { return fresh(r) && r.Card != nil })},
+		"key-unread":       {unread},
+		"widget-one": {fact("one subscription", func(s scene) bool {
+			return len(s.Surfaces.Widget.Rows) == 1 && s.Surfaces.Widget.Rows[0].Kind == wire.SurfaceRowSubscription
+		})},
+		"widget-many": {fact("eight subscriptions", func(s scene) bool {
+			return len(s.Surfaces.Widget.Rows) == 8 && !slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool { return r.Kind != wire.SurfaceRowSubscription })
+		})},
+		"widget-overflow": {fact("seven and the rest", func(s scene) bool {
+			list := s.Surfaces.Widget.Rows
+			return len(list) == 8 && list[7].Tile == wire.SurfaceTileRest && list[7].Value == said("widget-overflow") && list[7].Detail != (rows.Text{})
+		})},
+		"widget-twins": {fact("two distinct plan tags", func(s scene) bool {
+			seen := map[rows.Text]bool{}
+			for _, r := range s.Surfaces.Widget.Rows {
+				if r.Plan != (rows.Text{}) && r.Speech != nil && r.Speech.Tag == r.Plan {
+					seen[r.Plan] = true
+				}
+			}
+			return len(seen) == 2
+		})},
+		"widget-none": {tile("the add cell", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileAdd && r.Value == same("+") && r.Label == text("接入", "Add")
+		})},
+		"widget-all-hidden": {tile("hidden instead of add", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileAdd && r.Value == same("—") && r.Label == text("已隐藏", "Hidden")
+		})},
+		"widget-reading": {tile("reading without a number", func(r wire.SurfaceRow) bool {
+			return r.Tile == wire.SurfaceTileReading && r.Label == said("widget-reading") && r.Value == (rows.Text{}) && r.Bar == nil
+		})},
+		"a11y-cell": {speech("name, window, number, reset and running", func(s wire.SurfaceSpeech) bool {
+			return s.Name == same("Codex") && s.Window == text("周", "weekly") && s.Value == same("34%") && s.State == text("剩", "left") && s.Timing == text("4天14时后重置", "resets in 4d 14h") && s.Running != (rows.Text{})
+		})},
+		"a11y-cell-states": {
+			speech("run-out", func(s wire.SurfaceSpeech) bool {
+				return s.Timing == text("预计 1天2时后用完", "runs out in 1d 2h")
+			}),
+			speech("used up", func(s wire.SurfaceSpeech) bool {
+				return s.State == text("用完", "used up") && s.Timing == text("1天2时后恢复", "back in 1d 2h")
+			}),
+			speech("last good reading", func(s wire.SurfaceSpeech) bool {
+				return s.LastRead == text("读不到 · 上次成功 09:20", "can't read · last ok 09:20")
+			}),
+			speech("failure and remedy", func(s wire.SurfaceSpeech) bool {
+				return s.State == text("读不到额度", "quota can't be read") && s.NextStep == text("重新登录 Gemini 后再读", "Sign in to Gemini again")
+			}),
+			speech("paid use", func(s wire.SurfaceSpeech) bool {
+				return s.State == text("按量付费", "pay as you go") && s.Value == text("今天 $3.40", "today $3.40")
+			})},
+		"a11y-key-and-add": {tile("the add action", func(r wire.SurfaceRow) bool {
+			return r.Kind == wire.SurfaceRowAdd && r.Spoken == text("接入订阅", "Add a subscription")
+		})},
 		"tile-current-l": {
 			tile("the number and its bar", func(r wire.SurfaceRow) bool { return r.Value.EN != "" && r.Bar != nil }),
 			tile("the reset as its own words", func(r wire.SurfaceRow) bool {
-				return r.Label == text("周", "wk") && r.Reset != nil && daysLeft.MatchString(r.Reset.EN)
+				return r.Label == text("周", "wk") && r.Reset != nil && *r.Reset == text("4天后", "in 4d")
 			}),
 		},
 		// A window over the word that says what the number counts.
@@ -166,151 +330,222 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 			want := said("tile-counted-used")
 			return r.Tile == wire.SurfaceTileNormal && r.Counted != nil && r.Label.ZH+"；"+r.Counted.ZH == want.ZH && r.Label.EN+"; "+r.Counted.EN == want.EN
 		})},
-		"card-current":     {reading, card},
-		"card-all-windows": {account("several windows", func(a rows.Account) bool { return len(a.Windows) >= 3 }), card},
-		"card-reserve": {account("a reserve reset and its expiry", func(a rows.Account) bool {
-			return a.ResetCards != nil && a.ResetCards.Count != nil && *a.ResetCards.Count > 0 && a.ResetCards.EarliestExpiresAt != nil
-		}), card},
-		"card-peak": {tile("a running peak", func(r wire.SurfaceRow) bool { return r.Peak }), card},
-		"card-run-out": {account("an early run-out", func(a rows.Account) bool {
-			return len(a.QuotaDisplay) > 0 && slices.ContainsFunc(a.QuotaDisplay[0].Windows, func(w rows.QuotaWindowDisplay) bool { return w.RunsOutAt != nil })
-		}), card},
-		"card-used-up":         {spent(true), card},
-		"card-used-up-unknown": {spent(false), card},
-		"card-old": {account("an old reading without a failed read", func(a rows.Account) bool {
-			return a.LastFailure == nil && a.ObservedAt != nil && a.FreshUntil != nil && slices.ContainsFunc(a.QuotaDisplay, func(q rows.QuotaDisplay) bool { return q.ReadingUsable }) &&
-				len(a.Windows) > 0 && now.Sub(*a.ObservedAt) >= 10*time.Minute
-		}), card},
-		"card-failed-no-action-kept": {failure("a kept reading after a failure with nothing to do", rows.ValueStateRetained,
-			rows.CodeNetwork, rows.CodeTimeout, rows.CodeParseError, rows.CodeSchemaChanged), card},
-		"card-failed-must-act-kept":       {failure("a kept reading after an expired sign-in", rows.ValueStateRetained, rows.CodeLoginExpired), card},
-		"card-failed-must-act-no-reading": {failure("an expired sign-in with no reading left", rows.ValueStateNone, rows.CodeLoginExpired), card},
-		"card-permission-system":          {card},
-		"card-permission-keychain":        {failure("a denied Keychain", rows.ValueStateNone, rows.CodeKeychainDenied), card},
-		"card-paid-api":                   {card},
-		"card-overage": {tile("pay as you go after the plan's limit", func(r wire.SurfaceRow) bool {
-			return strings.Contains(r.Spoken.EN, "pay as you go now")
-		}), card},
-		"card-prepaid": {account("a wallet balance", func(a rows.Account) bool { return a.Credits != nil && a.Credits.Balance != nil }), card},
-		"card-monthly-only": {account("a monthly window alone", func(a rows.Account) bool {
-			return len(a.Windows) == 1 && a.Windows[0].Role == rows.RoleMonthly
-		}), card},
-		"card-announced-reset": {fact("an announced reset", func(s scene) bool {
-			return slices.ContainsFunc(s.ResetEvents, func(e rows.ResetEvent) bool { return e.Status == "announced" })
-		}), card},
-		"card-confirmed-reset": {fact("a confirmed reset", func(s scene) bool {
-			return slices.ContainsFunc(s.ResetEvents, func(e rows.ResetEvent) bool { return e.Status == "confirmed" })
-		}), card},
-		"card-long-names": {card},
-		"card-suppressed": {tile("the add cell", func(r wire.SurfaceRow) bool { return r.Kind == wire.SurfaceRowAdd })},
-		// The strip at rest, its hover, focus and refill are the window's: the scene only has to be a widget.
+		"card-current": {card("the name, plan, reset and bar", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return fresh(r) && c.Plan != (rows.Text{}) && len(c.Windows) > 0 && c.Windows[0].Detail != (rows.Text{}) && c.Windows[0].Bar != nil
+		})},
+		"card-all-windows": {card("three windows in order", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return len(c.Windows) == 3 && c.Windows[0].Name.EN == "Week" && c.Windows[1].Name.EN == "5h" && c.Windows[2].Name.EN == "Month" && !slices.ContainsFunc(c.Windows, func(w wire.SurfaceWindow) bool {
+				return w.Bar == nil || w.Value == (rows.Text{}) || w.Detail == (rows.Text{})
+			})
+		})},
+		"card-reserve": {card("a reserve reset and its expiry", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return c.Reserve != nil && c.Reserve.Value == text("1 次", "1×") && c.Reserve.Expiry != (rows.Text{})
+		})},
+		"card-peak": {card("a running peak and its end", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return r.Peak && c.PeakUntil != nil && c.PeakUntil.Equal(now.Add(450*time.Minute))
+		})},
+		"card-run-out": {card("an early run-out", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return slices.ContainsFunc(c.Windows, func(w wire.SurfaceWindow) bool {
+				return w.Mark == wire.SurfaceMarkWarning && w.Pace != (rows.Text{}) && w.Bar != nil && w.Bar.Needle != nil
+			})
+		})},
+		"card-used-up": {used(true), card("the return time", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return slices.ContainsFunc(c.Windows, func(w wire.SurfaceWindow) bool {
+				return w.Value.EN == "Used" && w.Detail == text("1天2时后恢复", "back in 1d 2h")
+			})
+		})},
+		"card-used-up-unknown": {used(false), card("an unknown return", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return slices.ContainsFunc(c.Windows, func(w wire.SurfaceWindow) bool { return w.Value.EN == "Used" && w.Detail == unknownReturn })
+		})},
+		"card-old": {card("the old reading and its time", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return r.Tile == wire.SurfaceTileKept && c.Cause == (rows.Text{}) && c.LastOK == text("上次成功 10:05", "last ok 10:05") && len(c.Windows) == 1 && c.Windows[0].Value == same("34")
+		})},
+		"card-failed-no-action-kept":      {failure("card-failed-no-action-kept", true)},
+		"card-failed-must-act-kept":       {failure("card-failed-must-act-kept", true)},
+		"card-failed-must-act-no-reading": {failure("card-failed-must-act-no-reading", false)},
+		"card-permission-system":          {permission("card-permission-system")},
+		"card-permission-keychain":        {permission("card-permission-keychain")},
+		"card-paid-api": {card("today and seven days without a balance", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return c.Today == same("$3.40") && c.SevenDays == same("$21") && c.Balance == (rows.Text{}) && len(c.Windows) == 0 && r.Bar == nil
+		})},
+		"card-overage": {card("overage and its reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return len(c.Windows) == 1 && c.Windows[0].Detail == text("超额 · 2时后", "Overage · 2h")
+		})},
+		"card-prepaid": {card("a wallet alone", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return c.Balance == same("$18.46") && c.Today == (rows.Text{}) && c.SevenDays == (rows.Text{}) && len(c.Windows) == 0
+		})},
+		"card-monthly-only": {card("a monthly window alone", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return len(c.Windows) == 1 && c.Windows[0].Name.EN == "Month" && c.Windows[0].Detail == text("12天后", "in 12d")
+		})},
+		"card-announced-reset": {card("an announced reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool { return c.ResetEvent == said("card-announced-reset") })},
+		"card-confirmed-reset": {card("a confirmed reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return reads(c.ResetEvent, said("card-confirmed-reset"))
+		})},
+		"card-arrived-reset": {fact("a direct reset with its public status, account arrival and current week", arrivedResetCard)},
+		"card-reset-on-account": {fact("a timed arrival for the account on the card", func(s scene) bool {
+			return slices.ContainsFunc(s.ResetEvents, func(e rows.ResetEvent) bool {
+				return e.Kind == "direct_reset" && slices.ContainsFunc(e.Arrivals, func(a rows.ResetArrival) bool {
+					return a.State == "arrived" && a.ArrivedAt != nil && !a.ArrivedAt.After(now) &&
+						slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+							return r.Card != nil && r.RowID == e.RowID && r.MemberID == a.SubscriptionRef
+						})
+				})
+			})
+		})},
+		"card-long-names": {card("the full long name", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return c.Name == same("Claude Code of the research group")
+		})},
+		"card-suppressed": {tile("the add cell", func(r wire.SurfaceRow) bool { return r.Kind == wire.SurfaceRowAdd && r.Card == nil })},
+		// The strip at rest, its hover, focus and refill are the window's.
 		"strip-rest":           {tiles},
 		"strip-hover":          {tiles},
 		"strip-keyboard-focus": {tiles},
-		"strip-refill":         {tiles},
+		"strip-refill":         {refill},
 		"strip-run-out":        {sentence("the run-out words", "strip-run-out")},
 		"strip-used-up":        {sentence("the used up words", "strip-used-up")},
-		"strip-failed": {
-			sentence("the unreadable word", "strip-failed"),
-			fact("only the subscriptions the user must act on", func(s scene) bool {
-				return !slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
-					return strings.Contains(s.Surfaces.Widget.Sentence.EN, r.Name.EN) && !slices.ContainsFunc(r.Accounts, func(a rows.Account) bool {
-						return a.LastFailure != nil && a.LastFailure.Code == rows.CodeLoginExpired
-					})
-				})
-			}),
-		},
+		"strip-failed":         stripFailedFacts(said("strip-failed")),
 		"strip-old": {fact("no mark named", func(s scene) bool {
 			return len(s.Surfaces.Widget.Rows) > 0 && s.Surfaces.Widget.Sentence == (rows.Text{})
 		})},
 		"strip-unread": {tiles, unread},
-		"strip-label":  {sentence("each mark by name", "strip-run-out", "strip-used-up"), unread},
+		"strip-label": {sentence("each mark by name", "strip-run-out", "strip-used-up"), unread, fact("marks in tile order", func(s scene) bool {
+			w := s.Surfaces.Widget
+			return len(w.Rows) == 2 && w.Rows[0].Mark == wire.SurfaceMarkInverted && w.Rows[1].Tile == wire.SurfaceTileUsedUp && strings.HasPrefix(w.Sentence.EN, w.Rows[0].Name.EN+" runs out early; "+w.Rows[1].Name.EN+" used up")
+		})},
+	}
+}
+
+// The live table and the regression fixture supply their own wording to the same checks.
+func stripFailedFacts(word rows.Text) []widgetFact {
+	mustAct := func(a rows.Account) bool {
+		return a.LastFailure != nil && rows.Describe(a.LastFailure.Code).Class == rows.ClassUserMustAct
+	}
+	return []widgetFact{
+		{"a failure the user must act on", func(s scene) bool {
+			return slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
+				return slices.ContainsFunc(r.Accounts, mustAct)
+			})
+		}},
+		{"the unreadable word", func(s scene) bool {
+			got := s.Surfaces.Widget.Sentence
+			return strings.Contains(got.ZH, word.ZH) && strings.Contains(got.EN, word.EN)
+		}},
+		{"only the subscriptions the user must act on", func(s scene) bool {
+			got := s.Surfaces.Widget.Sentence
+			return !slices.ContainsFunc(s.Projection.Rows, func(r rows.Row) bool {
+				named := strings.Contains(got.EN, r.Name.EN) || strings.Contains(got.ZH, r.Name.ZH)
+				return named && !slices.ContainsFunc(r.Accounts, mustAct)
+			})
+		}},
 	}
 }
 
 // widgetProblems is every way the table falls short: a row without a scene, a scene without a fact its row needs that no
 // gap records, and a gap that records nothing or what is there. A row the table marks for the engine must lack at least
 // one of its facts instead (table_marks_test.go).
-func widgetProblems(table []widgetTableRow, left []string, gaps map[string]map[string]int, scenes map[string]scene, facts map[string][]widgetFact, marks tableMarks) []string {
+func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scenes map[string]scene, facts map[string][]widgetFact, marks tableMarks) []string {
 	out := []string{}
 	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
 	inTable := func(id string) bool {
 		return slices.ContainsFunc(table, func(r widgetTableRow) bool { return r.ID == id })
 	}
-	for _, id := range left {
-		if !inTable(id) {
-			add("%s: left to the face, but no row of the table", id)
-		}
-	}
+
 	for id := range gaps {
-		if !inTable(id) || slices.Contains(left, id) {
+		if !inTable(id) {
 			add("%s: a gap for a row that is not checked", id)
 		}
 	}
+	seen := map[string]bool{}
 	for _, row := range table {
-		if slices.Contains(left, row.ID) || marks.sceneless[row.ID] && len(facts[row.ID]) == 0 {
-			continue
+		if seen[row.ID] {
+			add("%s: row named twice", row.ID)
 		}
-		named := map[string]bool{widgetSceneGap: true}
-		record := func(name string, there bool, lack string) {
-			named[name] = true
-			switch issue, recorded := gaps[row.ID][name]; {
-			case !there && !recorded:
-				add("%s: %s", row.ID, lack)
-			case there && recorded:
-				add("%s: has %s: remove the gap", row.ID, name)
-			case recorded && issue <= 0:
-				add("%s: the gap %s names no issue", row.ID, name)
-			}
+		seen[row.ID] = true
+		rowGaps := gaps[row.ID]
+		issue, recorded := rowGaps[widgetSceneGap]
+		switch {
+		case !recorded && len(row.Scenes) == 0:
+			add("%s: names no scene", row.ID)
+		case recorded && len(row.Scenes) > 0:
+			add("%s: has a scene: remove the gap", row.ID)
+		case recorded && issue <= 0:
+			add("%s: the gap %s names no issue", row.ID, widgetSceneGap)
 		}
-		record(widgetSceneGap, len(row.Scenes) > 0, "names no scene")
-		shown := []scene{}
-		for _, name := range row.Scenes {
-			if s, known := scenes[name]; known {
-				shown = append(shown, s)
-			} else {
-				add("%s: no scene %q", row.ID, name)
-			}
+		if recorded {
+			rowGaps = maps.Clone(rowGaps)
+			delete(rowGaps, widgetSceneGap)
 		}
-		if len(facts[row.ID]) == 0 {
-			add("%s: nobody has said what this row needs", row.ID)
-		}
-		met := len(shown) > 0 && len(facts[row.ID]) > 0
-		for _, f := range facts[row.ID] {
-			if len(shown) == 0 {
-				named[f.name] = true
-				continue
-			}
-			there := slices.ContainsFunc(shown, f.holds)
-			met = met && there
-			if _, recorded := gaps[row.ID][f.name]; marks.differs[row.ID] && !there && !recorded {
-				named[f.name] = true
-				continue
-			}
-			record(f.name, there, fmt.Sprintf("scene %s lacks %s", strings.Join(row.Scenes, ", "), f.name))
-		}
-		if marks.differs[row.ID] && met {
-			add("%s: the scene holds the row: delete the mark ([differs: engine] in its code_differs)", row.ID)
-		}
-		for name := range gaps[row.ID] {
-			if !named[name] {
-				add("%s: the gap %q is no fact of this row", row.ID, name)
-			}
-		}
+		out = append(out, sceneProblems(row.ID, row.Scenes, scenes, facts[row.ID], rowGaps, marks.differs[row.ID])...)
 	}
 	slices.Sort(out)
 	return out
 }
 
 func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
-	for _, problem := range widgetProblems(readWidgetTable(t), widgetFaceRows, widgetGaps, goldenScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
+	table := readWidgetTable(t)
+	for _, row := range table {
+		if row.ID == "card-arrived-reset" && !slices.Equal(row.Scenes, []string{"arrived-announced", "arrived-confirmed"}) {
+			t.Errorf("%s: expected both public statuses, got %v", row.ID, row.Scenes)
+		}
+	}
+	for _, problem := range widgetProblems(table, nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
+	}
+}
+
+func TestStripFailedChecksEachScene(t *testing.T) {
+	facts := map[string][]widgetFact{"strip-failed": stripFailedFacts(text("读不到", "unreadable"))}
+	failed := func(name rows.Name, code rows.Code) rows.Row {
+		return rows.Row{Name: name, Accounts: []rows.Account{{LastFailure: &rows.Failure{Code: code}}}}
+	}
+	kept := scene{Name: "kept_used"}
+	kept.Projection.Rows = []rows.Row{failed(rows.Name{ZH: "订阅甲", EN: "First"}, rows.CodeLoginExpired)}
+	kept.Surfaces.Widget.Sentence = text("订阅甲 读不到", "First unreadable")
+	unreadable := kept
+	unreadable.Name = "unreadable"
+	unreadable.Projection.Rows = append(kept.Projection.Rows, failed(rows.Name{ZH: "订阅乙", EN: "Second"}, rows.CodeNetwork))
+	scenes := map[string]scene{"unreadable": unreadable, "kept_used": kept}
+	row := widgetTableRow{ID: "strip-failed", Scenes: []string{"unreadable", "kept_used"}}
+	check := func() []string {
+		return widgetProblems([]widgetTableRow{row}, nil, scenes, facts, tableMarks{})
+	}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("adding kept_used: %v", got)
+	}
+	row.Scenes = []string{"kept_used"}
+	if got := check(); len(got) != 0 {
+		t.Fatalf("replacing unreadable: %v", got)
+	}
+
+	// A sentence alone cannot prove that a subscription requires action.
+	withoutFailure := scenes["kept_used"]
+	withoutFailure.Name = "without_failure"
+	withoutFailure.Projection.Rows = nil
+	scenes["without_failure"] = withoutFailure
+	row.Scenes = []string{"unreadable", "without_failure"}
+	if got := check(); !slices.Contains(got, "strip-failed: scene without_failure lacks a failure the user must act on") {
+		t.Errorf("missing input condition: %q", got)
+	}
+
+	// Each language can wrongly announce the network failure independently.
+	row.Scenes = []string{"unreadable", "kept_used"}
+	want := "strip-failed: scene unreadable lacks only the subscriptions the user must act on"
+	for language, sentence := range map[string]rows.Text{
+		"English only": text("订阅甲 读不到", "First unreadable, Second unreadable"),
+		"Chinese only": text("订阅甲 读不到；订阅乙 读不到", "First unreadable"),
+	} {
+		broken := unreadable
+		broken.Surfaces.Widget.Sentence = sentence
+		scenes["unreadable"] = broken
+		if got := check(); !slices.Contains(got, want) {
+			t.Errorf("%s: network failure announced: %q, want %q", language, got, want)
+		}
 	}
 }
 
 // The check is only worth what it refuses.
 func TestTheWidgetSceneCheckRefuses(t *testing.T) {
-	facts, scenes := widgetFacts(t), goldenScenes(t)
+	facts, scenes := widgetFacts(t), widgetScenes(t)
 	at := func(table []widgetTableRow, id string) *widgetTableRow {
 		return &table[slices.IndexFunc(table, func(r widgetTableRow) bool { return r.ID == id })]
 	}
@@ -334,7 +569,7 @@ func TestTheWidgetSceneCheckRefuses(t *testing.T) {
 			return table
 		}, "card-reserve: scene normal lacks a reserve reset and its expiry"},
 		"a new gap": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
-			delete(gaps, "strip-unread")
+			at(table, "strip-unread").Scenes = []string{"normal"}
 			return table
 		}, "strip-unread: scene normal lacks the unread alerts"},
 		"an issue number alone": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
@@ -342,25 +577,56 @@ func TestTheWidgetSceneCheckRefuses(t *testing.T) {
 			return table
 		}, `strip-old: the gap "" is no fact of this row`},
 		"a gap without an issue": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
+			at(table, "strip-unread").Scenes = []string{"normal"}
 			gaps["strip-unread"] = map[string]int{"the unread alerts": 0}
 			return table
 		}, "strip-unread: the gap the unread alerts names no issue"},
 		"a gap for what is there": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
 			gaps["strip-old"] = map[string]int{"no mark named": 3051}
 			return table
-		}, "strip-old: has no mark named: remove the gap"},
+		}, "strip-old: scene old has no mark named: remove the gap"},
 		"a scene gap for a row with a scene": {func(table []widgetTableRow, gaps map[string]map[string]int) []widgetTableRow {
 			gaps["strip-old"] = map[string]int{widgetSceneGap: 3051}
 			return table
 		}, "strip-old: has a scene: remove the gap"},
 	} {
 		gaps := map[string]map[string]int{}
-		for id, g := range widgetGaps {
-			gaps[id] = g
-		}
+
 		table := c.change(readWidgetTable(t), gaps)
-		if got := widgetProblems(table, widgetFaceRows, gaps, scenes, facts, tableMarks{}); !slices.Contains(got, c.want) {
+		if got := widgetProblems(table, gaps, scenes, facts, tableMarks{}); !slices.Contains(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// One missing fact on the right subscription must fail even if another tile has a card.
+func TestWidgetSingleFactChangesAreRefused(t *testing.T) {
+	table, facts := readWidgetTable(t), widgetFacts(t)
+	for _, test := range []struct {
+		id, name string
+		change   func(*wire.SurfaceRow)
+	}{
+		{"card-paid-api", "spent_today", func(r *wire.SurfaceRow) { r.Card.SevenDays = rows.Text{} }},
+		{"card-arrived-reset", "arrived-announced", func(r *wire.SurfaceRow) { r.Card.Windows[0].Detail = rows.Text{} }},
+		{"card-arrived-reset", "arrived-confirmed", func(r *wire.SurfaceRow) { r.Card.Windows[0].Value = rows.Text{} }},
+		{"card-failed-must-act-kept", "login_kept", func(r *wire.SurfaceRow) { r.Card.Cause = rows.Text{} }},
+		{"card-failed-must-act-no-reading", "login_lost", func(r *wire.SurfaceRow) { r.Card.LastOK = rows.Text{} }},
+		{"card-permission-system", "system_permission", func(r *wire.SurfaceRow) { r.Card.NextStep = rows.Text{} }},
+		{"a11y-cell", "spoken", func(r *wire.SurfaceRow) { r.Speech.Running = rows.Text{} }},
+		{"tile-refill", "refill", func(r *wire.SurfaceRow) { r.Refill = nil }},
+	} {
+		scenes := widgetScenes(t)
+		list := scenes[test.name].Surfaces.Widget.Rows
+		i := slices.IndexFunc(list, func(r wire.SurfaceRow) bool {
+			return r.Card != nil && (test.name != "spent_today" || r.Card.Today != (rows.Text{}))
+		})
+		if i < 0 {
+			t.Fatal(test.name)
+		}
+		test.change(&list[i])
+		got := widgetProblems(table, nil, scenes, facts, tableMarks{})
+		if !slices.ContainsFunc(got, func(err string) bool { return strings.HasPrefix(err, test.id+": scene ") }) {
+			t.Errorf("%s: accepted a missing fact", test.id)
 		}
 	}
 }

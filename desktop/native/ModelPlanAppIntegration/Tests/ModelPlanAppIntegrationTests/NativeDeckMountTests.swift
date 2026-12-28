@@ -18,6 +18,49 @@ import XCTest
         XCTAssertNil(deck.controls.recommendedTier)
     }
 
+    func testExtraNeedleStaysOnScaleThroughKeyboardHelpAndStepsLeftToMax() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full,
+                                                        reduceMotion: true, skin: .teSilver))
+        let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+        deck.place(in: deck.surfaceBounds, scale: 1)
+        var events: [HardwareInputEvent] = []
+        deck.onInput = { events.append($0.event) }
+        let ladder = HardwareKnobLadder(stops: [
+            .init(tier: .l, angle: -120), .init(tier: .m, angle: -60), .init(tier: .h, angle: 0),
+            .init(tier: .xh, angle: 60), .init(tier: .max, angle: 120), .init(label: "EXTR", angle: 180)
+        ], currentIndex: 5)
+
+        @MainActor func apply(help: Bool) {
+            deck.apply(.init(context: "models", viewRevision: 1, lamps: [], disabled: [], knobLadder: ladder,
+                             a11ySummary: "Models", focus: .focusRequest(.init(partId: help ? "lcd-main" : "knob")),
+                             inputLock: help ? .init(reason: "Keyboard shortcuts are open") : nil))
+        }
+        @MainActor func press(_ code: UInt16, _ characters: String) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            XCTAssertTrue(deck.routeKey(event))
+        }
+
+        apply(help: false)
+        XCTAssertEqual(deck.metal.displayedKnobAngle, 120)
+        try press(44, "?")
+        XCTAssertEqual(events.last, .key(.init(key: "?", code: "Slash", modifiers: [.shift], isRepeat: false)))
+        apply(help: true)
+        XCTAssertFalse(deck.input.knob.enabled)
+        XCTAssertEqual(deck.metal.displayedKnobAngle, 120)
+        try press(53, "\u{1b}")
+        apply(help: false)
+        XCTAssertTrue(deck.input.knob.enabled)
+        XCTAssertEqual(deck.metal.displayedKnobAngle, 120)
+        try press(123, "\u{F702}")
+        XCTAssertEqual(events.last, .knobStep(.init(partId: "knob", tier: .max)))
+    }
+
     func testLCDEnvelopeExcludesKeysAndSeams() throws {
         _ = NSApplication.shared
         let deck = try NativeDeckMount(appearance: .init(theme: .day, locale: .en, profile: .full, skin: .teSilver))
@@ -230,8 +273,7 @@ extension NativeDeckMountTests {
             #else
             // The hosted hardware test supplies its own frames. A controller with a stub page
             // can suspend input in response to the runner's window visibility or app activation.
-            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: placement.usable, anchor: placement.anchor,
-                                                          shutterClosed: false, size: size, usesTE: true))
+            let fit = try XCTUnwrap(CockpitShellLayout.fit(usable: placement.usable, anchor: placement.anchor, size: size))
             let window = CockpitPanel(contentRect: fit.frame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.hidesOnDeactivate = false
             window.isReleasedWhenClosed = false
@@ -869,7 +911,7 @@ extension NativeDeckMountTests {
                     .init(partId: "key-model-more", text: english ? "More" : "更多", detail: "+5")
                 ]
                 if english {
-                    XCTAssertEqual(actual.first { $0.partId == "key-next" }?.text, "Page")
+                    XCTAssertEqual(actual.first { $0.partId == "key-next" }?.text, "Next")
                     XCTAssertEqual(actual.first { $0.partId == "key-page-where" }?.text, "Where")
                 }
                 var printed = actual.filter { !$0.partId.hasPrefix("key-model-") } + legends

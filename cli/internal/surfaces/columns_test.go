@@ -86,7 +86,7 @@ func TestWeekAndMonthShareTheSecondColumn(t *testing.T) {
 		{"the month runs out first", week(20, 3*day), runsOut(month(60, 9*day), day), "60% | 月 · 9天后 | 月 9天", "60% | mo · in 9d | mo 9d", true},
 		{"the week is used up", week(0, 3*day), month(5, 9*day), "用完 | 3天后恢复 | 3天", "Used | back in 3d | 3d", false},
 		{"both used up, the later return decides", week(0, 3*day), month(0, 9*day), "用完 | 月 · 9天后恢复 | 月 9天", "Used | mo · back in 9d | mo 9d", true},
-		{"an unknown return is the latest", week(0, 3*day), noReset, "用完 | 月 · 时间未知 | 月 ?", "Used | mo · unknown | mo ?", true},
+		{"an unknown return is the latest", week(0, 3*day), noReset, "用完 | 月 · 恢复时间未知 | 月 ?", "Used | mo · unknown | mo ?", true},
 	} {
 		glance := at(project(plan("kimi", five(90, 2*hour), c.week, c.month), gravity), now).Glance
 		row := named(t, glance, "Kimi Code")
@@ -160,7 +160,7 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 	// A used-up week still stops it, whatever is left of the count.
 	for _, left := range []float64{40, 0} {
 		s := at(project(plan("zai", week(0, 3*day), mcp(left, 9*day))), now)
-		if s.Glance.Sentence != text("ZCode / GLM 五 10:30 恢复", "ZCode / GLM back Fri 10:30") || s.Glance.Rows[0].Value != text("用完", "Used") {
+		if s.Glance.Sentence != text("ZCode / GLM 周五 10:30 恢复", "ZCode / GLM back Fri 10:30") || s.Glance.Rows[0].Value != text("用完", "Used") {
 			t.Errorf("count at %v%%: %+v", left, s.Glance.Sentence)
 		}
 	}
@@ -176,6 +176,51 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 			s.Glance.Sentence != text("7天内没有已知变化", "No known changes in the next 7 days") {
 			t.Errorf("count alone at %v%%: %+v, %+v", left, row, s.Glance.Sentence)
 		}
+	}
+}
+
+// #3028: the MCP calls left stand on a subscription's own Deck page. The Glance and the widget write none, with one
+// subscription or several, also beside windows with nothing read.
+func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
+	calls, count := int64(3), mcp(30, 9*day)
+	count.MCPRemaining = &calls
+	unread := func(w rows.WindowInput) rows.WindowInput { w.RemainingPercent = nil; return w }
+	for name, windows := range map[string][]rows.WindowInput{
+		"with token readings":           {five(80, 3*hour), week(40, 3*day), count},
+		"token windows without a value": {unread(five(80, 3*hour)), unread(week(40, 3*day)), count},
+		"the count alone":               {count},
+	} {
+		zai := plan("zai", windows...)
+		others := []sub{plan("codex", week(60, 3*day)), plan("claude", week(60, 3*day)), plan("cursor", month(60, 20*day)), plan("grok", month(60, 20*day))}
+		for _, subs := range [][]sub{{zai}, {zai, others[0]}, append([]sub{zai}, others...)} {
+			p := project(subs...)
+			if !slices.ContainsFunc(p.Rows, func(r rows.Row) bool {
+				return slices.ContainsFunc(r.Accounts[0].Windows, func(w rows.Window) bool { return w.MCPRemaining != nil })
+			}) {
+				t.Fatalf("%s: the projection should carry the calls left", name)
+			}
+			s := at(p, now)
+			for _, words := range append(glanceTexts(s.Glance), glanceTexts(s.Widget)...) {
+				for _, said := range []string{"MCP", "3 left", "剩 3 次"} {
+					if strings.Contains(words.ZH+words.EN, said) {
+						t.Errorf("%s, %d subscriptions: %+v", name, len(subs), words)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
+	count := plan("zai", mcp(40, 9*day))
+	count.age = hour + time.Minute
+	s := at(project(count), now)
+	want := text("读数已过期", "Readings are out of date")
+	if s.Glance.Sentence != want {
+		t.Errorf("Glance = %+v, want %+v", s.Glance.Sentence, want)
+	}
+	if s.Widget.Sentence != want {
+		t.Errorf("widget = %+v, want %+v", s.Widget.Sentence, want)
 	}
 }
 
@@ -260,7 +305,7 @@ func TestAKeptMonthAfterATimeoutIsNotCalledCalm(t *testing.T) {
 		if glance.Sentence != text("现在都读不到", "Nothing can be read now") {
 			t.Errorf("%s: %+v", s.tool, glance.Sentence)
 		}
-		if long := glance.Rows[0].Long; long != nil && (long.Emphasis != wire.SurfaceEmphasisNone || glance.Rows[0].Plan.EN != "failed 10:19") {
+		if long := glance.Rows[0].Long; long != nil && (long.Emphasis != wire.SurfaceEmphasisNone || glance.Rows[0].Plan.EN != "Can't read · last 10:19") {
 			t.Errorf("%s: a kept cell looks current: %+v, %+v", s.tool, long, glance.Rows[0].Plan)
 		}
 	}

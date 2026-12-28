@@ -53,21 +53,56 @@ test("lists, builds, comments, echoes and filtered runs are not runs of a whole 
   ]) assert.deepEqual(step(run), [], run);
   assert.equal(step("swift test --package-path a --jobs 2 --filter X")[0].filtered, true);
   assert.equal(step("swift test --package-path a --jobs 2 \\\n        --filter 'A|B' 2>&1 | tee log")[0].filtered, true);
-  assert.deepEqual(step('swift test --package-path a --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee log'), [{ dir: "a", filtered: false, skip: [], array: true }]);
+  assert.deepEqual(step('swift test --package-path a --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee log'), [{ dir: "a", filtered: false, skip: [], array: true, defines: ["DEBUG"] }]);
   const variable = swiftTestRuns('    - run: |\n        pkg=desktop/native/A\n        guarded "test run" "$RUNNER_TEMP/l" swift test --package-path "$pkg" --skip B\n');
-  assert.deepEqual(variable, [{ dir: "desktop/native/A", filtered: false, skip: ["B"], array: false }]);
+  assert.deepEqual(variable, [{ dir: "desktop/native/A", filtered: false, skip: ["B"], array: false, defines: ["DEBUG"] }]);
 });
 
 const MANIFEST = "desktop/native/A/Package.swift";
 const SOURCE = "desktop/native/A/Tests/ATests/ATests.swift";
 const fixture = (...workflows) => new Map([
   [MANIFEST, '.testTarget(name: "ATests")'],
-  [SOURCE, "final class ATests: XCTestCase {}\n"],
+  [SOURCE, "final class ATests: XCTestCase { func testOne() {} }\n"],
   ...workflows.map(([name, on, run]) => [`.github/workflows/${name}.yml`, `on:\n${on}jobs:\n  a:\n    steps:\n      - run: ${run}\n`]),
 ]);
 const RUN = "swift test --package-path desktop/native/A";
 // The repository's own frozen list names targets that no fixture has.
 const check = (files, optIn = {}, frozen = {}) => checkSwiftTestTargets(files, optIn, frozen);
+
+test("#3957: a target with only inactive methods has no coverage", () => {
+  const files = fixture(["ci", "  push:\n", RUN]);
+  files.set(SOURCE, `final class ATests: XCTestCase {
+    #if MODELPLAN_E2E_JOURNEY
+    func testJourney() throws {}
+    @MainActor func testRuntime() async throws {}
+    #endif
+  }`);
+  const result = check(files);
+  assert.equal(result.problems.length, 1);
+  assert.match(result.problems[0], /#ATests .*no workflow runs it/);
+
+  const restored = edit(files, SOURCE, /    #endif\n/, "    #endif\n    @MainActor func testDefault() async throws {}\n");
+  assert.deepEqual(check(restored).problems, []);
+});
+
+test("#3957: nested branches use the flags of the run that skips the tests", () => {
+  const source = `final class ATests: XCTestCase {
+    #if MODELPLAN_E2E_JOURNEY
+      #if DEBUG
+        func testJourney() {}
+      #endif
+    #elseif MODELPLAN_TEST_ONLY_SPI
+      func testSPI() {}
+    #else
+      func testDefault() {}
+    #endif
+  }`;
+  const run = (args) => check(fixture(["ci", "  push:\n", RUN + args]).set(SOURCE, source));
+  assert.deepEqual(run("").problems, []);
+  assert.match(run(" --skip ATests/testDefault").problems[0], /no workflow runs it/);
+  assert.deepEqual(run(" -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --skip ATests/testDefault").problems, []);
+  assert.match(run(" -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --skip ATests/testSPI").problems[0], /no workflow runs it/);
+});
 
 test("a skipped target is not run", () => {
   assert.match(check(fixture(["ci", "  push:\n", `${RUN} --skip ATests`])).problems[0], /no workflow runs it/);
@@ -108,16 +143,43 @@ test("each frozen target without its entry is red", () => {
 });
 
 test("a target whose only class --skip takes out is red", () => {
-  const files = fixture(["ci", "  push:\n", `${RUN} --skip OnlyTests`]).set(SOURCE, "final class OnlyTests: XCTestCase {}\n");
+  const files = fixture(["ci", "  push:\n", `${RUN} --skip OnlyTests`]).set(SOURCE, "final class OnlyTests: XCTestCase { func testOne() {} }\n");
   assert.match(check(files).problems[0], /no workflow runs it/);
-  const two = new Map(files).set(SOURCE, "final class OnlyTests: XCTestCase {}\nfinal class OtherTests: XCTestCase {}\n");
+  const two = new Map(files).set(SOURCE, files.get(SOURCE) + "final class OtherTests: XCTestCase { func testTwo() {} }\n");
   assert.deepEqual(check(two).problems, []);
+});
+
+test("#3957: helpers cannot cover a skipped XCTest method", () => {
+  const files = fixture(["ci", "  push:\n", `${RUN} --skip ATests/testOnly`]);
+  files.set(SOURCE, `final class ATests: XCTestCase {
+    func testOnly() async throws {}
+    private func testFixture() -> Int { 1 }
+    func testValue() -> Int { 2 }
+    static func testStatic() {}
+  }`);
+  assert.match(check(files).problems[0], /no workflow runs it/);
+  files.set(SOURCE, files.get(SOURCE).replace("testOnly", "testOther"));
+  assert.deepEqual(check(files).problems, []);
+  files.set(SOURCE, files.get(SOURCE).replace("func testOther() async throws {}", "private func testHidden() {}"));
+  assert.match(check(files).problems[0], /no workflow runs it/);
+});
+
+test("#3646: method skips must leave at least one test in the target", () => {
+  const files = (skip) => fixture(["ci", "  push:\n", `${RUN} --skip OnlyTests/${skip}`])
+    .set(SOURCE, "final class OnlyTests: XCTestCase {\n  func testOne() {}\n  func testTwo() {}\n}\n");
+  assert.match(check(files("test.*")).problems[0], /no workflow runs it/);
+  assert.deepEqual(check(files("testOne")).problems, []);
+  const extension = files("testOne").set(SOURCE, "final class OnlyTests: XCTestCase {}\n")
+    .set(SOURCE.replace("ATests.swift", "More.swift"), "extension OnlyTests { func testOne() {} }\n");
+  assert.match(check(extension).problems[0], /no workflow runs it/);
+  extension.set(SOURCE, "final class OnlyTests: XCTestCase { func testTwo() {} }\n");
+  assert.deepEqual(check(extension).problems, []);
 });
 
 test("a target whose only class preexistingSkip takes out is red", () => {
   const partition = JSON.stringify({ packages: { a: { packagePath: "desktop/native/A", preexistingSkip: ["OnlyTests"] } } });
   const files = (run) => fixture(["ci", "  push:\n", run])
-    .set(SOURCE, "final class OnlyTests: XCTestCase {}\n")
+    .set(SOURCE, "final class OnlyTests: XCTestCase { func testOne() {} }\n")
     .set("desktop/native/tools/ci/native-test-partition.json", partition);
   assert.match(check(files(`${RUN} --skip-build "\${selection[@]}"`)).problems[0], /no workflow runs it/);
   assert.deepEqual(check(files(RUN)).problems, [], "a plain run of the package does not read the partition");

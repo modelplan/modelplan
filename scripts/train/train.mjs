@@ -71,7 +71,11 @@ export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name
 export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
   const at = (x) => x.run_attempt ?? runAttempt;
   const results = (jobs ?? []).filter((x) => x.name === leg.job && x.head_sha === sha && x.runner_name).sort((a, b) => at(b) - at(a));
-  const newest = results.find((x) => x.conclusion === "failure" && !refused(x) && (!Array.isArray(x.steps) || x.steps.some((s) => s.conclusion === "failure")));
+  const newest = results.find((x) => {
+    if (!["failure", "timed_out", "cancelled"].includes(x.conclusion) || refused(x)) return false;
+    if (!Array.isArray(x.steps)) return x.conclusion === "failure";
+    return x.steps.some((s) => s.conclusion === "failure");
+  });
   const passes = results.filter((x) => x.conclusion === "success" && runnerOk(x, leg.runner));
   const cleared = !!newest && passes.some((x) => at(x) > at(newest));
   return { passed: passes.length > 0, failure: cleared ? null : newest ?? null };
@@ -188,6 +192,9 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
   }
   v.state = "fail";
+  // #3757: only a successful ordinary plan can omit the report. Older trains lack this step.
+  const ordinary = run.event === "workflow_dispatch" && plan?.head_sha === sha && plan.run_id === run.id &&
+    plan.status === "completed" && plan.conclusion === "success" && Array.isArray(plan.steps);
   const failedJobs = new Set(current.filter((j) => j.outsideChecks).map((j) => j.shared));
   for (const job of failedJobs) {
     v.failed.push({ key: job, cls: "infrastructure", why: "shared job failed outside its named checks" });
@@ -207,6 +214,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (missed && trainUnstarted(missed)) { mine = [owner]; row.attempt = owner.run_attempt; row.hostedMiss = missed.id; row.job = owner.name; }
     }
     if (mine.length !== 1) {
+      const markers = ordinary && leg.ordinaryPlanStep ? plan.steps.filter((s) => s.name === leg.ordinaryPlanStep) : [];
+      if (!found.length && leg.report && !carried.some(match) &&
+          markers.length === 1 && markers[0].conclusion === "success" &&
+          v.legs.some((l) => l.key === "native" && l.deferred)) {
+        Object.assign(row, { report: true, deferred: true });
+        v.deferred.push(leg.key);
+        continue;
+      }
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
     }
@@ -616,7 +631,15 @@ export async function buildCheck({ gh, git, sha, walkthroughRun }) {
     if (again.run_attempt !== walk.run_attempt || again.status !== "completed" || again.conclusion !== "success")
       problems.push("walkthrough run " + walkthroughRun + " changed after it was read (attempt " + again.run_attempt + ", " + again.status + ", " + again.conclusion + ")");
   }
-  return { ok: !problems.length, problems, owed: owedEvidence(e.train), train: e, green, walkthrough: walk && { id: walk.id, title: walk.display_title, conclusion: walk.conclusion } };
+  return { ok: !problems.length, problems, owed: owedEvidence(e.train), train: e, green, walkthrough: walk && { id: walk.id, attempt: walk.run_attempt, title: walk.display_title, conclusion: walk.conclusion } };
+}
+
+// #3059 and #2584: signing rechecks the exact attempts that passed before approval.
+export function releaseProofOutputs(result) {
+  if (!result.ok) return "";
+  const { train, walkthrough } = result;
+  const proof = "train=" + train.train.run + "/" + train.train.attempt + "\n";
+  return walkthrough ? proof + "walkthrough=" + walkthrough.id + "/" + walkthrough.attempt + "\n" : proof;
 }
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -633,24 +656,27 @@ async function main() {
     const publisher = { run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, url: env.GITHUB_RUN_ID ? "https://github.com/" + repo + "/actions/runs/" + env.GITHUB_RUN_ID : null };
     const r = await publish({ gh, app, git, dryRun: process.argv.includes("--dry-run"), say, summary, publisher });
     if (env.TRAIN_EVIDENCE) writeFileSync(env.TRAIN_EVIDENCE, JSON.stringify(r, null, 1));
-  } else if (cmd === "verify") {
+  } else if (cmd === "verify" || cmd === "build-check") {
     const allowOwed = process.argv.includes("--allow-owed");
-    const result = await verify({ gh, git, sha: arg("--sha"), allowOwed });
+    const sha = arg("--sha");
+    const result = cmd === "verify"
+      ? await verify({ gh, git, sha, allowOwed })
+      : await buildCheck({ gh, git, sha, walkthroughRun: arg("--walkthrough-run") });
     say(result);
-    // #3059: macos-release.yml hands the judged run and attempt to its signing jobs, which refuse anything newer.
-    if (result.ok && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "train=" + result.train.train.run + "/" + result.train.train.attempt + "\n");
-    if (result.owed.length) {
-      const text = owedText(result, { allowOwed, sha: arg("--sha") });
+    // Standalone build-check only reports its verdict. The owner release also hands off the judged train.
+    if (cmd === "build-check" && !allowOwed) {
+      process.exitCode = result.ok ? 0 : 1;
+      return;
+    }
+    if (result.ok && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, releaseProofOutputs(result));
+    if (result.owed?.length) {
+      const text = owedText(result, { allowOwed, sha });
       console.log(text);
       if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, text + "\n");
     }
     process.exitCode = result.ok ? 0 : 1;
-  } else if (cmd === "build-check") {
-    const r = await buildCheck({ gh, git, sha: arg("--sha"), walkthroughRun: arg("--walkthrough-run") });
-    say(r);
-    process.exitCode = r.ok ? 0 : 1;
   } else {
-    console.error("usage: train.mjs publish [--dry-run] | verify --sha <sha> [--allow-owed] | build-check --sha <sha> --walkthrough-run <id>");
+    console.error("usage: train.mjs publish [--dry-run] | verify --sha <sha> [--allow-owed] | build-check --sha <sha> --walkthrough-run <id> [--allow-owed]");
     process.exitCode = 2;
   }
 }

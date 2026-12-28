@@ -42,7 +42,6 @@ export const acceptanceSeedHash = 'a2811007c551fad20e97b1db7ffb57acb604aa16404a7
 export const edgeCountsShown = `const all = selector => [...document.querySelectorAll(selector)];
 const text = selector => document.querySelector(selector)?.textContent ?? '';
 switch (state) {
-  case 'glance': return all('[data-role=glance-row-open]').filter(row => /[0-9]/.test(row.querySelector('[data-role=reading-number]')?.textContent ?? '')).length === 4;
   case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
   case 'quota-single': return text('.te-screen-title').includes(names.first)
     && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));
@@ -57,7 +56,14 @@ switch (state) {
 /** RetryNotice's `short` answers, English and Chinese, in the order of the source; `{at}` stands for the time, HH:mm. */
 export const retryAnswers = [
   ['No reply; try again', '没回应，请重试'],
+  ['Sends once started', '启动后发送'],
+  ['Sends after readings', '读数到了发送'],
+  ['Sends after check', '确认权限后发送'],
+  ['Not running; will send', '没运行，恢复后发送'],
+  ['Sends after check', '确认权限后发送'],
+  ['Sends after readings', '读数到了发送'],
   ['Retries on its own', '稍后自动重试'],
+  ['Reading…', '正在读取…'],
   ['Retries at {at}', '{at} 自动重试'],
   ['Hidden', '已隐藏'],
   ['Offline', '离线'],

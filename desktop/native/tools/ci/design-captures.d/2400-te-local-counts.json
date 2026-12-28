@@ -1,0 +1,31 @@
+{
+  "id": "2400-te-local-counts",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture2400LocalCounts",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "deck-counts-usage-silver-en-US.png",
+    "deck-counts-usage-silver-zh-CN.png",
+    "deck-counts-usage-black-en-US.png",
+    "deck-counts-usage-black-zh-CN.png",
+    "deck-counts-where-silver-en-US.png",
+    "deck-counts-where-silver-zh-CN.png",
+    "deck-counts-where-black-en-US.png",
+    "deck-counts-where-black-zh-CN.png",
+    "deck-counts-models-unsubscribed-silver-en-US.png",
+    "deck-counts-models-unsubscribed-silver-zh-CN.png",
+    "deck-counts-models-unsubscribed-black-en-US.png",
+    "deck-counts-models-unsubscribed-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}

@@ -287,6 +287,8 @@ type ConsentScope struct {
 	Keychain       *KeychainChoice      `json:"keychain" null:"coalesced"`
 	CleanupPending bool                 `json:"cleanupPending"`
 	Disabled       *ScopeDisabledReason `json:"disabledReason,omitempty" null:"coalesced"`
+	// HistoryKept reports recorded local usage that Remove would keep on this Mac.
+	HistoryKept bool `json:"historyKept,omitempty" null:"coalesced"`
 }
 
 type FirstRunUsage struct {
@@ -321,6 +323,7 @@ type ConsentGrantParams struct {
 	TextVersion      int                       `json:"consentTextVersion"`
 	Allow            []string                  `json:"allow"`
 	Deny             []string                  `json:"deny"`
+	StopHistory      []string                  `json:"stopHistory,omitempty" null:"coalesced"`
 	Forget           []string                  `json:"forget,omitempty" null:"coalesced"`
 	Keychain         map[string]KeychainChoice `json:"keychain,omitempty" null:"coalesced"`
 	// Partial (partialGrantV1) saves every tool that can be admitted; the receipt names the others.

@@ -69,8 +69,6 @@ extension CockpitWindowController {
         switch intent {
         case .detach: setAttached(false)
         case .putBack: setAttached(true)
-        case .shutterToggle:
-          toggleShutter()
         // F05: a dismissal from the blocked page can close a shown window or cancel its queued reopen.
         case .close: if shown || reopenAfterFreeze || !bridge.blocked, !closedThroughEntry() { closeAnimated() }
         case .pluginsEdit(let state):
@@ -264,12 +262,14 @@ extension CockpitWindowController {
   }
   public func updateScope(_ key:String) {
     guard key != scope, CockpitMemberScopes.isValidKey(key) else { return }
+    glanceOffset = nil
     scope=key; publishAppearance()
   }
-  public func selectScopeFromApp(_ key: String) {
+  public func selectScopeFromApp(_ key: String, glanceOffset: Int? = nil) {
     guard usesTE else { updateScope(key); return }
     guard CockpitMemberScopes.isValidKey(key) else { return }
     scope = key
+    self.glanceOffset = key == "all" ? glanceOffset : nil
     scopeRevision = (scopeRevision ?? 0) + 1
     publishAppearance()
   }
@@ -350,7 +350,8 @@ extension CockpitWindowController {
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
-                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, scopeRevision: scopeRevision, readersOffText: readersOffText)
+                              busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable,
+                              scopeRevision: scopeRevision, glanceOffset: glanceOffset, readersOffText: readersOffText)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
@@ -394,6 +395,10 @@ extension CockpitWindowController {
       delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
       visibilityChanged()
     } catch { degrade("appearance", error: error) }
+  }
+  public func endFailedPreview(at: Date) {
+    guard usesTE, web != nil, !ending, let raw = try? bridge.endFailedPreview(at: at) else { return }
+    delivery.send(raw, onRejected: { true })
   }
   /// #1756: open this tool's consent disclosure on the TE Deck (Glance's "Allow in the Deck").
   public func reviewConsent(_ tool: String) -> Bool {

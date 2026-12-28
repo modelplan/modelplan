@@ -173,7 +173,7 @@ import XCTest
         XCTAssertTrue(router.opensCard("b"))
     }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
-        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
+        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceMore(7), .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is
     /// closed only by an entry that closes everything.
     func testNoEntryShowsTheGlanceBesideTheDeckOrClosesAFarDeck() {
@@ -205,6 +205,7 @@ import XCTest
         switch scope {
         case nil: return "keep"
         case .all?: return "all"
+        case .allFromGlance(let offset)?: return "all from \(offset)"
         case .subscription(let id)?: return id
         }
     }
@@ -449,6 +450,37 @@ import XCTest
         XCTAssertTrue(entry.deckBecameVisible(display: nil), "an unknown display counts as this one")
         XCTAssertFalse(entry.glanceOpen)
         XCTAssertEqual(world.log.last, "closeGlance")
+    }
+    /// #3188: the router says when the Deck follows, so that a closing Glance leaves the keyboard alone. It says it also
+    /// when the Glance no longer counts as open (its movement may still run), and never for a close or for the Glance.
+    func testTheRouterSaysThatTheDeckFollows() {
+        let world = World(), entry = coordinator(world)
+        entry.performers.surfaceFollows = { world.log.append("follows") }
+        func log(_ press: TEEntry, _ display: CGRect) -> [String] {
+            world.log = []
+            entry.handle(press, display: display)
+            return world.log
+        }
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        XCTAssertEqual(log(.markClick, left), ["closeGlance"], "the Glance alone")
+        XCTAssertEqual(log(.widgetTile("a"), left), ["follows", "open(a)"], "while the Glance may still be on its way out")
+        XCTAssertEqual(log(.widgetTile("b"), left), ["follows", "select(b)"])
+        XCTAssertEqual(log(.menuOpenDeck, left), ["follows", "raise(keep)"])
+        XCTAssertEqual(log(.widgetTile("b"), left), ["closeDeck"])
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        XCTAssertEqual(log(.widgetTopKey, left), ["follows", "closeGlance", "open(all)"])
+        XCTAssertEqual(log(.markClick, right), ["glance(true)"], "Deck to Glance")
+        XCTAssertEqual(log(.glanceEscape, right), ["closeGlance"])
+        XCTAssertEqual(log(.widgetTile("a"), right), ["follows", "move(a)"])
+        XCTAssertEqual(log(.markClick, left), ["glance(true)"])
+        XCTAssertEqual(log(.markClick, right), ["closeGlance", "closeDeck"], "both close: nothing follows")
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        XCTAssertEqual(log(.glanceToDeck, left), ["follows", "expand(all)"])
+        XCTAssertEqual(log(.deckClose, left), ["closeDeck"])
+        XCTAssertEqual(log(.markClick, left), ["glance(false)"])
+        world.log = []
+        XCTAssertTrue(entry.deckBecameVisible(display: left), "a Deck that comes up by itself")
+        XCTAssertEqual(world.log, ["follows", "closeGlance"])
     }
     /// G3: only the click that opens Glance anchors it; any other entry uses the mark where AppKit reports it now.
     func testD696GlanceAnchorsToTheRelocatedMarkOutsideTheClick() {

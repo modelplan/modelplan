@@ -137,11 +137,16 @@ func askCopilotModels(ctx context.Context, bin string) (json.RawMessage, []strin
 	if err != nil {
 		return nil, nil, errors.New("Copilot output unavailable")
 	}
-	if toolcli.Start(cmd) != nil {
+	stop, err := startRuntime(ctx, cmd, in, out)
+	if err != nil {
 		return nil, nil, codeError("runtime_missing", copilotNext("not_detected"))
 	}
-	markReadingDispatched(ctx)
-	defer func() { _ = in.Close(); _ = out.Close(); _ = toolcli.Finish(cmd) }()
+	defer func() {
+		stop()
+		_ = in.Close()
+		_ = out.Close()
+		_ = toolcli.Finish(cmd)
+	}()
 	raw, models, err := copilotRPC(ctx, out, in, true)
 	if err == nil && len(raw) > 0 {
 		// The quota answered: a deadline that expires during the optional models.list stage only costs the
@@ -168,7 +173,7 @@ func copilotRPC(ctx context.Context, out io.Reader, in io.Writer, withModels boo
 	r := bufio.NewReader(io.LimitReader(out, 4*nativeMaxBody))
 	call := func(id int, method string) (json.RawMessage, int, error) {
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": map[string]any{}})
-		if _, err := fmt.Fprintf(in, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+		if _, err := fmt.Fprintf(runtimeWriter{ctx, in}, "Content-Length: %d\r\n\r\n%s", len(body), body); err != nil {
 			return nil, 0, codeError("rpc_error", "Copilot request failed")
 		}
 		for n := 0; n < 32; n++ {
@@ -336,23 +341,25 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 			if p := finite(q.Remaining, 0, 100); p != nil {
 				used := 100 - *p
 				w.UsedPercent = &used
-			} else if w.Requests.Used != nil {
-				used := float64(*q.Used) / float64(*q.Limit) * 100
-				w.UsedPercent = &used
 			}
-			// A seat above its allowance (350/300) is 100% plus an honest overrun, never 117%.
-			if w.UsedPercent != nil && *w.UsedPercent > 100 {
-				hundred := 100.0
-				w.UsedPercent = &hundred
+			if w.Requests.Used != nil {
+				// An exhausted counter wins. Otherwise keep the reported share alone
+				// when the two readings disagree at display precision.
+				counted := min(100, float64(*q.Used)/float64(*q.Limit)*100)
+				if *q.Used >= *q.Limit || w.UsedPercent == nil {
+					w.UsedPercent = &counted
+				} else if *round1(100 - counted) != *round1(100 - *w.UsedPercent) {
+					w.Requests = nil
+				}
 			}
 			var over float64
-			if w.Requests.Used != nil && *w.Requests.Used > *q.Limit {
-				over = float64(*w.Requests.Used - *q.Limit)
+			if q.Used != nil && *q.Used > *q.Limit {
+				over = float64(*q.Used - *q.Limit)
 			}
 			if o := finite(q.Overage, 0, math.MaxFloat64); o != nil && *o > over {
 				over = *o
 			}
-			if over > 0 {
+			if over > 0 && w.Requests != nil {
 				w.Requests.Over = &over
 			}
 			w.OverageAllowed = q.OverageAllowed

@@ -16,7 +16,7 @@ import (
 // Original implementation; schema evidence from CodexBar ee890b5 and Token
 // Monitor e1c393c (MIT), Tokscale 669fdae (MIT). See docs/minimax-quota.md.
 var minimaxHosts = map[string]string{"international": "https://api.minimax.io", "china": "https://api.minimaxi.com"}
-var minimaxReader = &nativeReader{Name: "MiniMax", Regions: []string{"international", "china"}, KeyEnv: "MINIMAX_CODING_API_KEY", Fetch: fetchMiniMax}
+var minimaxReader = &nativeReader{Name: "MiniMax", Regions: []string{"international", "china"}, KeyEnv: "MINIMAX_CODING_API_KEY", Fetch: fetchMiniMax, AttemptRecorded: true}
 
 const miniMaxCurrentPath = "/v1/token_plan/remains"
 const miniMaxLegacyPath = "/v1/api/openplatform/coding_plan/remains"

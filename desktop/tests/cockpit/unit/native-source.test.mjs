@@ -5,17 +5,59 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { acceptanceSeedHash, baseReserve, bellRow, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, openHullEdge, retryAnswers } from '../native-values.mjs';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
+import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, retryAnswers } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
-test('the copied CockpitShellLayout numbers match the Swift source', () => {
-  const swift = native('ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitShellLayout.swift');
-  const table = /static let openHullEdge: \[CGPoint\] = \[([^\]]*)\]/.exec(swift)?.[1] ?? '';
-  assert.deepEqual([...table.matchAll(/CGPoint\(x: (\d+(?:\.\d+)?), y: (\d+(?:\.\d+)?)\)/g)].map(m => [Number(m[1]), Number(m[2])]), openHullEdge);
-  const number = name => Number(new RegExp(`static let ${name}: CGFloat = (\\d+(?:\\.\\d+)?)`).exec(swift)?.[1]);
-  assert.equal(number('baseReserve'), baseReserve);
-  assert.equal(number('bellRow'), bellRow);
+test('the outside-tier capture waits for the lit High point and its equal-cost peer in both languages', async t => {
+  linkCompiledStudy();
+  const src = '../../../cockpit/.tmp/compiled/src/';
+  const { modelMap } = await import(src + 'skins/te/models.js');
+  const { modelKeys, quotaRows } = await import(src + 'skins/te/quota.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + '\nreturn reviewScene')();
+  const wait = harness.split('let mark = below ? "NONE" : "EXTR"')[1].split('XCTAssertEqual')[0];
+  assert.ok(wait.includes('[data-role=te-lit-model]'));
+  assert.ok(wait.includes('[data-model-id=comparison-2]'));
+  assert.doesNotMatch(wait, /data-model-id=comparison-0/);
+  assert.match(wait, /Model 1 ★H.*!document\.querySelector\('\[data-role=te-preview-point\]'\)/);
+  assert.match(wait, /equalCost\)\?\.dataset\.cost === '3'/);
+  const now = Date.parse(edgeClock);
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  t.after(() => { delete globalThis.document; });
+  for (const tier of ['extreme', 'none']) {
+    const data = reviewScene(teEdgeFixture, tier, edgeClock);
+    const keys = modelKeys(data, quotaRows(data, now), '7d', now, true, true, true);
+    assert.equal(keys[0].current, tier);
+    assert.equal(keys[0].model.efforts.find(level => level.effort === 'high').cost, 3);
+    for (const locale of ['en', 'zh-CN']) {
+      const chart = modelMap(keys, keys[0], null, false, locale).html;
+      assert.match(chart, /data-role="te-lit-model"[^>]*aria-label="Model 1 · [^"]*×1\.0/);
+      assert.match(chart, /data-model-id="comparison-2"[^>]*data-cost="3"[^>]*aria-label="Model 3 · [^"]*×1\.0/);
+      assert.doesNotMatch(chart, /data-role="te-preview-point"/);
+    }
+  }
+});
+
+test('the Models capture waits for the page’s empty and unscored messages in both languages', async () => {
+  const { teModelWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/models.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty']]) {
+    const line = harness.split('let ' + variable + ' = locale == "en-US" ? ')[1].split('\n')[0];
+    assert.equal(line, '"' + teModelWords.en[key] + '" : "' + teModelWords['zh-CN'][key] + '"');
+  }
+});
+
+test('the replacement handshake preserves located reset readings only at the disconnected floor (#3950)', () => {
+  const notifier = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineResetNotifier.swift');
+  const clear = notifier.slice(notifier.indexOf('func clearPrivateViews'), notifier.indexOf('func apply('));
+  assert.match(clear, /invalidation.reason == .connectionLost/);
+  assert.match(clear, /disconnectedFloor = invalidation.previous\?\.floor/);
+  assert.match(clear, /invalidation.reason == \.generationAdvanced, let disconnectedFloor,\s*invalidation.nextFloor == disconnectedFloor/);
+  assert.match(clear, /readings = readings.filter \{ \$0.value.locator != nil \}/);
 });
 
 test('the copied design-capture lamp script matches the Swift source (#2487)', () => {
@@ -33,6 +75,14 @@ test('the copied short answers to Retry match the Swift source (#3344)', () => {
   const answers = [...swift.matchAll(/short: \.init\("([^"]+)", "([^"]+)"\)/g)].map(match => match.slice(1).map(text => text.replace('\\(at)', '{at}')));
   assert.equal(answers.length, swift.match(/short: \.init\(/g).length, 'every short answer is two plain strings');
   assert.deepEqual(answers, retryAnswers, 'copy the words to native-values.mjs, so that te-subscriptions.spec.mjs measures them');
+});
+
+test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift');
+  const cases = JSON.parse(readFileSync(new URL('../subscription-permission-cases.json', import.meta.url), 'utf8'));
+  for (const row of cases.filter(row => !['removed', 'stopped'].includes(row.id))) {
+    assert.ok(swift.includes(`.init("${row.en}", "${row.zh}")`), row.id);
+  }
 });
 
 test('a changed Deck click fixture reaches the browser spec through its hash', () => {

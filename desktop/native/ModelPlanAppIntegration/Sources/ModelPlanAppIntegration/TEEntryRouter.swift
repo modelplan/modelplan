@@ -15,9 +15,13 @@ enum TEEntry: Equatable {
     case markClick
     /// Open Full Panel in a menu, the open shortcut and opening the running app again: these only ever open.
     case menuOpenDeck
+    /// A notification selects its page even when the Deck already shows another subscription.
+    case noticeDeck(TEDeckScope)
     case menuOpenGlance, menuClose
     /// The Glance's full panel key, or ⌘↩ in the Glance.
     case glanceToDeck
+    /// The overflow row stands at the index of the first omitted subscription.
+    case glanceMore(Int)
     /// A row of the Glance.
     case glanceOpenMember(String)
     /// The Glance was pulled down past the tear-off distance and let go.
@@ -56,7 +60,7 @@ enum TEEntry: Equatable {
 enum TEEntryOrigin: Equatable { case mark, widget }
 
 /// The Deck's selection; nil in a decision or an effect keeps the Deck's current one.
-enum TEDeckScope: Equatable { case all, subscription(String) }
+enum TEDeckScope: Equatable { case all, allFromGlance(Int), subscription(String) }
 
 /// What is open, seen from the display of the press.
 struct TEOpenSurfaces: Equatable {
@@ -110,6 +114,14 @@ enum TEEntryEffect: Equatable {
     /// The Deck stays as it is and shows other content.
     case selectInDeck(scope: TEDeckScope)
     case closeDeck
+
+    /// #3188: the entry asks for the Deck with this effect, so the keyboard is the Deck's from here on.
+    var asksForDeck: Bool {
+        switch self {
+        case .expandGlance, .openDeck, .moveDeck, .raiseDeck, .selectInDeck: return true
+        case .showGlance, .closeGlance, .closeDeck: return false
+        }
+    }
 }
 
 /// #2624, the one decision: which surface opens, with what, and where. Two rules: a look (pointing at the widget, the
@@ -140,7 +152,9 @@ enum TESurfaceRule {
             if covered { return raise(scope) }
             return open.content == scope ? .nothing : deck(scope, .unmoved)
         case .menuOpenDeck: return opening(nil, open)
+        case .noticeDeck(let scope): return opening(scope, open)
         case .glanceToDeck: return open.glance ? opening(.all, open) : nil
+        case .glanceMore(let offset): return open.glance ? opening(.allFromGlance(offset), open) : nil
         case .glanceOpenMember(let id): return open.glance ? opening(.subscription(id), open) : nil
         case .glanceTearOff: return open.glance ? deck(nil, .whereReleased) : nil
         case .menuOpenGlance:
@@ -203,6 +217,9 @@ enum TESurfaceRule {
     func closeAtOnce()
     /// Glance becomes the Deck: it leaves without its own close motion (the Deck's open motion takes over).
     func handOffToDeck()
+    /// #3188: another ModelPlan surface was asked to open and follows. The keyboard is its own, however late it appears:
+    /// a close of the Glance, running or still to come, brings no other app forward.
+    func surfaceFollows()
     /// Glance went away by itself (click-away, Esc, its display removed): the coordinator forgets it.
     var onClosed: (() -> Void)? { get set }
 }
@@ -229,6 +246,9 @@ enum TESurfaceRule {
     struct Performers {
         var showGlance: @MainActor (_ offersDeck: Bool, _ display: CGRect?) -> Void = { _, _ in }
         var closeGlance: @MainActor () -> Void = {}
+        /// #3188: the Deck is asked for (or came up by itself). Told whether or not the Glance counts as open here: one
+        /// that is still closing must not decide about the keyboard alone.
+        var surfaceFollows: @MainActor () -> Void = {}
         var expandGlance: @MainActor (TEDeckScope?, _ display: CGRect?) -> Void = { _, _ in }
         var openDeck: @MainActor (TEDeckScope?, _ point: CGPoint?, _ display: CGRect?) -> Void = { _, _, _ in }
         var moveDeck: @MainActor (TEDeckScope?, _ display: CGRect?) -> Void = { _, _ in }
@@ -281,6 +301,7 @@ enum TESurfaceRule {
     @discardableResult
     func deckBecameVisible(display: CGRect?) -> Bool {
         guard glanceOpen, glanceDisplay == nil || display == nil || glanceDisplay == display else { return false }
+        performers.surfaceFollows()
         if running { queued.append((.glanceDismiss, glanceDisplay, nil)); return true }
         glanceDidClose()
         performers.closeGlance()
@@ -337,6 +358,7 @@ enum TESurfaceRule {
             case .raiseDeck, .selectInDeck: break
             }
         }
+        if effects.contains(where: \.asksForDeck) { performers.surfaceFollows() }
         for effect in effects {
             switch effect {
             case .showGlance(let offers): performers.showGlance(offers, display)
