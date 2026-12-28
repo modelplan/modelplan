@@ -9,12 +9,12 @@ import QuartzCore
 /// first; everything else reaches the content as usual.
 @MainActor final class TEGlancePanel: NSPanel {
     var onKey: ((NSEvent) -> Bool)?
+    var onDismiss: (() -> Void)?
     var onDrag: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    /// ghglm-1704-3: AppKit offers a ⌘-key to the key window's performKeyEquivalent and then to the main menu before
-    /// sendEvent. While Settings is open the app menu's "Close Window" (⌘W) would take it and close the panel behind the
-    /// entry state machine's back. Glance's own ⌘-keys go to its owner first, as the Deck's panel does.
+    override func performClose(_ sender: Any?) { onDismiss?() }
+    /// Glance's ⌘-keys go to its owner before the main menu.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.modifierFlags.contains(.command), onKey?(event) == true { return true }
         return super.performKeyEquivalent(with: event)
@@ -388,7 +388,7 @@ extension TEGlanceContent {
             environment.route(.glanceEscape); return true
         }
         if flags == .command, event.keyCode == 36 || event.keyCode == 76 { environment.route(.glanceToDeck); return true }
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" { environment.route(.glanceDismiss); return true }
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" { dismiss(); return true }
         return false
     }
 
@@ -459,6 +459,9 @@ extension TEGlanceContent {
         CATransaction.commit()
     }
 
+    private func dismiss() {
+        if isVisible { environment.route(.glanceDismiss) }
+    }
     /// A press anywhere but Glance and the mark closes it (through the state machine).
     func press(_ event: NSEvent) {
         guard isVisible else { return }
@@ -515,6 +518,7 @@ extension TEGlanceContent {
         container.addSubview(body); container.addSubview(contentHost)
         panel.contentView = container
         panel.onKey = { [weak self] event in self?.key(event) ?? false }
+        panel.onDismiss = { [weak self] in self?.dismiss() }
         panel.onDrag = { [weak self] event in self?.dragEvent(event) ?? false }
         self.panel = panel
         shadow = TEOuterShadowPanel()

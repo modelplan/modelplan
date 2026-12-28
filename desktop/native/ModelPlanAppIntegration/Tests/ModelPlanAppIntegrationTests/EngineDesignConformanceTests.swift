@@ -103,7 +103,7 @@ import ModelPlanEngineClient
         dock.close();restarted.composition.dock.close()
     }
     /// The widget and status menus leave placement to the Deck; the standard app menu
-    /// (shown only while Settings is open) carries Settings, Close Window and Quit with their shortcuts.
+    /// carries About, Settings, Close and Quit with their shortcuts.
     func testWidgetAndStatusMenusOfferResetPositionAndTheAppMenuHasCloseWindow() async throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }
@@ -116,9 +116,11 @@ import ModelPlanEngineClient
         XCTAssertFalse(status.items.contains { $0.title == "Reset Position" })
         let application=try XCTUnwrap(entry.applicationMenu.items.first?.submenu)
         let close=try XCTUnwrap(application.items.first { $0.keyEquivalent == "w" })
-        XCTAssertEqual(close.title,"Close Window")
+        XCTAssertEqual(application.items.filter { !$0.isSeparatorItem }.map(\.title), ["About ModelPlan", "Settings…", "Close", "Quit ModelPlan"])
+        XCTAssertEqual(close.title,"Close")
         try await store.update { $0.language = .chinese };await entry.prepare()
-        XCTAssertEqual(close.title,"关闭窗口","the app menu follows the app language")
+        XCTAssertEqual(close.title,"关闭","the app menu follows the app language")
+        XCTAssertEqual(application.items.filter { !$0.isSeparatorItem }.map(\.title), ["关于 ModelPlan", "设置…", "关闭", "退出 ModelPlan"])
         try await store.update { $0.language = .english };await entry.prepare()
         XCTAssertEqual(close.keyEquivalent,"w");XCTAssertEqual(close.action,#selector(NSWindow.performClose(_:)))
         XCTAssertTrue(application.items.contains { $0.keyEquivalent == "q" && $0.action == #selector(NSApplication.terminate(_:)) })

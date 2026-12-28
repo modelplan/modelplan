@@ -5,7 +5,7 @@ import ModelPlanSettings
 import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
-/// The cockpit, widget and status menus: items, language and actions. No window or page is created.
+/// The Deck, widget, status and application menus. No window or page is created.
 @MainActor final class CockpitContextMenusTests: XCTestCase {
     /// performActionForItem sends the action through NSApp: without NSApplication.shared the items do nothing, which is
     /// what happened when this class ran alone (the CI selects the changed test classes; the full suite always had it).
@@ -14,6 +14,8 @@ import ModelPlanDock
 
     func testCockpitMenuItemsFollowTheAppLanguage() throws {
         let rows: [(SurfaceMenu, [String], [String])] = [
+            (.application, ["About ModelPlan", "Settings…", "Close", "—", "Quit ModelPlan"],
+             ["关于 ModelPlan", "设置…", "关闭", "—", "退出 ModelPlan"]),
             (.deck(moved: false), ["Open Glance", "Close", "—", "Settings…", "Help…"],
              ["打开速览", "关闭", "—", "设置…", "帮助…"]),
             (.deck(moved: true), ["Open Glance", "Put back under the menu bar", "Close", "—", "Settings…", "Help…"],
@@ -33,6 +35,12 @@ import ModelPlanDock
                 let update = DockMenuPresentationItem(title: expected.first)
                 component.replace(with: surface.items(language: language, actions: [:], update: update))
                 XCTAssertEqual(titles(component.menu), expected)
+                if case .application = surface {
+                    let commands = component.menu.items.filter { !$0.isSeparatorItem }
+                    XCTAssertEqual(commands.map(\.keyEquivalent), ["", ",", "w", "q"])
+                    XCTAssertTrue(commands.dropFirst().allSatisfy { $0.keyEquivalentModifierMask == .command })
+                    continue
+                }
                 if case .status = surface { continue }
                 XCTAssertTrue(component.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
             }

@@ -81,22 +81,13 @@ struct StatusNoticePresentation {
     private(set) var liveStatusMenu: NSMenu?
     /// The Deck's range, kept across restarts.
     public let cockpitRange: CockpitRangeState
-    private lazy var applicationSettingsItem: NSMenuItem = {
-        let item = settingsHost.menuItem(title: "Settings…")
-        item.isEnabled = false
-        item.keyEquivalent = ""
-        return item
-    }()
-    private let applicationCloseItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-    /// D510: Command-M hides the cockpit like the close control (the cockpit panel answers performMiniaturize).
-    private let applicationMinimizeItem = NSMenuItem(title: "Close Deck", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-    private let applicationQuitItem = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    private lazy var applicationSettingsItem = settingsHost.menuItem(title: "")
     /// D635: the standard Window menu (Minimize, Zoom, Fill, Center, Move to <display>, Bring All to Front). The menu bar shows
     /// it only while this app is frontmost. Titles and the per-display items are refreshed each time it opens.
     private static let moveItemTag = 0x635
     /// D635: the displays the Move to items list (name, frame); a seam for tests.
     var displayList: @MainActor () -> [(name: String, frame: CGRect)] = { NSScreen.screens.map { ($0.localizedName, $0.frame) } }
-    private lazy var windowMinimizeItem = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "")
+    private lazy var windowMinimizeItem = NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     private lazy var windowZoomItem = NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
     private lazy var windowFillItem: NSMenuItem = { let item = NSMenuItem(title: "Fill", action: #selector(windowFill(_:)), keyEquivalent: ""); item.target = self; return item }()
     private lazy var windowCenterItem: NSMenuItem = { let item = NSMenuItem(title: "Center", action: #selector(windowCenter(_:)), keyEquivalent: ""); item.target = self; return item }()
@@ -164,19 +155,36 @@ struct StatusNoticePresentation {
     private(set) lazy var applicationMenu: NSMenu = {
         let root = NSMenu()
         let application = NSMenuItem(title: "ModelPlan", action: nil, keyEquivalent: "")
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        submenu.addItem(applicationSettingsItem)
-        submenu.addItem(applicationCloseItem)
-        submenu.addItem(applicationMinimizeItem)
-        submenu.addItem(.separator())
-        submenu.addItem(applicationQuitItem)
-        application.submenu = submenu
+        application.submenu = applicationCommands
         root.addItem(application)
         let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
         window.submenu = applicationWindowMenu
         root.addItem(window)
         return root
+    }()
+    private lazy var applicationCommands: NSMenu = {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let surface = SurfaceMenu.application
+        let language = composition.latestSettings?.effective.language ?? .fallback
+        for (key, row) in zip(surface.keys, surface.items(language: language, actions: [:])) {
+            guard let title = row.title else { menu.addItem(.separator()); continue }
+            let item: NSMenuItem
+            switch key {
+            case .settings:
+                item = applicationSettingsItem
+                item.title = title
+                item.isEnabled = settingsAvailable
+            case .about:
+                item = NSMenuItem(title: title, action: #selector(showAbout), keyEquivalent: row.keyEquivalent)
+                item.target = self
+            default:
+                item = NSMenuItem(title: title, action: row.selector, keyEquivalent: row.keyEquivalent)
+                item.target = row.target
+            }
+            menu.addItem(item)
+        }
+        return menu
     }()
     private var statusMenuComponent: DockStatusMenu?
     let noticeIndicator = DockNoticeIndicatorView(frame: .zero)
@@ -2157,15 +2165,13 @@ struct StatusNoticePresentation {
         let cleared = composition.provider.dockContent.status == .cleared
         if cleared { LivePrivateMenus.scrub(menu) }
         let available = !lifecyclePaused
-        let settingsTitle = EngineRowsText.settings.value(language)
         // HIG: "Quit AppName" and "About AppName" in a menu bar extra's menu.
         let quitTitle = EngineRowsText.quit.value(language)
-        applicationSettingsItem.title = settingsTitle
+        for (key, item) in zip(SurfaceMenu.application.keys, applicationCommands.items) {
+            if let title = key.text { item.title = title.value(language) }
+        }
         applicationSettingsItem.isEnabled = settingsAvailable
         applicationSettingsItem.keyEquivalent = applicationSettingsItem.isEnabled ? "," : ""
-        applicationQuitItem.title = quitTitle
-        applicationCloseItem.title = EngineRowsText.closeWindow.value(language)
-        applicationMinimizeItem.title = EngineRowsText.closeCockpit.value(language)
         let showAvailability = ShowQuotaWidgetRequest.availability(paused: terminating,
             loaded: settings.editor.snapshot != nil, saving: settings.editor.isSaving || showRequestInFlight)
         // Owner HIG decision (11-06): one checkable item with a constant title. The checkmark

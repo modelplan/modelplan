@@ -7,6 +7,7 @@ enum SurfaceMenu {
     case deck(moved: Bool)
     case widget
     case status(hasUpdate: Bool)
+    case application
 
     enum Key {
         case update, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
@@ -38,6 +39,8 @@ enum SurfaceMenu {
             return [.openGlance] + (moved ? [.putBack] : []) + [.close, .separator, .settings, .help]
         case .widget:
             return [.size, .autoCollapse, .hideQuotaBar, .separator, .settings, .help]
+        case .application:
+            return [.about, .settings, .close, .separator, .quit]
         case .status(let hasUpdate):
             return (hasUpdate ? [.update, .separator] : []) + [
                 .openDeck, .openGlance, .showQuotaBar, .separator, .settings, .about, .help, .feedback, .separator, .quit
@@ -51,11 +54,21 @@ enum SurfaceMenu {
         keys.map { key in
             if key == .update, let update { return update }
             let title = key.text?.value(language)
+            if key == .quit {
+                return .init(title: title, keyEquivalent: "q", target: NSApplication.shared,
+                             selector: #selector(NSApplication.terminate(_:)))
+            }
             var id: String?
             var shortcut = ""
             switch self {
             case .deck: break
             case .widget: id = "dock.menu.\(key)"
+            case .application:
+                if key == .settings { shortcut = "," }
+                if key == .close {
+                    // A nil target sends Close through the front window's responder chain.
+                    return .init(title: title, keyEquivalent: "w", selector: #selector(NSWindow.performClose(_:)))
+                }
             case .status:
                 switch key {
                 case .openDeck: id = "status.openDeck"
@@ -64,9 +77,6 @@ enum SurfaceMenu {
                 case .settings: shortcut = ","
                 case .help: id = "status.help"
                 case .feedback: id = "status.sendFeedback"
-                case .quit:
-                    return .init(title: title, keyEquivalent: "q", target: NSApplication.shared,
-                                 selector: #selector(NSApplication.terminate(_:)))
                 default: break
                 }
             }

@@ -101,7 +101,7 @@ test('no native Deck, Glance or widget source asks for a hand pointer (#3302, #3
   }
 });
 
-test('the three surfaces use one menu definition and the former lists and labels are gone (#3303)', () => {
+test('the four surfaces use one menu definition and the former lists and labels are gone (#3303)', () => {
   const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
   const web = 'ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/';
   const root = new URL('../../../native/', import.meta.url);
@@ -117,6 +117,14 @@ test('the three surfaces use one menu definition and the former lists and labels
   assert.match(native(app + 'CommunityCockpitApplicationFactory.swift'), /SurfaceMenu\.deck\(moved: page\.isAwayFromMark\)/);
   assert.match(native(app + 'StaticDockPreviewHost.swift'), /SurfaceMenu\.widget\.items/);
   assert.match(native(app + 'EngineDockMenuApplication.swift'), /SurfaceMenu\.status\(hasUpdate: update != nil\)/);
+  const host = native(app + 'EngineDockMenuApplication.swift');
+  assert.match(host, /let surface = SurfaceMenu\.application/);
+  assert.match(host, /windowMinimizeItem = NSMenuItem\(.*keyEquivalent: "m"\)/);
+  assert.doesNotMatch(host + native(app + 'EngineRowsText.swift'), /Close Window|Close Deck|关闭窗口|applicationMinimizeItem|closeCockpit|closeWindow/);
+  assert.match(native(app + 'SurfaceMenu.swift'), /case \.application:\s*return \[\.about, \.settings, \.close, \.separator, \.quit\]/);
+  assert.match(native(web + 'CockpitWindowInput.swift'), /override func performClose[\s\S]*?onOwnedClose\?\(\)[\s\S]*?else if let onHideRequest \{ onHideRequest\(\) \}/);
+  assert.match(native(app + 'SurfaceMenu.swift'), /keyEquivalent: "w", selector: #selector\(NSWindow\.performClose\(_:\)\)/);
+  assert.match(native(app + 'TEGlanceWindow.swift'), /override func performClose\(_ sender: Any\?\) \{ onDismiss\?\(\) \}/);
   assert.doesNotMatch(native(app + 'TEEntryRouter.swift'), /\bmenuClose\b/);
   assert.doesNotMatch(native(app + 'SurfaceMenu.swift'), /SettingsText\(/);
 });

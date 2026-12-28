@@ -54,6 +54,8 @@ import ModelPlanSettings
         XCTAssertEqual(titles, ["Minimize", "Zoom", "Fill", "Center", "Move to Built-in Display", "Move to Studio Display", "Bring All to Front"])
         let byTitle = Dictionary(uniqueKeysWithValues: app.applicationWindowMenu.items.filter { !$0.isSeparatorItem }.map { ($0.title, $0) })
         XCTAssertEqual(byTitle["Minimize"]?.action, #selector(NSWindow.performMiniaturize(_:)))
+        XCTAssertEqual(byTitle["Minimize"]?.keyEquivalent, "m")
+        XCTAssertEqual(byTitle["Minimize"]?.keyEquivalentModifierMask, .command)
         XCTAssertEqual(byTitle["Zoom"]?.action, #selector(NSWindow.performZoom(_:)))
         XCTAssertEqual(byTitle["Bring All to Front"]?.action, #selector(NSApplication.arrangeInFront(_:)))
         XCTAssertEqual((byTitle["Move to Studio Display"]?.representedObject as? NSValue)?.rectValue, right)

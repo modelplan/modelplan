@@ -410,7 +410,7 @@ import ModelPlanWire
         let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
             timestamp: 0, windowNumber: 0, context: nil, characters: ",", charactersIgnoringModifiers: ",",
             isARepeat: false, keyCode: 43))
-        let command = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first)
+        let command = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
         XCTAssertEqual(command.title, "Settings…")
         XCTAssertTrue(command.target === app.settingsHost)
         let shown = expectation(description: "Command-comma opened the shared Settings host")

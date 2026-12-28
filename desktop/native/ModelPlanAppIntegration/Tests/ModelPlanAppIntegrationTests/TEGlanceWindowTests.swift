@@ -222,7 +222,7 @@ import XCTest
         glance.handOffToDeck()
     }
     /// ghglm-1704-3: with the app's own menu installed as the main menu (Settings open), ⌘W on the key Glance panel is
-    /// Glance's dismissal through the state machine; the menu's "Close Window" never closes the panel behind its back.
+    /// Glance's dismissal through the state machine. Choosing Close uses the same route.
     func testD695CommandWWithTheAppMenuInstalledRoutesGlanceDismiss() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("glance-cmdw-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -233,7 +233,8 @@ import XCTest
         addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
         await app.prepare()
         let close = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "w" })
-        XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)), "the app menu carries Close Window on ⌘W")
+        XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)), "the app menu carries Close on ⌘W")
+        XCTAssertEqual(close.title, "Close")
         let savedMenu = NSApp.mainMenu
         NSApp.mainMenu = app.applicationMenu
         addTeardownBlock { @MainActor in NSApp.mainMenu = savedMenu }
@@ -257,6 +258,16 @@ import XCTest
         }
         XCTAssertEqual(glance.phase, .open, "only the state machine's close closes Glance")
         XCTAssertTrue(panel.isVisible)
+        let menu = try XCTUnwrap(close.menu)
+        XCTAssertNil(close.target)
+        let count = routed.count
+        menu.performActionForItem(at: menu.index(of: close))
+        XCTAssertEqual(Array(routed.dropFirst(count)), [.glanceDismiss])
+        glance.close()
+        let closeDeadline = Date().addingTimeInterval(2)
+        while glance.phase != .hidden, Date() < closeDeadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(glance.phase, .hidden)
+        XCTAssertFalse(panel.isVisible)
         glance.handOffToDeck()
     }
     func testD695EndToEndMarkClickTwiceOpensAndClosesTheRealPanel() throws {

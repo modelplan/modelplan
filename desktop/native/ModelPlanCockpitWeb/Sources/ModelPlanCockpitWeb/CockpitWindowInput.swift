@@ -94,6 +94,7 @@ import ModelPlanTEShell
   var onOwnedClose: (() -> Void)?
   override func performClose(_ sender: Any?) {
     if deckInputOwned?() == true { onOwnedClose?() }
+    else if let onHideRequest { onHideRequest() }
     else { super.performClose(sender) }
   }
   override func sendEvent(_ event: NSEvent) {

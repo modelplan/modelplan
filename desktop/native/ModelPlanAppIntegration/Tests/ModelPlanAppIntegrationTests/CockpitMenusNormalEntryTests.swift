@@ -382,10 +382,49 @@ extension CommunityCockpitEntryTests {
             XCTAssertTrue(main.items.contains { $0.keyEquivalent == "," }, "Command-comma opens Settings")
             let close = try XCTUnwrap(main.items.first { $0.keyEquivalent == "w" }, "Command-W closes the window")
             XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)))
-            XCTAssertTrue(["Close Window", "关闭窗口"].contains(close.title), "Close Window is localized like the rest of the app menu")
+            XCTAssertTrue(["Close", "关闭"].contains(close.title), "Close is localized like the rest of the app menu")
             XCTAssertTrue(main.items.contains { $0.keyEquivalent == "q" }, "Command-Q quits")
-            newVisibleWindows(since: before, except: window).forEach { $0.close() }
+            let settings = try XCTUnwrap(entry.settingsHost.window)
+            XCTAssertNil(close.target, "Close follows the front window")
+            settings.makeKeyAndOrderFront(nil)
+            main.performActionForItem(at: main.index(of: close))
             try await waitUntil("closing Settings returns the app to an accessory") { NSApp.activationPolicy() == .accessory }
+            XCTAssertFalse(settings.isVisible)
+            XCTAssertTrue(window.isVisible, "the Deck behind Settings stays open")
+        }
+    }
+
+    @MainActor func testApplicationCloseItemRoutesToTheDeckWithAndWithoutPageInput() async throws {
+        try await withComposedCockpit(edition: .official) { entry, page, _ in
+            let window = try XCTUnwrap(page.window)
+            let menu = try XCTUnwrap(entry.applicationMenu.items.first?.submenu)
+            let close = try XCTUnwrap(menu.items.first { $0.keyEquivalent == "w" })
+            XCTAssertNil(close.target)
+            window.makeKeyAndOrderFront(nil)
+            let deck = try XCTUnwrap(page.deck as? NativeDeckMount)
+            func press(_ key: String, code: UInt16) throws {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
+                    charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+                XCTAssertTrue(deck.routeKey(event))
+            }
+            try press("?", code: 44)
+            try await waitUntil("the page owns the keyboard") { page.deckInputOwned }
+            let panel = try XCTUnwrap(window as? CockpitPanel)
+            let forward = try XCTUnwrap(panel.onOwnedClose)
+            var forwarded = 0
+            panel.onOwnedClose = { forwarded += 1; forward() }
+            defer { panel.onOwnedClose = forward }
+            menu.performActionForItem(at: menu.index(of: close))
+            XCTAssertEqual(forwarded, 1, "the menu sends Close to the input owner")
+            // Keyboard Help consumes Command-W and stays open until Escape.
+            try press("\u{1b}", code: 53)
+            try await waitUntil("Escape releases the keyboard") { !page.deckInputOwned }
+            XCTAssertTrue(window.isVisible)
+            XCTAssertFalse(page.isClosing)
+            menu.performActionForItem(at: menu.index(of: close))
+            try await waitUntil("the Deck closes") { !window.isVisible }
+            XCTAssertEqual(forwarded, 1, "the unowned Deck closes directly")
         }
     }
 
