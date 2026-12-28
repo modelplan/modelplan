@@ -76,12 +76,11 @@ extension CockpitWindowController {
     arriving = true
     runMotion(arrival.duration, step: { [weak self, weak panel] time in
       guard let panel else { return }
-      let progress = arrival.reduced ? time : Self.arrivalProgress(time)
+      let state = Self.arrivalFrame(arrival, destination: destination, time: time)
       if arrival.offset != .zero {
-        panel.setFrameOrigin(CGPoint(x: destination.minX + arrival.offset.x * (1 - progress),
-                                     y: destination.minY + arrival.offset.y * (1 - progress)))
+        panel.setFrameOrigin(state.frame.origin)
       }
-      panel.alphaValue = progress
+      panel.alphaValue = state.opacity
       #if MODELPLAN_TEST_ONLY_SPI
       self?.verificationArrivalFrame?(panel)
       #endif
@@ -90,6 +89,12 @@ extension CockpitWindowController {
       arrival.finished?()
       done()
     })
+  }
+
+  static func arrivalFrame(_ arrival: TEDeckArrival, destination: CGRect, time: CGFloat) -> (frame: CGRect, opacity: CGFloat) {
+    let progress = arrival.reduced ? time : arrivalProgress(time)
+    let frame = destination.offsetBy(dx: arrival.offset.x * (1 - progress), dy: arrival.offset.y * (1 - progress))
+    return (frame, progress)
   }
 
   /// The approved open curve (.3, .4, .15, 1). Solve the time axis before reading the opacity axis.

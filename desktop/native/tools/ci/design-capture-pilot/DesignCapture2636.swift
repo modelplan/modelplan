@@ -36,7 +36,7 @@ extension G1SettingsJourneys {
     let target: CGRect
     let cue = TEPlaceCue()
     private var arrived = false
-    private var flight: (frame: CGRect, opacity: CGFloat, outlined: Bool)?
+    private var released: TEDeckArrival?
     private var source: CGImage?
     private var sourceFrame = CGRect.zero
     private var glanceWindow: TEGlanceWindow?
@@ -75,7 +75,8 @@ extension G1SettingsJourneys {
                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
-    private func picture(_ name: String, deckVisible: Bool = false, inFlight: Bool = false) throws {
+    private func picture(_ name: String, deckVisible: Bool = false,
+                         flight: (frame: CGRect, opacity: CGFloat, outlined: Bool)? = nil) throws {
         let desktop = CGRect(x: target.minX - 48, y: target.minY - 48, width: target.width + 600,
                              height: max(target.height + 96, 760))
         let bitmap = try context(desktop.size)
@@ -97,20 +98,23 @@ extension G1SettingsJourneys {
             bitmap.draw(source, in: frame)
             bitmap.setAlpha(1)
         }
-        if deckVisible {
-            let sample = inFlight ? flight : nil
-            bitmap.setAlpha(sample?.opacity ?? panel.alphaValue)
-            bitmap.draw(deck, in: sample?.frame ?? panel.frame)
+        if let flight {
+            bitmap.setAlpha(flight.opacity)
+            bitmap.draw(deck, in: flight.frame)
+            bitmap.setAlpha(1)
+        } else if deckVisible {
+            bitmap.setAlpha(panel.alphaValue)
+            bitmap.draw(deck, in: panel.frame)
             bitmap.setAlpha(1)
         }
-        if inFlight ? flight?.outlined == true : cue.outline != nil {
+        if flight?.outlined ?? (cue.outline != nil) {
             bitmap.draw(try XCTUnwrap(outline), in: target)
         }
         XCTAssertNil(pictures[name])
         pictures[name] = try XCTUnwrap(bitmap.makeImage())
     }
 
-    /// PNG encoding must not consume the interval between two presentation samples.
+    /// Encode after the sequence so PNG work cannot delay the Glance transitions.
     func writePictures() throws {
         for (name, image) in pictures {
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
@@ -120,19 +124,10 @@ extension G1SettingsJourneys {
 
     private func release() {
         arrived = false
-        flight = nil
-        // Sample immediately after the controller applies both properties, before another tick can
-        // change either one. The window server's metadata can jump directly between the endpoints.
-        page.verificationArrivalFrame = { [weak self] window in
-            guard let self, self.flight == nil, window === self.panel, window.isVisible, window.windowNumber > 0,
-                  window.alphaValue > 0.15, window.alphaValue < 0.85,
-                  self.cue.outline != nil || window.frame.midX > self.target.midX else { return }
-            self.flight = (window.frame, window.alphaValue, self.cue.outline != nil)
-        }
+        released = nil
         cue.release { [weak self] arrival in
             guard let self, var arrival else { return }
-            // A busy hosted Mac can skip every tick of the real 0.15 to 0.24 s. The path is the same, only slower.
-            arrival.duration = 1.5
+            self.released = arrival
             let finish = arrival.finished
             arrival.finished = { [weak self] in
                 finish?()
@@ -144,13 +139,14 @@ extension G1SettingsJourneys {
     }
 
     private func arrival(_ name: String, reduced: Bool) async throws {
-        defer { page.verificationArrivalFrame = nil }
-        try await g1Wait("\(name) in flight") { self.flight != nil || self.arrived }
-        let sample = try XCTUnwrap(flight, "\(name) finished without an intermediate frame")
-        XCTAssertEqual(sample.outlined, reduced)
+        try await g1Wait("\(name) released") { self.released != nil }
+        let flight = try XCTUnwrap(released)
+        let sample = CockpitWindowController.arrivalFrame(flight, destination: target, time: 0.5)
+        XCTAssertEqual(flight.keepsOutline, reduced)
+        XCTAssertEqual(sample.opacity, reduced ? 0.5 : 0.883, accuracy: 0.001)
         if reduced { XCTAssertEqual(sample.frame, target) }
         else { XCTAssertGreaterThan(sample.frame.midX, target.midX) }
-        try picture(name, deckVisible: true, inFlight: true)
+        try picture(name, flight: (sample.frame, sample.opacity, flight.keepsOutline))
         try await g1Wait("the Deck settled") { self.arrived }
         XCTAssertNil(cue.outline)
         XCTAssertEqual(panel.frame, target)

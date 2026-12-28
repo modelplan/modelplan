@@ -1072,11 +1072,7 @@ struct StatusNoticePresentation {
     /// moves to another display.
     var cockpitOpenPoint: CGPoint?
     /// P2-50: the Glance while it becomes the Deck (`growFromGlance`).
-    private var pendingGlance: CockpitDeckPlacement.Entry?
-    private var releasedGlance: CockpitDeckPlacement.Entry? {
-        guard let frame = (teGlance as? TEGlanceWindow)?.releasedFrame else { return nil }
-        return .glanceReleased(frame)
-    }
+    var pendingGlance: CockpitDeckPlacement.Entry?
     /// #2624: the TE Deck's own display is the target of its put back and of the place its drag snaps to (D627's widget
     /// display stays the web cockpit's).
     func deckTookDisplay(_ display: CGRect) {
@@ -2043,7 +2039,7 @@ struct StatusNoticePresentation {
         guard usesTEMenuBar, !terminating else { return false }
         return !teEntry.handle(.deckClose).isEmpty
     }
-    private func teDisplay(at point: CGPoint?) -> CGRect? {
+    func teDisplay(at point: CGPoint?) -> CGRect? {
         point.flatMap { StatusItemAnchor.display(at: $0, in: statusDisplays())?.frame }
     }
     /// The display of the status item copy AppKit reports (the menu opened from it).
@@ -2102,66 +2098,7 @@ struct StatusNoticePresentation {
         return nil
     }
     private func makeTEEntry() -> TEEntryCoordinator {
-        var performers = TEEntryCoordinator.Performers()
-        let select: @MainActor (TEDeckScope?) -> Void = { [weak self] scope in if let scope { self?.selectTEDeckScope?(scope) } }
-        func middle(_ display: CGRect?) -> CGPoint? { display.map { CGPoint(x: $0.midX, y: $0.midY) } }
-        performers.showGlance = { [weak self] offers, display in
-            self?.placeCue.cancel()
-            self?.teGlance?.show(origin: .mark, offersDeck: offers, display: display); self?.refreshStatusTooltip() }
-        performers.closeGlance = { [weak self] in self?.teGlance?.close(); self?.refreshStatusTooltip() }
-        performers.surfaceFollows = { [weak self] in self?.teGlance?.surfaceFollows() }
-        performers.expandGlance = { [weak self] scope, display in
-            guard let self else { return }
-            // Read before Glance hands off: where it was let go, or where it stands (P2-50 rules 3 and 4).
-            let arrival = self.placeCue.pressed
-            let source = self.releasedGlance
-                ?? (self.teGlance as? TEGlanceWindow)?.placement.map { CockpitDeckPlacement.Entry.glanceExpand($0.frame) }
-            if arrival?.far == true { self.teGlance?.close() }
-            else { self.teGlance?.handOffToDeck() }
-            self.placeCue.release(scope: scope) { [weak self] arrival, scope in
-                guard let self else { return }
-                self.setDeckArrival?(arrival)
-                self.pendingGlance = source
-                defer { self.pendingGlance = nil }
-                self.showConsole(openPoint: middle(display))
-                select(scope)
-            }
-        }
-        performers.openDeck = { [weak self] scope, point, display in
-            // D881: an entry with a display and no press point is a menu's (its help entry too): it acts on that
-            // display, a detached Deck included. A press opens where it was made; the shortcut names neither.
-            guard let self else { return }
-            self.placeCue.release(scope: scope) { [weak self] arrival, scope in
-                self?.setDeckArrival?(arrival)
-                if point == nil, let display { self?.showConsole(menuDisplay: display) }
-                else { self?.showConsole(openPoint: point) }
-                select(scope)
-            }
-        }
-        performers.moveDeck = { [weak self] scope, display in
-            guard let self else { return }
-            // Pulled down here while the Deck stands on another display: it comes to where Glance was let go.
-            let source = self.releasedGlance
-            self.placeCue.release(scope: scope) { [weak self] arrival, scope in
-                guard let self else { return }
-                self.pendingGlance = source
-                defer { self.pendingGlance = nil }
-                self.setDeckArrival?(arrival)
-                self.moveDeck(to: middle(display))
-                select(scope)
-            }
-        }
-        // Minimised: restored; on another Space or behind a full-screen app: onto this one; never to another display.
-        performers.raiseDeck = { [weak self] scope in self?.placeCue.cancel(); self?.showConsole(); select(scope) }
-        performers.selectInDeck = { [weak self] scope in
-            guard let self else { return }
-            if self.placeCue.waiting {
-                self.placeCue.pendingScope = scope
-                return
-            }
-            self.placeCue.cancel()
-            select(scope)
-        }
+        var performers = placePerformers()
         performers.closeDeck = { [weak self] in
             self?.placeCue.cancel()
             self?.setDeckArrival?(nil)
@@ -2183,17 +2120,8 @@ struct StatusNoticePresentation {
                          closing: console.isClosing, content: self.teDeckScope?() ?? .all)
         }, now: { DispatchTime.now().uptimeNanoseconds / 1_000_000 })
     }
-    private func arrival(at widget: CGPoint?) -> TEDeckArrival? {
-        let glance = widget == nil ? (teGlance as? TEGlanceWindow)?.placement?.frame : nil
-        guard let point = widget ?? glance.map({ CGPoint(x: $0.midX, y: $0.maxY) }),
-              let landing = deckLanding?(point, glance) else { return nil }
-        guard teEntry.landsDeck(widget == nil ? .glanceToDeck : .widgetTopKey, display: teDisplay(at: point)) else { return nil }
-        return TEDeckArrival(landing: landing, point: point, glance: glance,
-                             reduced: composition.latestSettings?.effective.reduceMotion ?? false)
-    }
-
     /// #2624: a cell, row or key was pressed on a display the open Deck is not on: it comes to its place there.
-    private func moveDeck(to point: CGPoint?) {
+    func moveDeck(to point: CGPoint?) {
         if let console, let point {
             statusClickAnchor = nil
             cockpitActed = chooseTarget(.at(point, displays: statusDisplays()))

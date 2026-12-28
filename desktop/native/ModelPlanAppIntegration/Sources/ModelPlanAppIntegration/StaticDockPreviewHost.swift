@@ -77,38 +77,7 @@ public struct StaticDockGeometry {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-@MainActor private final class DockIgnitionButton: NSButton {
-    var placePress: ((Bool) -> Bool)?
-    private var trackingPlace = false
-    override func mouseDown(with event: NSEvent) {
-        guard isEnabled, placePress?(true) == true else { super.mouseDown(with: event); return }
-        trackingPlace = true
-        highlight(true)
-    }
-    override func mouseDragged(with event: NSEvent) {
-        guard trackingPlace else { super.mouseDragged(with: event); return }
-        if !bounds.contains(convert(event.locationInWindow, from: nil)) { cancelPlacePress() }
-    }
-    override func mouseUp(with event: NSEvent) {
-        guard trackingPlace else { super.mouseUp(with: event); return }
-        guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { cancelPlacePress(); return }
-        trackingPlace = false
-        highlight(false)
-        performClick(nil)
-    }
-    func cancelPlacePress() {
-        guard trackingPlace else { return }
-        trackingPlace = false
-        highlight(false)
-        _ = placePress?(false)
-    }
-    override func cancelOperation(_ sender: Any?) {
-        if trackingPlace { cancelPlacePress() } else { super.cancelOperation(sender) }
-    }
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        cancelPlacePress()
-        super.viewWillMove(toWindow: newWindow)
-    }
+@MainActor private final class DockIgnitionButton: DockPlaceButton {
     var onHelpFocusChanged: (() -> Void)?
     private var keyboardFocused = false
     private var assistiveFocused = false
@@ -353,8 +322,7 @@ struct DockHelpInteraction: Equatable {
     func pressIgnitionForChecks(_ value: Bool) { consoleButton.setPressedForChecks(value) }
     public var cockpitEntryEnabled = true {
         didSet {
-            consoleButton.isEnabled = cockpitEntryEnabled
-            if !cockpitEntryEnabled { consoleButton.cancelPlacePress() }
+            consoleButton.setEntryEnabled(cockpitEntryEnabled)
             guard oldValue != cockpitEntryEnabled else { return }
             if let presentation = edge.presentation { publishDockHelpSurface(presentation) }
             if !cockpitEntryEnabled { consoleButton.clearHelpFocus() }
@@ -1413,13 +1381,7 @@ struct DockHelpInteraction: Equatable {
         super.init()
         consoleButton.title = ""; consoleButton.isBordered = false; consoleButton.isTransparent = true
         consoleButton.target = self; consoleButton.action = #selector(ignitionPressed)
-        consoleButton.placePress = { [weak self] down in
-            guard let self, self.usesTEWidget, let press = self.teWidgetPlacePress else { return false }
-            let frame = self.ignitionScreenFrame
-            let point = frame.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
-            press(down ? point : nil)
-            return true
-        }
+        consoleButton.bindPlacePress(to: self)
         consoleButton.setAccessibilityIdentifier("dock.ignition")
         consoleButton.onHelpFocusChanged = { [weak self] in self?.publishDockHelpInteraction() }
         applyIgnitionLabel()
@@ -2007,9 +1969,7 @@ struct DockHelpInteraction: Equatable {
                                         edge: passPreferences.dockEdge, parameters: sliverParameters, scale: factor)
         }
         container.setFrameSize(dockView.frame.size)
-        consoleButton.isHidden = geometry.consoleButton == nil
-        if consoleButton.isHidden { consoleButton.cancelPlacePress() }
-        if let rect = geometry.consoleButton { consoleButton.frame = rect }
+        consoleButton.place(in: geometry.consoleButton)
         installIgnitionArt()
         let selected = nativeEdge(passPreferences.dockEdge)
         var nextGeometries = [selected: geometry], nextViews = [selected: dockView]
@@ -2460,9 +2420,7 @@ struct DockHelpInteraction: Equatable {
             if view.superview !== container { container.addSubview(view, positioned: .below, relativeTo: consoleButton) }
             container.setFrameSize(view.frame.size)
             let current = edgeGeometries[orientation] ?? geometry
-            consoleButton.isHidden = current.consoleButton == nil
-            if consoleButton.isHidden { consoleButton.cancelPlacePress() }
-            if let rect = current.consoleButton { consoleButton.frame = rect }
+            consoleButton.place(in: current.consoleButton)
             installIgnitionArt()
             content = container
         case .sliver:
