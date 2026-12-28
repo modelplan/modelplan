@@ -154,16 +154,6 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		return row
 	}
 	if m.left == nil {
-		if usd, ok := b.spentToday(m); ok {
-			paid := same(usdText(usd))
-			row.Tile, row.Value = wire.SurfaceTileAmount, paid
-			caption(text("今天", "today"))
-			row.Detail = row.Label
-			row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", row.Card.Today), runningWords(m))
-			said := plus(m.name, text("，按量付费", ", pay as you go"), runningWords(m))
-			row.SpokenPlain = &said
-			return row
-		}
 		row.Tile, row.Value, row.Emphasis, row.SpokenPlain = wire.SurfaceTileNothing, same("—"), wire.SurfaceEmphasisNone, nil
 		return row
 	}
@@ -240,7 +230,7 @@ func (b *builder) balanceKept(m member) bool {
 		(until == nil || until.After(b.in.Now))
 }
 
-// spentToday is what a pay-as-you-go account without a balance has used today.
+// Glance shows estimated spend only for the matching pay-as-you-go account.
 func (b *builder) spend(m member, amounts map[string]float64) rows.Text {
 	usd, ok := b.spent(m, amounts)
 	if !ok {
@@ -249,42 +239,12 @@ func (b *builder) spend(m member, amounts map[string]float64) rows.Text {
 	return same("$" + strings.TrimSuffix(strconv.FormatFloat(usd, 'f', 2, 64), ".00"))
 }
 
-func (b *builder) spentToday(m member) (float64, bool) {
-	return b.spent(m, b.in.SpentToday)
-}
-
 func (b *builder) spent(m member, amounts map[string]float64) (usd float64, ok bool) {
 	if !m.api() || m.account.SubscriptionRef == nil || m.old() {
 		return 0, false
 	}
 	usd, ok = amounts[*m.account.SubscriptionRef]
 	return usd, ok && usd >= 0 && !math.IsInf(usd, 0)
-}
-
-// usdText is an estimated spend in the words of the cockpit: "≈$3.4", from $100 whole dollars, from $1000 "≈$1.2k".
-func usdText(usd float64) string {
-	digits := func(v float64, n int) string {
-		if out := strconv.FormatFloat(v, 'g', n, 64); !strings.Contains(out, "e") {
-			return out
-		}
-		return strconv.FormatFloat(v, 'f', 0, 64)
-	}
-	switch thousands := usd / 1000; {
-	case usd == 0:
-		return "≈$0"
-	case usd < 0.01:
-		return "<$0.01"
-	case usd < 100:
-		return "≈$" + digits(usd, 2)
-	case usd < 999.5:
-		return "≈$" + strconv.FormatFloat(math.Round(usd), 'f', 0, 64)
-	case thousands < 100:
-		return "≈$" + digits(thousands, 2) + "k"
-	case thousands < 999.5:
-		return "≈$" + digits(thousands, 3) + "k"
-	default:
-		return "≈$" + digits(thousands/1000, 2) + "M"
-	}
 }
 
 // twinWords tell the subscriptions of one provider apart, by member: the user's own name, else the first word of the plan
@@ -361,8 +321,6 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	}
 	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {
 		c.Balance = same(rows.Money(*m.account.Credits, false))
-	} else if m.api() && m.left == nil {
-		c.Today, c.SevenDays = b.spend(m, b.in.SpentToday), b.spend(m, b.in.SpentSevenDays)
 	}
 	if m.left != nil {
 		// Each window is judged by its own verdict: one can be kept while another is current, and the member then reads as
@@ -422,9 +380,6 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 		s.State = text("读不到额度", "quota can't be read")
 	case m.api() && said == nil:
 		s.State = text("按量付费", "pay as you go")
-		if c.Today != (rows.Text{}) {
-			s.Value = wordf("今天 %s", "today %s", c.Today)
-		}
 		if c.Balance != (rows.Text{}) {
 			s.Value = wordf("余额 %s", "balance %s", c.Balance)
 		}

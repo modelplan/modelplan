@@ -82,7 +82,7 @@ func TestEveryStateOfATileIsStated(t *testing.T) {
 		{"kept after a failure, the user must act", kept(one(week(34, 4*day)), rows.CodeLoginExpired), nil, "kept: , 旧, 34%, -, question, 5 grey act", "kept: , old, 34%, -, question, 5 grey act"},
 		{"wallet", wallet, nil, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
 		{"wallet kept after a failure", keptWallet, nil, "kept: , 旧, $18.46, -, question, - grey act", "kept: , old, $18.46, -, question, - grey act"},
-		{"spent today", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: 1, 今天, ≈$3.4/今天, -, none, -", "amount: 1, today, ≈$3.4/today, -, none, -"},
+		{"spend without a balance", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "nothing: 1, , —, -, none, - grey", "nothing: 1, , —, -, none, - grey"},
 		{"a balance comes before what was spent", wallet, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
 		{"another account's spend", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000002": 3.4} }, "nothing: 1, , —, -, none, - grey", "nothing: 1, , —, -, none, - grey"},
 		{"reading", sub{tool: "codex", unread: true}, nil, "reading: , 读取中, , -, none, - grey dimmed", "reading: , Reading, , -, none, - grey dimmed"},
@@ -269,15 +269,6 @@ func TestAKeptTileAsksExactlyWhereTheUserMustAct(t *testing.T) {
 			if failure := project(kept).Rows[0].Accounts[0].LastFailure; failure == nil || (rows.Describe(failure.Code).Class == rows.ClassUserMustAct) != want {
 				t.Errorf("%s %s: the class table says otherwise: %+v", tool, code, failure)
 			}
-		}
-	}
-}
-
-func TestSpendIsWrittenAsInTheCockpit(t *testing.T) {
-	for usd, want := range map[float64]string{0: "≈$0", 0.004: "<$0.01", 0.052: "≈$0.052", 3.4: "≈$3.4", 12.34: "≈$12", 99.7: "≈$100", 123.6: "≈$124",
-		999.6: "≈$1k", 1234: "≈$1.2k", 123400: "≈$123k", 1234000: "≈$1.2M"} {
-		if got := usdText(usd); got != want {
-			t.Errorf("%v: %s, want %s", usd, got, want)
 		}
 	}
 }

@@ -336,7 +336,7 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
  // the first as its heading. Text only; it never takes pointer events.
  const tip=node('div','mfd-tip');tip.hidden=true;tip.setAttribute('role','tooltip');screen.append(tip);
  const hideTip=()=>{tip.hidden=true;tip.replaceChildren();};
- screen.onpointerover=e=>{const source=(e.target as Element).closest?.('[data-tip]');if(!source||!page.contains(source)){hideTip();return;}
+ const showTip=(source:Element,clientX?:number)=>{
   const lines=(source.getAttribute('data-tip')??'').split('\n').filter(Boolean);if(!lines.length){hideTip();return;}
   tip.replaceChildren(...lines.map((line,i)=>node('span',i?'':'h',line)));tip.hidden=false;
   const box=screen.getBoundingClientRect(),r=source.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
@@ -345,12 +345,20 @@ export function mountPrototypeDeck(root:HTMLElement,onScope?:(key:string)=>boole
   // the tip goes just below it (above it when nothing fits below), at the pointer's side.
   // Another row-wide source (an alert line above the totals row) must not land on that headline either: the candidates are
   // below the row, above it, then over the row itself; the first one that is clear of the headline and inside the screen wins.
-  if(r.width>box.width*.6){left=Math.min(Math.max(0,e.clientX-box.left),Math.max(0,box.width-w));
+  if(r.width>box.width*.6){left=Math.min(Math.max(0,(clientX??r.left)-box.left),Math.max(0,box.width-w));
    const head=source.matches('.ov-top')?null:page.querySelector('.ov-top')?.getBoundingClientRect(),clear=(y:number)=>!head||y+box.top+h<=head.top||y+box.top>=head.bottom;
    const spots=[r.bottom-box.top+4,r.top-box.top-4-h,r.top-box.top];
    top=spots.find(y=>y>=0&&y+h<=box.height&&clear(y))??spots.find(clear)??spots[0];top=Math.max(0,top);}
   tip.style.left=left+'px';tip.style.top=top+'px';};
- screen.onpointerleave=hideTip;
+ const focusedChip=()=>page.querySelector('.pill.rc[data-tip]:focus');
+ const restoreTip=()=>{const source=focusedChip();if(source)showTip(source);else hideTip();};
+ screen.onpointerover=e=>{
+  const source=(e.target as Element).closest?.('[data-tip]');
+  if(source&&page.contains(source))showTip(source,e.clientX);else restoreTip();
+ };
+ screen.onpointerleave=restoreTip;
+ screen.addEventListener('focusin',restoreTip);
+ screen.addEventListener('focusout',e=>{if((e.target as Element).matches('.pill.rc[data-tip]'))hideTip();});
  // Public projection only: v1.1 charts, rankings and full session lists are
  // absent, not populated with the prototype's fixture numbers.
  // 时间 list from the admitted last-seen sessions only (CKP-MFD-23, bounded v1 part). The producer reports
