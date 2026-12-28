@@ -2186,11 +2186,11 @@ struct StatusNoticePresentation {
                              reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
                              help: (() -> Void)?, feedback: @escaping () -> Void,
                              update: DockMenuPresentationItem? = nil, recovering: Bool = false,
-                             failure: SettingsText? = nil, answer: SettingsText? = nil,
+                             failure: SettingsText? = nil, answer: DockMenuPresentationItem? = nil,
                              retry: (() -> Void)? = nil) -> [DockMenuPresentationItem] {
         func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
         var items: [DockMenuPresentationItem] = []
-        if !recovering, let answer { items.append(.init(title: answer.value(language))) }
+        if !recovering, let answer { items.append(answer) }
         if let update { items += [update, .init(title: nil)] }
         if recovering {
             let message = failure ?? (retry == nil ? EngineRowsText.paused : EngineRowsText.waitingForFresh)
@@ -2331,6 +2331,12 @@ struct StatusNoticePresentation {
         // shows the stored switch (the same one as Settings); choosing it toggles show/hide.
         // While Settings load or save the item stays put and is only disabled.
         let widgetShown = settings.editor.snapshot?.preferences.showDock ?? false
+        let english = language == .english
+        let content = composition.provider.dockContent
+        let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
+        let problem = diagnosticMenuItem(language: language, admitted: admitted, history: providerReadHistory,
+                                         onlyWithAnswer: usesTEMenuBar, unavailable: unavailableMemberRefreshes,
+                                         openDiagnostics: openDiagnostics)
         if usesTEMenuBar {
             return Self.teStatusMenu(language: language,
                 deck: available && cockpitEntryEnabled ? { [weak self] in
@@ -2360,15 +2366,13 @@ struct StatusNoticePresentation {
                 update: teUpdateMenuItem(language: language),
                 recovering: lifecyclePaused,
                 failure: menuFailure,
-                answer: scopeConsentEntry.controller.retryNotice(tool: ScopeConsentController.everyTool)?.text,
+                answer: problem,
                 retry: canRetry ? { [weak self] in self?.refreshRows() } : nil)
         }
 
-        let english = language == .english
         func label(_ en: String, _ zh: String) -> String { english ? en : zh }
         let showTitle = EngineRowsText.showQuotaWidget.value(language)
         var menuItems: [DockMenuPresentationItem] = []
-        let content = composition.provider.dockContent
         // MENU-50 (WP-09), top to bottom: the range selector; a grey line with the range's total across every
         // subscription; one problem line when there is one; then the fixed items.
         let range = cockpitRange.value
@@ -2387,44 +2391,14 @@ struct StatusNoticePresentation {
                                           now: composition.currentDate(), language: language) {
             menuItems.append(.init(title: alert, accessibilityID: "status.alert"))
         }
-        // Some reader failures publish an admitted provider row without any
-        // account. Such failures still need the same Diagnostics action.
-        var diagnosticFacts = (content.menuRows + content.dockRows).compactMap { row -> ProviderDiagnosticFact? in
-            // D636: never read on this Mac -> Settings only.
-            guard row.state == .failed, row.accounts.isEmpty, providerReadHistory.hasRead(row.id),
-                  !ReaderCause.notOpen(row.reason.code.rawValue, tool: row.id) else { return nil }
-            return .init(providerID: row.id, name: english ? row.name.en : row.name.zh, condition: .failed)
-        }
-        for member in composition.accountMembers.members {
-            guard let row = admitted[member.id] else { continue }
-            let condition: ProviderDiagnosticCondition
-            switch row.cardReadingState {
-            // D943: a tool that is only not open is no problem to report; its old reading says its age itself.
-            case .errorLastGood where ReaderCause.notOpen(member.account.lastFailure?.code.rawValue, tool: member.rowID): condition = .normal
-            case .ok: condition = unavailableMemberRefreshes.contains(member.id) ? .refreshUnavailable : .normal
-            case .loading: condition = .loading
-            case .stale: condition = .stale
-            case .errorLastGood: condition = .failed
-            case .error:
-                if member.row.consent == .denied || member.row.consent == .unset || member.row.state == .needsConsent || member.row.state == .needsKeychain {
-                    condition = .permission
-                } else if member.row.state == .failed {
-                    condition = providerReadHistory.hasRead(member.rowID) ? .failed : .normal
-                } else { condition = .normal }
-            }
-            let provider = english ? member.row.name.en : member.row.name.zh
-            diagnosticFacts.append(.init(providerID: member.rowID, name: provider, condition: condition))
-        }
-        // Master spec S2 / S17 (D474): the grey health line opens Settings › 订阅, where each subscription shows its fix.
-        let openDiagnostics: (() -> Void)? = available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then
         // one subscription's own line, or a count when more than one has a problem; then a newly detected tool (D238).
         if let feedback { menuItems.append(.init(title: feedback)) }
         else if lifecyclePaused {
             menuItems.append(.init(title: recovery.value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
-        } else if let item = diagnosticMenuItem(diagnosticFacts, language: language, openDiagnostics: openDiagnostics) {
-            menuItems.append(item)
+        } else if let problem {
+            menuItems.append(problem)
         } else if let offer = DetectedToolOffer.offers(content.menuRows, english: english).first {
             menuItems.append(.init(title: offer.title, accessibilityID: "status.detected." + offer.rowID,
                 action: available ? { [weak self] in Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) } } : nil))

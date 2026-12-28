@@ -58,9 +58,13 @@ import ModelPlanWire
                 let addKey = try XCTUnwrap(window.titlebarAccessoryViewControllers.first?.view as? NSButton)
                 XCTAssertEqual(addKey.title, TEAuxiliaryPanel.addKeyTitle(chinese: language == .chinese))
                 XCTAssertTrue(addKey.window === window)
-                var expected = ["kiro", "cursor"].map { ReaderCause.words("not_signed_in", tool: $0).reason.value(language) }
-                expected.append(language == .english ? "Retries at 14:06" : "14:06 自动重试")
-                expected.append(RetryNotice.unanswered.short.value(language))
+                // The manager draws each row's reason immediately before its own retry notice.
+                var expected = [
+                    ReaderCause.words("not_signed_in", tool: "kiro").reason.value(language),
+                    language == .english ? "Retries at 14:06" : "14:06 自动重试",
+                    ReaderCause.words("not_signed_in", tool: "cursor").reason.value(language),
+                    RetryNotice.unanswered.short.value(language)
+                ]
                 let reading = try Self.reading()
                 let time = TEDiagnosticsSection.readTime(try XCTUnwrap(reading.subscription.observedAt))
                 expected.append((language == .english ? "Last read " : "上次读到 ") + time)
