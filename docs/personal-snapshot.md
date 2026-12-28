@@ -188,7 +188,7 @@ CLI 0.5.27+. Quota percentage pace, a different quantity from token speed; neith
 
 `{since, status, reason, gapLimitMinutes, groups}`. `status` is `ok`, `off` (recording is off) or `unavailable` (`reason: "ledger-unreadable"`). `gapLimitMinutes` gives, per window kind, the silence after which a rise is not credited to any configuration: five-hour 60, weekly 360, monthly 1440.
 
-`groups[]`: one per (`source`, `plan`, `limit`, `kind`, `windowMinutes`), Claude Code and Codex only. Weekly, monthly, five-hour and Codex Reserve windows are separate groups and are never added together. Two accounts on the same plan are not told apart, so every group is `attribution: "unattributed"` and is not for advice by account.
+`groups[]`: one per (`source`, `plan`, `limit`, `kind`, `windowMinutes`), Claude Code and Codex only. Weekly, monthly, five-hour and Codex Reserve windows are separate groups and are never added together. The snapshot counts cycles from all accounts sharing that key and calculates one rate across them. Each cycle stays separate, even when resets coincide. The ten newest cycles are selected across the whole group. Every group has `attribution: "unattributed"` and carries no account reference. The Deck groups cycles by account for its own display.
 
 - `closedCycles`, `validCycles`: cycles whose reset passed; of those, the ones without a drop and with an observed span;
 - `observedIntervalRatePerHour`: Σ points ÷ Σ observed span hours over the valid cycles. It includes idle time inside the spans, so it is an average over watched intervals, not a burn rate while working. Set only when `status` is `ok`, which needs `min` (2) valid cycles: a threshold for showing a number, not proof it is reliable enough to advise from;

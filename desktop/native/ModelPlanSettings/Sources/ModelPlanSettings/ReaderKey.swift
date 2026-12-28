@@ -179,6 +179,8 @@ public extension ReaderKeyBackend {
     public private(set) var message: SettingsText?
     public private(set) var isBusy = false
     public var onChange: (() -> Void)?
+    /// Remove took the key away; called before `onChange` reports that none is saved.
+    public var onRemoved: (() -> Void)?
     private let backend: ReaderKeyBackend
     /// The typed text that last passed a Test.
     private var verifiedKey: String?
@@ -252,7 +254,7 @@ public extension ReaderKeyBackend {
         guard canRemove else { return }
         begin()
         let reply = await backend.remove(provider)
-        if reply.outcome == .removed { typed = "" }
+        if reply.outcome == .removed { typed = ""; onRemoved?() }
         finish(reply)
     }
     /// Drop the typed key, for example when Settings closes.

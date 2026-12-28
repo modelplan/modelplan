@@ -28,9 +28,13 @@ func WithLiveAdmission(ctx context.Context, stillValid func() bool) context.Cont
 	return context.WithValue(ctx, liveAdmissionKey{}, stillValid)
 }
 
-func checkLiveAdmission(ctx context.Context) error {
+// CheckLiveAdmission checks the same grant at HTTP and runtime dispatch.
+func CheckLiveAdmission(ctx context.Context) error {
 	if ctx == nil {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if stillValid, ok := ctx.Value(liveAdmissionKey{}).(func() bool); ok && !stillValid() {
 		return ErrAdmissionWithdrawn

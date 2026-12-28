@@ -89,6 +89,8 @@ actor EntrySyntheticClient: EngineClient {
         var expiresIn: TimeInterval = 108_000
         var retainedPartial = false
         var restarted = false
+        /// What the engine says of the account: "arrived" or "not_arrived"; nil is no answer (#3494).
+        var answer: String? = nil
     }
 
     static func rows(weekly: Double, fiveHour: Double? = nil, secondWeekly: Double? = nil, sequence: Int = 7, weeklyDeadline: String = "2028-12-01T00:00:00Z", accountFreshUntil: String? = nil, resetID: String? = nil, unbound: Bool = false, reserveBalance: Double? = nil, reserveUnit: String = "unknown", resetCardClock: Date? = nil, resetConfirmed: Bool = false, resetFacts: ResetFactsFixture = .init(), windowSources: WindowSources = .captured, readerFailed: Bool = false, includeSession: Bool = true, extraWindow: Bool = false, weeklyFull: Bool? = nil, weeklyObservedAt: String? = nil) throws -> WireRowsSnapshot {
@@ -161,6 +163,11 @@ actor EntrySyntheticClient: EngineClient {
                 event["status"] = "confirmed"
                 event["confirms"] = "synthetic-card-reset"
                 event.removeValue(forKey: "schedule")
+            }
+            if let answer = resetFacts.answer {
+                var arrival: [String: Any] = ["subscriptionRef": "aaaaaaaaaaaaaaaa", "state": answer]
+                if answer == "arrived" { arrival["arrivedAt"] = stamp.string(from: wall.addingTimeInterval(-30)) }
+                event["arrivals"] = [arrival]
             }
             projection["resetEvents"] = [event]
             account["resetCards"] = ["state": resetFacts.retainedPartial ? "partial" : "complete",
@@ -711,7 +718,7 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("Unknown source · Reading time unknown") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("37 分钟前读到") == true)
-        XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具运行时 · 11分钟前") == true)
+        XCTAssertFalse(text(dock.card, named: "row.quota:weekly:604800:main:main.detail")?.contains("工具自带接口 · 11分钟前") == true)
         XCTAssertFalse(text(dock.card, named: "row.quota:missing-provenance.detail")?.contains("未知来源 · 读数时间未知") == true)
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.percentagePin(id, .week))
         XCTAssertTrue(text(dock.card, named: "plan")?.hasSuffix("11 分钟前读到") == true)
@@ -762,7 +769,7 @@ actor EntrySyntheticClient: EngineClient {
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text("plan", in: dock.card)?.contains("上次 ") == true)
         XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
-        XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本地历史 · 37分钟前") == true)
+        XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本机历史 · 37分钟前") == true)
         XCTAssertNil(try XCTUnwrap(view.presentedReadingsForChecks[restricted]).outer)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
 
@@ -1199,23 +1206,32 @@ actor EntrySyntheticClient: EngineClient {
             elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
             XCTAssertFalse(dock.card.isHidden)
         }
+        // #3494: the app judges no reset itself, and "an absent answer means \"cannot tell\"": the card claims neither way.
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
-        // D166: a confirmation shows its time; the balance stays the local reading.
         XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 收到确认") })
-        XCTAssertTrue(text(dock.card).contains("本机每周额度尚未见重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
+        XCTAssertFalse(text(dock.card).contains("本机读到的每周额度还没重置"), "no answer is not \"not arrived\"")
+        // D166: a confirmation shows its time; the balance stays the local reading.
+        try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
+            resetFacts: .init(answer: "not_arrived")))
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 收到确认") })
+        XCTAssertTrue(text(dock.card).contains("本机读到的每周额度还没重置"), "b8-owner-73: say what this Mac shows, not only that the balance is the local reading")
         XCTAssertTrue(text(dock.card).contains("官方额度重置"))
         XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
-        try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
+        try await render(Self.rows(weekly: 75, sequence: 10, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: 12 * 60, retainedPartial: true)))
         XCTAssertEqual(try reserve().value, "1")
         XCTAssertTrue(text(dock.card).contains("expires in 12m · Reported subset · Details truncated · Last known reading"))
-        try await render(Self.rows(weekly: 75, sequence: 10, resetCardClock: wall, resetConfirmed: true,
+        // #3494 replaced DOCK-3.7-03's own restart rule ("`restartedReading` and its callers are gone"): a restarted
+        // reading alone changes nothing, the engine's answer does.
+        try await render(Self.rows(weekly: 75, sequence: 11, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: -60, restarted: true)))
-        // DOCK-3.7-03 / C19 (D474, macrev2-1289-4) replaced D166's "a restarted local reading is shown as an
-        // observation": once the reading restarted after the confirmation, the confirmed direct reset is no longer news,
-        // so its card block goes with the dot; the reserve line stays.
-        XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("Confirmation received ") }, "a restarted reading retires the confirmed direct reset")
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Confirmation received ") })
+        XCTAssertEqual(app.composition.resetSignals.first { $0.id == id }?.reset?.status, .confirmed)
+        try await render(Self.rows(weekly: 75, sequence: 12, resetCardClock: wall, resetConfirmed: true,
+            resetFacts: .init(count: 1, expiresIn: -60, restarted: true, answer: "arrived")))
+        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("Reset on this account since ") })
+        XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("Confirmation received ") }, "an arrived reset is no longer news")
         XCTAssertFalse(text(dock.card).contains("Local reading rose · your balance is the local reading"))
         XCTAssertNil(app.composition.resetSignals.first { $0.id == id }?.reset, "no dot either")
         XCTAssertEqual(try reserve().value, "1")
@@ -1403,7 +1419,7 @@ actor EntrySyntheticClient: EngineClient {
             try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
         }
         let english = ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"]
-        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "说明…", "发送反馈…", "退出 ModelPlan"]
+        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"]
         XCTAssertEqual(try items().map(\.title), english)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertEqual(try items().map(\.title), chinese)

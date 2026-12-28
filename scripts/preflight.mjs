@@ -26,6 +26,7 @@ const { findRouteContracts, replayPassed, routeContracts } = await import("./mer
 const { portTouch, referenceGroups } = await import("./merge-gates/rules.mjs");
 const { parseVisualChange, visualPathsChanged } = await import("./merge-gates/visual.mjs");
 const { missingDeclaration } = await import("./design-captures-plan.mjs");
+const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
 
 export const STAMP_HEADER = "preflight v1";
 const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
@@ -51,7 +52,7 @@ const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selection
 // What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
 const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
 const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/(native-test-partition\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
-const WORKFLOW_INPUTS = /^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
+const WORKFLOW_INPUTS = /^docs\/install-beta\.md$|^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
 const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
 const SWIFT_TEXTS_INPUTS = /^desktop\/native\/.*\.swift$|^scripts\/swift-texts\.mjs$|^\.github\/workflows\/repo-checks\.yml$/;
 const stem = (p) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
@@ -183,7 +184,10 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     { name: "changelog fragments", kind: "run", cmd: "node", args: ["scripts/changelog.mjs", "--check"] },
   ];
   const changedSet = new Set(changed);
-  const nodeTest = (name, files) => files.length && checks.push({ name, kind: "run", cmd: "node", args: ["--test", ...files] });
+  // Match the hosted clock for time-of-day assertions. Individual tests can set their own zone.
+  const nodeTest = (name, files) => files.length && checks.push({
+    name, kind: "run", cmd: "node", args: ["--test", ...files], env: { TZ: "UTC" },
+  });
 
   if (changed.some((f) => COCKPIT_SUITE_INPUTS.test(f))) {
     // Unit tests import the compiled output; rebuild it from this commit's TypeScript (what `npm test` does) so a missing
@@ -215,8 +219,11 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     scriptRelated = Object.keys(scriptTests)
       .filter((t) => changedSet.has(t) || names.some((n) => n !== basename(t) && scriptTests[t].includes(n)))
       .sort();
-    nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   }
+  if (Object.hasOwn(scriptTests, copyTest) && selectsCopyTest(changed) && !scriptRelated.includes(copyTest)) {
+    scriptRelated.push(copyTest);
+  }
+  nodeTest("script tests for changed files", scriptRelated.filter(runsHere));
   let guiTests = [];
   if (changed.some((f) => GUI_MAP_PATHS.some((re) => re.test(f)))) {
     // The GUI map test plus every script test that reads the map; tests the check above already runs are not run twice.
@@ -569,7 +576,7 @@ export async function runStep(snap, check, inherited = process.env) {
 
 // Historical replays can use the same checks on a detached checkout, without issuing a push stamp.
 export async function runChecks({ root, snap, head, base, bodyFile = null, teProtoDiff = false, common }) {
-  const changed = git(["diff", "--name-only", "--no-renames", `${base}..${head}`], snap).split("\n").filter(Boolean);
+  const changed = git(["diff", "--name-only", "--no-renames", "-z", `${base}..${head}`], snap).split("\0").filter(Boolean);
   const goAvailable = spawnSync("go", ["version"], { stdio: "ignore" }).status === 0;
   const ran = [];
   const skipped = [];

@@ -236,3 +236,42 @@ func TestP2_48_WidgetRefillFollowsADisplayThatMovesAtTheReset(t *testing.T) {
 		}
 	})
 }
+
+func TestKimiRefillRequiresAccountContinuity(t *testing.T) {
+	reset := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	locator, ref := "0123456789abcdef", "fedcba9876543210"
+	for _, tc := range []struct {
+		name         string
+		subscription *string
+		want         bool
+	}{
+		{"different unnamed logins", nil, false},
+		{"same verified subscription", &ref, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tracker widgetRefills
+			observe := func(at, until time.Time, left float64) *rows.WidgetRefill {
+				in := rows.Input{Now: at,
+					Catalogue: []rows.CatalogueEntry{{ToolID: "kimi", Detected: true, ReaderExists: true}},
+					Consents:  []rows.ConsentRecord{{ToolID: "kimi", State: rows.ConsentAllowed}},
+					Profiles: []rows.ProfileState{{ToolID: "kimi", ProfileKey: "same-path", AccountLocator: &locator,
+						LatestAttempt: rows.AttemptResultSucceeded, ObservedAt: &at, WithinFreshness: true, FreshUntil: &until}},
+					Accounts: []rows.AccountInput{{ToolID: "kimi", ProfileKey: "same-path", Route: rows.RouteSavedLoginAPI,
+						SubscriptionRef: tc.subscription, Windows: []rows.WindowInput{{Kind: "week", RemainingPercent: &left,
+							ResetMode: "fixed", ObservedAt: &at, ResetsAt: &until}}}},
+				}
+				projection := rows.Build(in)
+				account := &projection.Rows[0].Accounts[0]
+				if len(account.QuotaDisplay) == 0 || account.AccountLocator == nil {
+					t.Fatal("missing displayed quota or profile locator")
+				}
+				tracker.apply(&projection, Stamp{Epoch: "test"}, at)
+				return account.WidgetRefill
+			}
+			observe(reset.Add(-time.Minute), reset, 5)
+			if got := observe(reset.Add(time.Minute), reset.Add(7*24*time.Hour), 92); (got != nil) != tc.want {
+				t.Fatalf("refill = %+v, want cue %t", got, tc.want)
+			}
+		})
+	}
+}

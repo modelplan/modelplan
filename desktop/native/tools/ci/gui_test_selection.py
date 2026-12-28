@@ -394,7 +394,8 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
         touched = touched_names(old, old_lines, repo_names) | touched_names(new, new_lines, repo_names)
         if own_target and new:
             own |= suite.owners(path)
-        names |= touched - tests
+        # A test class, including a headless one, can supply a helper to GUI tests.
+        names |= touched
         own |= touched & tests
         print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
     # The closest first, because the step has a time cap: the changed test classes, then a class that names a type few others name.
@@ -588,10 +589,17 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--unstable-ref", default=partition.DEFAULT_FROZEN_REF, help="git ref to read gui-unstable.json, gui-left-out.json and the owner's list from, never the checkout")
     ns = parser.parse_args(argv)
     if ns.command == "cut":
-        done, kept = cut(ns.only, ns.log.read_text(errors="replace"))
+        log = ns.log.read_text(errors="replace")
+        # The trimmed log goes to verify, which cannot see skips in unfinished classes.
+        skips = partition.trusted_left_out(ns.root.resolve(), ns.unstable_ref)["skips"]
+        refused = [f"{module}.{name}/{test}" for module, name, test, status in partition.CASE_RE.findall(log)
+                   if status == "skipped" and f"{name}/{test}" not in skips]
+        for test_id in refused:
+            print(f"gui-selection: skipped without permission on main: {test_id}", file=sys.stderr)
+        done, kept = cut(ns.only, log)
         ns.log.write_text(kept)
         print(",".join(done) or "none")
-        return 0
+        return 1 if refused else 0
     if ns.command in ("report", "batches"):
         root = ns.root.resolve()
         unstable = unstable_now(root, ns.unstable_ref, datetime.datetime.now(datetime.timezone.utc).date())

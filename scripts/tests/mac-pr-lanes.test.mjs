@@ -15,7 +15,7 @@ import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
 
 // Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
 const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
-const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"]];
+const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"], ["macos-updater-compile.yml", "compile"]];
 
 function evaluate(source, context) {
   const js = source.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")
@@ -60,6 +60,18 @@ test("#3032: each last digit of a pull request number has its lane in native-hea
     }
   }
   assert.deepEqual([...keys].sort(), ["mac-pr-lane-0-3", "mac-pr-lane-2-3", "mac-pr-lane-4-6", "mac-pr-lane-7-9"]);
+});
+
+test("#3737: the updater compile of a pull request has the lane of its last digit; P0 and a hand start have none", () => {
+  const updater = laneBlock("macos-updater-compile.yml", "compile");
+  const labelled = (number, ...names) => ({ github: { event_name: "pull_request", run_id: 90, event: { pull_request: { number, labels: names.map((name) => ({ name })) } } } });
+  for (let digit = 0; digit <= 9; digit++) {
+    for (const number of [digit || 10, 3030 + digit]) {
+      assert.equal(evaluate(updater, labelled(number, "priority:P1")), LANES[digit], `#${number}`);
+      assert.equal(evaluate(updater, labelled(number, "priority:P0")), "mac-outside-lanes-updater-90", `P0 #${number}`);
+    }
+  }
+  assert.equal(evaluate(updater, dispatch({})), "mac-outside-lanes-updater-90");
 });
 
 test("#3032: merge groups, pushes, schedules, the train, main dispatches and the owner pool stay outside the lanes", () => {
@@ -295,13 +307,18 @@ test("#3393: a parent cannot exclude a changed test before its exclusion lands o
   assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
 });
 
+test("#3949: a third layer compares against its direct parent", async () => {
+  const { output } = await runPlan({ file: "docs/a.md", stack: { deep: true } });
+  assert.match(output, /^base=parent:[a-f0-9]{40}$/m);
+  assert.match(output, /^mac=false$/m);
+});
+
 test("#3393: an unproven base stops the plan even for documentation", async () => {
   for (const [reason, expected] of [
     ["undeclared", /base is open PR #3036/],
     ["unreadable", /stack membership could not be established/],
     ["stale", /immediate base disagrees/],
     ["outside", /native stack must target main/],
-    ["deep", /native stack exceeds 2 open layers/],
     ["missing", /cannot prove this head contains current parent #3036/],
     ["diverged", /cannot prove this head contains current parent #3036/],
   ]) {
@@ -331,7 +348,7 @@ test("#3163: the plan reads no lane for a priority:P0 pull request or without a 
   }
 });
 
-test("#3032: only those two jobs use a lane", () => {
+test("#3032, #3737: only those three jobs use a lane", () => {
   const dir = new URL("../../.github/workflows/", import.meta.url);
   const users = readdirSync(dir).filter((f) => read(".github/workflows/" + f).includes("mac-pr-lane-")).sort();
   assert.deepEqual(users, JOBS.map(([w]) => w).sort());
@@ -356,6 +373,8 @@ test("#3032: a lane cancels nothing; the workflow groups decide which waiting ru
   assert.deepEqual(mac(dispatch({ pr: "3032" })), own, "a hand start joins the pull request's group");
   assert.deepEqual(mac(at("synchronize", pictures)), own, "a draft with pictures");
   assert.deepEqual(mac(at("labeled", pictures, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "hold")), none);
   // A run that will start no job must not replace the waiting real one.
   assert.deepEqual(mac(at("labeled", {}, "hold")), none);
   assert.deepEqual(mac(at("synchronize", { draft: true })), none);

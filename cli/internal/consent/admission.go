@@ -31,10 +31,12 @@ func NewAdmission(state State, mode string) Admission {
 
 // State returns a detached copy for projection adapters. Receipts and hints are
 // intentionally excluded: they are mutation metadata, not admission facts.
-func (a Admission) State() State                  { return permissionCopy(a.state) }
-func (a Admission) CleanupPending(id string) bool { return a.state.cleanupPending[id] }
-func (a Admission) Fence() Fence                  { return a.state.Fence() }
-func (a Admission) Generation() uint64            { return a.state.Generation }
+func (a Admission) State() State { return permissionCopy(a.state) }
+func (a Admission) CleanupPending(id string) bool {
+	return a.state.cleanupPending[id] || a.state.cleanupPending[quotaCleanupID(id)]
+}
+func (a Admission) Fence() Fence       { return a.state.Fence() }
+func (a Admission) Generation() uint64 { return a.state.Generation }
 func (a Admission) Mode() string {
 	if a.mode == "" {
 		return Off

@@ -10,6 +10,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ReadSchedulePath is where the engine's read schedule keeps a provider's failure count (P2-30,
@@ -73,6 +74,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 	if !ok || !consent.ValidScope(scope) {
 		return errors.New("invalid scope")
 	}
+	if path == "local_history"+consent.QuotaOnlySuffix {
+		return forgetTool(p, tool, false, false, consent.Local, scope)
+	}
 	if path == "local_history" {
 		return forgetLocalHistory(p, tool)
 	}
@@ -97,6 +101,9 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		}
 		observed := filepath.Join(p.Cache, "observed")
 		if _, err := os.Stat(observed); errors.Is(err, os.ErrNotExist) {
+			if err := forgetAdvice(p, tool); err != nil {
+				return err
+			}
 			return eraseReadSchedule(p.Cache, tool)
 		} else if err != nil {
 			return err
@@ -115,7 +122,10 @@ func EraseScopeGuarded(p Paths, scope string, forget bool, guard consent.EraseGu
 		if err := forgetCodexSavedLoginReading(p.Cache); err != nil {
 			return err
 		}
-		return filterQuotaHistoryLedgers(observed, savedLoginHistoryRow)
+		if err := eraseCodexHistory(observed, scope); err != nil {
+			return err
+		}
+		return forgetAdvice(p, tool)
 	}
 	if known && d.Requires != "" {
 		// An extension scope stores nothing: its refreshed token lives only in memory and is
@@ -146,13 +156,13 @@ func forgetLocalHistory(p Paths, tool string) error {
 		if tool == "codex" {
 			forgetCodexRollouts()
 		}
-		return nil
+		return forgetAdvice(p, tool)
 	} else if err != nil {
 		return err
 	}
 	var release func()
 	var ok bool
-	if tool == "claude" {
+	if tool == "claude" || tool == toolid.Codex {
 		release, ok = lockQuotaHistoryForCleanup(p.Cache, true)
 	} else {
 		release, ok = speed.LockLedgersForCleanup(p.Cache)
@@ -191,9 +201,16 @@ func forgetLocalHistory(p Paths, tool string) error {
 		if err := os.Remove(filepath.Join(observed, "claude-code.json")); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		return filterQuotaHistoryLedgers(observed, claudeLocalHistoryRow)
+		if err := filterQuotaHistoryLedgers(observed, claudeLocalHistoryRow); err != nil {
+			return err
+		}
 	}
-	return nil
+	if tool == toolid.Codex {
+		if err := eraseCodexHistory(observed, consent.ScopeCodexLocalHistory); err != nil {
+			return err
+		}
+	}
+	return forgetAdvice(p, tool)
 }
 
 // Caller holds ReaderLock and the speed ledger locks. perf.flock also guards the daily-long rollup.
@@ -206,7 +223,7 @@ func forgetLocalSpeedLedgers(p Paths, tool string) error {
 	if err := speed.ForgetAccountingLocked(cache, tool); err != nil {
 		return err
 	}
-	legacy := speed.LegacyCursorSources(cache, ledgerLogRoots(p))
+	legacy := speed.LegacyCursorSources(cache)
 	for _, name := range []string{"speed.json", "perf.json", "daily-long.json", "imported.json"} {
 		if err := filterCachedSource(filepath.Join(observed, name), name, tool, true, legacy); err != nil {
 			return err
