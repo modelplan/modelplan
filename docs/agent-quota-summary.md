@@ -1,6 +1,12 @@
 # Agent-facing quota summaries
 
-`modelplan agent-quota --json` prints the app engine's quota rows for a coding agent. **The summary is shared with the coding agent that runs the command.** No shipped plugin or Skill calls it yet.
+`modelplan agent-quota --json` prints the app engine's quota rows for a coding agent. **The summary is shared with the coding agent that runs the command.** The Codex plugin and the Skill read it. The CLI pinned by both plugins and the Skill includes this command. Both readers prefer the pinned executable when available.
+
+## How the plugin and Skill read quota before this
+
+The Codex plugin calls `modelplan quota --json`, picks the first Codex account, filters other accounts by `native:` and `codexbar:` source prefixes, caps their number and windows, and repairs missing thread attribution. It labels an account present as `ok` even if its source is unavailable. The dashboard and tool text use the account's raw stale flag and separately evaluate window age. This can omit additional accounts and retained/unavailable rows.
+
+The Skill prefers the CLI's quota report and otherwise runs `scripts/quota.py`, which independently reads Codex logs, Claude status-line snapshots and local declarations. It independently chooses windows, computes age, pace and headroom, and assigns thread ownership. Its legacy consent fence refuses harness reads when it cannot apply the CLI's choices. It cannot represent managed account routes or the engine's row classifier.
 
 ## Why it is separate from `quota`
 
@@ -22,3 +28,5 @@ Account locators, subscription references, session activity and today's token fi
 The command builds the app server in read-only, offline mode: it reads what is already on this machine, asks no vendor, refreshes nothing, migrates no consent data and asks for no credential. A refresh offered as a next step is therefore marked disabled (`read_only`). It publishes under the engine's consent generation fence, so a summary built before a consent change is discarded.
 
 When the engine cannot answer, for example before the consent store exists, the output is `"status": "unavailable"`, `"reason": "engine_unavailable"` and no rows. A CLI older than this command does not know it. Either case means the quota is unavailable, not that it is empty.
+
+Assumption: the disclosure reads “Automatic hints share a quota summary with the coding agent.”

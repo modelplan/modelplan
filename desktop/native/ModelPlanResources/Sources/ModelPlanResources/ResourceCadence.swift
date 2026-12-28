@@ -19,7 +19,6 @@ public struct ResourceVisibility: Equatable, Sendable {
 public enum ResourceCadence {
     public static let columnChoices: [Int] = [2, 5, 10]
     public static let widget: TimeInterval = 10
-    public static let hidden: TimeInterval = 60
     /// A saved value snapped to the nearest choice; a tie takes the slower (cheaper) one.
     public static func columnInterval(_ setting: Int) -> TimeInterval {
         let best = columnChoices.min { a, b in
@@ -33,7 +32,7 @@ public enum ResourceCadence {
         guard v.pluginEnabled else { return nil }
         if v.columnShown { return columnInterval(v.columnSetting) }
         if v.widgetShown { return widget }
-        return hidden
+        return nil
     }
     /// Timer coalescing: 10 % of the interval, at least 0.2 s. A coalesced timer may fire late, never early.
     public static func tolerance(_ interval: TimeInterval) -> TimeInterval { max(0.2, interval * 0.1) }
