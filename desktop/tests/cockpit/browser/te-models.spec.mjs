@@ -2455,13 +2455,17 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
   }
 }
 
-test('#4059 D1 a subscription waiting for history permission keeps its chart and Settings action in both languages', async ({ page }) => {
+function historyConsentFixture() {
   const data = comparisonFixture(2);
   data.details.recentSessions = [];
   data.history.coverage = 'unavailable';
   data.history.subscriptions = [];
   data.history.providerHistory = [{ tool: data.projection.rows[0].id, availability: 'consent_required' }];
-  const receive = await openOwnerModels(page, withEffortComparisons(data));
+  return withEffortComparisons(data);
+}
+
+test('#4059 D1 a subscription waiting for history permission keeps its chart and Settings action in both languages', async ({ page }) => {
+  const receive = await openOwnerModels(page, historyConsentFixture());
   const chart = page.locator('svg[data-role=te-effort-map]');
   const settings = page.locator('[data-role=te-screen] [data-act=subscriptions]');
   await page.locator('[data-act=page3]').press('Enter');
@@ -2482,6 +2486,10 @@ test('#4059 D1 a subscription waiting for history permission keeps its chart and
         const glass = button.closest('.te-screen').getBoundingClientRect();
         return line.top >= chart.bottom && line.right <= glass.right - 4 && line.bottom <= glass.bottom - 4;
       })).toBe(true);
+      // The keyboard reaches it from the chart.
+      await page.locator('[data-role=te-model-point][tabindex="0"]').focus();
+      await page.keyboard.press('Tab');
+      await expect(settings).toBeFocused();
       await settings.click();
       await expect(chart).toHaveAttribute('data-view', view);
       await page.locator('[data-act=page3]').press('Enter');
@@ -3728,7 +3736,8 @@ test('#2887: a level the knob cannot choose is not pressed, and without a knob n
   await expect(page.locator('[data-role=te-effort-map] [data-level]')).toHaveCount(0);
 });
 
-test('#2887: in the native shell a press on a chart level moves the knob to it', async ({ page }) => {
+/** The Models page of the first subscription as the native shell shows it: the keys are native and the glass is the web view. */
+async function openShellModels(page, data) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.goto('/');
@@ -3750,13 +3759,17 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
   expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true }, shell: { ...shell, range: '30d' } })).toBe(true);
   await page.evaluate(() => window.hardware.view('deck-1', 3));
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
-  expect(await receive('display', { data: entryCases().find(entry => entry.name === 'subscription-one').data() })).toBe(true);
+  expect(await receive('display', { data })).toBe(true);
   // The keys are native: the page is chosen as the shell does, and the chart stays in the web view.
   for (const [pointerGen, partId] of [[1, 'key-page-models'], [2, 'key-sub-1']]) {
     await page.evaluate(message => window.hardware.receive(message),
       { context: 'deck-1', viewRevision: 3, event: { kind: 'commit', partId, pointerGen } });
   }
   await still(page);
+}
+
+test('#2887: in the native shell a press on a chart level moves the knob to it', async ({ page }) => {
+  await openShellModels(page, entryCases().find(entry => entry.name === 'subscription-one').data());
   await expect(chartLevel(page, 'low')).toHaveCount(1);
   const tier = () => page.evaluate(() => window.frames.at(-1).previewTier ?? null);
   expect(await tier()).toBeNull();
@@ -3764,6 +3777,22 @@ test('#2887: in the native shell a press on a chart level moves the knob to it',
   await expect.poll(tier).toBe('L');
   await press(page, 'medium');
   await expect.poll(tier).toBeNull();
+});
+
+test('#3295: in the native shell Tab reaches the history permission key beside the chart and leaves the glass after it', async ({ page }) => {
+  await openShellModels(page, historyConsentFixture());
+  const point = page.locator('[data-role=te-model-point][tabindex="0"]');
+  const settings = page.locator('[data-role=te-screen] [data-act=subscriptions]');
+  await expect(settings).toBeVisible();
+  await page.locator('[data-role=te-screen]').focus();
+  await page.keyboard.press('Tab');
+  await expect(settings).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(point).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(settings).toBeFocused();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => window.frames.at(-1).focus)).toEqual({ kind: 'focusExit', partId: 'lcd-main', direction: 'next' });
 });
 
 // #2855, design review of 83490105: the six required changes of the entry view.

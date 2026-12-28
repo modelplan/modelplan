@@ -441,11 +441,13 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     if (selected && !row.consent) {
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
-      const windows = singleWindows(c, row, now, reserve);
       const usageRows = usage.detailRows(row);
+      const all = singleWindows(c, row, now, reserve), scrolls = all.length + usageRows.length > 4;
+      // A list that scrolls is walked by keyboard, so each reading in it can take the focus.
+      const windows = scrolls ? all.map((window, index) => window.replace('role="row"', `role="row" data-reading-row="window:${index}" tabindex="-1"`)) : all;
       return `<div class="te-home-single te-home-window-scroll${row.stale ? ' stale' : ''}" role="rowgroup"
         data-role="quota-home-window-scroll" data-scope="${html(row.id)}" aria-label="${html(teHomeQuotaWords[c.appearance.locale].windows)}"
-        ${windows.length + usageRows.length > 4 ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
+        ${scrolls ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
     }
     const api = row.account?.kind === 'api' && !!row.account.credits;
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),

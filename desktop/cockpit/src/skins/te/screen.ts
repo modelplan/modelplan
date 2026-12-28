@@ -29,7 +29,7 @@ import { sameLocalDay } from './usage.js';
 
 export function refresh(c: TE, deliveredAt: number) {
   if (!c.appearance) return;
-  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.matches('[data-lead], .te-where-session');
+  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.matches('[data-lead], .te-where-session, [data-reading-row]');
   const now = c.model?.now ?? Date.now();
   if (c.tapeOffset && now !== c.tapeNow) { follow(c, now - c.tapeNow); if (!c.tapeOffset) resetTape(c); }
   c.tapeNow = now;
