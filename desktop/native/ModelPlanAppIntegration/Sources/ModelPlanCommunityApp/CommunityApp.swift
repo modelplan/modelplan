@@ -185,7 +185,9 @@ import ModelPlanWire
                        "钥匙串重置未完成。请使用已签名的应用并解锁登录钥匙串后重试。"))
         }
         // Replace this process so the helper's running-app check still protects other instances.
-        let arguments = [helper, "app-reset-files", "--confirm"].map { strdup($0) } + [nil]
+        let command: [String] = [helper, "app-reset-files", "--confirm"]
+        var arguments: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) }
+        arguments.append(nil)
         guard arguments.dropLast().allSatisfy({ $0 != nil }) else { exit(1) }
         _ = execv(helper, arguments)
         fail(.init("Could not start the file reset.", "无法启动文件重置。"))
