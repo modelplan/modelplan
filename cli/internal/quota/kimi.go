@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
 	"math"
@@ -46,6 +47,48 @@ func KimiKeyEnv() string {
 		return ""
 	}
 	return kimiKeyName
+}
+
+const (
+	routeKimiAPIKey     = "kimi.api_key"
+	routeKimiSavedLogin = "kimi.saved_login"
+)
+
+type kimiAdapter struct{}
+
+func init() { registerReaderAdapter(kimiAdapter{}) }
+
+func (kimiAdapter) Vendor() string { return toolid.Kimi }
+
+func (kimiAdapter) Routes() []contract.Route {
+	route := func(priority int, id, permission string) contract.Route {
+		return contract.Route{Owner: toolid.Kimi, ID: id, Permission: permission,
+			Priority: priority, BudgetGroup: "kimi.account", FallbackOn: []string{"missing_credential"}}
+	}
+	return []contract.Route{
+		route(1, routeKimiAPIKey, consent.ScopeKimiAccountUsageAPIKey),
+		route(2, routeKimiSavedLogin, consent.ScopeKimiAccountUsageSavedLogin),
+	}
+}
+
+// The native planner selects the credential source before dispatch. A refused
+// saved login must never switch the read to the environment key.
+func (kimiAdapter) SelectedRoute(p Paths) string {
+	if legacyNativeReader(p, toolid.Kimi) {
+		return routeKimiAPIKey
+	}
+	if grant, ok := p.ReaderAccessGrant(toolid.Kimi); ok && grant.SavedLogin {
+		return routeKimiSavedLogin
+	}
+	return ""
+}
+
+func (kimiAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
+func (kimiAdapter) DiagnosticRoute() string              { return "none" }
+func (kimiAdapter) Read() *nativeReader                  { return kimiReader }
+
+func (kimiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+	return parseKimi(raw, now)
 }
 
 func kimiLoginFiles(profile ReaderProfile) []string {

@@ -74,26 +74,64 @@ test("#2507: a required owner GUI leg never queues on Macs that the inventory sh
   const dir = fs.mkdtempSync(join(tmpdir(), "owner-gone-")), out = join(dir, "out");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ workflow_runs: [], total_count: 0 }) }));
-  const nightly = async (inventory, over = {}) => {
+  const dispatch = async (inventory, over = {}) => {
     fs.writeFileSync(out, "");
-    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", EVENT_NAME: "schedule", INVENTORY_SWITCH: "on", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
+    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
     const text = fs.readFileSync(out, "utf8"), value = (key) => new RegExp(`^${key}=(.*)$`, "m").exec(text)?.[1];
     return [value("pool"), value("owner_gui"), value("owner_gone")];
   };
-  assert.deepEqual(await nightly(stock(0, 0, Date.now())), ["hosted", "true", "true"], "every owner GUI Mac is offline");
-  assert.deepEqual(await nightly({ at: Date.now(), error: "runner group 3: HTTP 401" }), ["hosted", "true", "true"], "the read failed: not known to be online");
-  assert.deepEqual(await nightly(stock(1, 0, Date.now())), ["hosted", "true", "false"], "online but busy: the leg waits for its turn");
-  assert.deepEqual(await nightly(stock(1, 1, Date.now())), ["owner-mac", "true", "false"]);
-  for (const nothing of [null, undefined]) assert.deepEqual(await nightly(nothing), ["hosted", "true", "true"], "switch on, but the read gave nothing");
-  for (const INVENTORY_SWITCH of ["", "off", undefined]) assert.deepEqual(await nightly(null, { INVENTORY_SWITCH }), ["hosted", "true", "false"], "switch off: the owner leg is queued as today");
-  assert.deepEqual(await nightly(null, { EVENT_NAME: "merge_group", RUNNER_INVENTORY: "" }), ["hosted", "true", "false"], "the merge queue never reads one: as before");
-  assert.deepEqual(await nightly(stock(0, 0, Date.now()), { GUI_CLASSES: "none" }), ["hosted", "false", "false"], "nothing required");
+  assert.deepEqual(await dispatch(stock(0, 0, Date.now())), ["hosted", "true", "true"], "every owner GUI Mac is offline");
+  assert.deepEqual(await dispatch({ at: Date.now(), error: "runner group 3: HTTP 401" }), ["hosted", "true", "true"], "the read failed: not known to be online");
+  assert.deepEqual(await dispatch(stock(1, 0, Date.now())), ["hosted", "true", "false"], "online but busy: the leg waits for its turn");
+  assert.deepEqual(await dispatch(stock(1, 1, Date.now())), ["owner-mac", "true", "false"]);
+  assert.deepEqual(await dispatch(null), ["hosted", "true", "false"], "no inventory: the owner leg waits");
+  assert.deepEqual(await dispatch(null, { EVENT_NAME: "merge_group", RUNNER_INVENTORY: "" }), ["hosted", "true", "false"], "the merge queue never reads one: as before");
+  assert.deepEqual(await dispatch(stock(0, 0, Date.now()), { GUI_CLASSES: "none" }), ["hosted", "false", "false"], "nothing required");
   const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
-  assert.equal(jobs["gui-pool"].steps.at(-1).env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}");
   assert.equal(jobs["gui-pool"].outputs.owner_gone, "${{ steps.pick.outputs.owner_gone }}");
   assert.match(jobs["native-owner-gui"].if, /&& needs\.gui-pool\.outputs\.owner_gone != 'true' &&/);
-  assert.match(jobs["gui-owner-unavailable"].if, /&& \(needs\.gui-pool\.outputs\.owner_gone == 'true' \|\| /);
-  assert.match(jobs["gui-deferral-alert"].if, /needs\.gui-owner-unavailable\.result == 'failure'/, "the nightly alert names the outage");
+  assert.match(jobs["gui-pool"].steps.at(-1).if, /&& \(steps\.pick\.outputs\.owner_gone == 'true' \|\| /);
+});
+
+test("#3382: the nightly runs only hosted GUI classes and a public release still requires the owner classes", async (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "nightly-gui-")), out = join(dir, "out");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("no owner discovery on a nightly"); });
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
+  const event = { event_name: "schedule" };
+  const needs = { "gui-scope": { result: "success", outputs: { run: "true", classes: "full" } } };
+  const runs = (job) => new Function("github", "needs", "steps", "cancelled",
+    "return " + job.if.slice(3, -2).replaceAll(/needs\.([a-z-]+)/g, 'needs["$1"]'))(event, needs, { pick: needs["gui-pool"] }, () => false);
+  assert.equal(runs(jobs["gui-inventory"]), false);
+  assert.equal(runs(jobs["gui-pool"]), true);
+  assert.equal(jobs["gui-owner-unavailable"], undefined);
+  for (const inventory of [null, stock(0, 0, Date.now()), stock(1, 1, Date.now())]) {
+    fs.writeFileSync(out, "");
+    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted",
+      GUI_CLASSES: "full", EVENT_NAME: "schedule", GITHUB_OUTPUT: out, RUNNER_INVENTORY: JSON.stringify(inventory) });
+    const outputs = Object.fromEntries(fs.readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
+    needs["gui-pool"] = { result: "success", outputs };
+    assert.deepEqual([outputs.pool, outputs.owner_gui, outputs.owner_gone, outputs.owner_admitted], ["hosted", "false", "false", "false"]);
+    assert.equal(runs(jobs["native-hosted"]), true);
+    assert.equal(runs(jobs.native), false);
+    assert.equal(runs(jobs["native-owner-gui"]), false);
+    assert.equal(runs(jobs["gui-pool"].steps.at(-1)), false);
+  }
+  const alert = jobs["gui-deferral-alert"];
+  assert.equal(alert.needs, "native-hosted");
+  assert.match(alert.if, /needs\.native-hosted\.result == 'failure'/);
+  assert.equal(fetch.mock.callCount(), 0);
+  const r = trainRun(A);
+  const hosted = jobsOf(r, "hosted", { proven: true });
+  const owner = jobsOf(r, "owner");
+  const native = hosted.find((job) => job.name === POLICY.legs[0].hostedFallback.job);
+  const mixed = owner.map((job) => job.name === POLICY.legs[0].job ? native : job);
+  const release = await verify({ gh: github({ trains: [r], jobs: { [r.id]: mixed }, green: A }), git: line(A, G), sha: A });
+  assert.equal(release.train.state, "pass");
+  assert.equal(release.ok, false);
+  const { ownerGui } = JSON.parse(read("desktop/native/tools/ci/native-test-partition.json")).packages["app-integration"];
+  assert.equal(release.owed.length, ownerGui.length);
+  for (const name of ownerGui) assert.ok(release.owed.some((item) => item.includes(name)), name);
 });
 
 // --- proof -------------------------------------------------------------------------------------------------------------

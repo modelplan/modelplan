@@ -96,7 +96,8 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     let model = keys[0] as typeof keys[number] | undefined;
     if (usage.localObserved) {
       // A local count names a top model only when what it cannot name (unknown, unpublished, past the wire's bound) is smaller.
-      const window = localCountWindows(c.model?.data, [row], row, committedRange)[0]?.window;
+      const window = localCountWindows(c.model?.data, [row], row, committedRange)
+        .find(({ source }) => source.subscriptionRef === row.id)?.window;
       const published = publishedModelLookup(c.model?.data.details);
       const named = window?.models.filter(entry => published.has(entry.model)) ?? [];
       const top = named.reduce((best, entry) => entry.tokens > (best?.tokens ?? 0) ? entry : best, named[0]);

@@ -340,7 +340,7 @@ func replayAntigravity(t *testing.T, c replayCase, clock time.Time) map[string]r
 		h.summary = string(bodies["RetrieveUserQuotaSummary"])
 		requests = func() int { return int(h.requests.Load()) }
 	default:
-		// A language server with its own port and token: GetUserStatus only.
+		// A language server with its own port and token. Older fixtures answer only GetUserStatus.
 		var n atomic.Int32
 		desc, _ := antigravityTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 			n.Add(1)
