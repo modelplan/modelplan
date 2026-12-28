@@ -896,9 +896,6 @@ struct StatusNoticePresentation {
     func openEmptyGlanceTarget() {
         if !openConsentFromEmptySurface() { openGlanceSubscriptions() }
     }
-    func openGlanceSubscriptions() {
-        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
-    }
     private func openConsentFromEmptySurface() -> Bool {
         let consent = scopeConsentEntry.controller
         let tools = consent.settingsTools.map(\.tool)

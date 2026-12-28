@@ -4,6 +4,11 @@ import ModelPlanEngineClient
 import ModelPlanWire
 
 extension EngineDockMenuApplication {
+    /// Management links go straight to Settings even when another tool awaits consent.
+    func openGlanceSubscriptions() {
+        Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+    }
+
     /// The native face in the Glance panel, fed by the engine's rows (`TEEngineSurfaces`) and the store's unread alerts.
     func mountNativeGlance(reviewConsent: @escaping @MainActor (String) -> Void, addSubscription: @escaping @MainActor () -> Void,
                            deckPlace: @escaping @MainActor (CGRect) -> CGPoint? = { _ in nil }) {
