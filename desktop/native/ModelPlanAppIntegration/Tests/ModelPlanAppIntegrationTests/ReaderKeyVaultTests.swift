@@ -188,6 +188,10 @@ private actor VaultEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
+@MainActor func makeMemoryReaderKeyVault(keepsKeys: Bool) -> ReaderKeyVault {
+    ReaderKeyVault(items: MemoryItems(Journal()), keepsKeys: keepsKeys)
+}
+
 @MainActor final class ReaderKeyVaultTests: XCTestCase {
     private struct Setup { let backend: AppServerReaderKeyBackend; let engine: VaultEngine; let items: MemoryItems; let vault: ReaderKeyVault; let journal: Journal }
     /// `grant` answers the consent grant of the provider's scope; it is noted as "allow".

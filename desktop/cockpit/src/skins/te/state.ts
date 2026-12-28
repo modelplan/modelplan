@@ -80,6 +80,7 @@ export interface TE extends TapeState {
   more: boolean;
   hostScope: string;
   hostScopeRevision: number;
+  glanceOffset?: number;
   /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
   engineBusy: boolean;
   readersOffText?: ShellState['readersOffText'];

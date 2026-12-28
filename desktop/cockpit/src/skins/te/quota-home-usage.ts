@@ -54,8 +54,9 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       const usd = single ? usage?.usd : todaySpend.get(row.id);
       if (usd != null) {
         const money = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd);
+        const note = c.text('payAsYouGo') + ' · ' + c.text('noReset');
         return '<b class="te-home-line-one">$' + html(money) + ' <sup>' + (single ? range : c.text('today')) +
-          '</sup></b><small class="te-home-line-two" title="' + html(c.text('payAsYouGo') + ' · ' + c.text('noReset')) + '">' + c.text('payAsYouGo') + ' · ' + c.text('noReset') + '</small>';
+          '</sup></b><small class="te-home-line-two" title="' + html(note) + '">' + html(single ? c.text('noReset') : note) + '</small>';
       }
     }
     // #2991: midnight changes nothing for a tool that the totals do not count, so its state comes first.
@@ -119,14 +120,18 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
       (model ? '<small class="te-home-line-one' + (marker ? ' te-home-unlisted' : '') + '" title="' + html(full) + '" aria-label="' + html(words.mainModel + ' ' + full + (effort ? ' ' + effort : '')) + '">' +
         (marker ? '<span class="te-name">' + words.mainModel + ' ' + html(short) + '</span>' + unlistedHTML(marker, effort) :
           words.mainModel + ' ' + html(short) + (effort ? ' ' + star + html(effort) : '')) + '</small>' : '') +
-      '<small class="te-home-line-two">' + html(share) + '</small></span>';
+      '<small class="te-home-line-two">' + (share ? html(share) + ' · ' : '') + '<button type="button" data-act="page1">' + html(words.seeUsage.replace('{page}', page)) +
+      '</button></small></span>';
   }
 
   return {
     column: (row: QuotaRow) => '<div class="te-home-usage-value" data-role="quota-home-usage" role="cell">' + reading(row, false) + '</div>',
-    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange +
-      '" data-lead="usage:' + committedRange + '" data-act="page1" tabindex="-1" role="row">' +
-      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + leadName(html(range), true) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
-      '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + detail(row) + '</div>',
+    detailRow: (row: QuotaRow) => {
+      const info = detail(row);
+      return '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange +
+        '" data-lead="usage:' + committedRange + '"' + (info ? '' : ' data-act="page1"') + ' tabindex="-1" role="row">' +
+        '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + leadName(html(range), true) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
+        '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + info + '</div>';
+    },
   };
 }

@@ -114,6 +114,26 @@ const runOut = { codex: { week: FRI_1530 } };
 /** Both windows used up: the five hours return in two hours, the week on Thursday. */
 const usedUp = () => sub('codex', { windows: [win('five', { left: 0, reset: HOURS_2 }), win('week', { left: 0, reset: THU_1242 })] });
 const wallet = { api: true, windows: [], credits: { balance: 12.5, currency: 'CNY' } };
+
+// The note fills its column. Measure the text itself for the gap to the next column.
+function textBounds(node) {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  return range.getBoundingClientRect().toJSON();
+}
+
+async function checkSpendAlignment(row, locale) {
+  const [, billing, reset] = words('prepaid-balance', locale);
+  const note = row.locator('.te-home-usage-value small');
+  await expect(note).toHaveText(reset);
+  await expect(note).toHaveAttribute('title', billing + ' · ' + reset);
+  const amount = row.locator('.te-home-usage-value b');
+  const model = row.locator('.te-home-usage-detail .te-home-line-one');
+  const detail = row.locator('.te-home-usage-detail .te-home-line-two');
+  expect((await note.boundingBox()).x).toBe((await amount.boundingBox()).x);
+  expect((await detail.boundingBox()).x).toBe((await model.boundingBox()).x);
+  expect(await detail.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+}
 const zcode = () => sub('zai', { ref: '0000000000000039' });
 /** The nearest reset belongs to the last of six, so the line under the first page is about the second. */
 const six = () => scene(['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity']
@@ -649,6 +669,39 @@ const STATES = {
       await d.open(opened(sub('gemini', wallet), { history: true }));
       expect(await d.glass()).not.toMatch(/\$\d/);
     }, both(CHANGE)),
+    check('both spend notes fit beside their Usage links', async d => {
+      await d.page.setViewportSize({ width: 580, height: 528 });
+      await d.open(opened(sub('gemini', wallet), { history: true }));
+      await d.says(words('prepaid-balance', d.locale)[1]);
+      const rows = '[data-role=quota-home-single-usage]';
+      await d.count(rows, 2);
+      for (const row of await d.page.locator(rows).all()) {
+        const note = row.locator('.te-home-usage-value small');
+        await checkSpendAlignment(row, d.locale);
+        const link = row.locator('button[data-act=page1]');
+        await expect(link).toBeVisible();
+        const bounds = await note.evaluate(textBounds);
+        expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(bounds.right).toBeLessThan((await link.boundingBox()).x);
+      }
+    }),
+    check('the spend notes leave room for the share and Usage link', async d => {
+      await d.page.setViewportSize({ width: 580, height: 528 });
+      await d.open(scene([sub('gemini', wallet), sub('codex'), sub('claude')], { scope: 'gemini', history: true }));
+      const rows = '[data-role=quota-home-single-usage]';
+      await d.count(rows, 2);
+      for (const row of await d.page.locator(rows).all()) {
+        const detail = row.locator('.te-home-usage-detail small').filter({ has: d.page.locator('button[data-act=page1]') });
+        await expect(detail).toContainText('%');
+        await checkSpendAlignment(row, d.locale);
+        const note = row.locator('.te-home-usage-value small');
+        const label = row.locator('.te-home-window-label small');
+        const labelEnd = (await label.evaluate(textBounds)).right;
+        const bounds = await note.evaluate(textBounds);
+        expect(bounds.x).toBeGreaterThan(labelEnd);
+        expect(bounds.x + bounds.width).toBeLessThan((await detail.boundingBox()).x);
+      }
+    }),
   ],
   'monthly-only': [
     check('the month column alone, over 30 days', async d => {
@@ -698,7 +751,7 @@ const STATES = {
         await expect(legend).toBeVisible();
         await expect(legend).toHaveText(pattern(included));
       }
-    }, full ? both('#3857') : {},
+    },
   )),
   'announced-reset': [
     check('the line with the time', async d => {

@@ -154,6 +154,30 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
 });
 
+test('#3831: a stopped account stays in the count with Allow and Remove',()=>{
+ const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
+ const stopped=states.find(row=>row.id==='stopped');
+ for(const locale of locales){
+  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:true,status:'stopped',routes:['local'],actions:['allow','remove']};
+  const panel=subscriptionPanel(()=>{});
+  const body=panel.render({subscriptionTools:[tool],subscriptionFocus:tool.id},locale).body;
+  assert.ok(body.includes(stopped[locale==='en'?'en':'zh']));
+  assert.match(body,/data-sub-action="pick"/);
+  assert.match(body,/data-sub-action="remove"/);
+ }
+});
+
+test('#3831: a found account keeps its permission notice even while consent actions are unavailable',()=>{
+ const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
+ for(const locale of locales)for(const state of states.filter(row=>row.id.startsWith('allow-'))){
+  const notice=state[locale==='en'?'en':'zh'];
+  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:false,detected:true,status:'waiting',routes:['local'],
+   actions:state.id==='allow-failed'?['allow']:[],notice,permissionNotice:true};
+  const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool]},locale).body;
+  assert.ok(body.includes('<small role="status">'+notice+'</small>'),state.id+' '+locale);
+ }
+});
+
 test('every cause the user must act on has its own words, never those of a lost network',()=>{
  const network={en:/Can't reach|connection/,'zh-CN':/连不上|网络/};
  const own={http_403:{en:/The provider denied the request/,'zh-CN':/服务商拒绝了请求/},file_linked:{en:/behind a link/,'zh-CN':/位置是链接/}};

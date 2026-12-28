@@ -1,6 +1,9 @@
 package advise
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +14,150 @@ import (
 // after: Derive at t with a reading taken then, on a restarted five-hour window.
 func after(s *State, d *digest.Digest, t time.Time, as ...quota.Account) []Event {
 	return Derive(Input{Report: quota.Report{Accounts: as}, Digest: d, State: s, Now: t})
+}
+
+func TestExhaustedSwitchBackAfterAccountChange(t *testing.T) {
+	cache := t.TempDir()
+	s := Load(cache)
+	a := codexAt("medium", "", 100, now.Add(time.Hour), now)
+	a.Plan = "pro"
+	if es := derive(t, s, codexFixture(), a); len(es) != 1 || es[0].Type != WindowExhausted {
+		t.Fatalf("initial hint: %+v", es)
+	}
+	if err := s.Save(cache, now); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(2 * time.Hour)
+	b := codexAt("medium", "", 2, later.Add(280*time.Minute), later)
+	b.Plan = a.Plan
+	b.Subscription = &quota.Binding{Status: "verified", Ref: "account-b"}
+	if es := after(Load(cache), codexFixture(), later, b); len(es) != 0 {
+		t.Errorf("other account: %+v", es)
+	}
+	b.Subscription = a.Subscription
+	if es := after(Load(cache), codexFixture(), later, b); len(es) != 1 || es[0].Type != SwitchBack {
+		t.Errorf("original account: %+v", es)
+	}
+}
+
+func TestLegacyAdviceIsCleanedOnce(t *testing.T) {
+	cache := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(path(cache)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"schemaVersion":1,"seen":{},"armed":[
+		{"type":"window_exhausted","source":"codex","key":"old","resetAt":"2026-10-14T11:00:00Z"},
+		{"type":"announced_reset_with_surplus","source":"codex","key":"known","subscriptionRef":"account-a","remaining":52,"resetAt":"2026-10-14T16:00:00Z"}
+	]}`
+	if err := os.WriteFile(path(cache), []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := Load(cache)
+	if len(s.Armed) != 1 || s.Armed[0].Key != "known" {
+		t.Fatalf("loaded hints: %+v", s.Armed)
+	}
+	if err := s.Save(cache, now); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path(cache))
+	if err != nil || strings.Contains(string(data), "remaining") || strings.Contains(string(data), "old") || Load(cache).changed {
+		t.Fatalf("migration: %s, %v", data, err)
+	}
+}
+
+func TestOrdinaryHintsNeedVerifiedAccount(t *testing.T) {
+	s := Load(t.TempDir())
+	a := codexAt("medium", "", 100, now.Add(time.Hour), now)
+	a.Subscription.Status = "unverified"
+	if es := derive(t, s, codexFixture(), a); len(es) != 1 || es[0].Type != WindowExhausted || len(s.Armed) != 0 {
+		t.Fatalf("unverified reading: %v, armed: %+v", types(es), s.Armed)
+	}
+	a.Subscription.Status = "verified"
+	b := a
+	b.Subscription = &quota.Binding{Status: "verified", Ref: "account-b"}
+	es := derive(t, s, codexFixture(), a, b)
+	if len(s.Armed) != 2 || len(es) != 2 || es[0].Key == es[1].Key {
+		t.Fatalf("same reset: %v, armed: %+v", types(es), s.Armed)
+	}
+}
+
+func TestForgetAnnouncedHintAndMarks(t *testing.T) {
+	cache := t.TempDir()
+	in := announcedReport("account-a", "medium", false)
+	in.State = Load(cache)
+	es := withoutPace(Derive(in))
+	if len(es) != 1 || es[0].Type != AnnouncedSurplus {
+		t.Fatalf("initial hint: %+v", es)
+	}
+	es[0].Key = ConfigKey(es[0])
+	in.State.MarkSeen(es, now)
+	in.State.Once("better|claude-code|model", now)
+	in.State.Once("shown|better|codex|model", now)
+	in.State.claimSurplus("thread", "codex|pro|weekly||announced_reset_with_surplus|reset", AgentSurplus{At: *es[0].At}, now, false)
+	if err := in.State.Save(cache, now); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path(cache))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "\"remaining\"") {
+		t.Error("saved a quota percentage")
+	}
+	writer := Load(cache)
+	writer.Once("other", now)
+	if err := quota.ForgetTool(quota.Paths{Cache: cache}, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"after forget", "after earlier writer"} {
+		data, err := os.ReadFile(path(cache))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "codex") || strings.Contains(string(data), "account-a") || !strings.Contains(string(data), "claude-code") {
+			t.Errorf("%s: %s", stage, data)
+		}
+		if err := writer.Save(cache, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestNoAnnouncedSurplusFromStaleWindow(t *testing.T) {
+	in := announcedReport("account-a", "medium", false)
+	in.State = Load(t.TempDir())
+	in.Report.Accounts[0].Windows[1].ObservedAt = now.Add(-90 * time.Minute)
+	for _, e := range Derive(in) {
+		if e.Type == AnnouncedSurplus {
+			t.Fatal("announced surplus from stale weekly window")
+		}
+	}
+	if len(in.State.Armed) != 0 {
+		t.Fatalf("armed: %+v", in.State.Armed)
+	}
+}
+
+func TestNoSurplusFromOldOrKeptReading(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+	}{
+		{"old", 90 * time.Minute},
+		{"kept", time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := codexAt("medium", "", 20, now.Add(time.Hour), now.Add(-tc.age))
+			quota.Evaluate(&a, now)
+			if tc.name == "kept" {
+				a.Stale = true // the reader kept the last good value after a failed refresh
+			}
+			s := Load(t.TempDir())
+			es := derive(t, s, codexFixture(), a)
+			if len(es) != 0 || len(s.Armed) != 0 || s.SurplusNotice("thread", &a, es, now, false) != nil {
+				t.Fatalf("events %v, remembered %+v", types(es), s.Armed)
+			}
+		})
+	}
 }
 
 func TestSwitchBackReturnsToTheConfigurationInUseWhenAdvised(t *testing.T) {
@@ -84,7 +231,8 @@ func codexFixture() *digest.Digest {
 
 func codexAt(effort, tier string, used float64, resetAt time.Time, t time.Time) quota.Account {
 	a := quota.Account{Source: "codex", ObservedAt: t, Harness: &quota.Harness{Model: "gpt-6-astra", Effort: effort, ServiceTier: tier},
-		Windows: []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: &resetAt, WindowMinutes: 300, ResetMode: "fixed", ObservedAt: t}}}
+		Subscription: &quota.Binding{Status: "verified", Ref: "account-a"},
+		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: &resetAt, WindowMinutes: 300, ResetMode: "fixed", ObservedAt: t}}}
 	quota.Evaluate(&a, t)
 	return a
 }

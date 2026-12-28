@@ -1504,26 +1504,48 @@ test('TE-04: an app-owned Quota Gauges selection supersedes a local consent sele
   await expect(page.getByRole('button', { name: '1 · Codex' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('TE-05: saved percentage basis changes both the quota value and bar on load and live', async ({ page }) => {
-  const { receive } = await open(page, 'day', { showUsedPercent: true });
-  const data = readings();
-  const [codex] = data.projection.rows;
-  const [session, week] = codex.accounts[0].windows;
-  session.remainingPercent = 80;
-  codex.accounts[0].windows = [session, week];
-  data.projection.rows = [codex];
-  expect(await receive('display', { data })).toBe(true);
-  const fiveHours = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]').first();
-  const assertBasis = async (amount, segments) => {
-    await expect(fiveHours.locator('b')).toHaveText(amount + '%');
-    await expect(fiveHours.locator('.te-bar .lit')).toHaveCount(segments);
-  };
-  await assertBasis(20, 2);
-  expect(await receive('appearance', { ...appearance, theme: 'day', showUsedPercent: false })).toBe(true);
-  await assertBasis(80, 10);
-  expect(await receive('appearance', { ...appearance, theme: 'day', showUsedPercent: true })).toBe(true);
-  await assertBasis(20, 2);
-});
+for (const locale of ['en', 'zh-CN']) {
+  test(`TE-05: label used percentages and keep the quota bar and tick on what is left (${locale})`, async ({ page }, testInfo) => {
+    const deckAppearance = { ...appearance, locale, theme: 'day' };
+    const { receive } = await open(page, 'day', { appearance: deckAppearance, showUsedPercent: true });
+    const data = readings();
+    const [codex] = data.projection.rows;
+    const [session, week, extra] = codex.accounts[0].windows;
+    session.remainingPercent = 80;
+    codex.accounts[0].windows = [session, week, extra];
+    data.projection.rows = [codex];
+    expect(await receive('display', { data })).toBe(true);
+    const values = page.locator('[data-role=quota-value]');
+    const fiveHours = values.first();
+    const assertBasis = async (amount, basis) => {
+      await expect(fiveHours.locator('b')).toHaveText(amount + '%');
+      await expect(fiveHours.locator('.te-bar .lit')).toHaveCount(10);
+      // One hour left in a five-hour window puts the tick on the third cell.
+      await expect(fiveHours.locator('.te-bar i:nth-child(3).needle')).toHaveCount(1);
+      await expect(values).toHaveCount(3);
+      const labels = values.locator('.te-used-percent');
+      if (amount === 20) {
+        await expect(labels).toHaveText(Array(3).fill(locale === 'en' ? 'used' : '已用'));
+        await expect(values.filter({ hasText: '100%' }).locator('.te-bar .lit')).toHaveCount(0);
+      } else {
+        await expect(labels).toHaveCount(0);
+        await expect(values.locator('.te-used-up')).toHaveText(locale === 'en' ? 'Used' : '用完');
+      }
+      if (basis) await page.screenshot({ path: testInfo.outputPath(`quota-${locale}-${basis}.png`), animations: 'disabled' });
+    };
+    await expect(page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-value]')).toHaveCount(3);
+    await assertBasis(20, 'used');
+    expect(await receive('appearance', { ...deckAppearance, showUsedPercent: false })).toBe(true);
+    await assertBasis(80, 'remaining');
+    expect(await receive('appearance', { ...deckAppearance, showUsedPercent: true })).toBe(true);
+    await assertBasis(20);
+    await page.locator('[data-role=te-subscription]').first().click();
+    await expect(page.locator('.te-home-window-row [data-role=quota-value]')).toHaveCount(3);
+    await assertBasis(20);
+    expect(await receive('appearance', { ...deckAppearance, showUsedPercent: false })).toBe(true);
+    await assertBasis(80);
+  });
+}
 
 test('D696 and D697: knob preview requests detent feedback only with motion enabled', async ({ page }) => {
   const { receive } = await open(page);
@@ -2312,6 +2334,19 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
   await expect(page.getByRole('heading', { name: /Grok/ })).toBeVisible();
   await page.getByRole('button', { name: /Allow and read/ }).click();
   expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
+});
+
+test('#2976 a waiting row pressed in the Glance opens that tool\'s consent on the official Deck, which leads on to it', async ({ page }) => {
+  const { receive } = await open(page);
+  // `seen` is sent by the official build: its consent is given in the app's own window, not on the Deck.
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  expect(await receive('detected', { tools: ['kimi', 'grok'].map(id => (
+    { id, name: id === 'kimi' ? 'Kimi' : 'Grok', detected: true, quotaSources: ['runtime'] })) })).toBe(true);
+  expect(await receive('consentReview', { tool: 'grok' })).toBe(true);
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Grok');
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Allow in Settings' }).click();
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow').map(message => message.key))).toEqual(['grok']);
 });
 
 for (const [theme, finish, ink] of [

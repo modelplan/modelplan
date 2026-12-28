@@ -225,7 +225,6 @@ private actor CarryEngine: EngineClient {
             makeClient: { _, target in CarryEngine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in CarryNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CarryNoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in CarryNoWindowSurface() }
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()

@@ -177,10 +177,14 @@ jobs:
           # D508: fail closed. grep exits 0 (watched path), 1 (none) or 2+ (error); an unreadable base or tree must fail the
           # job (and so the group), never read as "no watched path", which the gate would accept as a skipped check.
           paths_changed() {
-            local base=$1 pattern=$2 rc=0
+            local base=$1 pattern=$2 rc=0 changed="$RUNNER_TEMP/queue-changed.z"
             shift 2
             git diff --no-renames --name-only -z "$base" HEAD -- "$@" > "$RUNNER_TEMP/queue-changed.z" || { echo "::error::cannot compare the group with $base"; exit 2; }
-            grep -qzE "$pattern" "$RUNNER_TEMP/queue-changed.z" || rc=$?
+            if [ "${EVENT:-}" = merge_group ]; then
+              node "$GITHUB_WORKSPACE/scripts/ci-ok/mac-inputs.mjs" < "$changed" > "$RUNNER_TEMP/mac-changed.z" || exit 2
+              changed="$RUNNER_TEMP/mac-changed.z"
+            fi
+            grep -qzE "$pattern" "$changed" || rc=$?
             [ "$rc" -le 1 ] || { echo "::error::path match failed (grep $rc)"; exit 2; }
             return "$rc"
           }
@@ -324,7 +328,9 @@ jobs:
         with:
           fetch-depth: 2
           filter: blob:none
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/ci-ok
       - id: scope
         run: |
           set -eu
@@ -333,8 +339,14 @@ jobs:
           # A failed diff must not read as "no Mac path": capture it first (set -e stops the step), then filter.
           # NUL-separated (-z) so Git never quotes a path (tab, quote, newline, non-ASCII); a quoted path would miss the
           # anchored pattern and skip the Macs. Anything unreadable or odd falls through to mac=true (fail closed).
-          git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.z"
-          if [ ! -s "$RUNNER_TEMP/changed.z" ] || grep -zvE '\.md$|^desktop/official-visuals/cockpit-baselines/.*\.png$' "$RUNNER_TEMP/changed.z" | grep -qzE "$MAC_PATHS"; then
+          changed="$RUNNER_TEMP/changed.z"
+          git diff --no-renames --name-only -z HEAD^1 HEAD > "$changed"
+          # Only native paths can contain distribution tests. Keep the original diff for the empty-list check.
+          if grep -qzE '^desktop/native/' "$changed"; then
+            node "$GITHUB_WORKSPACE/scripts/ci-ok/mac-inputs.mjs" < "$changed" > "$RUNNER_TEMP/mac-changed.z"
+            changed="$RUNNER_TEMP/mac-changed.z"
+          fi
+          if [ ! -s "$RUNNER_TEMP/changed.z" ] || grep -zvE '\.md$|^desktop/official-visuals/cockpit-baselines/.*\.png$' "$changed" | grep -qzE "$MAC_PATHS"; then
             echo "mac=true" >> "$GITHUB_OUTPUT"; echo "PR changes paths the macOS jobs test"
           else
             echo "mac=false" >> "$GITHUB_OUTPUT"; echo "PR changes no path the macOS jobs test: macOS jobs skipped"
@@ -463,12 +475,14 @@ jobs:
           # A missing resource bundle must be a fallback, not a crash; no other job tests this package.
           swift test --package-path desktop/shared/swift-resources --scratch-path "$RUNNER_TEMP/resource-lookup-build" --jobs 2
           swift test --package-path desktop/native/ModelPlanAppIntegration --scratch-path "$RUNNER_TEMP/cockpit-spi-build" --jobs 2 \
-            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(NativeDeckMountTests|D726ReaderRouteJourneys)" 2>&1 | tee "$log"
+            -Xswiftc -DMODELPLAN_TEST_ONLY_SPI --filter "(NativeDeckMountTests|D726ReaderRouteJourneys|FirstRunWindowTests)" 2>&1 | tee "$log"
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testLCDEnvelopeExcludesKeysAndSeams]' passed" "$log" \
             || { echo "::error::NativeDeckMountTests did not run and pass"; exit 1; }
           # The brand-edge check skips without the official bundle (the native partition allows that skip on the GUI leg), so it must run and pass here.
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.NativeDeckMountTests testBrandEdgesHavePartialCoverageAtBothBackingScales]' passed" "$log" \
             || { echo "::error::NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales did not run and pass"; exit 1; }
+          grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.FirstRunWindowTests testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine]' passed" "$log" \
+            || { echo "::error::FirstRunWindowTests did not run and pass"; exit 1; }
           grep -Fq "Test Case '-[ModelPlanAppIntegrationTests.D726ReaderRouteJourneys testD726_ConsentToRealReaderCardByRoute]' passed" "$log" \
             || { echo "::error::D726ReaderRouteJourneys did not run and pass"; exit 1; }
           # Which surfaces each journey proved its figure on; the candidate check requires this command.

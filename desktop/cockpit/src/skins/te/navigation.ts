@@ -27,7 +27,7 @@ export function followRow(c: TE, row: HTMLElement) {
 
 function open(c: TE, row: HTMLElement) {
   if (!c.active || !rows(c).includes(row) || c.root.hasAttribute('data-tour-step')) return;
-  c.act(row.dataset.act === 'page1' ? 'page1' : row.dataset.model ? 'page3' : 'member', row);
+  c.act(row.dataset.role === 'quota-home-single-usage' ? 'page1' : row.dataset.model ? 'page3' : 'member', row);
   if (c.navigation?.back) focusElement(c, c.screen);
 }
 
@@ -110,9 +110,11 @@ export function wireRows(c: TE) {
     press = undefined;
   };
   c.screen.addEventListener('pointerdown', event => {
-    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element) || event.target.closest('button, [data-act]:not([data-lead])')) return;
+    if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     const row = event.target.closest<HTMLElement>('[data-lead]');
     if (!row || !rows(c).includes(row)) return;
+    // The Usage link and the rest of its row share one press, cancellation and destination.
+    if (row.dataset.role !== 'quota-home-single-usage' && event.target.closest('button, [data-act]:not([data-lead])')) return;
     cancel();
     press = { row, pointer: event.pointerId };
     row.dataset.pressed = '';
@@ -139,7 +141,12 @@ export function wireRows(c: TE) {
   c.screen.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
     if (event.target.closest('[data-back]')) back(c);
-    else if (!event.detail && !event.target.closest('button')) {
+    else if (event.target.closest('button[data-act=page1]')) {
+      const row = event.target.closest<HTMLElement>('[data-lead]');
+      if (!row) return;
+      event.stopPropagation();
+      if (!event.detail) open(c, row);
+    } else if (!event.detail && !event.target.closest('button')) {
       const row = event.target.closest<HTMLElement>('[data-lead]');
       if (row) open(c, row);
     }

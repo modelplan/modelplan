@@ -21,7 +21,13 @@ func exhaustedAdviceCache(t *testing.T) string {
 	h := newQuotaHookTest(t, "claude-code", "en")
 	t.Setenv("MODELPLAN_CACHE", h.st.Dir)
 	now := time.Now().UTC().Truncate(time.Second)
-	h.reading("claude-code", now, hookWindow("weekly", 0, now.Add(72*time.Hour)))
+	w := hookWindow("weekly", 0, now.Add(72*time.Hour))
+	w.ObservedAt = now
+	reading := map[string]any{
+		"schemaVersion": 1, "observedAt": now, "windows": []any{w},
+		"identity": map[string]any{"subscriptionRef": topNoticeRef, "observedAt": now},
+	}
+	putLocalFile(t, filepath.Join(h.st.Dir, "observed", "claude-code.json"), publicationJSON(t, reading))
 	stampClaudeReading(t, h.st.Dir)
 	return h.st.Dir
 }
