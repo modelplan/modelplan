@@ -85,7 +85,8 @@ public struct FirstRunReading: Sendable, Equatable {
     // A UI request token only; never a protocol session, epoch or generation fence.
     private var lastIntentRequestID: String?
     private var activeRequestToken: UUID?
-    private var acceptedFactsCallbackToken = UUID()
+    /// Changes only for an accepted consent readback, including one with identical permissions.
+    public private(set) var acceptedFactsCallbackToken = UUID()
     private var visibleDraftBasisToken = UUID()
     private var firstRunExplicitSelection=false
     /// G3-45: the user's own first-run changes; untouched tools follow their default.
@@ -119,6 +120,12 @@ public struct FirstRunReading: Sendable, Equatable {
     private var rowReadings: [String: [FirstRunReading]] = [:]
     /// #2991: the engine's local usage state per tool; no entry for a tool whose figures come from the history ledgers.
     private var rowLocalUsage: [String: String] = [:]
+    /// #3344: the last reading's tools that failed before any account exists and that the engine may read.
+    private var failedWithoutAccount: [String] = []
+    /// Those tools while the permissions are not checked yet: `settingsTools` is empty then, and a "Retry" still shows.
+    public var uncheckedFailedTools: [String] { facts == nil ? failedWithoutAccount : [] }
+    /// #3344: the tools whose press the app still holds. Their rows stay, also with no permissions or readings.
+    public var heldRetryTools: [String] { retryNotices.filter { $0.value.notice.isHeld }.keys.sorted() }
     /// A result can arrive before the refresh reply reaches the row.
     private var lastQuotaAttempt: [String: Date] = [:]
     /// The display limit is local to the reply. A scheduled retry names its own deadline instead.
@@ -393,6 +400,11 @@ public struct FirstRunReading: Sendable, Equatable {
             if !list.isEmpty { readings[row.id] = list }
         }
         rowReadings = readings
+        failedWithoutAccount = value.projection.rows.filter { row in
+            let failed = row.state == .failed || row.reason.code.rawValue == "never_read"
+            let mayRead = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            return row.kind == .tool && row.accounts.isEmpty && failed && mayRead
+        }.map(\.id)
         retryNotices = retryNotices.filter { tool, answer in
             guard rowStates[tool] != .fresh else { return false }
             guard let started = answer.notice.readingSince else { return true }
@@ -453,7 +465,10 @@ public struct FirstRunReading: Sendable, Equatable {
         if facts != nil { factsClearedSinceAccepted = true }
         facts = nil; rowsSummary = nil; claudeRowState = nil; rowConsent = nil; selectedIDs = []; phase = .idle
         if !firstRunAnsweredWithRefusal { firstRunToolChoices = [:]; firstRunOptInChoices = [:]; keychainLater = false }
-        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]; retryNotices = [:]; changed()
+        rowCodes = [:]; rowStates = [:]; rowLastCauses = [:]; rowReadings = [:]; rowLocalUsage = [:]; lastQuotaAttempt = [:]
+        // A held note is the app's own word about a press it still has, not something read: it stays until the app drops it.
+        retryNotices = retryNotices.filter { $0.value.notice.isHeld }
+        failedWithoutAccount = []; changed()
     }
     /// D41: Claude Code's saved-login path, when it is here and usable.
     private var claudeSavedLogin: WireConsentScope? {
@@ -559,6 +574,13 @@ public struct FirstRunReading: Sendable, Equatable {
     }
     /// Only paths the Deck can describe precisely. Credential, Keychain, history and
     /// separate opt-in choices keep their existing Settings confirmations.
+    /// Removal denies every path, including history kept on disk. A partial refusal still stands
+    /// when the user adds a different route.
+    public func allPathsDenied(forTool tool: String) -> Bool {
+        let paths = facts?.scopes.filter { $0.tool == tool } ?? []
+        return !paths.isEmpty && paths.allSatisfy { $0.state == .denied && !$0.cleanupPending }
+    }
+
     private func deckQuotaScopes(forTool tool: String) -> [WireConsentScope] {
         guard tool != "all", let facts else { return [] }
         // D564: granting Codex runtime can also enable its default saved-login read.
@@ -566,8 +588,9 @@ public struct FirstRunReading: Sendable, Equatable {
         if tool == "codex", !facts.scopes.contains(where: { $0.scope == CodexSavedLogin.scope && $0.state == .denied }) {
             return []
         }
+        let reconnecting = allPathsDenied(forTool: tool)
         return facts.scopes.filter { scope in
-            scope.tool == tool && canChoose(scope.scope) && scope.state == .unset &&
+            scope.tool == tool && canChoose(scope.scope) && (scope.state == .unset || reconnecting) &&
             (scope.route == .runtimeRpc || scope.route == .statusLine) &&
             scope.keychain == nil && !Self.separateOptInScopes.contains(scope.scope)
         }
