@@ -102,6 +102,9 @@ import ModelPlanWire
         let glance = try XCTUnwrap(app.teGlanceContent as? TEGlanceNativeContent)
         glance.perform(.addSubscription)
         try await expect("section-subs", after: "Glance: add a subscription", in: app)
+        try await reset(app)
+        glance.perform(.manageSubscriptions)
+        try await expect("section-subs", after: "Glance: manage subscriptions", in: app)
     }
 
     func testANoticeOpensTheNewWindowOnDiagnostics() async throws {

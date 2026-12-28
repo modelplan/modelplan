@@ -9672,6 +9672,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
     case `rest`
     case `front`
     case `add`
+    case `subscriptions`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -9680,6 +9681,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
         case "rest": self = .`rest`
         case "front": self = .`front`
         case "add": self = .`add`
+        case "subscriptions": self = .`subscriptions`
         default: self = .unknown(rawValue)
         }
     }
@@ -9690,6 +9692,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
         case .`rest`: return "rest"
         case .`front`: return "front"
         case .`add`: return "add"
+        case .`subscriptions`: return "subscriptions"
         case .unknown(let value): return value
         }
     }
