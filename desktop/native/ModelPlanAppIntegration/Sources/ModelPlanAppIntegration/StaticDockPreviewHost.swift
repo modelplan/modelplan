@@ -253,7 +253,7 @@ struct DockHelpInteraction: Equatable {
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
-    /// Master spec §7.4 (D473): what a press does now, said only by the tooltip and the accessibility label. The app sets
+    /// The accessibility label names the action. The closed key's tip gives the full instruction. The app sets
     /// it on every cockpit visibility change (open, close, detach, put back).
     public var ignitionCockpitState: IgnitionCockpitState = .closed {
         didSet {
@@ -291,7 +291,8 @@ struct DockHelpInteraction: Equatable {
     }
     private func applyIgnitionLabel() {
         let text = ignitionCockpitState.text.value(preferences.language)
-        consoleButton.toolTip = text
+        let language: InstrumentLanguage = preferences.language == .chinese ? .chinese : .english
+        consoleButton.toolTip = ignitionCockpitState == .closed ? HelpCatalog(language).hint(.init(.ignition)) : text
         consoleButton.setAccessibilityLabel(text)
     }
     /// The ignition's tooltip and accessibility label now (for checks).
@@ -2222,6 +2223,7 @@ struct DockHelpInteraction: Equatable {
         let value: NSPanel
         if forDock {
             let dock = PulseDockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            dock.allowsToolTipsWhenApplicationIsInactive = true
             dock.mouseHandler = self
             if let nativeEnvironment {
                 dock.pointerLocation = { nativeEnvironment().pointer }
@@ -3813,9 +3815,18 @@ extension StaticDockPreviewHost: PulsePanelMouseHandling {
     public func continuePanelMove(globalPoint: CGPoint) {
         guard permitted, !retired else { edge.cancelBackgroundMove(); return }
         edge.updateBackgroundMove(global: globalPoint)
+        if edge.isBackgroundMoving { updatePanelDragCursor(at: globalPoint) }
+    }
+    private func updatePanelDragCursor(at globalPoint: CGPoint) {
+        guard let panel, edge.presentation?.state == .expanded else { return }
+        let view = interactionView
+        view.updateDragCursor(at: view.convert(panel.convertPoint(fromScreen: globalPoint), from: nil))
     }
     public func finishPanelMove(globalPoint: CGPoint) {
-        defer { restorePanelMoveCursor() }
+        defer {
+            restorePanelMoveCursor()
+            updatePanelDragCursor(at: globalPoint)
+        }
         guard permitted, !retired else { edge.cancelBackgroundMove(); return }
         edge.endBackgroundMove(global: globalPoint)
     }

@@ -1,0 +1,43 @@
+{
+  "id": "4084-quota-bar-lamps",
+  "surfaces": [],
+  "filter": "DesignCapture4084/testHostedDesignCapture4084Lamps",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4084.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetTileFaceTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetTileLayoutTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WP15WidgetCardStateTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/IgnitionEntryTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "lamps-off-silver-en-1x.png",
+    "lamps-off-silver-en-2x.png",
+    "lamps-off-silver-zh-1x.png",
+    "lamps-off-silver-zh-2x.png",
+    "lamps-off-black-en-1x.png",
+    "lamps-off-black-en-2x.png",
+    "lamps-off-black-zh-1x.png",
+    "lamps-off-black-zh-2x.png",
+    "lamps-unread-silver-en-1x.png",
+    "lamps-unread-silver-en-2x.png",
+    "lamps-unread-silver-zh-1x.png",
+    "lamps-unread-silver-zh-2x.png",
+    "lamps-unread-black-en-1x.png",
+    "lamps-unread-black-en-2x.png",
+    "lamps-unread-black-zh-1x.png",
+    "lamps-unread-black-zh-2x.png",
+    "lamps-deck-open-silver-en-1x.png",
+    "lamps-deck-open-silver-en-2x.png",
+    "lamps-deck-open-silver-zh-1x.png",
+    "lamps-deck-open-silver-zh-2x.png",
+    "lamps-deck-open-black-en-1x.png",
+    "lamps-deck-open-black-en-2x.png",
+    "lamps-deck-open-black-zh-1x.png",
+    "lamps-deck-open-black-zh-2x.png"
+  ],
+  "verifier": null
+}

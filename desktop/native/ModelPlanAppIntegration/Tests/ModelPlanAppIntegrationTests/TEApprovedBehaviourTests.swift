@@ -222,6 +222,52 @@ import XCTest
         return (controller, start)
     }
 
+    func testGripHasANativeTipAndKeyboardHelpInBothOrientations() throws {
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        for horizontal in [false, true] {
+            for (locale, words, keyboard) in [("en", "Drag to move the Quota Bar", "Settings"), ("zh", "拖动可移动额度条", "设置")] {
+                let layout = TEWidgetLayout(side: 56, count: 1, horizontal: horizontal)
+                try view.applyTEReadings([try workingReading()], layout: layout, dark: false, locale: locale, now: base)
+                XCTAssertEqual(view.registeredGripRects, [layout.dragStrip])
+                let tag = try XCTUnwrap(view.gripTipTagsForChecks.first)
+                let point = CGPoint(x: layout.grip.midX, y: layout.grip.midY)
+                XCTAssertEqual(view.view(view, stringForToolTip: tag, point: point, userData: nil), words)
+                let children = try XCTUnwrap(view.accessibilityChildren() as? [NSAccessibilityElement])
+                let grip = try XCTUnwrap(children.first { $0.accessibilityIdentifier() == "dock.grip.0" })
+                let help = try XCTUnwrap(grip.accessibilityHelp())
+                XCTAssertTrue(help.hasPrefix(words))
+                XCTAssertTrue(help.contains("Tab"))
+                XCTAssertTrue(help.contains(keyboard))
+                view.registerGripRects([])
+                XCTAssertEqual(view.view(view, stringForToolTip: tag, point: point, userData: nil), "")
+                XCTAssertNil(grip.accessibilityHelp())
+            }
+        }
+    }
+
+    func testGripCursorFollowsTheActualCarryAndRelease() throws {
+        let (controller, start) = try parkedWidget()
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose(); controller.stop(); NSCursor.arrow.set() }
+        let layout = TEWidgetLayout(side: 56, count: 1)
+        try view.applyTEReadings([try workingReading()], layout: layout, dark: true, now: base)
+        controller.dragRegions = try XCTUnwrap(view.registeredDragRegions(excluding: [layout.topKey]))
+        view.backgroundDragDelegate = controller
+        let grip = CGPoint(x: layout.grip.midX, y: layout.grip.midY)
+        let global = CGPoint(x: start.midX, y: start.midY)
+        view.updateDragCursor(at: grip)
+        XCTAssertEqual(NSCursor.current, .openHand)
+        XCTAssertTrue(view.performPointerDown(atLocal: grip, global: global))
+        let carried = CGPoint(x: global.x - 100, y: global.y)
+        view.performPointerDrag(atLocal: grip, global: carried)
+        XCTAssertEqual(NSCursor.current, .closedHand)
+        view.performPointerUp(atLocal: grip, global: carried)
+        XCTAssertEqual(NSCursor.current, .openHand)
+        view.updateDragCursor(at: CGPoint(x: layout.topKey.midX, y: layout.topKey.midY))
+        XCTAssertEqual(NSCursor.current, .arrow)
+    }
+
     func testWidgetCarrySnapsAtTwelveReleasesPastEighteenAndEscapeReturns() throws {
         let (controller, start) = try parkedWidget()
         defer { controller.stop() }

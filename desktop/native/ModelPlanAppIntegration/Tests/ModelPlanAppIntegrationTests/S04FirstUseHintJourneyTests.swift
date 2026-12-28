@@ -185,10 +185,8 @@ private actor S04SyntheticClient: EngineClient {
         return (app, profile)
     }
 
-    /// G3-10 on real panels: the pointer resting on the painted grip shows the move explanation
-    /// after the dwell, with no keyboard focus; leaving the widget clears it. Before the fix,
-    /// moving onto the grip raised no host event, so no hover explanation ever appeared.
-    func testG310PointerOnGripShowsItsExplanationAndLeavingClearsIt() async throws {
+    /// The grip's AppKit owner supplies the words while the pointer still lights the G3-11 ring.
+    func testG310PointerOnGripUsesTheSystemTipAndLeavingClearsIt() async throws {
         var pointer: CGPoint? = CGPoint(x: -10_000, y: -10_000)
         let (app, profile) = try await journeyApplication("g310-pointer", pointer: { pointer })
         defer { EngineRowsEntry.nativeJourneyProfile = nil; try? FileManager.default.removeItem(at: profile) }
@@ -207,9 +205,12 @@ private actor S04SyntheticClient: EngineClient {
         XCTAssertNotNil(view.gripRingInkForChecks, "G3-11: the pointer lights the warm ring")
         XCTAssertNil(view.gripFocusInkForChecks, "G3-11: the gold outline is for keyboard focus only")
         XCTAssertEqual(dock.currentDockHelpInteraction?.anchor.id, "dock.grip.0")
-        XCTAssertNil(app.shownDockExplanationForChecks, "the explanation waits for the dwell")
-        for _ in 0..<200 where app.shownDockExplanationForChecks == nil { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(app.shownDockExplanationForChecks, HelpCatalog(.english).explanation(.dockMove).accessibleDescription)
+        let tag = try XCTUnwrap(view.gripTipTagsForChecks.first)
+        XCTAssertEqual(view.view(view, stringForToolTip: tag, point: view.convert(moved.locationInWindow, from: nil), userData: nil),
+                       "Drag to move the Quota Bar")
+        XCTAssertTrue(panel.allowsToolTipsWhenApplicationIsInactive)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(app.shownDockExplanationForChecks)
         pointer = CGPoint(x: -10_000, y: -10_000)
         view.mouseExited(with: moved)
         for _ in 0..<200 where app.shownDockExplanationForChecks != nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -217,9 +218,8 @@ private actor S04SyntheticClient: EngineClient {
         await app.composition.stop()
     }
 
-    /// G3-62 on real panels: the ignition key's tip fits its text, goes when the cockpit opens (the pointer is still on
-    /// the key then) and stays away while the cockpit is open; it also goes when the pointer leaves the key.
-    func testG362IgnitionTipFitsItsTextAndGoesWhenTheCockpitOpensOrThePointerLeaves() async throws {
+    /// The hosted runner can inspect the native owner, but only a physical Mac can show the system tooltip.
+    func testG362IgnitionUsesTheButtonTipAndFollowsTheCockpit() async throws {
         let console = IgnitionTipConsole()
         var pointer: CGPoint? = CGPoint(x: -10_000, y: -10_000)
         let (app, profile) = try await journeyApplication("g362-ignition", console: console, pointer: { pointer })
@@ -233,19 +233,17 @@ private actor S04SyntheticClient: EngineClient {
         let panel = try XCTUnwrap(view.window)
         let moved = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: panel.convertPoint(fromScreen: CGPoint(x: key.midX, y: key.midY)),
             modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
-        func settle(_ shown: Bool) async throws {
-            for _ in 0..<200 where (app.shownDockExplanationForChecks != nil) != shown { try await Task.sleep(for: .milliseconds(10)) }
-        }
         pointer = CGPoint(x: key.midX, y: key.midY)
         view.mouseMoved(with: moved)
-        try await settle(true)
-        XCTAssertEqual(app.shownDockExplanationForChecks, HelpCatalog(.english).explanation(.ignition).accessibleDescription)
-        let frame = try XCTUnwrap(app.shownDockExplanationFrameForChecks)
-        XCTAssertLessThan(frame.width, 250, "the tip is sized to its text, not the 370 pt ceiling")
-        XCTAssertLessThan(frame.height, 70)
+        let owner = try XCTUnwrap(panel.contentView?.hitTest(moved.locationInWindow) as? NSButton)
+        XCTAssertEqual(owner.accessibilityIdentifier(), "dock.ignition")
+        XCTAssertEqual(owner.toolTip, "Tap to open the Deck")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(app.shownDockExplanationForChecks)
         // The click that opens the cockpit leaves the pointer on the key: the tip goes and does not come back.
         app.showConsole()
-        try await settle(false)
+        for _ in 0..<200 where owner.toolTip == "Tap to open the Deck" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(owner.toolTip, "Close Deck")
         XCTAssertNil(app.shownDockExplanationForChecks, "the tip is dismissed when the cockpit opens")
         view.mouseMoved(with: moved)
         try await Task.sleep(for: .milliseconds(800))
@@ -253,11 +251,11 @@ private actor S04SyntheticClient: EngineClient {
         // Closed again, the pointer still resting on the key: it shows again, and leaving the key clears it.
         console.pageClosed()
         view.mouseMoved(with: moved)
-        try await settle(true)
-        XCTAssertNotNil(app.shownDockExplanationForChecks)
+        for _ in 0..<200 where owner.toolTip != "Tap to open the Deck" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(owner.toolTip, "Tap to open the Deck")
+        XCTAssertNil(app.shownDockExplanationForChecks)
         pointer = CGPoint(x: -10_000, y: -10_000)
         view.mouseExited(with: moved)
-        try await settle(false)
         XCTAssertNil(app.shownDockExplanationForChecks, "leaving the key clears the tip")
         await app.composition.stop()
     }
