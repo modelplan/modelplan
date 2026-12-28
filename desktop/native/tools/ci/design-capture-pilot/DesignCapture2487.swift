@@ -6,6 +6,7 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
+import ModelPlanTEWindowLayout
 @testable import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 import WebKit
@@ -90,6 +91,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
+    func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
@@ -129,11 +131,19 @@ extension G1SettingsJourneys {
                     try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
                         .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
                                           into: capture.output, dark: dark, locale: locale)
+                    try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark)
                     for variant in ["kiro-format-update", "kiro-format-no-updater"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
+                } else if area == "kiro-kept" {
+                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
+                        .drawKiroKeptCard(into: capture.output, dark: dark, locale: locale)
+                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
                 } else if area == "cause-words" {
                     try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
+                    #if MODELPLAN_CAUSE_GLANCE
+                    try TEGlanceFaceTests.drawSavedKeyScenes(into: capture.output, dark: dark, locale: locale)
+                    #endif
                     for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -256,7 +266,7 @@ extension G1SettingsJourneys {
     // The subject's existing Deck fixture supplies the wire envelope and its history. Keep the
     // review data in the harness and exercise it independently in the plan test.
     private static let reviewScenes = """
-    function reviewScene(teEdgeFixture, scene, clock, vendor, title) {
+    function reviewScene(teEdgeFixture, scene, clock, vendor, title, causes) {
       const now = Date.parse(clock);
       const at = minutes => new Date(now + minutes * 60000).toISOString();
       if (scene === 'extreme' || scene === 'none') {
@@ -362,10 +372,18 @@ extension G1SettingsJourneys {
         const observed = at(-age);
         const code = index === 2 ? 'login_expired' : 'network';
         Object.assign(account, { observedAt: observed, freshUntil: at(kept ? -1 : 60),
-          valueState: kept ? 'retained' : 'current', lastFailure: failed ? { code, at: at(-1) } : null });
+          valueState: kept ? 'retained' : 'current', lastFailure: null });
         if (kept) {
           row.state = failed ? 'failed' : 'stale';
-          row.reason = { code: failed ? code : 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
+          if (failed) {
+            const cause = causes.find(entry => entry.code === code && entry.tools.includes(row.id));
+            if (!cause) throw new Error('Missing cause for ' + row.id + ': ' + code);
+            row.reason = { code, class: cause.class, text: cause.text };
+            row.nextStep = { action: code === 'login_expired' ? 'open_tool' : 'refresh', text: cause.nextStep };
+            account.lastFailure = { ...row.reason, at: at(-1), nextStep: cause.nextStep };
+          } else {
+            row.reason = { code: 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
+          }
         }
         const windows = account.windows.slice(0, 2);
         if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
@@ -438,17 +456,22 @@ extension G1SettingsJourneys {
     private func reviewFixture(_ name: String, clock: String) throws -> WireCockpitData {
         let process = Process()
         let pipe = Pipe()
-        let module = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs")
+        let root = CommunityCockpitEntryTests.repoRoot()
+        let module = root.appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs")
+        let words = root.appendingPathComponent("desktop/tests/shared/cause-words.json")
         let script = Self.reviewScenes + """
 
         const { teEdgeFixture } = await import(process.argv[1]);
-        process.stdout.write(JSON.stringify(reviewScene(teEdgeFixture, process.argv[2], process.argv[3], process.argv[4], { en: process.argv[5], zh: process.argv[6] })));
+        const { readFileSync } = await import('node:fs');
+        const { causes } = JSON.parse(readFileSync(process.argv[7], 'utf8'));
+        process.stdout.write(JSON.stringify(reviewScene(teEdgeFixture, process.argv[2], process.argv[3], process.argv[4],
+          { en: process.argv[5], zh: process.argv[6] }, causes)));
         """
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         let vendor = name == "no-usage-source" ? SettingsConnectionTool.kiro.rawValue : ReaderKeyProvider.zai.rawValue
         let title = SettingsScopeConsentView.toolName(vendor)
         process.arguments = ["node", "--input-type=module", "-e", script, module.absoluteString, name, clock,
-                             vendor, title.english, title.chinese]
+                             vendor, title.english, title.chinese, words.path]
         process.standardOutput = pipe
         try process.run()
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -460,7 +483,21 @@ extension G1SettingsJourneys {
     }
 
     private func causeRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
-        try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).failureRows(code, kept: kept)
+        let snapshot = try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
+            .failureRows(code, kept: kept)
+        let row = try XCTUnwrap(snapshot.projection.rows.first)
+        XCTAssertEqual(row.reason.code.rawValue, code)
+        XCTAssertNotNil(row.reason.class)
+        let step = try XCTUnwrap(row.nextStep)
+        if kept {
+            let failure = try XCTUnwrap(row.accounts.first?.lastFailure)
+            XCTAssertEqual(failure.class, row.reason.class)
+            XCTAssertEqual(failure.text?.en, row.reason.text.en)
+            XCTAssertEqual(failure.text?.zh, row.reason.text.zh)
+            XCTAssertEqual(failure.nextStep?.en, step.text.en)
+            XCTAssertEqual(failure.nextStep?.zh, step.text.zh)
+        }
+        return snapshot
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
@@ -469,26 +506,35 @@ extension G1SettingsJourneys {
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
         let codes = ["kiro-format-update": "schema_changed", "kiro-format-no-updater": "schema_changed",
+                     "kiro-kept": "schema_changed",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
                      "unread-keychain": "keychain_denied", "unread-network": "network"]
         var rows: [[String: Any]]
         if let code = codes[area] {
-            let kept = code == "schema_changed" || area.hasSuffix("-kept") || code == "network"
+            let kept = area.hasSuffix("-kept") || code == "network"
             let snapshot = try causeRows(code, kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
             if !kept {
                 // A previously known subscription with no surviving reading still owns a key on the Deck.
+                let row = try XCTUnwrap(rows.first)
+                var failure = try XCTUnwrap(row["reason"] as? [String: Any])
+                let step = try XCTUnwrap(row["nextStep"] as? [String: Any])
+                failure["at"] = clock
+                failure["nextStep"] = try XCTUnwrap(step["text"])
                 let display: [String: Any] = ["state": "failed", "available": false, "payAsYouGo": false,
                     "readingUsable": false, "order": "110000000000000000.00", "cells": [[String: String](), [:]], "windows": []]
                 let account: [String: Any] = [
                     "kind": "subscription", "route": "unknown", "subscriptionRef": NSNull(), "accountLocator": NSNull(),
                     "plan": ["id": "unknown"], "beta": false, "valueState": "none", "windows": [],
                     "observedAt": NSNull(), "freshUntil": NSNull(), "credits": NSNull(),
-                    "lastFailure": ["code": code, "at": clock],
+                    "lastFailure": failure,
                     "quotaDisplay": [display]
                 ]
                 rows[0]["accounts"] = [account]
+                // The engine lists the place it holds on the Dock, which the Deck reads; the failure rows that the
+                // widget's empty card takes are not on it.
+                rows[0]["surfaces"] = ["dock", "menu", "settings"]
             }
         } else {
             let source = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
@@ -517,10 +563,19 @@ extension G1SettingsJourneys {
             account["freshUntil"] = stamp(kept ? -10 : 1800)
             account["valueState"] = kept ? "retained" : "current"
             account.removeValue(forKey: "lastFailure")
-            if kept { account["lastFailure"] = ["code": "network", "at": stamp(-5)] }
             if kept {
+                let url = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/shared/cause-words.json")
+                let table = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+                let causes = try XCTUnwrap(table["causes"] as? [[String: Any]])
+                let words = try XCTUnwrap(causes.first {
+                    $0["code"] as? String == "network" && ($0["tools"] as? [String])?.contains(tool) == true
+                })
+                let kind = try XCTUnwrap(words["class"]), text = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
+                let reason: [String: Any] = ["code": "network", "class": kind, "text": text]
                 row["state"] = "failed"
-                row["reason"] = ["code": "network", "text": ["en": "Can't reach the service", "zh": "连不上服务"]]
+                row["reason"] = reason
+                row["nextStep"] = ["action": "refresh", "text": step]
+                account["lastFailure"] = reason.merging(["at": stamp(-5), "nextStep": step]) { _, new in new }
             }
             var windows = Array(try XCTUnwrap(base["windows"] as? [[String: Any]]).prefix(2))
             for index in windows.indices {
@@ -791,14 +846,13 @@ extension G1SettingsJourneys {
                     images.append(try await image("rows-end"))
                 }
             }
-        case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
+        case "kiro-format-update", "kiro-format-no-updater", "kiro-kept", "unread-retired", "unread-retired-kept",
              "unread-keychain", "unread-network":
             try await press("key-sub-1")
-            try await waitDOM("!!document.querySelector('[data-role=te-screen] h2') && !!document.querySelector('[data-primary]')")
+            // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
+            let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && !!document.querySelector('[data-primary]')")
             images.append(try await image("deck-" + area))
-            if area == "kiro-format-update" {
-                try await captureManager(app, bundle: bundle, capture: capture, suffix: suffix, locale: locale, dark: dark)
-            }
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
@@ -1220,8 +1274,14 @@ extension G1SettingsJourneys {
         return images
     }
 
-    private func captureManager(_ app: EngineDockMenuApplication, bundle: VerifiedCockpitBundle,
-                                capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+    /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
+    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+        let app = try await entry(locale: locale, updateService: EdgeCaptureUpdater(), captureSkin: dark ? .teBlack : .teSilver,
+                                  captureRows: try causeRows("schema_changed", kept: true))
+        defer { app.removeStatusItem() }
+        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
         let layout = try TELayout.decode(Data(contentsOf: url))
         let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
@@ -1229,21 +1289,36 @@ extension G1SettingsJourneys {
         let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
         defer { panel.close() }
         let editor = app.settingsHost.application.editor
+        try await g1Wait("the kept rows reach the app") { app.composition.store.snapshot.rows != nil }
+        // The capture runs without native Dock panels. Project the delivered accounts through the host
+        // so the manager gets the member ID, provider and retained failure even before a Dock refresh.
+        let provider = EngineDockContentProvider(source: app.composition.provider)
+        let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
         var context = editor.context
+        context.subscriptions = content.snapshot.subscriptions
         context.capabilities.updateServiceAvailable = true
         editor.update(context: context)
         await editor.reload()
         let tool = try DesignCapture3051.providerID(for: "schema_changed")
         let manager = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: editor, focus: tool)
         var state = manager.snapshot()
-        state.merge(["version": 1, "locale": locale, "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
+        let tools = try XCTUnwrap(state["subscriptionTools"] as? [[String: Any]])
+        let row = try XCTUnwrap(tools.first { $0["tool"] as? String == tool })
+        let member = try XCTUnwrap(row["id"] as? String)
+        XCTAssertEqual(state["subscriptionFocus"] as? String, member)
+        XCTAssertEqual(row["status"] as? String, "failed")
+        XCTAssertEqual(row["reason"] as? String, "schema_changed")
+        XCTAssertTrue((row["actions"] as? [String])?.contains("update") == true)
+        // The picture uses en-US, but the panel takes the same language code as SettingsWindowHost.
+        state.merge(["version": 1, "locale": SettingsLanguage.resolve(preferredLanguages: [locale]).rawValue,
+                     "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
                      "reduceMotion": true, "motion": "on", "contrast": false, "channel": "stable", "canUpdate": true,
                      "keySounds": false, "haptics": false, "selfTest": false, "appVersion": "1.0.0"]) { _, new in new }
         XCTAssertTrue(panel.show(state: state))
         let window = try XCTUnwrap(panel.window)
         let browser = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
         try await g1Wait("the subscription manager's failed reading") {
-            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]')")) as? Bool == true
+            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]') && !!document.querySelector('.te-sub-cause')")) as? Bool == true
         }
         _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
     }

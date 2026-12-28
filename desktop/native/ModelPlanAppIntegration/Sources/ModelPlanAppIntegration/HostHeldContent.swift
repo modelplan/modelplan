@@ -69,9 +69,11 @@ enum HostHeldContent {
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,
             readerDiagnostics: original.readerDiagnostics, emptyDiagnostic: original.emptyDiagnostic)
+        let failures = Set(original.subscriptions.filter { $0.cause != nil }.map(\.id))
         let lines = inputs.map { input -> String in
             let reading = try? DockInstrumentProjection.evaluate(input, now: now)
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason]
+            let step = failures.contains(input.id) ? rows[input.id]?.nextStep : nil
+            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let signals = content.signals.map { original -> DockSubscriptionSignal in

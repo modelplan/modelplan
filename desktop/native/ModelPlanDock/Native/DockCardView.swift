@@ -645,7 +645,8 @@ import CryptoKit
         var y: CGFloat = 55
         let basis = value.rows.first { $0.id == "te.basis" }?.value
         for (id, size, weight, colour) in [("te.conclusion", CGFloat(14), NSFont.Weight.bold, style.ink),
-                                           ("te.basis", CGFloat(10), NSFont.Weight.medium, style.muted)] {
+                                           ("te.basis", CGFloat(10), NSFont.Weight.medium, style.muted),
+                                           ("te.retryAnswer", CGFloat(10), NSFont.Weight.medium, style.muted)] {
             if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
                 let fieldID = text == value.sourceAndAge ? "source" : id
                 let label = field(fieldID, text, x: left, y: y, width: right - left, size: size, weight: weight, colour: colour)

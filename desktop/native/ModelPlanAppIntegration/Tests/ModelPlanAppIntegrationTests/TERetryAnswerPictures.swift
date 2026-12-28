@@ -19,7 +19,7 @@ import ModelPlanWire
     static func reading() throws -> (subscription: SettingsSubscription, notice: RetryNotice) {
         let observed = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T13:05:07Z"))
         let subscription = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
-                                                source: .stale, causeCode: "timeout", tool: "codex",
+                                                source: .stale, cause: .words("timeout"), tool: "codex",
                                                 readRoute: .runtimeRpc, observedAt: observed)
         let admitted = try WireRefreshScheduled(scope: "codex.runtime_usage", at: .init("2026-12-25T14:05:07Z"))
         return (subscription, try XCTUnwrap(RetryNotice.reply([admitted], tool: subscription.tool)))
@@ -46,9 +46,9 @@ import ModelPlanWire
                 XCTAssertTrue(panel.show(state: state))
                 let window = try XCTUnwrap(panel.window)
                 let web = try XCTUnwrap(page(in: try XCTUnwrap(window.contentView)))
-                var expected = language == .english
-                    ? ["Sign in from Terminal first", "Retries at 14:06", "Sign in from Terminal first", "No reply; try again"]
-                    : ["先去终端登录", "14:06 自动重试", "先去终端登录", "没回应，请重试"]
+                var expected = ["kiro", "cursor"].map { ReaderCause.words("not_signed_in", tool: $0).reason.value(language) }
+                expected.append(language == .english ? "Retries at 14:06" : "14:06 自动重试")
+                expected.append(RetryNotice.unanswered.short.value(language))
                 let reading = try Self.reading()
                 let time = TEDiagnosticsSection.readTime(try XCTUnwrap(reading.subscription.observedAt))
                 expected.append((language == .english ? "Last read " : "上次读到 ") + time)
@@ -191,14 +191,14 @@ import ModelPlanWire
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         func signedOut(_ tool: String, _ name: String) -> SettingsSubscription {
-            SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable, causeCode: "not_signed_in", tool: tool)
+            SettingsSubscription(id: tool, name: .init(name, name), vendor: tool, source: .unavailable, cause: .words("not_signed_in", tool: tool), tool: tool)
         }
         let failed = [("kiro", "Kiro"), ("cursor", "Cursor"), ("copilot", "GitHub Copilot"), ("codex", "Codex"), ("claude", "Claude"),
                       ("antigravity", "Antigravity")]
         var context = SettingsPageContext()
         let reading = try Self.reading()
         context.subscriptions = held ? failed.map { item in
-            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, cause: .words("rpc_error", tool: item.0), tool: item.0)
         } : [signedOut("kiro", "Kiro"), signedOut("cursor", "Cursor"), reading.subscription]
         let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
         try await editor.store.update { $0.language = language }

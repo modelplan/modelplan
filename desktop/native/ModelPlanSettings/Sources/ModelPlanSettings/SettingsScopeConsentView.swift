@@ -566,7 +566,8 @@ import ModelPlanWire
                          "未登录 " + name.chinese + "。登录后会自动读取。")
         case .unsupportedLogin where ["zai", "zcode", "glm"].contains(tool):
             // Owner 11-22: the pasted-key route still reads the quota (the row's "Paste key…" opens the D90 field).
-            return ReaderCauseTable.zcodeUnreadable.reason
+            return .init("Can't read the ZCode sign-in automatically · Paste a Zhipu / Z.ai API key to read the quota",
+                         "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度")
         case .unsupportedLogin:
             // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); this says only that no readable
             // sign-in was found, never "unsupported".
@@ -966,7 +967,8 @@ public struct SubscriptionRowsContext {
         let fieldSeparator: String = "\u{1F}", rowSeparator: String = "\u{1E}"
         var rows: [String] = []
         for sub in subscriptions {
-            let cause: String = (sub.causeCode ?? "") + "/" + (sub.lastCauseCode ?? "")
+            let cause = [sub.causeCode, sub.lastCauseCode, sub.cause?.reason.english, sub.cause?.reason.chinese,
+                         sub.cause?.nextStep?.english, sub.cause?.nextStep?.chinese].map { $0 ?? "" }.joined(separator: fieldSeparator)
             let stability: String = sub.isUnstable ? "u" : "s"
             let fields: [String] = [sub.id, sub.name.english, sub.plan, sub.vendor, sub.tool, sub.source.rawValue, cause, stability]
             rows.append(fields.joined(separator: fieldSeparator))

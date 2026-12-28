@@ -17,11 +17,8 @@ import ModelPlanWire
         guard underTest, surface.rows.allSatisfy({ $0.memberId.isEmpty && $0.kind != .add }) else { return nil }
         let shown = readings.filter { $0.pluginRing == nil }
         let waiting = Set(model.presentationRows.values.filter { $0.cardReadingState == .loading }.map { $0.input.id })
-        // A failure the user must act on has a step of its own; the others only read again.
-        let mustAct = Set(model.subscriptions.filter { item in
-            guard let code = item.causeCode, let fix = ReaderCauseTable.rowEntry(code: code, tool: item.tool) else { return false }
-            return fix.target != .retry && !fix.isInformational
-        }.map(\.id))
+        // The engine's class says which failure the user must act on.
+        let mustAct = Set(model.subscriptions.filter { $0.cause?.kind == .userMustAct }.map(\.id))
         return shown.isEmpty && surface.state == .loading ? nil : try? self.surface(shown, waiting: waiting, mustAct: mustAct)
     }
 

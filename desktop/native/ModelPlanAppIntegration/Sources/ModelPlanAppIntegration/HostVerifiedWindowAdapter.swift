@@ -206,7 +206,8 @@ enum HostVerifiedWindowError: Error, Equatable {
         // preformatted Provider lines that bypass this projection.
         let lines = inputs.map { input -> String in
             let reading = try? DockInstrumentProjection.evaluate(input, now: now)
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason]
+            let step = subscriptions[input.id]?.cause == nil ? nil : rows[input.id]?.nextStep
+            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? content.emptyText.map { [$0] } : lines,

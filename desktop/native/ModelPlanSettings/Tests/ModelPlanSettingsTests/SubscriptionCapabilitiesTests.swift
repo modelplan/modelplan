@@ -9,9 +9,10 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     private let toolLabel = SettingsText("Tool", "工具")
     private func status(_ tool: String, scopes: [String], consent: RowsConsent? = .allowed, code: String? = nil, stale: Bool = false,
                         waiting: Bool = false, age: Int? = nil, extra: [ReaderCapability: CapabilityFacts] = [:]) -> CapabilityStatus {
-        let fix = code.flatMap { ReaderCauseTable.rowEntry(code: $0, tool: tool, toolName: "Tool") }
+        let fix = code.flatMap { ReaderRowFix.entry(code: $0, tool: tool, toolName: "Tool") }
         return SubscriptionCapabilities.status(tool: tool, toolName: toolLabel, scopes: scopes, consent: consent, quotaCode: code, quotaStale: stale,
-                                               quotaWaiting: waiting, quotaAgeSeconds: age, existingFix: fix, extra: extra)
+                                               quotaWaiting: waiting, quotaAgeSeconds: age, existingFix: fix, extra: extra,
+                                               cause: code.map { .words($0, tool: tool) })
     }
     private func words(_ s: CapabilityStatus) -> [String] { s.cells.map { $0.word.chinese } }
 
@@ -29,7 +30,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         XCTAssertEqual(words(s), ["暂时读不到", "已同步", "—"], "sessions have no reading of their own here")
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .filled, .none])
         XCTAssertEqual(s.line?.chinese.hasPrefix("额度暂时读不到 · "), true)
-        XCTAssertEqual(s.line?.chinese.contains("自动重试"), true)
+        XCTAssertEqual(s.line?.chinese, "额度暂时读不到 · 服务商暂时不可用")
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.retryQuota)
         XCTAssertEqual(s.fix?.target, .retry)
         XCTAssertEqual(s.line?.english.hasPrefix("Quota: temporarily unavailable"), true)
@@ -49,10 +50,10 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     /// P2-54: the pasted key's own Keychain item is unreadable: the row asks for a new paste, never for ZCode's saved login.
     @MainActor func testAnUnreadablePastedKeyAsksForANewPaste() throws {
         for tool in ["zai", "opencodego"] {
-            let card = try XCTUnwrap(ReaderCauseTable.entry(code: "keychain_not_found", tool: tool))
-            XCTAssertEqual(card.reason, .init("Keychain access needed", "需要允许读取钥匙串"))
-            XCTAssertEqual(card.action, .init("Paste the key again in Settings", "在设置中重新粘贴密钥"))
-            XCTAssertEqual(ReaderCauseTable.rowEntry(code: "keychain_not_found", tool: tool, keyEntryAvailable: true)?.target, .addKey)
+            let cause = ReaderCause.words("keychain_not_found", tool: tool)
+            XCTAssertEqual(cause.reason, .init("Keychain access needed", "需要钥匙串访问权限"))
+            XCTAssertEqual(cause.nextStep, .init("Paste the key again in Settings", "在设置中重新粘贴密钥"))
+            XCTAssertEqual(ReaderRowFix.entry(code: "keychain_not_found", tool: tool, keyEntryAvailable: true)?.target, .addKey)
             XCTAssertEqual(status(tool, scopes: [], code: "keychain_not_found").fix?.target, .openSettings, "no key entry in this host")
         }
         XCTAssertEqual(status("claude", scopes: [], code: "keychain_not_found").fix?.target, .allowKeychain)
@@ -63,7 +64,11 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
         XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
-        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回的数据看不懂")
+        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式变了，需更新 ModelPlan")
+        XCTAssertEqual(s.line?.english, "Quota: can't read · Answer format changed; needs a ModelPlan update")
+        XCTAssertEqual(status("kiro", scopes: [], code: "schema_changed", stale: true).fix?.target, .checkUpdate)
+        XCTAssertEqual(ReaderCause.words("parse_error", tool: "kiro").reason,
+                       .init("The reader could not parse the response", "返回的数据读不懂"))
         XCTAssertEqual(s.fix?.action, SubscriptionCapabilities.checkUpdate)
         XCTAssertEqual(s.fix?.target, .checkUpdate, "a retry cannot fix a changed format")
         XCTAssertEqual(s.diagnosis, "kiro · schema_changed")
@@ -71,6 +76,28 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         // Codex keeps its own rule: the CLI is outdated.
         let codex = status("codex", scopes: [], code: "schema_changed")
         XCTAssertNotEqual(codex.fix?.target, .checkUpdate)
+    }
+
+    func testParseFailureUsesTheSameUpdateStepInSourceAndSubscriptions() throws {
+        let cause = ReaderCause.words("parse_error", tool: "kiro")
+        let sub = SettingsSubscription(id: "kiro", name: toolLabel, source: .unavailable, cause: cause, tool: "kiro")
+        var context = SettingsPageContext()
+        context.subscriptions = [sub]
+        let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: [sub.id], hiddenIDs: [], tools: [], facts: [:],
+                                               isReading: { _ in true }, name: { _ in sub.name })
+        let row = try XCTUnwrap(model.added.first)
+        let fix = try XCTUnwrap(row.withCapabilityFix.fix)
+        XCTAssertEqual(fix.target, .checkUpdate)
+        XCTAssertEqual(fix.action, cause.nextStep)
+        for language in [SettingsLanguage.english, .chinese] {
+            var preferences = SettingsPreferences()
+            preferences.language = language
+            let source = try XCTUnwrap(SettingsCatalogue.rows(preferences: preferences, context: context).first { $0.key == .source })
+            guard case .subscriptions(let values) = source.value else { return XCTFail("Missing source column") }
+            let expected = cause.reason.value(language) + " · " + fix.action.value(language)
+            XCTAssertEqual(values.first?.value, "unavailable" + SubscriptionSourceState.causeSeparator + expected)
+            XCTAssertEqual(row.status.value(language), cause.reason.value(language))
+        }
     }
 
     func testOldAntigravityReadingHasNoFakeButton() {
@@ -163,7 +190,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .fresh)
         let tool = FirstRunTool(tool: "codex", scopes: ["codex.runtime_usage", "codex.local_history"], routes: [], block: nil, promptsKeychain: false)
         let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool],
-                                               facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh, code: nil)],
+                                               facts: ["codex": ToolRowFacts(consent: .allowed, state: .fresh)],
                                                isReading: { _ in true },
                                                capabilityFacts: ["codex": [.history: .init(state: .needsConsent, code: "consent_denied")]], name: { .init($0, $0) })
         let capability = model.added[0].capability
@@ -173,7 +200,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     }
 
     func testRowModelCarriesTheStatusAndTheCapabilityFixReachesTheHost() {
-        let sub = SettingsSubscription(id: "claude", name: .init("Claude", "Claude"), vendor: "claude", source: .unavailable, causeCode: "http_5xx")
+        let sub = SettingsSubscription(id: "claude", name: .init("Claude", "Claude"), vendor: "claude", source: .unavailable, cause: .words("http_5xx", tool: "claude"))
         let tool = FirstRunTool(tool: "claude", scopes: ["claude.local_history"], routes: [], block: nil, promptsKeychain: false)
         let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["claude"], hiddenIDs: [], tools: [tool], facts: [:],
                                                isReading: { _ in false }, name: { .init($0, $0) })
@@ -185,13 +212,13 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
 
     /// Main train red after #1462: an old reading whose cause only the row table knows (http_401) kept no cause in its line.
     func testOldReadingKeepsACauseThatOnlyTheRowTableKnows() {
-        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .stale, causeCode: "http_401")
+        let sub = SettingsSubscription(id: "codex", name: .init("Codex", "Codex"), vendor: "codex", source: .stale, cause: .words("http_401"))
         let tool = FirstRunTool(tool: "codex", scopes: [], routes: [], block: nil, promptsKeychain: false)
         let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["codex"], hiddenIDs: [], tools: [tool], facts: [:],
                                                isReading: { _ in false }, name: { .init($0, $0) })
         let line = model.added[0].capability?.line?.english ?? ""
         XCTAssertTrue(line.hasPrefix("Quota: reading is old"), line)
-        XCTAssertTrue(line.contains("The sign-in was rejected"), line)
+        XCTAssertTrue(line.contains("Sign-in expired"), line)
     }
 
     /// #2991: with the permission granted, only the engine's state says what the reader found; "Synced" needs a counted source.

@@ -9,6 +9,7 @@
         "2417-settings-alerts",
         "3151-te-settings-window",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3621-te-remove-subscription",
         "3344-te-retry-waiting"
       ]
@@ -21,6 +22,7 @@
         "2404-te-window-frames",
         "3151-te-settings-window",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "3229-te-deck-counted-used",
@@ -40,6 +42,7 @@
         "2487-te-deck",
         "3857-te-deck-month-strip",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "3229-te-deck-counted-used",
@@ -62,6 +65,7 @@
         "3987-te-models-off-dock",
         "2487-te-alerts",
         "3593-te-kiro-format",
+        "3593-te-kiro-kept",
         "3028-te-mcp-allowance",
         "3313-te-cause-words",
         "3229-te-deck-counted-used",
@@ -664,7 +668,31 @@
         "subscriptions-manager-retry-held-silver-en.png",
         "subscriptions-manager-retry-held-silver-zh.png",
         "subscriptions-manager-retry-held-black-en.png",
-        "subscriptions-manager-retry-held-black-zh.png"
+        "subscriptions-manager-retry-held-black-zh.png",
+        "card-retry-en-silver.png",
+        "status-menu-retry-en-silver.png",
+        "status-menu-retry-problem-en-silver.png",
+        "status-menu-retry-problem-several-en-silver.png",
+        "status-menu-retry-general-en-silver.png",
+        "status-menu-retry-general-te-en-silver.png",
+        "card-retry-zh-silver.png",
+        "status-menu-retry-zh-silver.png",
+        "status-menu-retry-problem-zh-silver.png",
+        "status-menu-retry-problem-several-zh-silver.png",
+        "status-menu-retry-general-zh-silver.png",
+        "status-menu-retry-general-te-zh-silver.png",
+        "card-retry-en-black.png",
+        "status-menu-retry-en-black.png",
+        "status-menu-retry-problem-en-black.png",
+        "status-menu-retry-problem-several-en-black.png",
+        "status-menu-retry-general-en-black.png",
+        "status-menu-retry-general-te-en-black.png",
+        "card-retry-zh-black.png",
+        "status-menu-retry-zh-black.png",
+        "status-menu-retry-problem-zh-black.png",
+        "status-menu-retry-problem-several-zh-black.png",
+        "status-menu-retry-general-zh-black.png",
+        "status-menu-retry-general-te-zh-black.png"
       ],
       "verifier": null
     },
@@ -1747,6 +1775,10 @@
         "settings-subs-wallet-silver-zh-CN.png",
         "settings-subs-wallet-black-en-US.png",
         "settings-subs-wallet-black-zh-CN.png",
+        "settings-subs-causes-silver-en-US.png",
+        "settings-subs-causes-silver-zh-CN.png",
+        "settings-subs-causes-black-en-US.png",
+        "settings-subs-causes-black-zh-CN.png",
         "settings-diag-unconfirmed-silver-en-US.png",
         "settings-diag-unconfirmed-silver-zh-CN.png",
         "settings-diag-unconfirmed-black-en-US.png",
@@ -1827,6 +1859,32 @@
       ],
       "verifier": null
     },
+    "3593-te-kiro-kept": {
+      "filter": "G1SettingsJourneys/testHostedDesignCapture3593Kept",
+      "harnessFiles": [
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+        "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+      ],
+      "swiftFlags": [
+        "-DMODELPLAN_TEST_ONLY_SPI"
+      ],
+      "npmBuild": true,
+      "outputs": [
+        "manifest.json",
+        "deck-kiro-kept-silver-en-US.png",
+        "deck-kiro-kept-silver-zh-CN.png",
+        "deck-kiro-kept-black-en-US.png",
+        "deck-kiro-kept-black-zh-CN.png",
+        "card-kiro-kept-silver-en-US.png",
+        "card-kiro-kept-silver-zh-CN.png",
+        "card-kiro-kept-black-en-US.png",
+        "card-kiro-kept-black-zh-CN.png"
+      ],
+      "verifier": null
+    },
     "3028-te-mcp-allowance": {
       "filter": "G1SettingsJourneys/testHostedDesignCapture3028",
       "harnessFiles": [
@@ -1886,10 +1944,12 @@
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
         "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
         "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
-        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+        "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceFaceTests.swift"
       ],
       "swiftFlags": [
-        "-DMODELPLAN_TEST_ONLY_SPI"
+        "-DMODELPLAN_TEST_ONLY_SPI",
+        "-DMODELPLAN_CAUSE_GLANCE"
       ],
       "npmBuild": true,
       "outputs": [
@@ -1937,7 +1997,23 @@
         "deck-unread-network-silver-en-US.png",
         "deck-unread-network-silver-zh-CN.png",
         "deck-unread-network-black-en-US.png",
-        "deck-unread-network-black-zh-CN.png"
+        "deck-unread-network-black-zh-CN.png",
+        "card-permission-system-silver-en-US.png",
+        "card-permission-system-silver-zh-CN.png",
+        "card-permission-system-black-en-US.png",
+        "card-permission-system-black-zh-CN.png",
+        "card-failed-signed-out-silver-en-US.png",
+        "card-failed-signed-out-silver-zh-CN.png",
+        "card-failed-signed-out-black-en-US.png",
+        "card-failed-signed-out-black-zh-CN.png",
+        "glance-cause-saved-key-kept-silver-en-US.png",
+        "glance-cause-saved-key-kept-silver-zh-CN.png",
+        "glance-cause-saved-key-kept-black-en-US.png",
+        "glance-cause-saved-key-kept-black-zh-CN.png",
+        "glance-cause-saved-key-no-reading-silver-en-US.png",
+        "glance-cause-saved-key-no-reading-silver-zh-CN.png",
+        "glance-cause-saved-key-no-reading-black-en-US.png",
+        "glance-cause-saved-key-no-reading-black-zh-CN.png"
       ],
       "verifier": null
     },
