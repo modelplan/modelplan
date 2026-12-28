@@ -426,9 +426,9 @@ class Host:
         command.extend(["--stdout", str(output), "--stderr", str(stderr), str(app)])
         if args:
             command.extend(["--args", *args])
-        with output.with_name("open.log").open("w", encoding="utf-8") as diagnostics:
+        with output.with_name("open.log").open("a", encoding="utf-8") as diagnostics:
             launcher = self.launch(command, env, diagnostics)
-            print(f"open pid={launcher.pid} executable={Path(exe).name}", file=diagnostics, flush=True)
+            print(f"{output.name} open pid={launcher.pid} executable={Path(exe).name}", file=diagnostics, flush=True)
             found = []
             while self.now() < deadline:
                 status = launcher.poll()
@@ -942,32 +942,25 @@ class Walkthrough:
     def op_focusWindow(self, action):
         """Click a place of one of the app's windows that has no control, then wait until that window has the keyboard
         focus. A window that opened by itself is in front but does not have it: a key typed then goes to another app.
-        A click right after the launch can be lost, so a second or third one is tried, as a person would; the step's
-        measures say how many it took."""
+        One click must give the app and the window focus before the next key is sent."""
         def focused(facts):
             return (facts.get("frontmostPid") == self.pid
                     and (facts.get("focused") or {}).get("title") in SURFACE_TITLES[action["target"]])
-        for clicks in range(1, 4):
-            if self.first_start:
-                before = self.focus_snapshot()
-            self.op_clickIn(action)
-            if self.first_start:
-                record = {"start": "fresh" if self.pid in self.first_start else "walk",
-                          "target": action["target"], "click": clicks, "before": before, "after": self.focus_snapshot()}
-                self.measures.setdefault("focusFacts", []).append(record)
-                # Keep each completed click even if the run ends before the manifest is written.
-                try:
-                    with (self.out / "focus-facts.jsonl").open("a", encoding="utf-8") as log:
-                        log.write(json.dumps(record) + "\n")
-                except OSError:
-                    print("could not write focus-facts.jsonl", flush=True)
-            self.measures["focusClicks:%s" % action["target"]] = clicks
+        if self.first_start:
+            before = self.focus_snapshot()
+        self.op_clickIn(action)
+        self.measures["focusClicks:%s" % action["target"]] = 1
+        if self.first_start:
+            record = {"start": "fresh" if self.pid in self.first_start else "walk",
+                      "target": action["target"], "click": 1, "before": before, "after": self.focus_snapshot()}
+            self.measures.setdefault("focusFacts", []).append(record)
+            # Keep the click even if the run ends before the manifest is written.
             try:
-                self.await_front(focused, "%d clicks in %s did not give it the keyboard focus" % (clicks, action["target"]), 4)
-                return
-            except WalkthroughError:
-                if clicks == 3:
-                    raise
+                with (self.out / "focus-facts.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(json.dumps(record) + "\n")
+            except OSError:
+                print("could not write focus-facts.jsonl", flush=True)
+        self.await_front(focused, "1 click in %s did not give it the keyboard focus" % action["target"], 4)
 
     def close_first_run(self, timeout):
         """Close the first-run page of a fresh profile. It allows nothing; the profile's own grants stand."""
@@ -1529,14 +1522,11 @@ def await_reading(host, walkthrough, since, process=None, seconds=45):
         host.sleep(0.25)
 
 
-def launch_app(host, walkthrough, exe, env, log, wait_reading=True, launch_services=False):
+def launch_app(host, walkthrough, exe, env, log, wait_reading=True):
     """Start the app and time the first status item and, unless a first run comes first, the first reading on the widget."""
     started = host.now()
     deadline = started + 45
-    if launch_services:
-        process = host.launch_services(walkthrough.app, exe, walkthrough.launch_args, env, log, deadline)
-    else:
-        process = host.launch([str(exe)] + list(walkthrough.launch_args), env, log)
+    process = host.launch_services(walkthrough.app, exe, walkthrough.launch_args, env, log, deadline)
     walkthrough.pid = process.pid
     first_window = first_reading = None
     while host.now() < deadline and process.poll() is None and (first_reading is None and wait_reading or first_window is None):
@@ -1546,6 +1536,23 @@ def launch_app(host, walkthrough, exe, env, log, wait_reading=True, launch_servi
             first_reading = round(host.now() - started, 2)
         host.sleep(0.25)
     return process, first_window, first_reading
+
+
+def launch_details(host, process, exe, env, log):
+    """Synthetic evidence only: the app is distinct from the open -W helper."""
+    detail = {"mode": "launchservices", "pid": process.pid, "launcherPid": process.launcher.pid,
+              "executable": Path(exe).name, "environmentKeys": sorted(env),
+              "environmentMatches": host.environment_matches(process.pid, env)}
+    with Path(log.name).with_name("open.log").open("a", encoding="utf-8") as diagnostics:
+        print(json.dumps({"log": Path(log.name).name, **detail}), file=diagnostics)
+    return detail
+
+
+def append_app_stderr(log):
+    """open redirects each stream separately. Append stderr after the app has exited."""
+    with Path(log.name).with_suffix(".stderr.log").open(encoding="utf-8", errors="replace") as stderr:
+        shutil.copyfileobj(stderr, log)
+    log.flush()
 
 
 def quit_app(host, walkthrough, process):
@@ -1597,8 +1604,10 @@ def restart_checks(host, walkthrough, exe, env, log, before):
     readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
     process, first_window, first_reading = launch_app(host, walkthrough, exe, env, log, wait_reading=readings_expected)
     launched = first_reading is not None if readings_expected else process.poll() is None
-    checks = [outcome("restart-launch", launched,
-                      {"firstWindowSeconds": first_window, "firstReadingSeconds": first_reading})]
+    detail = {"firstWindowSeconds": first_window, "firstReadingSeconds": first_reading}
+    if walkthrough.first_start:
+        detail.update(launch_details(host, process, exe, env, log))
+    checks = [outcome("restart-launch", launched, detail)]
     walkthrough.op_park({})  # Off the status item: its tooltip is a window too.
     host.sleep(2)
     baseline = window_ids(walkthrough.windows())
@@ -1634,6 +1643,7 @@ def restart_checks(host, walkthrough, exe, env, log, before):
     checks.append(outcome("restart-readings", reading_state_matches, detail))
     walkthrough.host.capture(walkthrough.out / "restart.png")
     code, forced = quit_app(host, walkthrough, process)
+    append_app_stderr(log)
     checks.append(outcome("restart-quit", code == 0 and not forced, {"exit": code, "forced": forced}))
     return checks
 
@@ -1653,6 +1663,7 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
         process, _, reading = launch_app(host, walkthrough, exe, env, log)
         if seed.get("walk", {}).get("profile") == "synthetic":
             walkthrough.first_start[process.pid] = Path(exe).name
+            launch = launch_details(host, process, exe, env, log)
         try:
             walkthrough.close_first_run(20)
             walkthrough.await_target(WIDGET_KEY, 20)
@@ -1678,10 +1689,10 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
         if wait_for_quit(host, process, 5) is None:
             process.kill()
             process.wait()
+        append_app_stderr(log)
     check = {"check": "publication-fresh-profile", "status": "info", "detail": detail}
     if walkthrough.first_start:
-        detail["launch"] = {"mode": "direct", "pid": process.pid, "executable": Path(exe).name,
-                            "environmentKeys": sorted(env)}
+        detail["launch"] = launch
         if walkthrough.measures:
             check["measures"] = dict(walkthrough.measures)
     return check
@@ -1893,20 +1904,13 @@ def stop_stream(stream):
 
 def walk_app(host, walkthrough, exe, cli, env, out):
     checks = []
-    # Only the synthetic walk has a recorded fresh start. The later restart stays direct.
-    launch_services = bool(walkthrough.first_start) and walkthrough.seed.get("walk", {}).get("profile") == "synthetic"
-    with (out / "app.log").open("a" if launch_services else "w", encoding="utf-8") as log:
+    with (out / "app.log").open("a", encoding="utf-8") as log:
         # A fresh profile opens the first-run page over the widget, so the first reading is timed from the step
         # that closes the page, not from launch.
-        process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False,
-                                              launch_services=launch_services)
+        process, first_window, _ = launch_app(host, walkthrough, exe, env, log, wait_reading=False)
         detail = {"firstWindowSeconds": first_window}
-        if launch_services:
-            detail.update(mode="launchservices", pid=process.pid, launcherPid=process.launcher.pid,
-                          executable=Path(exe).name, environmentKeys=sorted(env),
-                          environmentMatches=host.environment_matches(process.pid, env))
-            with (out / "open.log").open("a", encoding="utf-8") as diagnostics:
-                print(json.dumps(detail), file=diagnostics)
+        if walkthrough.first_start:
+            detail.update(launch_details(host, process, exe, env, log))
         checks.append(outcome("launch", first_window is not None and process.poll() is None, detail))
         readings_expected = walkthrough.seed.get("walk", {}).get("readingsExpected", True)
         reading = {}
@@ -1934,12 +1938,10 @@ def walk_app(host, walkthrough, exe, cli, env, out):
         before = widget_frame(walkthrough)
         code, forced = quit_app(host, walkthrough, process)
         checks.append(outcome("quit", code == 0 and not forced, {"exit": code, "forced": forced}))
-        if launch_services:
-            # open uses independent file descriptors. Keep both streams in app.log before the direct restart.
-            with (out / "app.stderr.log").open(encoding="utf-8", errors="replace") as stderr:
-                shutil.copyfileobj(stderr, log)
-            log.flush()
-        checks.extend(restart_checks(host, walkthrough, exe, env, log, before))
+        append_app_stderr(log)
+        # A second open must not truncate the evidence from the first run of this profile.
+        with (out / "restart-app.log").open("w", encoding="utf-8") as restart_log:
+            checks.extend(restart_checks(host, walkthrough, exe, env, restart_log, before))
     return checks
 
 

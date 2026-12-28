@@ -132,6 +132,11 @@ import ModelPlanWire
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
                     let window = try XCTUnwrap(host.firstRunWindow, file)
+                    XCTAssertFalse(window is NSPanel, file)
+                    XCTAssertFalse(window.styleMask.contains(.nonactivatingPanel), file)
+                    XCTAssertEqual(window.level, .normal, file)
+                    XCTAssertTrue(window.canBecomeKey, file)
+                    XCTAssertTrue(window.canBecomeMain, file)
                     let web = try XCTUnwrap(window.contentView.flatMap(webView(in:)), file)
                     try await wait(for: scene.shows, in: web, file)
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
