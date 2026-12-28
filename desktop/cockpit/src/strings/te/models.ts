@@ -11,7 +11,7 @@ export const teModelWords = {
     planVerdict: { 'no-stronger': 'In your plans: nothing stronger', 'stronger-cost-more': 'In your plans: stronger ones all cost more' },
     provisionalNote: '(provisional not compared)', notScored: (n: number) => n + ' not scored', notScoredAlone: (n: number) => n + ' not scored',
     answers: ['Cheapest stronger', 'Strongest cheaper', 'Fastest'],
-    reasons: ['Min for ↑', 'Top for less', 'fastest'],
+    reasons: ['Cheapest ↑', 'Top for less', 'fastest'],
     columns: { ability: 'Ability', cost: 'Cost', speed: 'Speed' },
     nearest: 'nearest',
     entryHints: ['turn = its levels · Models again = 3D', 'turn = its levels', 'turn = levels'],
