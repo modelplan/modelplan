@@ -79561,7 +79561,49 @@
             "en": "",
             "zh": ""
           },
-          "rows": [],
+          "rows": [
+            {
+              "kind": "add",
+              "memberId": "",
+              "rowId": "",
+              "markDimmed": false,
+              "name": {
+                "en": "Subscriptions",
+                "zh": "订阅管理"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "+",
+                "zh": "+"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "value",
+              "peak": false,
+              "spoken": {
+                "en": "No quota to show. Subscriptions",
+                "zh": "没有额度可以显示。订阅管理"
+              }
+            }
+          ],
           "restRows": [],
           "days": []
         },
@@ -91893,6 +91935,26 @@
             "kind": "publication",
             "publicationId": ""
           }
+        },
+        {
+          "version": 1,
+          "id": "older",
+          "provider": "",
+          "rowId": "claude",
+          "status": "confirmed",
+          "confirmedAt": "2026-12-15T00:30:00Z",
+          "confirmedAtBasis": "publication",
+          "publishedAt": "2026-12-15T00:30:00Z",
+          "schedule": {
+            "precision": "deadline",
+            "from": "2026-12-15T00:30:00Z",
+            "through": "2026-12-15T00:30:00Z"
+          },
+          "expiresAt": "2026-12-16T00:30:00Z",
+          "source": {
+            "kind": "publication",
+            "publicationId": ""
+          }
         }
       ],
       "surfaces": {
@@ -91918,12 +91980,28 @@
             }
           },
           "sentence": {
-            "en": "extra reset 09:30 (confirmed)",
-            "zh": "09:30 额外重置（已确认）"
+            "en": "Codex extra reset 09:30 (confirmed)",
+            "zh": "Codex 09:30 额外重置（已确认）"
           },
           "note": {
             "en": "",
             "zh": ""
+          },
+          "subject": {
+            "memberId": "0000000000000001",
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "rest": {
+              "en": " extra reset 09:30 (confirmed)",
+              "zh": " 09:30 额外重置（已确认）"
+            },
+            "mark": "none",
+            "spoken": {
+              "en": "Codex, Return opens the Deck on it",
+              "zh": "Codex，按回车打开完整面板并选中"
+            }
           },
           "rows": [
             {
@@ -92371,8 +92449,8 @@
                   "zh": ""
                 },
                 "resetEvent": {
-                  "en": "",
-                  "zh": ""
+                  "en": "extra reset 08:30 (confirmed)",
+                  "zh": "08:30 额外重置（已确认）"
                 }
               },
               "speech": {

@@ -132,21 +132,23 @@ func (b *builder) announcedTime(a announcement) rows.Text {
 }
 
 // confirmedReset selects the newest confirmed extra reset for a visible plan.
-func (b *builder) confirmedReset(list []member) rows.Text {
+func (b *builder) confirmedReset(list []member) (*member, rows.Text) {
 	var latest time.Time
+	var subject *member
 	for _, e := range b.in.ResetEvents {
 		if e.Status != "confirmed" || e.Kind == "reset_credit" || e.ConfirmedAt == nil || e.ConfirmedAt.After(b.in.Now) || !e.ExpiresAt.After(b.in.Now) || !e.ConfirmedAt.After(latest) {
 			continue
 		}
-		if slices.ContainsFunc(list, func(m member) bool {
+		if i := slices.IndexFunc(list, func(m member) bool {
 			return m.hasQuota() && m.row.ID == e.RowID && (len(e.PlanIDs) == 0 || slices.Contains(e.PlanIDs, m.account.Plan.ID))
-		}) {
+		}); i >= 0 {
+			subject = &list[i]
 			latest = *e.ConfirmedAt
 			b.wake(e.ExpiresAt)
 		}
 	}
-	if latest.IsZero() {
-		return rows.Text{}
+	if subject == nil {
+		return nil, rows.Text{}
 	}
-	return wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(latest, false))
+	return subject, wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(latest, false))
 }
