@@ -47,6 +47,35 @@ test('every cause, every tool, both languages: the Deck says the sentence of the
  }
 });
 
+for(const [kind,recovery,mark,action] of [
+ ['user_must_act','open_tool',true,'retry'],
+ ['nothing_to_do','refresh',false,'retry'],
+ ['nothing_to_do','update_cli',true,'update'],
+ ['not_applicable','none',true,undefined],
+ ['reading','none',false,undefined]
+]){
+ test(`both quota views use ${kind} and ${recovery} for the mark and primary control`,()=>{
+  const c={appearance:{locale:'en',teCanUpdate:true},local:text=>text.en,text:key=>key};
+  const text={en:'Reason',zh:'原因'},step={en:'Next step',zh:'下一步'};
+  const reason={code:'other',class:kind,text};
+  const row={id:'codex',state:kind==='not_applicable'?'needs_action':'failed',reason,nextStep:{action:recovery,text:step}};
+  for(const kept of [false,true]){
+   const account={lastFailure:{...reason,nextStep:step},valueState:kept?'retained':'none'};
+   const selected={row,account,failed:!kept,stale:kept,observed:NaN,windows:kept?[{remaining:34}]:[],
+    display:{state:kept?'stale':'failed'}};
+   const html=unread(c,selected,0);
+   assert.equal(html.includes('te-badge'),mark,html);
+   assert.equal(html.match(/data-primary data-act="([^"]+)"/)?.[1],action,html);
+   assert.ok(html.includes('Next step'),html);
+   if(recovery==='update_cli'){
+    c.appearance.teCanUpdate=false;
+    assert.match(unread(c,selected,0),/data-primary data-act="subscriptions"/);
+    c.appearance.teCanUpdate=true;
+   }
+  }
+ });
+}
+
 test('a failed account and a row without one use the same approved explanation or engine step',()=>{
  const seen=new Set();
  for(const locale of ['en','zh-CN'])for(const cause of causes)for(const tool of cause.tools){

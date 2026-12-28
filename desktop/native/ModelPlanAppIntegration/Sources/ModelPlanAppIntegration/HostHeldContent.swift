@@ -54,9 +54,10 @@ enum HostHeldContent {
                 additionalRows: row.additionalRows.filter { $0.kind == .notice && $0.id.hasPrefix("reset-event:") },
                 links: row.links,
                 windowObservations: row.windowObservations.map { $0.filter { shown.contains($0.key) } },
-                cardReadingState: shown.isEmpty ? .error : .stale,
+                cardReadingState: shown.isEmpty ? .error : (row.cardReadingState == .errorLastGood ? .errorLastGood : .stale),
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
+            next.failureCause = row.failureCause
             next.officialResets = row.officialResets
             // Published peaks are public and carry their own times (#3143).
             next.peaks = row.peaks

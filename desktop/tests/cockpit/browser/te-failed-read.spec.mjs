@@ -3,6 +3,7 @@ import { expect, test } from '../../../cockpit/node_modules/@playwright/test/ind
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { after, openDeck, openSubscriptions, panelTool, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
+import { readFileSync } from 'node:fs';
 
 async function expectGrey(readings) {
   for (const reading of await readings.all()) {
@@ -265,20 +266,59 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
   });
 }
 
-// #2883: the long update cause and its step must fit alongside the date and button.
+const { causes } = JSON.parse(readFileSync(new URL('../../shared/cause-words.json', import.meta.url)));
+const longest = causes.reduce((a, b) => a.text.en.length > b.text.en.length ? a : b);
+const retired = causes.find(cause => cause.code === 'unsupported_client' && cause.tools.includes('gemini'));
+for (const cause of [retired, longest]) {
+  test('the whole English cause wraps inside the glass for ' + cause.code, async ({ page }) => {
+    const failed = sub('gemini', { failure: cause.code, state: 'needs_action', placeholder: true });
+    const what = scene([failed, sub('claude')]);
+    const row = what.data.projection.rows[0];
+    row.reason = { code: cause.code, class: cause.class, text: cause.text };
+    row.nextStep = { action: 'none', text: cause.nextStep };
+    Object.assign(row.accounts[0].lastFailure, { ...row.reason, nextStep: cause.nextStep });
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, what, 'en', { expect });
+    await page.locator('.te-quota-home-row').filter({ hasText: 'Gemini' }).click();
+    const lower = page.locator('.te-lower');
+    const heading = lower.locator('h2');
+    await expect(heading).toContainText(cause.text.en);
+    await expect(heading.locator('.te-badge')).toHaveText('?');
+    await expect(lower.locator('p')).toHaveText(cause.nextStep.en);
+    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await heading.evaluate(node => {
+      const glass = node.parentElement.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      const lines = [...text.getClientRects()].filter(rect => rect.width > 0);
+      const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
+      return node.offsetHeight > lineHeight && node.offsetHeight <= 2 * lineHeight + 1 &&
+        lines.every(rect => rect.right <= glass.right && rect.bottom <= glass.bottom);
+    })).toBe(true);
+  });
+}
+
+// #2883: the update cause and its step must fit alongside the date and button.
 for (const locale of ['en', 'zh-CN']) {
-  const reason = locale === 'en' ? 'Answer format changed; needs a ModelPlan update' : '返回格式变了，需更新 ModelPlan';
+  const reason = locale === 'en' ? 'The returned format changed' : '返回格式变了';
   const step = locale === 'en' ? 'Update ModelPlan' : '更新 ModelPlan';
   test('#2883 Kiro kept reading from yesterday shows the whole cause, step, time and button, ' + locale, async ({ page }) => {
     const failed = sub('kiro', { name: 'Kiro', ref: '0000000000000036', failure: 'schema_changed', observed: after(-1440) });
+    const what = scene([failed, sub('claude')]);
+    const row = what.data.projection.rows[0];
+    row.reason.class = 'nothing_to_do';
+    row.nextStep = { action: 'update_cli', text: { en: 'Update ModelPlan', zh: '更新 ModelPlan' } };
     await page.setViewportSize({ width: 580, height: 528 });
-    await openDeck(page, scene([failed, sub('claude')]), locale, { expect });
+    await openDeck(page, what, locale, { expect });
     const deck = page.locator('[data-role=te-deck]');
     await deck.locator('.te-quota-home-row').filter({ hasText: 'Kiro' }).click();
     const lower = deck.locator('.te-lower');
     await expect(lower.locator('h2')).toContainText(reason);
     await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
-    await expect(lower.locator('p')).toHaveText(step);
+    await expect(lower.locator('p').last()).toHaveText(step);
+    await expect(lower.locator('.te-badge')).toHaveText('?');
+    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
     await expect(lower.locator('[data-primary]')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await lower.evaluate(node => {

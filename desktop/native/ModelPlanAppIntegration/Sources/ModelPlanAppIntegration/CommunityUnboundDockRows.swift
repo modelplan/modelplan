@@ -18,6 +18,9 @@ public struct DockContentRow: Sendable {
     public let input: DockInstrumentInput
     public let reason: String
     public let nextStep: String
+    /// Only failed reads carry a class. A retired service has no reading to retry.
+    var failureCause: ReaderCause?
+    var allowsRetry: Bool { failureCause?.kind != .notApplicable }
     /// D41: the label of a local action the card offers for this row; empty when none.
     public var actionLabel = ""
     public let originalObservedAt: Date?

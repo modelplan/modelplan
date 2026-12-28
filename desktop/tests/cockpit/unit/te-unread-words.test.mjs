@@ -164,10 +164,45 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('en',{...legacy,reasonLabel:'Engine reason',reasonClass:'user_must_act'}),'?|Engine reason');
 });
 
+test('the manager omits retry for a retired service even if an older host offers it',()=>{
+ const cause=causeWords('gemini','unsupported_client');
+ const tool={id:'gemini',name:'Gemini CLI',plan:'',last:'09:20',location:'',attached:true,routes:['local'],
+  status:'failed',reason:'unsupported_client',reasonClass:cause.class,reasonLabel:cause.text.en,
+  reasonStep:cause.nextStep.en,actions:['retry','paths']};
+ const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool],subscriptionFocus:tool.id},'en').body;
+ assert.match(body,/data-sub-action="paths"/);
+ assert.doesNotMatch(body,/data-sub-action="retry"/);
+ assert.ok(body.includes(cause.text.en));
+ assert.ok(body.includes(cause.nextStep.en));
+});
+
+test('a retained account keeps its own class and uses only the matching recovery',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.reason={code:'stale_reading',class:'nothing_to_do',text:{en:'Stale row',zh:'旧数据'}};
+ row.nextStep={action:'refresh',text:{en:'Refresh later',zh:'稍后刷新'}};
+ const failure=row.accounts[0].lastFailure;
+ Object.assign(failure,{code:'unsupported_client',...causeWords('gemini','unsupported_client')});
+ const [retired]=quotaRows(seen.data,now,true);
+ assert.equal(retired.account.lastFailure.class,'not_applicable');
+ assert.equal(retired.row.reason.class,'nothing_to_do');
+ const {lower}=page({...seen,rows:[retired]},'en',{selected:retired});
+ assert.match(lower,/Google ended Gemini CLI/);
+ assert.doesNotMatch(lower,/data-act="retry"|Refresh later/);
+ row.reason={code:'schema_changed',class:'nothing_to_do',text:{en:'Format changed',zh:'格式变了'}};
+ row.nextStep={action:'update_cli',text:{en:'Update ModelPlan',zh:'更新 ModelPlan'}};
+ Object.assign(failure,{code:'schema_changed',...causeWords('kiro','schema_changed')});
+ const [changed]=quotaRows(seen.data,now,true);
+ assert.equal(changed.row.nextStep.action,'update_cli');
+ const body=page({...seen,rows:[changed]},'en',{selected:changed}).lower;
+ assert.match(body,/te-badge">\?/);
+ assert.match(body,/data-act="subscriptions"/);
+ assert.doesNotMatch(body,/data-act="retry"/);
+});
+
 test('a code-only retained failure keeps Retry and never borrows the stale row’s step',()=>{
  const seen=scene('old reading, timeout'),row=seen.data.projection.rows[0];
  row.reason={code:'stale_reading',text:{en:'Stale row',zh:'旧数据'}};
- row.nextStep={text:{en:'Unrelated step',zh:'无关步骤'}};
+ row.nextStep={action:'update_cli',text:{en:'Unrelated step',zh:'无关步骤'}};
  row.accounts[0].lastFailure={code:'timeout',at:row.accounts[0].lastFailure.at};
  const rows=quotaRows(seen.data,now,true);
  for(const [locale,label,retry] of [['en','Can’t reach the service','Retry now'],['zh-CN','连不上服务','现在重试']]){

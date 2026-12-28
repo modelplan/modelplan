@@ -3022,7 +3022,8 @@ struct DockHelpInteraction: Equatable {
         // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
         let readAgain = WidgetCardText.readAgain.value(language)
         var action = row.actionLabel
-        if unreadable && action.isEmpty { action = readAgain } else if !unreadable && action == readAgain { action = "" }
+        if unreadable && action.isEmpty && row.allowsRetry { action = readAgain }
+        else if !unreadable && action == readAgain { action = "" }
         var content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
                 revision: application?.snapshot.revision ?? 0, plan: row.plan,
                 sourceAndAge: loading ? WidgetCardText.reading.value(language) : row.cardUpdatedText(at: now, language: language, selectedWindowID: selected),
@@ -3120,8 +3121,14 @@ struct DockHelpInteraction: Equatable {
         } else if failed {
             let observed = row.cardReadingState == .errorLastGood && (live.remainingPercent != nil || headline != nil)
                 ? row.cardObservedAt(selectedWindowID: spokenWindowID) : nil
-            conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
-            reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
+            if let observed, let cause = row.failureCause, cause.kind == .userMustAct || cause.kind == .notApplicable {
+                let clock = TEWidgetTime.lastRead(observed, now: now, chinese: !english)
+                conclusion = "? " + cause.reason.value(preferences.language) + (english ? " · last ok " : " · 上次成功 ") + clock
+                reason = row.nextStep
+            } else {
+                conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
+                reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
+            }
         } else if row.payAsYouGo {
             conclusion = english ? "Pay as you go" : "按量付费，没有额度"
             reason = row.paidToday.map { english ? "Today \($0)" : "今天 \($0)" } ?? ""
@@ -3238,7 +3245,7 @@ struct DockHelpInteraction: Equatable {
             footer.append(.init(id: "te.primaryModel", kind: .statistic, label: label, value: model.value))
         }
         let readAgain = WidgetCardText.readAgain.value(preferences.language)
-        let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel
+        let action = failed && row.actionLabel.isEmpty && row.allowsRetry ? readAgain : row.actionLabel
         var leading = [
             DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
         ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])

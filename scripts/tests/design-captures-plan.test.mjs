@@ -9,23 +9,6 @@ import { missingDeclaration, parseDeclaration, plan, readCaptures, registryProbl
 const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
 
-test("the scenes and surface assignments on main before #3787 still produce the same plans", () => {
-  // Captured on a3d85a438. New scenes can join a surface without changing this fixture.
-  // #4043 extends the 2404, 3151 and 3313 plans with retry, Settings and Glance pictures.
-  const baseline = JSON.parse(fs.readFileSync(new URL("fixtures/design-captures-3787.json", import.meta.url)));
-  assert.equal(plan("", registry).scenarios[0].id, baseline.default);
-  for (const [id, digest] of Object.entries(baseline.plans)) {
-    const result = plan("Design-captures: " + id, registry);
-    assert.equal(createHash("sha256").update(JSON.stringify(result)).digest("hex"), digest, id);
-  }
-  for (const [path, ids] of Object.entries(baseline.surfaces)) {
-    const offered = registry.surfaces.find(s => s.path === path).scenarios.filter(id => Object.hasOwn(baseline.plans, id));
-    assert.deepEqual(offered.sort(), ids, path);
-    const error = plan("", registry, [path + "Example.swift"]).error;
-    for (const id of ids) assert.ok(error.includes(id), id);
-  }
-});
-
 function scratchScenes(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-scenes-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

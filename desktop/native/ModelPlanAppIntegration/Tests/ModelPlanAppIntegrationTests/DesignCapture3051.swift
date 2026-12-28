@@ -810,8 +810,9 @@ struct WidgetTableRow: Decodable {
             let cause = ReaderCause(row.reason, nextStep: row.nextStep)
             var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
             input.dataState = .unavailable
-            let card = DockContentRow(input: input, reason: cause.reason.value(language),
+            var card = DockContentRow(input: input, reason: cause.reason.value(language),
                                       nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
+            card.failureCause = cause
             try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
                 try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
             }

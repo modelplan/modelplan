@@ -9,7 +9,7 @@ func TestChangedAnswersAndParseFailures(t *testing.T) {
 		code         Code
 		reason, step Text
 	}{
-		{"kiro", CodeSchemaChanged, Text{"Answer format changed; needs a ModelPlan update", "返回格式变了，需更新 ModelPlan"}, Text{"Update ModelPlan", "更新 ModelPlan"}},
+		{"kiro", CodeSchemaChanged, Text{"The returned format changed", "返回格式变了"}, Text{"Update ModelPlan", "更新 ModelPlan"}},
 		{"kiro", CodeParseError, Text{"The reader could not parse the response", "返回的数据读不懂"}, Text{"Check for updates", "检查更新"}},
 		{"grok", CodeParseError, Text{"The reader could not parse the response", "返回的数据读不懂"}, Text{"Check for updates", "检查更新"}},
 	} {

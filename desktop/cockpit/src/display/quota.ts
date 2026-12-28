@@ -14,14 +14,14 @@ export const STALE_MS = 10 * 60_000;
 // never alternative cells, account lists or expired values to the renderer.
 type DisplayAccount = Pick<WireAccount, 'kind' | 'plan' | 'subscriptionRef' | 'valueState' | 'route' | 'nextChangeAt'> & {
   readonly credits?: Pick<NonNullable<WireAccount['credits']>, 'balance' | 'unit' | 'currency'> | null;
-  readonly lastFailure: Pick<NonNullable<WireAccount['lastFailure']>, 'code' | 'text' | 'nextStep'> | null;
+  readonly lastFailure: Pick<NonNullable<WireAccount['lastFailure']>, 'code' | 'class' | 'text' | 'nextStep'> | null;
   readonly quotaDisplay?: readonly Pick<WireQuotaDisplay, 'from' | 'state'>[];
   readonly unavailable: boolean;
 };
 
 type DisplayTool = Pick<WireRow, 'id' | 'state' | 'name' | 'vendorKey'> & {
-  readonly reason: Pick<WireRow['reason'], 'code' | 'text'>;
-  readonly nextStep: Pick<NonNullable<WireRow['nextStep']>, 'text'> | null;
+  readonly reason: Pick<WireRow['reason'], 'code' | 'class' | 'text'>;
+  readonly nextStep: Pick<NonNullable<WireRow['nextStep']>, 'action' | 'text'> | null;
 };
 
 type DisplayWindow = Pick<WireWindow, 'id' | 'role' | 'durationSeconds' | 'label' | 'limitKey' | 'modelScope' |
@@ -175,7 +175,7 @@ function displayAccount(account: WireAccount): DisplayAccount {
   return {
     kind, plan, subscriptionRef, valueState, route, nextChangeAt, unavailable: unavailableMember(account),
     credits: credits && { balance: credits.balance, unit: credits.unit, currency: credits.currency },
-    lastFailure: lastFailure && { code: lastFailure.code, text: lastFailure.text, nextStep: lastFailure.nextStep },
+    lastFailure: lastFailure && { code: lastFailure.code, class: lastFailure.class, text: lastFailure.text, nextStep: lastFailure.nextStep },
     quotaDisplay: quotaDisplay?.map(({ from, state }) => ({ from, state })),
   };
 }
@@ -227,7 +227,8 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   const admitted = consent || !account ? undefined : withoutExpiredCredits(account, now);
   const reserve = admitted && data.details?.subscriptions?.length ? cardFacts(data, { key: id, row, account: admitted, unstable: false }, now) : null;
   const tool = { id: row.id, name: row.name, state: row.state, vendorKey: row.vendorKey,
-    reason: { code: row.reason.code, text: row.reason.text }, nextStep: row.nextStep && { text: row.nextStep.text } };
+    reason: { code: row.reason.code, class: row.reason.class, text: row.reason.text },
+    nextStep: row.nextStep && { action: row.nextStep.action, text: row.nextStep.text } };
   const toolDeadlines = admitted ? [] : (row.quotaDisplay ?? []).map(entry => time(entry.from));
   return { id, row: tool, unstable, reserve, account: admitted && displayAccount(admitted), toolDeadlines,
     walletUntil: time(account?.credits?.displayUntil),

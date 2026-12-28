@@ -312,7 +312,8 @@ import ModelPlanWire
                     if fixCause == "file_unreadable" { actions.append("permissions") }
                     else if ["schema_changed", "parse_error", "update_required"].contains(fixCause) {
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
-                    } else if !cause.hasPrefix("keychain_") && cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
+                    } else if found?.cause?.kind != .notApplicable && !cause.hasPrefix("keychain_") &&
+                                cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
                     // #3001: "Try again" lifts the pause, whatever else the cause offers.
                     if cause == "never_read", !actions.contains("retry"), controller.onRetryTool != nil { actions.append("retry") }
                 }

@@ -851,7 +851,10 @@ extension G1SettingsJourneys {
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
             let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
-            try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && !!document.querySelector('[data-primary]')")
+            let control = area.hasPrefix("unread-retired")
+                ? "!!document.querySelector('.te-lower p') && !document.querySelector('.te-lower [data-act=retry]')"
+                : "!!document.querySelector('[data-primary]')"
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && \(control)")
             images.append(try await image("deck-" + area))
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {

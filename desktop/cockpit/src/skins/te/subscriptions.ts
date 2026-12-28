@@ -150,11 +150,16 @@ export function subscriptionPanel(post: (message: string) => void) {
     };
     // D943: "?" asks for something. After a failure the user can do nothing about, a subscription that was read before has none.
     const nothingToDo = (tool: Tool) => tool.status === 'failed' && !!tool.last &&
-      (tool.reasonClass ? tool.reasonClass !== 'user_must_act' : [words.network, words.changed].some(text => text === failure(tool)));
+      (tool.reasonClass ? tool.reasonClass === 'nothing_to_do' && !tool.actions.includes('update') :
+        [words.network, words.changed].some(text => text === failure(tool)));
     const actionFor = (tool: Tool) => {
       if (tool.status === 'signed-out') return tool.actions.includes('retry') ? 'retry' : undefined;
       if (tool.reason === 'saved_key_refused') return tool.actions.includes('key') ? 'key' : undefined;
-      if (tool.status === 'failed') return tool.actions.find(action => action === 'retry' || action === 'permissions' || action === 'update');
+      if (tool.status === 'failed') {
+        const offered = tool.reasonClass === 'not_applicable' && tool.reason !== 'never_read'
+          ? tool.actions.filter(action => action !== 'retry') : tool.actions;
+        return offered.find(action => action === 'retry' || action === 'permissions' || action === 'update');
+      }
       if (tool.status === 'reading' || tool.status === 'not-open') return undefined;
       return tool.actions.find(action => action === 'allow' || action === 'key');
     };

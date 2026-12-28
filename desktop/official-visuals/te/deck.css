@@ -376,8 +376,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2 { display:flex; align-items:center; gap:5px; font:700 14px/1.15 var(--te-font); margin:2px 0 4px }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2[data-available] { display:block; white-space:nowrap; overflow:hidden }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2 small { margin-left:auto; color:var(--te-muted); font-size:11px; font-weight:500 }
-.te-deck :is(.te-lower,.te-snapshot-lower) h2.te-update-cause { flex-wrap:wrap }
-.te-deck h2.te-update-cause small { flex:none; white-space:nowrap }
+.te-deck h2 .te-cause-text { flex:1 1 0; min-width:0; white-space:normal; overflow-wrap:anywhere }
+.te-deck h2:has(> .te-cause-text) small { flex:none; white-space:nowrap }
 .te-deck :is(.te-lower,.te-snapshot-lower) .te-quota-conclusion { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-gap-caption > small { flex:none; white-space:nowrap }
