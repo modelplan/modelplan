@@ -375,6 +375,11 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       entries.push(line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value,
         !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id));
     for (const { source, window } of localEntries) {
+      if (source.subscriptionRef === null) {
+        entries.push(localRow(source.source, nameHTML(rowName(selected), 'b') + nameHTML(words.toolWide, 'small'),
+          window, source.availability === 'partial', window.tokens ?? 0));
+        continue;
+      }
       // Unreadable names have no row (#2113); without a readable one the tool's own row keeps the count.
       const named = window.models.filter(entry => entry.model !== 'unknown');
       for (const entry of named.length ? named : [{ model: '', tokens: window.tokens ?? 0 }]) {
@@ -518,7 +523,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   }).join('');
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
-  const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
+  const own = selected && !hasTotals && localEntries.length === 1 && localEntries[0]!.source.subscriptionRef ?
+    localEntries[0]!.window : undefined;
   const rangeLabel = start && !selected ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
   // Over unconfirmed records alone the title says that nothing is confirmed, rather than leave their bars unexplained.
   const noneConfirmed = split && !!unbound.tokens && !total.tokens && !own;

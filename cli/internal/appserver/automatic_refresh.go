@@ -45,6 +45,9 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 	s.mu.Unlock()
 	admission, ticket := s.capture()
 	stamp := stampOfFence(admission.Fence())
+	state, mode := admission.State(), admission.Mode()
+	paths := s.paths(admission, ticket)
+	scopes := liveRefreshScopes(paths, state, mode)
 	if stamp != *previous {
 		s.mu.Lock()
 		if !s.resetPacing(stamp) {
@@ -59,10 +62,8 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		}
 		s.mu.Unlock()
 		*previous = stamp
-		s.forgetFailures(s.paths(admission, ticket).Cache, liveRefreshScopes(admission.State(), admission.Mode()), stamp)
+		s.forgetFailures(paths.Cache, scopes, stamp)
 	}
-	state, mode := admission.State(), admission.Mode()
-	scopes := liveRefreshScopes(state, mode)
 	runtimeGranted := false
 	for i, scope := range scopes {
 		if scope == consent.ScopeCodexRuntimeUsage {
@@ -75,7 +76,7 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		}
 	}
 	if !s.config.Offline && !s.config.ReadOnly && state.AllowsScope(consent.ScopeCodexLocalHistory, mode) &&
-		(!runtimeGranted || !quota.CodexRuntimeAvailable(s.paths(admission, ticket).Cache, admission, now)) {
+		(!runtimeGranted || !quota.CodexRuntimeAvailable(paths.Cache, admission, now)) {
 		scopes = append(scopes, consent.ScopeCodexLocalHistory)
 	}
 	scopes = append(scopes, historyRefreshScopes(admission)...)

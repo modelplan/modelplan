@@ -71,6 +71,23 @@ func Gain(from, to *Effort) *float64 {
 type HarnessEvidence struct {
 	RequiredEndpoints map[string]string `json:"requiredEndpoints"`
 }
+
+// FormerScore is a published snapshot from a different benchmark. Its efforts
+// and recommendation belong only to that snapshot.
+type FormerScore struct {
+	BenchmarkVersion string         `json:"benchmarkVersion"`
+	AsOf             string         `json:"asOf"`
+	Efforts          []FormerEffort `json:"efforts"`
+	Recommended      string         `json:"recommended"`
+}
+
+type FormerEffort struct {
+	Effort  string  `json:"effort"`
+	Ability float64 `json:"ability"`
+	Cost    float64 `json:"cost"`
+	Time    float64 `json:"time"`
+}
+
 type Model struct {
 	ID              string              `json:"id"`
 	Name            string              `json:"name"`
@@ -80,6 +97,7 @@ type Model struct {
 	HarnessIDs      map[string][]string `json:"harnessIds,omitempty"`
 	HarnessEvidence *HarnessEvidence    `json:"harnessEvidence"`
 	Efforts         []Effort            `json:"efforts"`
+	FormerScore     *FormerScore        `json:"-"` // client.data.formerScores keyed by model ID
 	// Price and Evaluation are read by price.go (client-v1.6), never by the struct decoder.
 	Price            *Price            `json:"-"`
 	PricesByProvider map[string]*Price `json:"-"`
@@ -343,6 +361,7 @@ func parseData(plain json.RawMessage) (*Digest, error) {
 	if err := json.Unmarshal(data, &d.publication); err != nil {
 		return nil, err
 	}
+	d.readFormerScores(seen)
 	d.Source = ComponentClient
 	return &d, nil
 }

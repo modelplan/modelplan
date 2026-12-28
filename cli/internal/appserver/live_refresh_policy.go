@@ -3,6 +3,7 @@ package appserver
 
 import (
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
@@ -15,21 +16,17 @@ import (
 // RequireConsent and readers-off still win, through consent.AllowsScope. Every
 // caller must still recheck the fence, admission and provider-wide budget at
 // execution time.
-func liveRefreshScopes(state consent.State, mode string) []string {
-	// Both Kimi permissions can be granted together. Only the selected route
-	// should claim the provider's shared refresh slot.
-	kimiScope := consent.ScopeKimiAccountUsageSavedLogin
-	if state.AllowsScope(consent.ScopeKimiAccountUsageAPIKey, mode) {
-		kimiScope = consent.ScopeKimiAccountUsageAPIKey
-		if state.AllowsScope(consent.ScopeKimiAccountUsageSavedLogin, mode) {
-			kimiScope = state.ScopeFor(toolid.Kimi, consent.Credential)
+func liveRefreshScopes(p quota.Paths, state consent.State, mode string) []string {
+	// Each pair shares one slot. When both grants stand, only the adapter
+	// knows which source the current paths select.
+	selected := func(tool, key, login string) string {
+		if !state.AllowsScope(key, mode) {
+			return login
 		}
-	}
-	// Both OpenCode Go keys share one reader. Keep its usual slot when both
-	// are allowed, but a store-only grant must schedule under its own scope.
-	openCodeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey
-	if !state.AllowsScope(openCodeScope, mode) {
-		openCodeScope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+		if !state.AllowsScope(login, mode) {
+			return key
+		}
+		return quota.SelectedRefreshScope(p, tool)
 	}
 	candidates := []string{
 		consent.ScopeCodexRuntimeUsage,
@@ -37,7 +34,7 @@ func liveRefreshScopes(state consent.State, mode string) []string {
 		consent.ScopeGeminiAccountUsageSavedLogin,
 		consent.ScopeCursorAccountUsageSavedLogin,
 		consent.ScopeCopilotRuntimeUsage,
-		kimiScope,
+		selected(toolid.Kimi, consent.ScopeKimiAccountUsageAPIKey, consent.ScopeKimiAccountUsageSavedLogin),
 		consent.ScopeGrokAccountUsageSavedLogin,
 		consent.ScopeKiroRuntimeUsage,
 		consent.ScopeAntigravityRuntimeUsage,
@@ -45,7 +42,7 @@ func liveRefreshScopes(state consent.State, mode string) []string {
 		consent.ScopeZaiAccountUsageSavedLogin,
 		consent.ScopeMiniMaxAccountUsageAPIKey,
 		consent.ScopeDeepSeekAccountUsageAPIKey,
-		openCodeScope,
+		selected(toolid.OpenCodeGo, consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore),
 	}
 	var scopes []string
 	for _, scope := range candidates {

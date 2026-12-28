@@ -6,8 +6,7 @@ import ModelPlanShell
 import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 
-/// The native TE Settings window. P2-39 supplied the chassis; P2-40 fills it page by page. Existing pane links still
-/// route through SettingsWindowHost.
+/// The native Settings window. Existing pane links route through SettingsWindowHost.
 @MainActor final class SettingsFramePreview {
     private let window: NSWindow
     /// The calling window of what its pages start.
@@ -73,10 +72,6 @@ import ModelPlanTEWindowLayout
         }
     }
 
-    static func configureTypography() {
-        TEWindowFrame.latinFont = StaticDockPreviewHost.teWidgetFont
-    }
-
     func isCurrent(for editor: SettingsEditor) -> Bool {
         let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
         return Self.finish(editor) == frame.finish && english == self.english
@@ -94,8 +89,7 @@ import ModelPlanTEWindowLayout
             throw CocoaError(.fileReadCorruptFile)
         }
         let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
-        Self.configureTypography()
-        let frame = try TEWindowFrame(surface: surface, finish: Self.finish(editor), navigationTitles: Self.names(english: english))
+        let frame = TEWindowFrame(surface: surface, finish: Self.finish(editor), navigationTitles: Self.names(english: english))
         window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
         titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
         self.frame = frame
@@ -143,14 +137,14 @@ import ModelPlanTEWindowLayout
         }
     }
 
-    /// Appearance and language apply at once: the same window takes a new chassis, and the page is rebuilt on it.
+    /// Appearance and language apply at once in the same window.
     private func reskinIfNeeded() {
         let finish = Self.finish(editor)
         let nowEnglish = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
-        guard window.isVisible, finish != frame.finish || nowEnglish != english,
-              let next = try? TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish)) else { return }
+        guard window.isVisible, finish != frame.finish || nowEnglish != english else { return }
+        let next = TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish))
         let selected = frame.selectedSection ?? "section-general"
-        let bodyHeight = frame.bounds.height - frame.headerHeight
+        let bodyHeight = frame.bounds.height
         english = nowEnglish
         frame = next
         next.install(in: window, title: nowEnglish ? "Settings" : "设置")
@@ -162,7 +156,7 @@ import ModelPlanTEWindowLayout
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     func select(_ id: String) {
-        frame.setLegend(Self.names(english: english)[id] ?? window.title)
+        window.title = Self.names(english: english)[id] ?? window.title
         frame.layoutSubtreeIfNeeded()
         section = nil
         revealsPlugins = false
@@ -203,21 +197,24 @@ import ModelPlanTEWindowLayout
         view.frame = frame.bodyView.bounds
         view.autoresizingMask = [.width, .height]
         frame.bodyView.addSubview(view)
+        // Draw the new page in this event. Later content changes follow the saved motion preference.
+        var opening = true
         view.onContentHeightChange = { [weak self] height in
             guard let self else { return }
-            self.frame.setBodyHeight(height, reduceMotion: Self.reducesMotion(self.editor))
+            self.frame.setBodyHeight(height, reduceMotion: opening || Self.reducesMotion(self.editor))
             self.showPluginRows()
         }
         view.linkKeyViews(after: frame.navigationKeys.last, before: frame.navigationKeys.first)
         section = page
         view.layoutSubtreeIfNeeded()
+        opening = false
         // Chosen in a window on screen; `show` tells a window that comes on screen.
         if id == "section-diag", window.isVisible { page.shown() }
     }
 
     private func showStatus() { frame.setStatus(status.text(for: editor)) }
 
-    /// The pane takes the finish's light or dark system look and the window's faces, like the chassis around it.
+    /// Keep the hosted pane in the same appearance as the window.
     private func dressed(_ pane: SettingsSubscriptionsPane) -> SettingsSubscriptionsPane {
         pane.appearance = NSAppearance(named: frame.finish == .black ? .darkAqua : .aqua)
         pane.onKeyViewsChanged = { [weak self] in self?.section?.page.relinkKeyViews() }
