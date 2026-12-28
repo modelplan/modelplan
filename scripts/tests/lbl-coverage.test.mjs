@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
 const pairs = [];
 const cjk = /[一-鿿]/;
 const quoted = '"((?:[^"\\\\\\n]|\\\\.)*)"';
@@ -71,6 +72,34 @@ const plain = (text) => {
 for (const p of pairs) { p.en = plain(p.en); p.zh = plain(p.zh); }
 const zh = pairs.map((p) => p.zh);
 const en = pairs.map((p) => p.en);
+
+const featureTour = fs.readFileSync(path.join(root,
+  "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FeatureTour.swift"), "utf8");
+
+product.test("#3467: the native tour omits the retired step in both languages", () => {
+  // Include fragments joined by Swift expressions, which the paired catalog cannot collect.
+  const copy = [...featureTour.matchAll(new RegExp(quoted, "g"))].map((match) => match[1]);
+  assert.ok(copy.some((text) => cjk.test(text)), "expected Chinese tour text");
+  assert.ok(copy.some((text) => /[a-z]/i.test(text)), "expected English tour text");
+  for (const text of copy) assert.doesNotMatch(text, /porthole|Model (?:Map|Fleet)|舷窗|星图|模型舰队/i);
+});
+
+product.test("#3467: both invitations describe three controls", () => {
+  const invite = featureTour.match(/let inviteBody = SettingsText\("([^"]+)",\s*"([^"]+)"\)/);
+  assert.ok(invite, "expected a bilingual invitation");
+  assert.match(invite[1], /\b3 hidden controls\b/);
+  assert.match(invite[2], /3 个藏起来的操作/);
+});
+
+product.test("#3467: every bubble counts the three tour steps", () => {
+  const steps = featureTour.match(/enum TourStep[^{]*\{\s*case ([^\n]+)/);
+  assert.ok(steps, "expected the tour step cases");
+  assert.deepEqual(steps[1].split(",").map((item) => item.split("=")[0].trim()),
+    ["launchButton", "attachOrFloat", "effortSliders"]);
+  const bubbles = featureTour.slice(featureTour.indexOf("public static func bubble("));
+  assert.match(bubbles, /let n = TourStep\.allCases\.count/);
+  assert.equal(bubbles.match(/\.init\(step: step, count: n,/g)?.length, 3);
+});
 
 // Budgets need each string's surface, which the code does not record.
 const KNOWN = {
