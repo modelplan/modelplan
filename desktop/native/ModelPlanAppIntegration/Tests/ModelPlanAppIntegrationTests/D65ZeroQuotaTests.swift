@@ -100,7 +100,6 @@ private actor D65Engine: EngineClient {
             makeClient: { _, target in D65Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in D65NoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in D65NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in D65NoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })

@@ -17,10 +17,9 @@ import AppKit
 }
 
 /// Shared one-page surface. Construction/rendering never invokes a service, clipboard or URL.
-@MainActor final class SettingsConnectionsView: NSStackView {
+@MainActor public final class SettingsConnectionsView: NSStackView {
     private let controller: SettingsConnectionController
     private let editor: SettingsEditor
-    private let firstRun: Bool
     private var intent: SettingsConnectionIntent?
     private var language: SettingsLanguage = .fallback
     private var observer: UUID?
@@ -31,16 +30,15 @@ import AppKit
     private var preferenceFailed = false
     weak var followingKeyView: NSView? { didSet { buttons.last?.nextKeyView = followingKeyView } }
     var firstControl: NSView? { buttons.first { $0.isEnabled } }
-    init(editor: SettingsEditor, firstRun: Bool = false) {
+    public init(editor: SettingsEditor) {
         self.editor = editor; self.controller = editor.connections
-        self.firstRun = firstRun
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = 10
         setAccessibilityIdentifier("settings.connections")
         observer = controller.observe { [weak self] in self?.render() }
         render()
     }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+    public required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
     deinit {
         if let observer { let controller = controller; Task { @MainActor in controller.removeObserver(observer) } }
     }
@@ -104,14 +102,6 @@ import AppKit
             if intent?.basis != snapshot { intent = .init(snapshot: snapshot) }
             if snapshot.tools.isEmpty && snapshot.unrecognizedTools.isEmpty { label(.init("No tools were found. Sign in to a supported tool, then choose Check detected tools.", "尚未找到工具。请先登录受支持的工具，再点“检查已检测工具”。")) }
             toolGroup(snapshot.standardTools, advanced: false)
-            if firstRun {
-                label(.init("Checked tools are intentions only. Use Allow and confirm to request shared permission.", "勾选仅代表意向；点击授权并确认后才会请求共享权限。"))
-                let title = SettingsText("Allow selected tools…", "授权所选工具…")
-                addArrangedSubview(button(title, id: "connections.allowSelected",
-                    enabled: intent.map { controller.canAllow($0) } ?? false) { [weak self] in
-                    guard let self, let intent = self.intent else { return }; self.controller.requestAllow(intent, presentationID: self.presentationID)
-                })
-            }
             unrecognized(snapshot.unrecognizedTools.filter { $0.access == .standard })
             toolGroup(snapshot.advancedTools, advanced: true)
             unrecognized(snapshot.unrecognizedTools.filter { $0.access == .browserSession })
@@ -212,20 +202,9 @@ import AppKit
                 keychain.setButtonType(.switch)
                 keychain.state = intent?.keychainAllowedTools.contains(.claude) == true ? .on : .off
                 addArrangedSubview(keychain)
-                let submit = firstRun ? SettingsText("Allow selected tools", "授权所选工具") : SettingsText("Connect", "连接")
+                let submit = SettingsText("Connect", "连接")
                 label(.init("To read Claude Code usage, select this option, choose \(submit.english), and confirm. macOS may ask for approval. Leaving it unchecked keeps the recorded choice; without existing permission, usage cannot be read.",
                             "要读取 Claude Code 用量，请勾选此项，再点击“\(submit.chinese)”并确认；macOS 可能请求批准。不勾选会保留已记录的选择；若尚未允许，则无法读取用量。"))
-            }
-            if firstRun && !advanced {
-                let choice = button(.init("Choose " + value.tool.title, "选择 " + value.tool.title),
-                    id: "connections.choose." + value.tool.rawValue, enabled: !controller.isBusy && value.canRequestConnection) { [weak self] in
-                    guard let self, var intent = self.intent else { return }
-                    intent.select(value.tool, enabled: !intent.selected.contains(value.tool)); self.intent = intent; self.controller.invalidateConfirmation(); self.render()
-                }
-                choice.setButtonType(.switch); choice.state = intent?.selected.contains(value.tool) == true ? .on : .off
-                addArrangedSubview(choice)
-                if value.authorization == .allowed { addArrangedSubview(forgetButton(value.tool)) }
-                continue
             }
             let connect = button(advanced ? .init("Enable browser session…", "开启浏览器会话…") : .init("Connect…", "连接…"),
                 id: "connections.connect." + value.tool.rawValue,
