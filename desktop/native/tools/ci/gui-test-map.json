@@ -645,6 +645,7 @@
         "app-integration": [
           "SurfaceRecoveryTests",
           "TEGlanceFaceTests",
+          "TEGlanceFinishTests",
           "TEGlanceNativeContentTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",

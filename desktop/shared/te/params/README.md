@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # TE parameter table (D833, P2-11)
 
-`params.json` is the one place a timing, curve, threshold or shader constant of the TE shell is written. Web skin, native shell and the
+`params.json` is the one place a shared timing, curve, threshold or shader constant of the TE shell is written. Web skin, native shell and the
 fidelity harness all read it; nothing else may hold a copy.
 
 | Section | Holds | Comes from |
@@ -34,7 +34,7 @@ change it only together with a new capture.
 - `desktop/cockpit/generated/te-params.ts`: `teParams`, for the web skin.
 - `desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift`: `TEDesignParams.<Section>.<Group>.<name>`, for the native shell.
 - `generated/scene-params.json`: shared Metal parameters (light89 smoothstep, WALL89, SEAL89, PRINT89, CAST89, SLOT89, DEPTH89, LIP89 and the section 16 LCD radii).
-- Both bundled Metal scenes combine those parameters with the D845 capture, the finish values and the aluminium hull in `desktop/official-visuals/te-shell/deck-scene.source.json`. Edit shared values in `params.json` and Metal-only values in the reserved scene source, then run the same generator. `--check` verifies both bundled scenes.
+- Both bundled Metal scenes combine those parameters with the D845 capture, the finish values and the aluminium hull in `desktop/official-visuals/te-shell/deck-scene.source.json`. Edit shared values in `params.json` and native finish values in the reserved scene source, then run the same generator. `--check` verifies both bundled scenes and the generated AppKit subset in `TEAluminium.generated.swift`.
 
 ## Tune the native deck on a Mac
 

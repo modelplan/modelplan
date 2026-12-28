@@ -192,7 +192,7 @@ import ModelPlanWire
         context.scaleBy(x: 1, y: -1)
         TEGlancePlate.draw(in: context, size: Self.size, finish: dark ? .black : .silver, keys: Self.keys)
         context.restoreGState()
-        NSColor(srgbRed: 10 / 255, green: 10 / 255, blue: 11 / 255, alpha: 1).setFill()
+        TEAluminium.finish(dark: dark).glass.setFill()
         NSBezierPath(roundedRect: Self.glass, xRadius: 7, yRadius: 7).fill()
         TEGlancePlate.keyFace(dark ? .black : .silver).setFill()
         for key in Self.keys { NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4).fill() }
@@ -235,14 +235,14 @@ import ModelPlanWire
     /// the darker one of the two.
     private func drawKeyDown(_ key: CGRect) {
         let path = NSBezierPath(roundedRect: key, xRadius: 4, yRadius: 4)
-        for color in [TEGlancePlate.keyFace(dark ? .black : .silver), NSColor(white: 0, alpha: 0.38)] {
+        for color in [TEGlancePlate.keyFace(dark ? .black : .silver), NSColor(white: 0, alpha: TEAluminium.pressedFace)] {
             color.setFill()
             path.fill()
         }
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
-        NSGradient(starting: NSColor(white: 0, alpha: 0.35), ending: NSColor(white: 0, alpha: 0))?
-            .draw(from: CGPoint(x: key.minX, y: key.minY), to: CGPoint(x: key.minX, y: key.minY + 4), options: [])
+        NSGradient(starting: NSColor(white: 0, alpha: TEAluminium.pressedLip), ending: NSColor(white: 0, alpha: 0))?
+            .draw(from: CGPoint(x: key.minX, y: key.minY), to: CGPoint(x: key.minX, y: key.minY + TEAluminium.pressedDepth), options: [])
         NSGraphicsContext.restoreGraphicsState()
     }
 
