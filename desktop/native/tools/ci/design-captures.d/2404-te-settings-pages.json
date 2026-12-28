@@ -59,7 +59,15 @@
     "subscriptions-manager-retry-silver-en.png",
     "subscriptions-manager-retry-silver-zh.png",
     "subscriptions-manager-retry-black-en.png",
-    "subscriptions-manager-retry-black-zh.png"
+    "subscriptions-manager-retry-black-zh.png",
+    "subscriptions-retry-held-silver-en.png",
+    "subscriptions-retry-held-silver-zh.png",
+    "subscriptions-retry-held-black-en.png",
+    "subscriptions-retry-held-black-zh.png",
+    "subscriptions-manager-retry-held-silver-en.png",
+    "subscriptions-manager-retry-held-silver-zh.png",
+    "subscriptions-manager-retry-held-black-en.png",
+    "subscriptions-manager-retry-held-black-zh.png"
   ],
   "verifier": null
 }

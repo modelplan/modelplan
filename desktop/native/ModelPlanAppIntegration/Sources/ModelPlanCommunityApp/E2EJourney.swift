@@ -7,12 +7,13 @@ import ModelPlanCommunityHost
 import ModelPlanAppIntegration
 
 @MainActor private final class JourneyFirstRunSurface: SettingsWindowSurface {
-    let controller: SettingsFirstRunController
+    let editor: SettingsEditor
+    let view: SettingsConnectionsView
     private(set) var presentations = 0
-    init(_ editor: SettingsEditor) { controller = SettingsFirstRunController(editor: editor) }
-    func prepare() async { await controller.prepare() }
-    func show(paneID: String?) { presentations += 1 /* Real destination, without ordering a CI window. */ }
-    func hide() { controller.suspend(); controller.window?.orderOut(nil) }
+    init(_ editor: SettingsEditor) { self.editor = editor; view = SettingsConnectionsView(editor: editor) }
+    func prepare() async {}
+    func show(paneID: String?) { presentations += 1 /* Real per-tool rows, without ordering a CI window. */ }
+    func hide() {}
 }
 
 /// Drives only the retained UI controller. No CLI calls, cache edits, clock overrides or refresh calls.
@@ -98,7 +99,7 @@ import ModelPlanAppIntegration
         _ = await wait(20) { surface != nil && !controller.isBusy }
         let detected = controller.snapshot?.tools.contains { $0.tool == .codex && $0.presence == .detected } == true
         let grokDetected = controller.snapshot?.tools.contains { $0.tool == .grok && $0.presence == .detected } == true
-        let listed = surface?.controller.window?.contentView.map { labels($0).contains { $0.contains("Codex") } } == true
+        let listed = (surface?.view).map { labels($0).contains { $0.contains("Codex") } } == true
         record(1, ["detected": detected, "grokDetected": grokDetected, "listedInFirstRun": listed, "backendBound": controller.isBound(to: backend),
                    "snapshotPresent": controller.snapshot != nil, "canonicalGenerationPresent": controller.snapshot?.consentGeneration != nil,
                    "toolCount": controller.snapshot?.tools.count ?? 0, "controllerPhase": String(describing: controller.phase),
@@ -166,9 +167,8 @@ import ModelPlanAppIntegration
         }
         let settingsReached = await wait(rowActionDispatched ? 10 : 0) {
             guard let surface, surface.presentations > beforeNavigation,
-                  surface.controller.editor === integration.flow.application.editor,
-                  let view = surface.controller.window?.contentView else { return false }
-            return labels(view).contains { $0.contains("Codex") } && controller.isBound(to: backend)
+                  surface.editor === integration.flow.application.editor else { return false }
+            return labels(surface.view).contains { $0.contains("Codex") } && controller.isBound(to: backend)
         }
         record(7, ["regranted": regranted, "unreadableObserved": failures.count > failuresBefore,
                    "postErrorSnapshot": failures.last.map { freshFeed(dock, after: $0) } ?? false,

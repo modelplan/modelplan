@@ -58,7 +58,7 @@
  "cli/internal/quota/kiro.go": 2,
  "cli/internal/quota/manualkey.go": 13,
  "cli/internal/quota/minimax.go": 3,
- "cli/internal/quota/opencodego_store.go": 5,
+ "cli/internal/quota/opencodego_store.go": 3,
  "cli/internal/quota/production.go": 40,
  "cli/internal/quota/quota_native.go": 105,
  "cli/internal/quota/readerstate.go": 16,
@@ -111,5 +111,5 @@
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitDetectionBridge.swift": 2,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift": 1,
  "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/BridgeState.swift": 1,
- "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentController.swift": 2
+ "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/ScopeConsentController.swift": 1
 }

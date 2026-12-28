@@ -10,7 +10,7 @@ const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
 
 test("the scenes and surface assignments on main before #3787 still produce the same plans", () => {
-  // Captured on 9d941aee7. New scenes can join a surface without changing this fixture.
+  // Captured on 3d3b668a8. New scenes can join a surface without changing this fixture.
   const baseline = JSON.parse(fs.readFileSync(new URL("fixtures/design-captures-3787.json", import.meta.url)));
   assert.equal(plan("", registry).scenarios[0].id, baseline.default);
   for (const [id, digest] of Object.entries(baseline.plans)) {
@@ -183,7 +183,7 @@ test("the 2404 scenarios run both opt-in captures from the head's harness and re
   const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
-  const retry = ["subscriptions-retry", "subscriptions-manager-retry"].flatMap((surface) =>
+  const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
   assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
   assert.deepEqual(frames.outputs, ["silver-light", "silver-dark", "black-light", "black-dark", "pressed", "keyboard-focus", "disabled"]
@@ -404,7 +404,8 @@ test("the Mac job bootstraps the scene reader before main has the directory and 
     const harness = registry.scenarios[registry.default].harnessFiles[0];
     fs.cpSync(new URL("../../" + harness, import.meta.url), path.join(dir, harness));
     commit("head");
-    const env = { ...process.env, ...stepEnv(dir), RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, "output"), SHA: git("rev-parse", "HEAD").stdout.trim() };
+    const env = { ...process.env, ...stepEnv(dir), RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, "output"),
+      MAIN: git("rev-parse", "main").stdout.trim(), SHA: git("rev-parse", "HEAD").stdout.trim() };
     const r = spawnSync("bash", ["-e", "-o", "pipefail", "-c", step.run], { cwd: dir, env, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(fs.readFileSync(path.join(env.TRUSTED, "scripts/mac-compile/pr.mjs"), "utf8"), "main");
@@ -469,12 +470,15 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
 for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
   test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const { dir, head, bin, step } = stagedRun(t);
+    assert.equal(step.env.MERGED, "${{ steps.merge.outputs.merged }}");
+    const cwd = path.join(dir, "capture-subject");
+    assert.equal(spawnSync("git", ["read-tree", "--empty"], { cwd }).status, 0);
     const p = plan(`Design-captures: ${order.join(", ")}`, registry);
     const log = path.join(dir, "log");
     const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
       cwd: path.join(dir, "capture-subject"), encoding: "utf8",
       env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, LOG: log, PLAN: JSON.stringify(p), ...stepEnv(dir),
-        MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
+        MERGED: head, MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242" },
     });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const runs = fs.readFileSync(log, "utf8").split(/^(?=ARGS )/m).filter((r) => r.startsWith("ARGS"));
@@ -500,7 +504,7 @@ function runStep(t, ids, override = {}, options = {}) {
   const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
     cwd: path.join(dir, "capture-subject"), encoding: "utf8",
     env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: path.join(dir, "capture-subject"), LOG: log, PLAN: JSON.stringify(plan(`Design-captures: ${ids}`, registry)), ...stepEnv(dir),
-      MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242",
+      MERGED: head, MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242",
       MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA: head, GITHUB_RUN_ATTEMPT: "1" },
   });
   return { dir, result, out: result.stdout + result.stderr, log: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
@@ -688,7 +692,7 @@ test("the job's declaration step fails before any capture on a missing declarati
     fs.writeFileSync(output, "");
     fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${SETTINGS};; *) echo '${body}';; esac\n`, { mode: 0o755 });
     const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: dir, encoding: "utf8",
-      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", ...stepEnv(dir) } });
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "HEAD", ...stepEnv(dir) } });
     assert.equal(r.status, status, body + r.stdout + r.stderr);
     assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), body === "Visual-change: deck", r.stdout);
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
@@ -713,7 +717,7 @@ test("the declaration step refuses a scene added on main after the head, before 
   stub("gh", `case "$*" in *"/files"*) echo ${SETTINGS};; *) echo 'Design-captures: settings-general, 2417-settings-alerts';; esac`);
   const output = path.join(dir, "output");
   const r = spawnSync("bash", ["-e", "-o", "pipefail", "-c", step.run], { cwd: subject, encoding: "utf8",
-    env: { ...stepEnv(dir), PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, PR: "7" } });
+    env: { ...stepEnv(dir), PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, PR: "7", SHA: "HEAD" } });
   assert.equal(r.status, 1, r.stderr);
   assert.equal(r.stdout.trim(), "::error::merge main: scene 2417-settings-alerts came after this branch");
   assert.ok(!fs.existsSync(output));
@@ -746,16 +750,19 @@ test("the declaration step takes the head's registry and harness even for a prod
     }
     const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: head, encoding: "utf8" });
     for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]]) assert.equal(git(...args).status, 0);
+    const sha = git("rev-parse", "HEAD").stdout.trim();
+    fs.writeFileSync(path.join(head, pilot), "merged");
+    assert.equal(git("commit", "-qam", "merged").status, 0);
     fs.writeFileSync(path.join(dir, "gh"), `#!/bin/bash\ncase "$*" in *"/pulls/7/files"*) echo ${changed};; *) echo 'Design-captures: 9999-own';; esac\n`, { mode: 0o755 });
     const env = stepEnv(dir);
     const r = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], { cwd: head, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`,
-      RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, "output"), GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "head-sha", STARTED: String(Math.floor(Date.now() / 1000)), ...env } });
+      RUNNER_TEMP: dir, GITHUB_OUTPUT: path.join(dir, "output"), GITHUB_REPOSITORY: "o/r", PR: "7", SHA: sha, STARTED: String(Math.floor(Date.now() / 1000)), ...env } });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const output = fs.readFileSync(path.join(dir, "output"), "utf8");
     assert.equal(JSON.parse(output.split("\n")[0].slice("plan=".length)).scenarios[0].filter, scene.filter);
     const from = path.join(dir, "own-scenes");
     assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), new RegExp(`^SCENES=${from}$`, "m"), changed);
-    assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), /^MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=head-sha$/m);
+    assert.match(fs.readFileSync(env.GITHUB_ENV, "utf8"), new RegExp(`^MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=${sha}$`, "m"));
     assert.equal(fs.readFileSync(path.join(from, pilot), "utf8"), "head");
   }
 });
@@ -813,8 +820,11 @@ test("the review scenarios require every finish, language and widget size (#3660
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
       "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
+    "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single",
+      "quota-counted-used-glance-four", "quota-counted-used-glance-eight"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
     "3582-te-quota-rows": ["rows-top", "rows-end", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"],
+    "te-quota-payg-spend": ["deck-quota-payg-alone", "deck-quota-payg-shared"],
     "te-widget-held-preview": ["before", "refreshed", "dropped"].map((state) => "widget-held-preview-" + state),
   };
   for (const [id, names] of Object.entries(states)) {
@@ -834,7 +844,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     }
     const sizes = widget ? ["-small", "-medium", "-large"] : [""];
     const expected = widget ? [] : ["manifest.json"];
-    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows") {
+    if (id === "3576-te-quota-status" || id === "3582-te-quota-rows" || id === "te-quota-payg-spend") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
       expected.push("contact-sheet.html");
     }
@@ -852,6 +862,23 @@ test("the review scenarios require every finish, language and widget size (#3660
   }
 });
 
+test("both counted-used Glance captures use the engine's warning, spent and kept readings (#3229)", () => {
+  const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8")).scenes;
+  for (const [size, count] of [["four", 4], ["eight", 8]]) {
+    const scene = scenes.find(s => s.name === "glance_used_" + size);
+    assert.equal(scene.basis, "used");
+    const rows = scene.surfaces.glance.rows;
+    assert.equal(rows.length, count);
+    const cells = rows.flatMap(row => [row.short, row.long].filter(Boolean));
+    assert.ok(cells.some(cell => cell.mark === "warning" && cell.emphasis === "value"));
+    assert.ok(cells.some(cell => cell.value.en === "100" && cell.bar.lit === 0));
+    assert.ok(rows.some(row => row.emphasis === "none" && row.short?.bar.lit > 0));
+    for (const cell of cells) {
+      assert.equal(cell.bar.lit, Math.ceil((100 - Number(cell.value.en)) * 12 / 100));
+    }
+  }
+});
+
 test("the review fixtures carry the engine readings that the Deck needs (#3660)", async () => {
   const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
   const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
@@ -860,15 +887,45 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const noon = "2026-12-24T12:00:00Z";
   const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
+  for (const variant of ["alone", "shared"]) {
+    const data = scene("quota-payg-" + variant);
+    const rows = data.projection.rows;
+    assert.equal(rows.length, variant === "alone" ? 1 : 4);
+    assert.equal(data.history.coverage, "local-history");
+    assert.equal(data.history.subscriptions.length, rows.length);
+    const key = rows.find(row => row.id === "gemini").accounts[0];
+    assert.equal(key.kind, "api");
+    assert.equal(key.quotaDisplay[0].payAsYouGo, true);
+    assert.equal(key.quotaDisplay[0].balance.amount.en, "¥12.50");
+    for (const row of rows) {
+      const account = row.accounts[0];
+      const member = data.subscriptions.find(item => item.subscriptionRef === account.subscriptionRef);
+      assert.deepEqual(member.accounts[0].account, account);
+      const { usage } = data.history.subscriptions.find(item => item.subscriptionRef === account.subscriptionRef);
+      for (const range of ["today", "recent7d"]) {
+        assert.equal(usage[range].state, "measured");
+        assert.equal(usage[range].unit, "total");
+        assert.ok(usage[range].tokens > 0);
+        if (account === key) assert.ok(usage[range].estimatedUsd > 0);
+      }
+    }
+  }
   // The page refuses a display that breaks its schema, and the capture then waits for a picture until it times out.
   const { conforms } = await import("../../desktop/cockpit/src/schema.ts");
   const { definitions } = await import("../../desktop/cockpit/generated/wire.ts");
-  const names = [...new Set(harness.match(/"(quota-all|rows)-[a-z-]+"/g).map((name) => name.slice(1, -1))), "held-preview", "extreme", "none"];
+  const names = [...new Set(harness.match(/"(quota-all|rows)-[a-z-]+"/g).map((name) => name.slice(1, -1))), "quota-counted-used", "held-preview", "extreme", "none"];
   assert.ok(names.length >= 11, names.join());
   for (const name of names) {
     const page = JSON.parse(JSON.stringify(scene(name)));
     assert.ok(conforms(page, { $ref: "#/$defs/CockpitData" }, definitions), `${name}: the page refuses this data`);
   }
+  const counted = accounts("quota-counted-used");
+  assert.deepEqual(counted.map(account => account.windows.map(window => window.remainingPercent)), [[80, 100, 0], [62, 48], [75, 60]]);
+  assert.equal(counted[0].windows[2].poolKey, "models");
+  assert.equal(counted[0].quotaDisplay[0].windows[2].state, "used_up");
+  assert.equal(counted[1].quotaDisplay[0].windows[1].state, "runs_out");
+  assert.equal(counted[2].valueState, "retained");
+  assert.equal(counted[2].quotaDisplay[0].state, "stale");
   const countdowns = accounts("quota-all-named-countdown").map((account) => account.windows[2]);
   assert.deepEqual(countdowns.map((window) => [window.remainingPercent, (Date.parse(window.resetsAt) - Date.parse(noon)) / 3600000]), [[0, 2], [0, 92]]);
   assert.equal(countdowns[1].limitKey, "mcp");

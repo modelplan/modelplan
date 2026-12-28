@@ -5,6 +5,7 @@
       "2417-settings-alerts",
       "2487-te-settings",
       "3151-te-settings-window",
+      "3344-te-retry-waiting",
       "3593-te-kiro-format",
       "3621-te-remove-subscription",
       "settings-general"
@@ -14,6 +15,7 @@
       "2487-te-deck",
       "3028-te-mcp-allowance",
       "3151-te-settings-window",
+      "3229-te-deck-counted-used",
       "3313-te-cause-words",
       "3515-te-reset-arrival-card",
       "3515-te-reset-arrival-card-states",
@@ -22,18 +24,23 @@
       "3582-te-quota-rows",
       "3593-te-kiro-format",
       "3664-te-alerts-keychain-busy",
-      "3691-te-no-usage-source"
+      "3691-te-no-usage-source",
+      "3857-te-deck-month-strip",
+      "te-quota-payg-spend"
     ],
     "desktop/native/ModelPlanCockpitShell/Sources/": [
       "2487-te-deck",
       "3028-te-mcp-allowance",
+      "3229-te-deck-counted-used",
       "3313-te-cause-words",
       "3515-te-reset-arrival-deck",
       "3576-te-quota-status",
       "3582-te-quota-rows",
       "3593-te-kiro-format",
       "3664-te-alerts-keychain-busy",
-      "3691-te-no-usage-source"
+      "3691-te-no-usage-source",
+      "3857-te-deck-month-strip",
+      "te-quota-payg-spend"
     ],
     "desktop/native/ModelPlanCockpitWeb/Sources/": [
       "2487-te-alerts",
@@ -42,6 +49,7 @@
       "2487-te-where",
       "2525-te-models",
       "3028-te-mcp-allowance",
+      "3229-te-deck-counted-used",
       "3313-te-cause-words",
       "3515-te-reset-arrival-deck",
       "3576-te-quota-status",
@@ -49,7 +57,9 @@
       "3593-te-kiro-format",
       "3664-te-alerts-keychain-busy",
       "3691-te-no-usage-source",
-      "3987-te-models-off-dock"
+      "3857-te-deck-month-strip",
+      "3987-te-models-off-dock",
+      "te-quota-payg-spend"
     ]
   },
   "plans": {
@@ -59,7 +69,7 @@
     "2400-te-local-counts": "1960ae82585d972df01c409cebdbaf17dae665ae28c409290be90cfdb4a09d53",
     "2400-te-mixed-counts": "79c53eb8bf5571ca6e29a6d20cf9448bb416a0cb3798f6be6697fcdee2865d4f",
     "2400-te-quota-counts": "1ba42cb53cd5c27fa4b3e8e463330d262ee419479086a1e20a7fc4817ea97428",
-    "2404-te-settings-pages": "485a4df3e1a32b7705a92064732fa262009838b987a298e422884e2ad3c980b7",
+    "2404-te-settings-pages": "1f997100771a39ec08f5b68f4f50a81ee28e48b74161c4ff650417dd4bbcfc52",
     "2404-te-window-frames": "53c9ae33ba93d881660f4275d34ac4cb290a92e2bb46847ab92ea9f2e24943ae",
     "2417-settings-alerts": "40262cf23cc4b9c95fe8b1adc67b9b4037e00c12834c7493a0efb26f4973426b",
     "2487-te-alerts": "11a0e6ba6aba5cdcd55287edd2a30c6557cd980cd54f1bb3d398c874d329b299",
@@ -78,7 +88,9 @@
     "3048-te-card-slide": "015f48bf23d42c43e48c35a5dfe0a1e7b3529724350dc6facf53096801161414",
     "3051-te-widget-states": "c9e98703d40b4e66b1b69b3634d55fcdd55288a35ab44f8a3cb3f2c87bcef3fb",
     "3151-te-settings-window": "b05cc888647d0228407c05923e8cfafc336bf0e74897606d2448e302413db1cb",
+    "3229-te-deck-counted-used": "c8c623499c2aa3bf141e23c7910b74641df68d350af728a780ac332a73d0772d",
     "3313-te-cause-words": "aa1cfe0527a48d240c2bfee282636fbeb4bdcec4a79e6cf26dcceec7b16b1976",
+    "3344-te-retry-waiting": "a13a9771fac774b24c9ce94e4108a498cec0e3e581f84512ee4c66d97c673694",
     "3515-te-reset-arrival-card": "b6195f5a4cf852429a12822931e8dd0d5b0b7ac5a629b9e5913bc3e3fbfcd83f",
     "3515-te-reset-arrival-card-states": "d2b576cb1b446a642af7a08da578d17d810dd687318c4ff51726a70a90b92b5d",
     "3515-te-reset-arrival-deck": "8f38abdde390f129198771d3d5ffb934e57cb6d100ed8f20f9dc6877fdacd7d7",
@@ -89,9 +101,11 @@
     "3621-te-remove-subscription": "93998ff6c104c3e11ee720dac3d6cc99320aa483a12e2a116a21cb3cee0fedcb",
     "3664-te-alerts-keychain-busy": "e9daece5b9c83d3e4d02ee8b7c5158a868ead7dfcff53618cd7dec648da62eda",
     "3691-te-no-usage-source": "da2a44fbfea62d173829ce298f720008e259dcf232e67ea2e15da6964e352bab",
+    "3857-te-deck-month-strip": "5f0a5f310cf6dc498a06d6837300b9eeedd70723aec0918738734cb8398c168c",
     "3987-te-models-off-dock": "fefacb7e8e76b0e36f0fa180df631b98b4f91dd5ae4c6a9e30f138ab7e9e8d7c",
-    "glance-face": "8112e896546144a19c7de566eb2e6454d2b110b741e030fdb5ced3a42851b716",
+    "glance-face": "5a1b9d065816e10d6e7b67709ec75370cc74d68151557ccf535cc36485e0d1df",
     "settings-general": "08244c2c27d630496ea932beac53d5fa3b6ae6ee898afb03a6cacae4c1aa884d",
+    "te-quota-payg-spend": "a9507385316001aa9c6b6f7f50a4837e20576e9c4810b44fc32ed0ffc62901d6",
     "te-widget-held-preview": "054622f8b56957d1dcaf9fdb45fc9a6f7218d1e0bb89c0208b894093d3d66163",
     "widget-medium-face": "112064cb76ef50a222eaae211b7bf501332fbdd7a5859cf48887548aee0fadfe"
   }

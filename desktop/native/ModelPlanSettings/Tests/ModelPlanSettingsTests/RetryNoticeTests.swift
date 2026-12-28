@@ -78,6 +78,48 @@ import XCTest
         XCTAssertEqual(notice?.stringValue, answer.text.english)
     }
 
+    /// Every note a press of "Retry" can leave on a row shows whole at the smallest Settings window, in both languages and
+    /// in both row layouts. The manager's short forms are measured in te-subscriptions.spec.mjs (native-values.mjs).
+    func testEveryNoteShowsCompletelyInItsRow() throws {
+        var notes = RetryNotice.Wait.allCases.map(RetryNotice.waiting) + [RetryNotice.unanswered, RetryNotice.retriesOnItsOwn]
+        notes.append(try XCTUnwrap(reply([entry("kiro.runtime_usage")])))
+        for reason in [WireRefreshDisabledReason.cooldown, .withheld, .offline, .budgetUnknown, .readOnly] {
+            notes.append(try XCTUnwrap(reply([entry("kiro.runtime_usage", reason)])))
+        }
+        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
+                                        causeCode: "rpc_error", tool: "kiro")
+        let model = SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
+                                               isReading: { _ in false }, name: { .init($0, $0) })
+        let looks: [(any SettingsHostedLook)?] = [nil, PlainHostedLook()]
+        for note in notes {
+            for language in [SettingsLanguage.english, .chinese] {
+                for look in looks {
+                    let view = SubscriptionRowsView(.init(
+                        model: model, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
+                        lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
+                        notInstalledExpanded: false, notices: [kiro.id: note.text], handlers: .init(), highlightedID: nil, look: look))
+                    view.frame = NSRect(x: 0, y: 0, width: width, height: 600)
+                    // A wrapping label's height follows the width the first pass gives it.
+                    view.layoutSubtreeIfNeeded(); view.layoutSubtreeIfNeeded()
+                    let expected = note.text.value(language)
+                    let elements = views(view)
+                    let field = try XCTUnwrap(elements.first { $0.accessibilityIdentifier() == "subscriptions.notice." + kiro.id } as? NSTextField, expected)
+                    let row = try XCTUnwrap(elements.first { $0.accessibilityIdentifier() == "subscriptions.row." + kiro.id }, expected)
+                    let cell = try XCTUnwrap(field.cell)
+                    XCTAssertEqual(field.stringValue, expected)
+                    let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000))
+                    XCTAssertLessThanOrEqual(needed.height, field.bounds.height + 1, "cut off: \(expected)")
+                    let single = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000)).width
+                    XCTAssertGreaterThanOrEqual(field.bounds.width, min(single, 160) - 1, "squeezed: \(expected)")
+                    let box = view.convert(field.alignmentRect(forFrame: field.frame), from: field.superview)
+                    let bounds = view.convert(row.alignmentRect(forFrame: row.frame), from: row.superview)
+                    XCTAssertTrue(bounds.insetBy(dx: -0.5, dy: -0.5).contains(box), "outside the row: \(expected) \(box) \(bounds)")
+                }
+            }
+        }
+    }
+
     private let waits = SettingsText("Asked too recently; it will retry on its own at 14:06", "刚问过，14:06 会自动重试")
 
     /// Press the row's "Try again" in the real view while the engine answers with `reason`: the sentence stands on that row,
@@ -148,6 +190,40 @@ import XCTest
         try press(controller, [kiro], tool: "kiro", id: kiro.id, hidden: [kiro.id], expected: nil)
         try press(controller, [kiro], tool: "kiro", id: kiro.id, reason: .withheld, hidden: [kiro.id],
                   expected: .init("Not read: this subscription is hidden", "没有读取：这项订阅已隐藏"))
+    }
+
+    /// A held press keeps its tool's row with no permissions, readings or subscription: the row names no state, shows the
+    /// note and offers no button. A privacy clear leaves that note and takes every other one.
+    func testAHeldPressKeepsItsRowThroughAPrivacyClear() throws {
+        let controller = makeController()
+        controller.setRetryNotice(.waiting(.reader), tool: "codex")
+        controller.setRetryNotice(.unanswered, tool: "kiro")
+        controller.clearAcceptedPrivateState()
+        XCTAssertEqual(controller.heldRetryTools, ["codex"])
+        XCTAssertEqual(controller.retryNotice(tool: "codex"), RetryNotice.waiting(.reader))
+        XCTAssertNil(controller.retryNotice(tool: "kiro"))
+
+        let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+        view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+        func node(_ id: String) -> NSView? { views(view).first { $0.accessibilityIdentifier() == id } }
+        XCTAssertNotNil(node("subscriptions.row.codex"))
+        XCTAssertEqual((node("subscriptions.notice.codex") as? NSTextField)?.stringValue, RetryNotice.waiting(.reader).text.english)
+        XCTAssertNil(node("subscriptions.status.codex"))
+        XCTAssertNil(node("subscriptions.fix.codex"))
+        controller.setRetryNotice(nil, tool: "codex")
+        XCTAssertNil(node("subscriptions.row.codex"))
+    }
+
+    /// The row the facts already list is not doubled, and keeps the state they give it.
+    func testAHeldPressAddsNoSecondRow() throws {
+        let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
+                                        causeCode: "rpc_error", tool: "kiro")
+        let model = SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
+                                               isReading: { _ in false }, held: ["kiro", "codex"], name: { .init($0, $0) })
+        XCTAssertEqual(model.added.map(\.tool), ["kiro", "codex"])
+        XCTAssertEqual(model.added.last?.showsStatus, false)
+        XCTAssertEqual(model.added.first?.showsStatus, true)
+        XCTAssertEqual(model.added.first?.causeCode, "rpc_error")
     }
 
     private func rowWithoutAccounts(_ state: RowsState, sequence: UInt64) throws -> WireRowsSnapshot {

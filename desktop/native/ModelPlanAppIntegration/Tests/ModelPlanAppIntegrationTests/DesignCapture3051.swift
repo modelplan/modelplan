@@ -198,6 +198,8 @@ struct WidgetTableRow: Decodable {
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
             "card-failed-must-act-no-reading", "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
+            // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
+            "card-arrived-reset",
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-refill",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
         ]

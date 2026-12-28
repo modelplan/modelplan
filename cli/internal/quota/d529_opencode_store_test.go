@@ -179,8 +179,19 @@ func TestD529StoredKeySources(t *testing.T) {
 	if got := openCodeGoStoredKey(); got != "legacy-key" {
 		t.Fatalf("no database: %q", got)
 	}
+	write("opencode.db", "damaged database")
+	if openCodeGoStorePresent() || openCodeGoStoredKey() != "" {
+		t.Fatal("a damaged database exposed the legacy credential")
+	}
+	if err := os.Remove(filepath.Join(store, "opencode.db")); err != nil {
+		t.Fatal(err)
+	}
+	exec(`CREATE TABLE history (id INTEGER)`)
+	if !openCodeGoStorePresent() || openCodeGoStoredKey() != "legacy-key" {
+		t.Fatal("a database without a credential table blocked the legacy credential")
+	}
 	exec(`CREATE TABLE credential (integration_id TEXT, value TEXT, active INTEGER)`)
-	if got := openCodeGoStoredKey(); got != "" {
+	if got := openCodeGoStoredKey(); got != "" || openCodeGoStorePresent() {
 		t.Fatalf("an empty modern store resurrected the legacy key: %q", got)
 	}
 	exec(`INSERT INTO credential VALUES ('opencode', '{"type":"key","key":"zen-key"}', 1)`,
