@@ -73,7 +73,41 @@ limited() {
   return "$rc"
 }
 
-while IFS=$'\t' read -r dir scratch mode filter skip flags; do
+# Older plans end at the compiler flags. New rows carry the changed files
+# separately from the package filter, including on whole-package runs.
+check_evidence() {
+  python3 -I - "$dir" "$tlog" "$mode" 3<<<"$MAC_COMPILE_PARTITION" 4<<<"$evidence" <<'PY'
+import json, re, sys
+
+package, log, mode = sys.argv[1:]
+with open(3) as f:
+    app = json.load(f)["packages"]["app-integration"]
+with open(4) as f:
+    files = json.load(f)
+seen = set()
+with open(log) as f:
+    for line in f:
+        case = re.match(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|skipped)\b", line)
+        if not case:
+            continue
+        module, name, method, outcome = case.groups()
+        if outcome == "passed" or (
+            mode == "filter" and package == app["packagePath"] and module == app["testModule"]
+            and f"{name}/{method}" in app["allowedSkips"]
+        ):
+            seen.update((name, f"{name}/{method}"))
+missing = False
+for item in files:
+    if "excluded" in item:
+        print(f"{item['file']}: {item['excluded']}")
+    elif not seen.intersection(item.get("cases", item["classes"])):
+        print(f"::error::No test result for {item['file']} ({', '.join(item['classes'])})")
+        missing = True
+sys.exit(missing)
+PY
+}
+
+while IFS=$'\t' read -r dir scratch mode filter skip flags evidence; do
   [ -n "$dir" ] || continue
   fl=(); [ -z "${flags:-}" ] || [ "$flags" = - ] || fl=(-Xswiftc "$flags") # only the fixed flags plan.mjs names
   sp="$SCRATCH_ROOT/$scratch"; blog="$LOGS/$scratch-build.log"; tlog="$LOGS/$scratch-test.log"
@@ -134,6 +168,9 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
           trc=1; test="$test (no tests ran)"
         fi
       fi
+    fi
+    if [ -n "$evidence" ] && ! check_evidence; then
+      trc=1; test="$test (missing changed-file evidence)"
     fi
     [ "$trc" = 0 ] || ok=0
     while IFS= read -r name; do

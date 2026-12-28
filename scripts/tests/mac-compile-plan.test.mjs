@@ -129,7 +129,7 @@ test("#3970: #3911 at 06de7c6b filters the runtime class and reports the unselec
 });
 
 for (const journey of ["DockStripRealServerTests", "DockResetRealServerTests"]) {
-  test(`#4079: ${journey} has nested disabled guards and reports its own file`, () => {
+  test(`#4079: ${journey} needs a trusted reason for its nested disabled guards`, () => {
     const file = (name) => `${AI}/Tests/ModelPlanAppIntegrationTests/${name}.swift`;
     const changed = [file(journey), file("NativeShellBatchTests")];
     const files = [`${AI}/Package.swift`, ...changed];
@@ -150,7 +150,10 @@ for (const journey of ["DockStripRealServerTests", "DockResetRealServerTests"]) 
       [changed[1]]: "final class NativeShellBatchTests: XCTestCase { func testOrdinary() {} }",
     };
     for (const paths of [[changed[0]], changed]) {
-      assert.throws(() => plan(paths, files, (f) => sources[f], {}, undefined, {}), new RegExp(journey));
+      const [row] = plan(paths, files, (f) => sources[f], {}, undefined, {});
+      assert.equal(row.filter, paths.length === 1 ? "" : "NativeShellBatchTests");
+      assert.deepEqual(row.evidence[0], { file: changed[0], excluded: "trusted build flags MODELPLAN_DOCK_REAL_STRIP_JOURNEY" });
+      assert.equal(row.mode, paths.length === 1 ? "build-tests" : "filter");
     }
   });
 }
@@ -200,6 +203,24 @@ test("#4079: a changed test file with no selection fails even beside a selected 
   }
 });
 
+test("#4079: the production test methods in 6e5ef024b do not name XCTest files", () => {
+  const settings = "desktop/native/ModelPlanSettings";
+  const key = `${settings}/Sources/ModelPlanSettings/ReaderKey.swift`;
+  const backend = `${AI}/Sources/ModelPlanAppIntegration/AppServerReaderKeyBackend.swift`;
+  const inputs = {
+    ...aiFiles,
+    [`${settings}/Package.swift`]: "",
+    [key]: "protocol ReaderKeyBackend { func test(_ provider: ReaderKeyProvider) async }\npublic func test() async {}",
+    [backend]: "struct AppServerReaderKeyBackend { func test(_ provider: ReaderKeyProvider) async {} }",
+    [`${settings}/Sources/ModelPlanSettings/BackendTests.swift`]: "extension ReaderKeyBackend { func test() async {} }",
+    [`${settings}/Tests/ReaderKeyTests.swift`]: "final class ReaderKeyTests: XCTestCase {}",
+  };
+  const changed = [key, backend, `${settings}/Sources/ModelPlanSettings/BackendTests.swift`];
+  const tsv = buildPlan({ changed, files: Object.keys(inputs), read: (f) => inputs[f], rocket: {} });
+  assert.match(tsv, /ModelPlanSettings\t[^\n]*\tfilter\tReaderKeyTests\t/);
+  assert.match(tsv, /ModelPlanAppIntegration\theadless\tbuild-tests\t/);
+});
+
 test("#4079: the SPI flag applies only to the test row that actually uses it", () => {
   const source = "#if MODELPLAN_TEST_ONLY_SPI\nfinal class SPITests: XCTestCase {}\n#endif";
   const pkg = "desktop/native/verification";
@@ -207,7 +228,22 @@ test("#4079: the SPI flag applies only to the test row that actually uses it", (
   const files = [`${pkg}/Package.swift`, file];
   const [row] = withTestTargets(plan([file], files, () => source), files, [file], () => "");
   assert.deepEqual([row.mode, row.filter, row.flags], ["filter", "SPITests", SPI_FLAG]);
-  assert.throws(() => planSingleChange("SPITests", source, {}), /SPITests.swift/);
+  const web = "desktop/native/ModelPlanCockpitWeb";
+  const plugin = `${web}/Tests/ModelPlanCockpitWebTests/PluginDeliveryTests.swift`;
+  const inputs = {
+    [`${web}/Package.swift`]: "",
+    [plugin]: "import XCTest\n" + source.replace("SPITests", "PluginDeliveryTests"),
+    [`${web}/Tests/V2BridgeContractTests.swift`]: "final class V2BridgeContractTests: XCTestCase {}",
+    "desktop/native/tools/ci/gui-left-out.json": JSON.stringify({ buildFlags: { MODELPLAN_TEST_ONLY_SPI: "PR only" } }),
+  };
+  const read = (f) => inputs[f];
+  const paths = Object.keys(inputs);
+  const rows = plan([plugin], paths, read, {}, undefined, {}, { MODELPLAN_TEST_ONLY_SPI: "trusted" });
+  const hosted = forHosted(withTestTargets(rows, paths, [plugin], read));
+  assert.deepEqual(hosted.map((r) => [r.mode, r.filter, r.flags]), [
+    ["filter", "V2BridgeContractTests", undefined], ["build-tests", "", SPI_FLAG],
+  ]);
+  assert.throws(() => plan([plugin], paths, read, {}, undefined, {}, {}), /PluginDeliveryTests.swift/);
 });
 
 test("#4079: a guarded never-run class stays explicitly skipped", () => {
@@ -310,10 +346,20 @@ test("AppIntegration touched test file filters on its own classes", () => {
   assert.deepEqual(rows.map((r) => [r.mode, r.filter]), [["filter", "AAATests"]]);
 });
 
-test("AppIntegration touching too many classes reports the file instead of falling back to build-tests", () => {
-  const many = Array.from({ length: APP_INTEGRATION_MAX_CLASSES + 1 }, (_, i) => `final class C${i}Tests: XCTestCase {}`).join("\n");
-  assert.throws(() => plan([`${AI}/Tests/AAATests.swift`], Object.keys(aiFiles),
-    (f) => (f.endsWith("AAATests.swift") ? many : aiRead(f))), /AAATests.swift/);
+test("#4079: #2976 filters eight classes, builds nine and still reports an empty changed file", () => {
+  const names = ["CancellationPresentationTests", "CommunityLoginServiceAdapterTests", "ConnectionIntegrationTests",
+    "ConsentCoreQ2Tests", "ConsentHostDisplayTests", "D41KeychainJourneyTests", "D726ReaderRouteJourneys",
+    "DockRequestedHelpLayoutTests", "ReaderKeyNormalEntryTests"];
+  const changed = names.map((name) => `${AI}/Tests/${name}.swift`);
+  const empty = `${AI}/Tests/EmptyTests.swift`;
+  const inputs = { ...aiFiles, [empty]: "import XCTest" };
+  for (const [i, f] of changed.entries()) inputs[f] = `final class ${names[i]}: XCTestCase { func testOne() {} }`;
+  const hosted = (paths) => buildPlan({ changed: paths, files: Object.keys(inputs), read: (f) => inputs[f], rocket: {} })
+    .split("\n").find((row) => row.startsWith(AI + "\t")).split("\t").slice(2, 4);
+  assert.equal(APP_INTEGRATION_MAX_CLASSES, 8);
+  assert.deepEqual(hosted(changed.slice(0, 8)), ["filter", names.slice(0, 8).sort().join("|")]);
+  assert.deepEqual(hosted(changed), ["build-tests", "-"]);
+  assert.throws(() => hosted([...changed, empty]), /EmptyTests.swift/);
 });
 
 test("AppIntegration deleted test file is not read", () => {
@@ -443,7 +489,7 @@ const planScript = resolve(dirname(fileURLToPath(import.meta.url)), "../mac-comp
 const frozenPath = "desktop/tests/cockpit/rocket-frozen.json";
 const TRUSTED_AI = "desktop/native/ModelPlanAppIntegration";
 
-function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips, partitionSkips) {
+function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips, partitionSkips, flags) {
   const leftOut = "desktop/native/tools/ci/gui-left-out.json";
   const partition = "desktop/native/tools/ci/native-test-partition.json";
   const dir = mkdtempSync(join(tmpdir(), "plan-trusted-"));
@@ -458,6 +504,7 @@ function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips, 
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase {}");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase {}`);
     if (baseSkips) put(leftOut, JSON.stringify({ skips: baseSkips }));
+    if (flags) put(leftOut, JSON.stringify({ skips: {}, buildFlags: flags.base }));
     if (partitionSkips) putPartition(partitionSkips.base);
     put(frozenPath, JSON.stringify(baseFrozen));
     git("add", "-A"); git("commit", "-qm", "base");
@@ -466,6 +513,10 @@ function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips, 
     put(`${TRUSTED_AI}/Tests/T/RocketOnlyTests.swift`, "final class RocketOnlyTests: XCTestCase { func testY() {} }");
     if (extraClass) put(`${TRUSTED_AI}/Tests/T/${extraClass}.swift`, `final class ${extraClass}: XCTestCase { func testZ() {} }`);
     if (headSkips) put(leftOut, JSON.stringify({ skips: headSkips }));
+    if (flags) {
+      put(leftOut, JSON.stringify({ skips: {}, buildFlags: flags.head }));
+      put(`${TRUSTED_AI}/Tests/T/PluginDeliveryTests.swift`, "#if MODELPLAN_TEST_ONLY_SPI\nclass PluginDeliveryTests: XCTestCase {}\n#endif");
+    }
     if (partitionSkips) putPartition(partitionSkips.head);
     put(frozenPath, JSON.stringify(headFrozen));
     git("add", "-A"); git("commit", "-qm", "head");
@@ -477,6 +528,13 @@ function planFromRepo(baseFrozen, headFrozen, extraClass, baseSkips, headSkips, 
 test("#3386: the CLI takes opt-in cases from the base even when the head changes the list", () => {
   const row = planFromRepo({}, {}, undefined, { "RocketOnlyTests/testY": "opt-in" }, { "SkinNeutralTests/testX": "opt-in" });
   assert.deepEqual(row.slice(2, 4), ["filter", "SkinNeutralTests"]);
+});
+
+test("#4079: a head-only SPI entry cannot excuse a changed file", () => {
+  const spi = { MODELPLAN_TEST_ONLY_SPI: "SPI tests run separately" };
+  const replay = (flags) => planFromRepo({}, {}, undefined, undefined, undefined, undefined, flags);
+  assert.match(replay({ base: spi, head: {} })[6], /PluginDeliveryTests.swift.*MODELPLAN_TEST_ONLY_SPI/);
+  assert.throws(() => replay({ base: {}, head: spi }), /PluginDeliveryTests.swift/);
 });
 
 test("#4079: only the trusted base can excuse every changed capture", () => {
