@@ -16,7 +16,7 @@ Owner-authorized source split, tracked in the private implementation issue #506.
 
 ## One source per module
 
-Develop public software here, release/pin it, and let private consumers verify its commit and file hashes. A vendored release artifact in a consumer is not a second editable source: change the public source, run its tests, then refresh the pin. `codex/lib/client-reader.mjs` is a compatibility entry to `@modelplan/public-reader`; do not replace it with a privately regenerated verifier. The initial public verifier retains the same already-public implementation bytes. Modular verifier-source cleanup is future work, not an excuse to publish private builders.
+Develop public software here, release/pin it, and let private consumers verify its commit and file hashes. A vendored release artifact in a consumer is not a second editable source. Change the public source, run its tests, then refresh the pin. The public verifier lives in `reader/` as `@modelplan/public-reader`. The Codex plugin uses the pinned CLI for publication reads.
 
 Method disclosure remains public: formulas, source proportions, result evidence and validation examples. The production algorithm implementation, complete calibration records and automated entry/exit rules remain private. Public clients consume published verdicts rather than recomputing ranks. No production score engine or complete policy snapshot may be exported as a convenience module. Preserve the distinction between explaining a result and licensing its implementation.
 
