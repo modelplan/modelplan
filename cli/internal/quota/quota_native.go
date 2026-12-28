@@ -11,7 +11,6 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
-	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -1487,6 +1486,14 @@ func kimiCacheMatches(cache string, x Selection, e codexbarEntry) bool {
 }
 
 // A rejected or unreadable credential cannot keep a previously valid reading on screen.
+func zaiTransientFailure(code string) bool {
+	switch code {
+	case "timeout", "network", "http_429", "http_5xx":
+		return true
+	}
+	return false
+}
+
 // readingSurvivesFailure (D506, after Pulse UsageCache): one retention rule for every legacy reader. A
 // failed read keeps the last good reading, marked stale, unless its code is a definite state that says the
 // account is gone or may no longer be read: signed out, consent or privacy withdrawn, the key, plan or
@@ -1669,7 +1676,7 @@ func legacyReadingSurvives(p Paths, x Selection, old codexbarEntry, code, key, s
 // minutes; docs/readers/zai.md), not a second flat 30 minutes on top (#2592). It is never shorter than the
 // normal cadence; a refusal or a rate limit keeps the longer wait.
 func zaiConfiguredRetryAt(p Paths, provider string, pasted bool, code string, now time.Time) (time.Time, bool) {
-	if provider != zaiVendor || pasted || !legacyConfigRoute(p, provider) || !speed.TransientAccountFailure(code) || code == "http_429" {
+	if provider != zaiVendor || pasted || !legacyConfigRoute(p, provider) || !zaiTransientFailure(code) || code == "http_429" {
 		return time.Time{}, false
 	}
 	s := loadZaiConfigState(p.Cache)

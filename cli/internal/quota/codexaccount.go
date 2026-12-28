@@ -11,7 +11,6 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
-	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -84,15 +83,16 @@ var firstReadRetries = []time.Duration{20 * time.Second, time.Minute, 5 * time.M
 
 type accountSnap struct {
 	// Only from consecutive reads under this snapshot's own account and grant.
-	ResetReadings []ResetReading        `json:"resetReadings,omitempty"`
-	loginCurrent  func() bool           // In-memory publication fence for a saved sign-in.
-	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
-	SchemaVersion int                   `json:"schemaVersion"`
-	ObservedAt    time.Time             `json:"observedAt"`
-	Status        string                `json:"status"` // ok | error
-	Error         string                `json:"error,omitempty"`
-	Plan          string                `json:"plan,omitempty"`
-	Windows       []Window              `json:"windows,omitempty"`
+	ResetReadings   []ResetReading        `json:"resetReadings,omitempty"`
+	loginCurrent    func() bool           // In-memory publication fence for a saved sign-in.
+	bindingConflict bool                  // The attempted read named another account, even if it has no local reference yet.
+	Admission       *consent.CaptureStamp `json:"admission,omitempty"`
+	SchemaVersion   int                   `json:"schemaVersion"`
+	ObservedAt      time.Time             `json:"observedAt"`
+	Status          string                `json:"status"` // ok | error
+	Error           string                `json:"error,omitempty"`
+	Plan            string                `json:"plan,omitempty"`
+	Windows         []Window              `json:"windows,omitempty"`
 	// ScopedWindows means these windows were reconciled only within one grant.
 	ScopedWindows bool `json:"scopedWindows,omitempty"`
 	// LoginChangedAt fences unbound session-log windows as well as the snapshot.
@@ -153,6 +153,16 @@ const (
 	codexModelsKeep = 7 * 24 * time.Hour
 )
 
+// codexSessionEvidence is the verification that survived a failed attempt.
+// Its observation time and grant belong to the original successful read.
+type codexSessionEvidence struct {
+	Ref        string                `json:"subscriptionRef"`
+	Generation string                `json:"loginGeneration"`
+	Observed   time.Time             `json:"observedAt"`
+	Since      time.Time             `json:"since"`
+	Admission  *consent.CaptureStamp `json:"admission,omitempty"`
+}
+
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
 // that produced it stands. A saved-sign-in capture is stamped with its own scope and also needs the
 // runtime scope it extends; a revoke of either withdraws it. Others need the runtime scope.
@@ -160,20 +170,12 @@ const (
 // also be admitted now, in the current mode: MODELPLAN_READERS=passive (or any mode that refuses a
 // credential scope) changes no persisted grant, so the watermarks above would still pass. A snapshot
 // that came through the saved sign-in (its stamp or its route) is withheld until it is admitted again.
-type codexSessionEvidence struct {
-	speed.AccountEvidence
-	Admission *consent.CaptureStamp `json:"admission,omitempty"`
-}
-
 func codexCaptureAllowed(admission consent.Admission, snap *accountSnap) bool {
 	if snap == nil {
 		return true
 	}
-	return codexGrantCurrent(admission, snap.Route, snap.Admission)
-}
-
-func codexGrantCurrent(admission consent.Admission, route string, stamp *consent.CaptureStamp) bool {
-	if route == "oauth" || stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+	stamp := snap.Admission
+	if snap.Route == "oauth" || stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
 		if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
 			return false
 		}
@@ -1221,7 +1223,11 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		if resp != nil {
 			failed.loginCurrent = resp.loginCurrent
 			if resp.identity != "" {
-				failed.SubscriptionRef = lookupSubscription(cache, "codex-account", resp.identity)
+				ref := lookupSubscription(cache, "codex-account", resp.identity)
+				failed.bindingConflict = ref == "" || ref != previous.binding().evidence.Ref
+				if route == "oauth" {
+					failed.SubscriptionRef = ref
+				}
 			}
 		}
 		return errors.Join(safeErr, commit(failed))
@@ -1496,8 +1502,10 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 			}
 		}
 	}
+	// An account observed before a failed request can disprove continuity.
+	// Only matching reads on both sides can verify a successful request.
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
-		return nil, codeError("closed", "closed")
+		return &rlResponse{identity: identity}, codeError("closed", "closed")
 	}
 	rpcMessage = ""
 	raw, err := wait(2)
@@ -1515,13 +1523,13 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 		}
 		rpcMessage = ""
 		if snap == nil {
-			return nil, err
+			return &rlResponse{identity: identity}, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
 	} else if blackboxAnswer(ctx, "codex.rpc_rate_limits", 0, "application/json", raw); json.Unmarshal(raw, &r) != nil {
 		// An answer whose fields this reader cannot decode: the CLI speaks another protocol
 		// version (review macrevb-1316-2), so it is schema_changed and another CLI may be tried.
-		return nil, codexProtocolError{codeError("schema_changed", "schema_changed")}
+		return &rlResponse{identity: identity}, codexProtocolError{codeError("schema_changed", "schema_changed")}
 	}
 	if IdentityOff() {
 		return &r, nil

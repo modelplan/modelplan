@@ -24,68 +24,16 @@ const (
 	ImportedWithoutSession BindingReason = "imported_without_session"
 )
 
-type accountSource int
-
-const (
-	quotaReading accountSource = iota
-	accountMetadata
-	noEvidence
-)
-
-// Every account-at-read source declares where its evidence comes from here.
-var accountSources = map[string]accountSource{
-	"codex":      quotaReading,
-	"zai":        quotaReading,
-	"claude":     accountMetadata,
-	"opencodego": noEvidence,
-}
-
 // BindingPolicyFor declares the account evidence each local reader can supply.
 func BindingPolicyFor(source string) BindingPolicy {
-	if _, ok := accountSources[toolid.Canonical(source)]; ok {
+	switch toolid.Canonical(source) {
+	case "codex", "claude", "zai", "opencodego":
+		// OpenCode is bound only when the reader supplies verified account evidence;
+		// its normal generic-history ingestion supplies no subscription.
 		return AccountAtRead
+	default:
+		return NoAccount
 	}
-	return NoAccount
-}
-
-// AccountEvidence describes the last verified account. A failed attempt can
-// neither establish an account nor extend the life of the verification.
-type AccountEvidence struct {
-	Ref        string    `json:"subscriptionRef"`
-	Generation string    `json:"loginGeneration"`
-	Observed   time.Time `json:"observedAt"`
-	Since      time.Time `json:"since"`
-}
-
-// AtRead applies the same account boundary at publication and at ingestion.
-// Callers check live consent and route-specific eligibility before supplying evidence.
-func (e AccountEvidence) AtRead(source, generation, status, code string, now time.Time, keep time.Duration) AccountEvidence {
-	kind, known := accountSources[toolid.Canonical(source)]
-	if !known || e.Ref == "" || kind == noEvidence {
-		return AccountEvidence{}
-	}
-	if kind == accountMetadata {
-		return e
-	}
-	if e.Observed.IsZero() || now.Sub(e.Observed) > keep || e.Generation != generation {
-		return AccountEvidence{}
-	}
-	if status == "ok" {
-		return e
-	}
-	if generation != "" && (TransientAccountFailure(code) || code == "schema_changed" || code == "rpc_error" || code == "closed") {
-		return e
-	}
-	return AccountEvidence{}
-}
-
-// TransientAccountFailure is also used by the legacy Z.ai quota fallback.
-func TransientAccountFailure(code string) bool {
-	switch code {
-	case "timeout", "network", "http_429", "http_5xx":
-		return true
-	}
-	return false
 }
 
 type BindingState string

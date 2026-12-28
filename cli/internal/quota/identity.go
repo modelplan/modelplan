@@ -16,8 +16,6 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/profile"
-	"github.com/modelplan/modelplan/cli/internal/speed"
-	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
@@ -359,45 +357,68 @@ func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
 	if !ok || s.evidence.Ref == "" || IdentityOff() {
 		return "", time.Time{}
 	}
-	e := s.current(consent.Capture(), CodexLoginGeneration(CodexHome()), now)
+	admission := consent.Capture()
+	e := s.current(admission, CodexLoginGeneration(CodexHome()), now)
 	return e.Ref, e.Since
 }
 
 func (b codexBinding) current(admission consent.Admission, generation string, now time.Time) codexSessionEvidence {
-	// Older runtime snapshots with no stamp of the login predate generation
-	// tracking. They can bind a successful read only while auth.json is absent.
-	if b.status == "ok" && b.generation == "" && generation == codexLoginAbsent && b.route != "oauth" {
-		generation = ""
-	}
-	if b.generation != generation || b.status != "ok" && generation == codexLoginAbsent ||
-		!codexGrantCurrent(admission, b.route, b.evidence.Admission) {
+	e := b.evidence
+	if IdentityOff() || b.withheld || e.Ref == "" || e.Observed.IsZero() || e.Since.IsZero() ||
+		e.Since.After(e.Observed) || e.Observed.After(now) || now.Sub(e.Observed) >= accountKeep {
 		return codexSessionEvidence{}
 	}
-	e := b.evidence
-	e.AccountEvidence = e.AtRead(toolid.Codex, generation, b.status, b.code, now, accountKeep)
+	if b.ref != "" && b.ref != e.Ref {
+		return codexSessionEvidence{}
+	}
+	allowed, _, revoked, _ := admission.ScopeGrant(consent.ScopeCodexRuntimeUsage)
+	if !allowed {
+		return codexSessionEvidence{}
+	}
+	// A legacy runtime success may identify its own account, but cannot
+	// establish continuity across a failure or a newer grant.
+	if b.status == "ok" && b.generation == "" && generation == codexLoginAbsent && b.route != "oauth" {
+		if revoked == 0 && (b.admission == nil || codexStampAllowed(admission.State(), b.admission)) {
+			return e
+		}
+	}
+	if generation == "" || b.generation != generation || e.Generation != generation {
+		return codexSessionEvidence{}
+	}
+	if b.status != "ok" && !b.retainsEvidence() {
+		return codexSessionEvidence{}
+	}
+	if !codexCaptureAllowed(admission, &accountSnap{Route: b.route, Admission: b.admission}) ||
+		!codexCaptureAllowed(admission, &accountSnap{Admission: e.Admission}) {
+		return codexSessionEvidence{}
+	}
 	return e
 }
 
+func (b codexBinding) retainsEvidence() bool {
+	return b.status == "error" && b.generation != codexLoginAbsent &&
+		(b.code == "schema_changed" || transientFailure(b.code))
+}
+
 func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission consent.Admission, now time.Time) {
-	if IdentityOff() || s.Withheld {
+	if IdentityOff() || s.Withheld || s.bindingConflict {
 		return
 	}
 	prior := previous.binding().current(admission, s.LoginGeneration, now)
+	attempt := s.binding()
 	if s.Status == "ok" {
 		if s.SubscriptionRef != "" {
 			since := s.ObservedAt
-			if prior.Ref == s.SubscriptionRef {
+			if prior.Ref == s.SubscriptionRef && prior.Generation == s.LoginGeneration &&
+				attempt.current(admission, s.LoginGeneration, now).Ref != "" {
 				since = prior.Since
 			}
 			s.SessionBindingSince = &since
 		}
 		return
 	}
-	// A failure that identified a different account is positive evidence of a switch.
-	if s.LoginGeneration == codexLoginAbsent || prior.Ref == "" || s.SubscriptionRef != "" && s.SubscriptionRef != prior.Ref {
-		return
-	}
-	if prior.AtRead(toolid.Codex, s.LoginGeneration, s.Status, s.ErrorCode, now, accountKeep).Ref != "" {
+	attempt.evidence = prior
+	if attempt.current(admission, s.LoginGeneration, now).Ref != "" {
 		s.FailedReadBinding = &prior
 	}
 }
@@ -451,7 +472,9 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 		}
 		s := loadZaiConfigState(cache)
 		generation := readerGenerationID(g.Generation)
-		if !s.binds(generation, now) || !g.CaptureAllowed(s.Good.Admission) {
+		if s.Good == nil || s.LoginGeneration != generation || s.GoodGeneration != generation ||
+			!g.CaptureAllowed(s.Good.Admission) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
+			(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) || !zcodeReadingCurrent(s.Good, now) {
 			return zcodeAccountBinding{}
 		}
 		return zcodeAccountBinding{
@@ -460,14 +483,6 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 		}
 	}
 	return zcodeSignInBinding(cache, home, admission, claudeGivesWay, now)
-}
-
-func (s zaiConfigState) binds(generation string, now time.Time) bool {
-	if s.Good == nil || s.Good.Withheld || s.LoginGeneration != generation || !zcodeReadingCurrent(s.Good, now) {
-		return false
-	}
-	e := speed.AccountEvidence{Ref: s.Good.SubscriptionRef, Generation: s.GoodGeneration, Observed: s.Good.ObservedAt}
-	return e.AtRead(toolid.Zai, generation, s.Availability, s.ErrorCode, now, zcodeKeep).Ref != ""
 }
 
 // zcodeReadingCurrent (ZC-4): a reading binds only while it still says something now: at least one
@@ -512,7 +527,9 @@ func zcodeSignInBinding(cache, home string, admission consent.Admission, claudeG
 	fence := state.Fence()
 	generation := readerGenerationID(fence.StoreEpoch + ":" + strconv.FormatUint(state.Revoked[scope], 10) + ":zcode-login:" + stamp)
 	s := loadZaiConfigState(cache)
-	if !s.binds(generation, now) || !state.CaptureAllowed(s.Good.Admission, scope) ||
+	if s.Good == nil || s.Good.SubscriptionRef == "" || s.GoodGeneration != generation || s.LoginGeneration != generation ||
+		!state.CaptureAllowed(s.Good.Admission, scope) || now.Sub(s.Good.ObservedAt) > zcodeKeep ||
+		(s.Availability != "ok" && !zaiTransientFailure(s.ErrorCode)) || !zcodeReadingCurrent(s.Good, now) ||
 		subscriptionBasisOf(cache, s.Good.SubscriptionRef) != zcodeLoginBasis {
 		return zcodeAccountBinding{}
 	}
@@ -543,8 +560,7 @@ func ClaudeSubscription(cache string) string {
 	if IdentityOff() {
 		return ""
 	}
-	e := speed.AccountEvidence{Ref: claudeSnapshotRef(cache)}
-	return e.AtRead(toolid.Claude, "", "", "", time.Time{}, 0).Ref
+	return claudeSnapshotRef(cache)
 }
 
 // ---- Claude Code: the account metadata Claude Code keeps beside its settings. Only

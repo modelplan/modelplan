@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
@@ -77,19 +78,23 @@ func forgetCacheMemo() {
 type codexBinding struct {
 	evidence                        codexSessionEvidence
 	status, code, generation, route string
+	ref                             string
+	admission                       *consent.CaptureStamp
+	withheld                        bool
 }
 
 func (s *accountSnap) binding() codexBinding {
-	if s == nil || s.Withheld {
+	if s == nil {
 		return codexBinding{}
 	}
-	b := codexBinding{status: s.Status, code: s.ErrorCode, generation: s.LoginGeneration, route: s.Route}
+	b := codexBinding{
+		status: s.Status, code: s.ErrorCode, generation: s.LoginGeneration, route: s.Route,
+		ref: s.SubscriptionRef, admission: s.Admission, withheld: s.Withheld,
+	}
 	if s.Status == "ok" {
 		b.evidence = codexSessionEvidence{
-			AccountEvidence: speed.AccountEvidence{
-				Ref: s.SubscriptionRef, Generation: s.LoginGeneration,
-				Observed: s.ObservedAt, Since: s.sessionBindingStart(),
-			},
+			Ref: s.SubscriptionRef, Generation: s.LoginGeneration,
+			Observed: s.ObservedAt, Since: s.sessionBindingStart(),
 			Admission: s.Admission,
 		}
 	} else if s.FailedReadBinding != nil {
