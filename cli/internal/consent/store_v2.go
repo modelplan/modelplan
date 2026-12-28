@@ -108,9 +108,10 @@ func loadLocked(file string) (State, error) {
 
 // PrepareFirstRun decides under the grant lock. Keep the epoch, receipts and
 // cleanup obligations, including those of a refusal with no allowed tools.
-func PrepareFirstRun(file, override string) error {
+func PrepareFirstRun(file string) error {
 	return Transaction(file, func(s *State) error {
-		if s.RequireConsent || s.Effective(override) != Automatic ||
+		// Reader overrides restrict this process only. The gate must survive relaunch.
+		if s.RequireConsent || s.Privacy != Automatic ||
 			len(s.Tools) != 0 || len(s.Scopes) != 0 || len(s.Revoked) != 0 || len(s.Requests) != 0 {
 			return ErrUnchanged
 		}

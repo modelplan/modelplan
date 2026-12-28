@@ -44,6 +44,22 @@ func tileText(row wire.SurfaceRow, get func(rows.Text) string) string {
 	return fmt.Sprintf("%s: %s, %s, %s, %s, %s, %s%s", row.Tile, get(row.Plan), word, figure, reset, row.Mark, bar, flags)
 }
 
+func TestRetainedWalletTileSpeaksItsDrawnBalanceAfterKeyRejection(t *testing.T) {
+	kept := wallet
+	kept.age = 70 * time.Minute
+	kept.failed = string(rows.CodeHTTP401)
+	row := at(project(kept), now).Widget.Rows[0]
+	if row.Tile != wire.SurfaceTileKept || row.Value != same("$18.46") || !row.NeedsUser {
+		t.Fatalf("expected a retained balance after rejection: %+v", row)
+	}
+	if !strings.Contains(row.Spoken.EN, row.Value.EN) || !strings.Contains(row.Spoken.ZH, row.Value.ZH) {
+		t.Fatalf("tile draws %+v but speaks %+v", row.Value, row.Spoken)
+	}
+	if row.SpokenPlain == nil || strings.Contains(row.SpokenPlain.EN+row.SpokenPlain.ZH, "18.46") {
+		t.Fatalf("hidden numbers must stay silent: %+v", row.SpokenPlain)
+	}
+}
+
 // #3272: the row states every fact of a tile, so the client derives none.
 func TestEveryStateOfATileIsStated(t *testing.T) {
 	kept := func(s sub, code rows.Code) sub { s.failed, s.age = string(code), 70*time.Minute; return s }

@@ -29,7 +29,7 @@ func TestFirstRunKeepsLegacyAndPendingDecisions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := PrepareFirstRun(file, ""); err != nil {
+			if err := PrepareFirstRun(file); err != nil {
 				t.Fatal(err)
 			}
 			after, err := Load(file)

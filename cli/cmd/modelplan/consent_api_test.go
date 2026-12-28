@@ -103,17 +103,17 @@ func TestFirstRunPreservesAnInterveningDecision(t *testing.T) {
 }
 
 func TestFirstRunInitializesOnlyAnUndecidedStore(t *testing.T) {
-	for _, name := range []string{"missing", "empty", "passive", "off", "unreadable"} {
+	for _, name := range []string{"missing", "empty", "passive", "off", "missing-off", "unreadable"} {
 		t.Run(name, func(t *testing.T) {
 			consentFixtureHome(t)
 			file := consent.Path()
-			if name != "missing" {
+			if name != "missing" && name != "missing-off" {
 				if _, err := consent.EnsureStore(file); err != nil {
 					t.Fatal(err)
 				}
 			}
 			switch name {
-			case "off":
+			case "off", "missing-off":
 				t.Setenv("MODELPLAN_READERS", "off")
 			case "passive":
 				if err := consent.Change(file, func(s *consent.State) error {
@@ -135,7 +135,8 @@ func TestFirstRunInitializesOnlyAnUndecidedStore(t *testing.T) {
 				}
 			} else {
 				s, err := consent.Load(file)
-				if code != 0 || err != nil || s.StoreEpoch == "" || s.RequireConsent != (name == "empty" || name == "missing") {
+				if code != 0 || err != nil || s.StoreEpoch == "" || s.RequireConsent != (name != "passive") ||
+					(name == "passive" && s.Privacy != consent.Passive) {
 					t.Fatal(code, out, stderr, s, err)
 				}
 				if s.RequireConsent {

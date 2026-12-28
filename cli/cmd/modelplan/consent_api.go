@@ -226,7 +226,7 @@ func consentCmd(args []string, stdin io.Reader, stdout io.Writer, st *store.Stor
 		return printJSON(stdout, map[string]any{"storeEpoch": s.StoreEpoch, "generation": s.Generation})
 	}
 	if c.json && len(args) == 1 && args[0] == "first-run" {
-		if err := consent.PrepareFirstRun(consent.Path(), os.Getenv("MODELPLAN_READERS")); err != nil {
+		if err := consent.PrepareFirstRun(consent.Path()); err != nil {
 			return consentFailure(stdout, "consent_unavailable")
 		}
 		return printJSON(stdout, map[string]bool{"ok": true})
