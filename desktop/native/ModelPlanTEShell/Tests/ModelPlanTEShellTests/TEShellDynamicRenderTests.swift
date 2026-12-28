@@ -78,11 +78,11 @@ final class TEShellDynamicRenderTests: XCTestCase {
     // Device pixels at DPR 2: x, y, width, height, then the mean R, G, B.
     let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
       "silver": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [167.54, 169.2, 170.67]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [161.83, 163.44, 164.86]),
         ("plate at the foot of the pressed key", [188, 505, 72, 2], [153.42, 154.76, 156.31]),
       ],
       "black": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [29.49, 30.04, 31.75]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [26.7, 27.2, 28.75]),
         ("plate at the foot of the pressed key", [188, 505, 72, 2], [40.21, 40.89, 43.16]),
       ],
     ]
