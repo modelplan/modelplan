@@ -42,8 +42,16 @@ type Surfaces struct {
 	Widget Surface `json:"widget"`
 	// NextChangeAt is the first instant at which any of this reads differently from the clock alone. Ask again then.
 	NextChangeAt *time.Time `json:"nextChangeAt,omitempty" null:"forbidden"`
+	// GlanceExpiries are the successive pictures to use while waiting for a new answer.
+	// They change only expired readings and the parts of the Glance that depend on them.
+	GlanceExpiries []SurfaceGlanceExpiry `json:"glanceExpiries,omitempty" null:"forbidden"`
 	// At repeats the query's previewed instant, so the client tells such a reply from one for now.
 	At *time.Time `json:"at,omitempty" null:"forbidden"`
+}
+
+type SurfaceGlanceExpiry struct {
+	At     time.Time `json:"at"`
+	Glance Surface   `json:"glance"`
 }
 
 type Surface struct {
@@ -105,8 +113,10 @@ type SurfaceSingle struct {
 	// MemberID opens the Deck on this subscription.
 	MemberID string `json:"memberId"`
 	// Plan stands beside the title: the plan's name, or how old an old reading is.
-	Plan    rows.Text       `json:"plan"`
-	Windows []SurfaceWindow `json:"windows" schema:"minItems=1,maxItems=3"`
+	Plan rows.Text `json:"plan"`
+	// SpokenRead gives each window the read time shown once in the header of an expiry picture.
+	SpokenRead *rows.Text      `json:"spokenRead,omitempty" null:"forbidden"`
+	Windows    []SurfaceWindow `json:"windows" schema:"minItems=1,maxItems=3"`
 	// Reserve is the row of banked resets, under the windows.
 	Reserve *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
 }

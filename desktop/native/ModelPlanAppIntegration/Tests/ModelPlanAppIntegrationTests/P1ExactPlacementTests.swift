@@ -58,7 +58,6 @@ private actor P1SyntheticEngine: EngineClient {
 @MainActor final class P1ExactPlacementTests: XCTestCase {
     private func protect(_ app: EngineDockMenuApplication) {
         app.makeFirstRunSurface = { _ in P1NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in P1NoWindowSurface() }
         addTeardownBlock { @MainActor in
             await app.stopLifecycle()
             app.composition.dock.close()
@@ -427,6 +426,14 @@ extension P1ExactPlacementTests {
 
     /// Exact multiset equality of the presented and expected names: nothing stripped, duplicates kept.
     private static func ringNamesMatch(shown: [String], expected: [String]) -> Bool { shown.sorted() == expected.sorted() }
+
+    func testG332FallbackMonogramsKeepTwoCharactersAndDropAccountSuffixes() {
+        let names = ["Gemini", "Grok", "GLM", "Z.ai", "智谱清言", "Work Bench B", "Grok · 2"]
+        XCTAssertEqual(names.map(DockVendorFallback.mark), ["Ge", "Gr", "GL", "Za", "智谱", "Wo", "Gr"])
+        for name in names {
+            XCTAssertLessThanOrEqual(DockVendorFallback.mark(name).count, 2)
+        }
+    }
 
     func testRingNamePredicateKeepsDuplicatesAndSuffixes() {
         let expected = Self.expectedRingNames([Station(id: "a", vendorKey: "grok", name: "Grok", accounts: 2)])

@@ -100,7 +100,6 @@ private actor D65Engine: EngineClient {
             makeClient: { _, target in D65Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in D65NoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in D65NoWindowSurface() }
-        app.makeFirstRunSurfaceWithConsent = { _, _ in D65NoWindowSurface() }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -129,7 +128,11 @@ private actor D65Engine: EngineClient {
             XCTAssertFalse(card.rows.contains { $0.kind == .alert })
             XCTAssertEqual(card.rows.first { $0.id == "quota:short" }?.value, usedWord, "the window's row says the word, not 0%")
             XCTAssertFalse(card.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
-            let other = try XCTUnwrap(dock.cardContent(for: try XCTUnwrap(ids["Codex one"]), at: base))
+            let one = try XCTUnwrap(ids["Codex one"])
+            XCTAssertEqual(view.presentedReadingsForChecks[empty]?.inner?.fraction, 0, "D399: the 5-hour window is the inner ring")
+            XCTAssertEqual(view.presentedReadingsForChecks[one]?.readout, "1%")
+            XCTAssertNil(view.presentedReadingsForChecks[one]?.restoreReadout)
+            let other = try XCTUnwrap(dock.cardContent(for: one, at: base))
             XCTAssertFalse(other.rows.contains { $0.value == conclusion })
         }
     }
