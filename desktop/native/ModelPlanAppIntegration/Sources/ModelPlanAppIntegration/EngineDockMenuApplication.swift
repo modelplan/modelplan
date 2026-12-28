@@ -1409,6 +1409,9 @@ struct StatusNoticePresentation {
             allowDockPresentation()
             renderMenu()
             if setupActive { Task { [weak self] in await self?.restoreFirstRunIfNeeded() } }
+        } else if previous.presentation != current.presentation, current.osGateOpen {
+            // A failure or another attempt can change the message while presentation stays paused.
+            renderMenu()
         }
         if case .unavailable = current.presentation, previous.presentation != current.presentation, setupActive {
             scopeConsentEntry.controller.setFirstRunEngineFailed(true)
@@ -2111,17 +2114,22 @@ struct StatusNoticePresentation {
         return page
     }
 
+    private var menuFailure: SettingsText? {
+        guard let state = lifecycleState, case .unavailable = state.presentation else { return nil }
+        return EngineRowsText.suspended(state.reason)
+    }
+
     static func teStatusMenu(language: SettingsLanguage, deck: (() -> Void)?, glance: (() -> Void)?,
                              close: (() -> Void)?, quotaBarShown: Bool, toggleQuotaBar: (() -> Void)?,
                              reset: (() -> Void)?, settings: (() -> Void)?, about: @escaping () -> Void,
                              help: (() -> Void)?, feedback: @escaping () -> Void,
                              update: DockMenuPresentationItem? = nil, recovering: Bool = false,
-                             retry: (() -> Void)? = nil) -> [DockMenuPresentationItem] {
+                             failure: SettingsText? = nil, retry: (() -> Void)? = nil) -> [DockMenuPresentationItem] {
         func label(_ en: String, _ zh: String) -> String { SettingsText(en, zh).value(language) }
         var items: [DockMenuPresentationItem] = []
         if let update { items += [update, .init(title: nil)] }
         if recovering {
-            let message = retry == nil ? EngineRowsText.paused : EngineRowsText.waitingForFresh
+            let message = failure ?? (retry == nil ? EngineRowsText.paused : EngineRowsText.waitingForFresh)
             items += [
                 .init(title: message.value(language)),
                 .init(title: EngineRowsText.refresh.value(language), action: retry),
@@ -2193,7 +2201,8 @@ struct StatusNoticePresentation {
         let canRetry = lifecyclePaused && dockPresentationGateOpen
         let helpError = helpMapUnavailable ? SettingsText("Help is unavailable. Try again when the Quota Bar is visible.", "帮助暂时打不开，请先显示额度条再试。").value(language) : nil
         let feedback = helpError ?? showFeedbackText(language)
-        let normalDetail = feedback ?? (lifecyclePaused ? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language) : composition.menuPresentation.detail)
+        let recovery = menuFailure ?? (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused)
+        let normalDetail = feedback ?? (lifecyclePaused ? recovery.value(language) : composition.menuPresentation.detail)
         let detail = setupActive ? FirstRunCopy.menuTip.value(language) : normalDetail
         let cleared = composition.provider.dockContent.status == .cleared
         if cleared { LivePrivateMenus.scrub(menu) }
@@ -2207,7 +2216,7 @@ struct StatusNoticePresentation {
         applicationCloseItem.title = EngineRowsText.closeWindow.value(language)
         applicationMinimizeItem.title = EngineRowsText.closeCockpit.value(language)
         let menuItems = statusMenuItems(language: language, settingsTitle: settingsTitle, quitTitle: quitTitle,
-                                        feedback: feedback, canRetry: canRetry)
+                                        feedback: feedback, recovery: recovery, canRetry: canRetry)
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
@@ -2235,7 +2244,7 @@ struct StatusNoticePresentation {
     }
 
     private func statusMenuItems(language: SettingsLanguage, settingsTitle: String, quitTitle: String,
-                                 feedback: String?, canRetry: Bool) -> [DockMenuPresentationItem] {
+                                 feedback: String?, recovery: SettingsText, canRetry: Bool) -> [DockMenuPresentationItem] {
         let available = !lifecyclePaused
         let presented = composition.presentedContent
         let admitted = presented.snapshot.presentationRows
@@ -2286,6 +2295,7 @@ struct StatusNoticePresentation {
                 feedback: { [weak self] in self?.openFeedback() },
                 update: teUpdateMenuItem(language: language),
                 recovering: lifecyclePaused,
+                failure: menuFailure,
                 retry: canRetry ? { [weak self] in self?.refreshRows() } : nil)
         }
 
@@ -2347,7 +2357,7 @@ struct StatusNoticePresentation {
         // one subscription's own line, or a count when more than one has a problem; then a newly detected tool (D238).
         if let feedback { menuItems.append(.init(title: feedback)) }
         else if lifecyclePaused {
-            menuItems.append(.init(title: (canRetry ? EngineRowsText.waitingForFresh : EngineRowsText.paused).value(language),
+            menuItems.append(.init(title: recovery.value(language),
                                    target: canRetry ? self : nil, selector: canRetry ? #selector(refreshRows) : nil))
         } else if diagnostics.count == 1 {
             menuItems.append(.init(title: diagnostics[0], action: openDiagnostics))
