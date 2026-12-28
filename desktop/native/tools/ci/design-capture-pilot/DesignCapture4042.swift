@@ -80,6 +80,11 @@ import ModelPlanShell
         XCTAssertTrue(try button(add).isEnabled)
         XCTAssertTrue(ids.contains(stopped))
         let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
+        for case let control as NSButton in views(frame.bodyView) where !control.isHiddenOrHasHiddenAncestor {
+            let size = control.fittingSize
+            XCTAssertGreaterThanOrEqual(control.bounds.width + 0.5, size.width,
+                                        "\(control.title) \(control.bounds.width) < \(size.width)")
+        }
         for id in [retry, stopped, add] {
             let control = try XCTUnwrap(views(frame).first { $0.accessibilityIdentifier() == id })
             XCTAssertTrue(clip.bounds.contains(clip.convert(control.bounds, from: control)), id)
@@ -89,6 +94,13 @@ import ModelPlanShell
             XCTAssertFalse(ids.contains("subscriptions.management." + item.id))
             let label = try XCTUnwrap(views(frame).first { $0.accessibilityIdentifier() == "subscriptions.name." + item.id })
             XCTAssertGreaterThanOrEqual(label.bounds.width + 0.5, label.intrinsicContentSize.width, item.id)
+            for part in ReaderCapability.allCases {
+                let id = "subscriptions.cap." + part.rawValue + "." + item.id
+                let cell = try XCTUnwrap(views(frame).first { $0.accessibilityIdentifier() == id })
+                for case let word as NSTextField in views(cell) {
+                    XCTAssertGreaterThanOrEqual(word.bounds.width + 0.5, word.intrinsicContentSize.width, word.stringValue)
+                }
+            }
         }
         preview.hostWindow.displayIfNeeded()
         let chrome = try XCTUnwrap(frame.superview)

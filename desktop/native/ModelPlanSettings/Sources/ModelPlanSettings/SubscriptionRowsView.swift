@@ -169,6 +169,9 @@ import AppKit
         }
         for (index, row) in model.added.enumerated() {
             addedRow(row)
+            if configuration.look != nil, index < model.added.count - 1, let line = rowViews[row.id] {
+                setCustomSpacing(2 * Self.hostedPadding, after: line)
+            }
             if index < model.added.count - 1 { divider() }
         }
         if model.added.contains(where: { !$0.isPending }) {
@@ -323,8 +326,7 @@ import AppKit
 
     func capabilityWidth(_ part: ReaderCapability) -> CGFloat {
         guard configuration.look != nil else { return SettingsGrid.capability }
-        // The longer heading needs more room than Quota and Sessions.
-        return part == .history ? 72 : 56
+        return 72
     }
 
     private func capabilityHeader() -> NSView {
@@ -342,7 +344,8 @@ import AppKit
         } else {
             views.append(SettingsGrid.spacer(SettingsGrid.trailingColumns - SettingsGrid.gap))
         }
-        let header = NSStackView(views: views); header.orientation = .horizontal; header.alignment = .centerY; header.spacing = SettingsGrid.gap
+        let header = NSStackView(views: views); header.orientation = .horizontal; header.alignment = .centerY
+        header.spacing = configuration.look == nil ? SettingsGrid.gap : Self.hostedGap
         return header
     }
 
@@ -364,7 +367,8 @@ import AppKit
                 dot.setAccessibilityElement(false); views.append(dot)
             }
             views.append(word)
-            let stack = NSStackView(views: views); stack.orientation = .horizontal; stack.alignment = .firstBaseline; stack.spacing = 4
+            let stack = NSStackView(views: views); stack.orientation = .horizontal; stack.alignment = .firstBaseline
+            stack.spacing = configuration.look == nil ? 4 : 2
             stack.translatesAutoresizingMaskIntoConstraints = false
             stack.widthAnchor.constraint(equalToConstant: capabilityWidth(cell.capability)).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)

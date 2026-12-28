@@ -6,7 +6,8 @@ import AppKit
 /// line with the fix. The actions, identifiers and saved edits are those of the grid rows.
 extension SubscriptionRowsView {
     static let hostedMark: CGFloat = 20
-    private static let hostedGap: CGFloat = 8
+    static let hostedGap: CGFloat = 3
+    static let hostedPadding: CGFloat = 7
 
     func styleAsLink(_ button: NSButton) {
         if let look = configuration.look, let button = button as? SettingsDressableButton {
@@ -133,7 +134,9 @@ extension SubscriptionRowsView {
                 views.append(key)
             }
         }
-        if let entry, item?.needsInspection != true, open || row.section != .added { views.append(entry) }
+        if let entry, item?.needsInspection != true, open || row.section != .added || row.isPending {
+            views.append(entry)
+        }
         if let removalNote { views.append(removalNote) }
         let answer = item?.notice.map { SettingsText($0, $0) } ?? configuration.notices[row.id]
         if let notice = answer, item?.needsInspection != true {
@@ -170,7 +173,7 @@ extension SubscriptionRowsView {
         let line = SubscriptionDropRow(frame: .zero)
         line.rowID = row.id
         line.orientation = .vertical; line.alignment = .leading; line.spacing = 2
-        line.edgeInsets = .init(top: 7, left: 0, bottom: 7, right: 0)
+        line.edgeInsets = .init(top: Self.hostedPadding, left: 0, bottom: Self.hostedPadding, right: 0)
         line.addArrangedSubview(top)
         // #3274: Auto Layout places a button's alignment rect; a system button's frame reaches past it, so the last one
         // would stick out of the row. The drawn keys have no such margin.
@@ -179,12 +182,16 @@ extension SubscriptionRowsView {
         if !below.isEmpty {
             let column = NSStackView(views: below); column.orientation = .vertical; column.alignment = .leading; column.spacing = 2
             column.translatesAutoresizingMaskIntoConstraints = false
-            let inset = Self.hostedMark + Self.hostedGap
+            let inset = Self.hostedMark + SettingsGrid.gap
             column.edgeInsets = .init(top: 0, left: inset, bottom: 0, right: 0)
             line.addArrangedSubview(column)
             column.widthAnchor.constraint(equalTo: line.widthAnchor).isActive = true
             for view in below {
-                view.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -inset).isActive = true
+                // Auto Layout constrains the alignment rect. A text field extends
+                // past that rect on both sides, including the right edge of the row.
+                let trailing = view.alignmentRectInsets.right
+                view.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -inset - trailing).isActive = true
+                view.setContentCompressionResistancePriority(.required, for: .vertical)
             }
         }
         line.setAccessibilityIdentifier("subscriptions.row." + row.id)

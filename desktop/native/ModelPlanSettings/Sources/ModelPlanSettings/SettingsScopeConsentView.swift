@@ -937,6 +937,13 @@ import ModelPlanWire
             }
         }
         mountedKeyEntries = []
+        // Saving the key can replace the detected tool's ID with an account ID.
+        // Carry the open editor to its new row, once, so disclosure can still close it.
+        for tool in keyEntryOpen {
+            guard let row = model.row(forTool: tool), row.id != tool,
+                  expandedDetails.remove(tool) != nil else { continue }
+            expandedDetails.insert(row.id)
+        }
         // A row without its key can move into the collapsed list; that list opens once, so the row stays in view.
         let moved = removedKeyTools.intersection(model.notInstalled.map(\.tool))
         if !moved.isEmpty { notInstalledExpanded = true; removedKeyTools.subtract(moved) }
@@ -982,7 +989,10 @@ import ModelPlanWire
             guard notice.isHeld || row.offersRetry || managedRetry else { continue }
             // The engine does not read a hidden subscription, so its row never says that a read follows.
             if notice.promisesRead && context.hiddenIDs.contains(row.id) { continue }
-            notices[row.id] = managedRetry && !notice.isHeld ? notice.short : notice.text
+            // A held press alone has only a compact status. Once the reader restarts,
+            // the full sentence says which facts the press is waiting for.
+            let readerDown = notice == .waiting(.reader) && management[row.id] != nil && !row.showsStatus
+            notices[row.id] = readerDown || (managedRetry && !notice.isHeld) ? notice.short : notice.text
         }
         let view = SubscriptionRowsView(.init(
             model: model, language: language, mark: { [weak self] in self?.markView($0) ?? NSView() }, toolName: { Self.toolName($0) },

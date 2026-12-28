@@ -304,6 +304,9 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let status = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
             let reason = status.stringValue
             XCTAssertFalse(reason.isEmpty)
+            let retry = try page.button("retry." + id)
+            XCTAssertGreaterThanOrEqual(retry.bounds.width + 0.5, retry.fittingSize.width, retry.title)
+            XCTAssertGreaterThanOrEqual(retry.bounds.width, retry.attributedTitle.size().width, retry.title)
             try page.press("retry." + id)
             entry.controller.setRetryNotice(.unanswered, tool: "codex")
             let words = try page.words(id)
@@ -323,6 +326,11 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let row = try XCTUnwrap(page.find("subscriptions.row." + id))
             let noticeBox = notice.convert(notice.bounds, to: row)
             XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(noticeBox), "\(noticeBox) in \(row.bounds)")
+            let wrapped = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
+            let reasonBox = wrapped.convert(wrapped.bounds, to: row)
+            XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(reasonBox), "\(reasonBox) in \(row.bounds)")
+            let needed = try XCTUnwrap(wrapped.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: wrapped.bounds.width, height: 10_000))
+            XCTAssertGreaterThanOrEqual(wrapped.bounds.height + 0.5, needed.height)
             let other = try XCTUnwrap(page.find("subscriptions.row.claude"))
             let first = row.convert(row.bounds, to: page.window.contentView).midY
             let second = other.convert(other.bounds, to: page.window.contentView).midY

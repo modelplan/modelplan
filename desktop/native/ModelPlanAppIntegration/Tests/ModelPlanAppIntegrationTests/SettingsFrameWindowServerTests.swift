@@ -605,8 +605,12 @@ extension SettingsFrameWindowServerTests {
         XCTAssertGreaterThanOrEqual(reset.bounds.width, reset.intrinsicContentSize.width - 0.5, "the whole title shows")
         // The last row is reached by scrolling the one right side.
         let last = try XCTUnwrap(find("subscriptions.row." + ids[8], in: frame.bodyView))
+        let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
+        XCTAssertGreaterThan(frame.bodyView.bounds.height, clip.bounds.height)
+        let before = clip.bounds.origin
         XCTAssertFalse(inSight(last, frame), "nine rows are more than one display's worth")
         last.scrollToVisible(last.bounds)
+        XCTAssertNotEqual(clip.bounds.origin, before)
         XCTAssertTrue(inSight(last, frame))
     }
 
