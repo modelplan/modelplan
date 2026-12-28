@@ -349,6 +349,17 @@ class Host:
             return False
         return Path(path).exists()
 
+    def process_table(self):
+        """Executable names only. The caller keeps just the first launch and its descendants."""
+        result = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,state=,comm="],
+                                capture_output=True, text=True, timeout=2, check=True)
+        processes = {}
+        for line in result.stdout.splitlines():
+            pid, parent, state, command = line.split(None, 3)
+            if not state.startswith("Z"):
+                processes[int(pid)] = (int(parent), os.path.basename(command))
+        return processes
+
     def web_content_pids(self, parent):
         """WebContent processes that are children of `parent` (the app under test). Nothing else is ever sampled:
         a process that cannot be attributed to the app by parent PID is left out."""
@@ -387,6 +398,7 @@ class Walkthrough:
         self.host, self.app, self.out = host, Path(app), Path(out)
         self.steps, self.seed, self.screen = steps, seed, screen
         self.pid = None
+        self.first_start = {}
         self.remembered = None
         self.window_baseline = set()
         self.results, self.statuses = [], {}
@@ -822,6 +834,33 @@ class Walkthrough:
     def op_key(self, action):
         self.host.helper("key", action["name"])
 
+    def first_start_processes(self):
+        """Remember children before the first quit, while their parentage is still visible."""
+        try:
+            table = self.host.process_table()
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        live = {pid for pid, command in self.first_start.items() if table.get(pid, (None, None))[1] == command}
+        if self.pid in live:
+            # Follow the whole tree, independent of the order in which ps lists it.
+            while True:
+                children = {pid for pid, (parent, _) in table.items() if parent in live} - live
+                if not children:
+                    break
+                for pid in children:
+                    self.first_start[pid] = table[pid][1]
+                live.update(children)
+        return [{"pid": pid, "command": command, "alive": pid in live}
+                for pid, command in sorted(self.first_start.items())]
+
+    def focus_snapshot(self):
+        try:
+            facts = self.host.helper("focusFacts", self.pid)
+        except (WalkthroughError, OSError, ValueError):
+            facts = {"pid": self.pid, "isActive": None, "activationPolicy": None, "frontmost": None}
+        facts["firstStartProcesses"] = self.first_start_processes()
+        return facts
+
     def op_focusWindow(self, action):
         """Click a place of one of the app's windows that has no control, then wait until that window has the keyboard
         focus. A window that opened by itself is in front but does not have it: a key typed then goes to another app.
@@ -831,7 +870,19 @@ class Walkthrough:
             return (facts.get("frontmostPid") == self.pid
                     and (facts.get("focused") or {}).get("title") in SURFACE_TITLES[action["target"]])
         for clicks in range(1, 4):
+            if self.first_start:
+                before = self.focus_snapshot()
             self.op_clickIn(action)
+            if self.first_start:
+                record = {"start": "fresh" if self.pid in self.first_start else "walk",
+                          "target": action["target"], "click": clicks, "before": before, "after": self.focus_snapshot()}
+                self.measures.setdefault("focusFacts", []).append(record)
+                # Keep each completed click even if the run ends before the manifest is written.
+                try:
+                    with (self.out / "focus-facts.jsonl").open("a", encoding="utf-8") as log:
+                        log.write(json.dumps(record) + "\n")
+                except OSError:
+                    print("could not write focus-facts.jsonl", flush=True)
             self.measures["focusClicks:%s" % action["target"]] = clicks
             try:
                 self.await_front(focused, "%d clicks in %s did not give it the keyboard focus" % (clicks, action["target"]), 4)
@@ -1519,6 +1570,8 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
     env = seed_profile(host, cli, home, seed, datetime.datetime.now(datetime.timezone.utc))
     with (out / "fresh-app.log").open("w", encoding="utf-8") as log:
         process, _, reading = launch_app(host, walkthrough, exe, env, log)
+        if seed.get("walk", {}).get("profile") == "synthetic":
+            walkthrough.first_start[process.pid] = Path(exe).name
         try:
             walkthrough.close_first_run(20)
             walkthrough.await_target(WIDGET_KEY, 20)
@@ -1538,11 +1591,16 @@ def fresh_profile_probe(host, walkthrough, exe, cli, home, seed, out):
                   "cockpit": resolve(tree, DECK_WINDOW) is not None,
                   "unavailableAlert": resolve(tree, walkthrough.localized("value:Cockpit unavailable")) is not None}
         (out / "fresh-profile.tree.json").write_text(json.dumps(tree, indent=1, sort_keys=True), encoding="utf-8")
+        if walkthrough.first_start:
+            walkthrough.first_start_processes()
         process.terminate()
         if wait_for_quit(host, process, 5) is None:
             process.kill()
             process.wait()
-    return {"check": "publication-fresh-profile", "status": "info", "detail": detail}
+    check = {"check": "publication-fresh-profile", "status": "info", "detail": detail}
+    if walkthrough.first_start and walkthrough.measures:
+        check["measures"] = dict(walkthrough.measures)
+    return check
 
 
 def crash_reports(home):

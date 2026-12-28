@@ -1085,6 +1085,82 @@ class Script(unittest.TestCase):
         with self.assertRaisesRegex(w.WalkthroughError, "did not give it the keyboard focus"):
             self.first_run_closed(focuses=False)
 
+    def test_synthetic_focus_facts_survive_the_failed_second_start(self):
+        page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
+        finder = {"pid": 7, "name": "Finder", "bundleId": "com.apple.finder"}
+        modelplan = {"pid": 42, "name": "ModelPlan", "bundleId": "test.modelplan"}
+
+        class Host(FakeHost):
+            active = second = False
+
+            def process_table(self):
+                if self.second:
+                    return {7: (1, "Finder"), 44: (1, "worker"), 50: (1, "ModelPlan")}
+                return {7: (1, "Finder"), 42: (1, "ModelPlan"), 43: (42, "helper"), 44: (43, "worker")}
+
+            def helper(self, *args):
+                if args[0] == "click":
+                    self.active = not self.second
+                if args[0] == "focusFacts":
+                    return {"pid": args[1], "isActive": self.active, "activationPolicy": 1,
+                            "frontmost": modelplan if self.active else finder}
+                if args[0] == "front":
+                    return {"frontmostPid": 42 if self.active else 7, "focused": {"title": page["title"]}}
+                if args == ("key", "cmd-w"):
+                    self.tree = {"windows": [{"id": "dock.ignition", "frame": [1, 1, 50, 20]}]}
+                return super().helper(*args)
+
+        host = Host(tree={"windows": [page]})
+        process = mock.Mock(pid=42)
+        process.poll.return_value = 0
+        action = {"op": "focusWindow", "target": "first-run-window", "at": w.FIRST_RUN_PLATE}
+        step = {"id": "first-run-done", "title": "Close", "expected": "Closed", "actions": [action]}
+        with tempfile.TemporaryDirectory() as out:
+            walk = walker(host, Path(out), [step])
+            walk.seed = profile("synthetic")
+            with mock.patch.object(w, "seed_profile"), mock.patch.object(w, "launch_app", return_value=(process, 0, 0)), \
+                    mock.patch.object(w, "FRESH_SECONDS", 0):
+                fresh = w.fresh_profile_probe(host, walk, Path("ModelPlan"), None, Path(out), walk.seed, Path(out))
+            host.second, host.active, walk.pid = True, False, 50
+            host.tree = {"windows": [page]}
+            failed = walk.run_step(1, step)
+            self.assertEqual(failed["status"], "fail")
+            self.assertIn("3 clicks", failed["reason"])
+            first = fresh["measures"]["focusFacts"]
+            second = failed["measures"]["focusFacts"]
+            self.assertEqual([(r["start"], r["click"]) for r in first + second],
+                             [("fresh", 1), ("walk", 1), ("walk", 2), ("walk", 3)])
+            self.assertEqual(first[0]["before"]["frontmost"], finder)
+            self.assertEqual(first[0]["after"]["frontmost"], modelplan)
+            self.assertTrue(first[0]["after"]["isActive"])
+            for record in second:
+                for side in ("before", "after"):
+                    self.assertEqual(record[side], {"pid": 50, "isActive": False, "activationPolicy": 1,
+                                                    "frontmost": finder, "firstStartProcesses": [
+                                                        {"pid": 42, "command": "ModelPlan", "alive": False},
+                                                        {"pid": 43, "command": "helper", "alive": False},
+                                                        {"pid": 44, "command": "worker", "alive": True}]})
+            artifact = Path(out, "focus-facts.jsonl")
+            self.assertEqual([json.loads(line) for line in artifact.read_text().splitlines()], first + second)
+
+    def test_other_profiles_do_not_record_focus_facts(self):
+        page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
+        for name in ("dogfood", "keychain"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as out:
+                host = FakeHost(tree={"windows": [page]})
+                walk = walker(host, Path(out), [])
+                walk.seed = profile(name)
+                process = mock.Mock(pid=42)
+                process.poll.return_value = 0
+                with mock.patch.object(w, "seed_profile"), mock.patch.object(w, "launch_app", return_value=(process, 0, 0)), \
+                        mock.patch.object(w, "FRESH_SECONDS", 0), mock.patch.object(walk, "await_target"), \
+                        mock.patch.object(walk, "op_click"), mock.patch.object(walk, "await_front"), \
+                        mock.patch.object(walk, "op_awaitAbsent"):
+                    fresh = w.fresh_profile_probe(host, walk, Path("ModelPlan"), None, Path(out), walk.seed, Path(out))
+                self.assertNotIn("measures", fresh)
+                self.assertFalse(Path(out, "focus-facts.jsonl").exists())
+                self.assertNotIn(("focusFacts", 42), host.calls)
+
     def test_every_dogfood_variant_has_the_packaged_d766_capture_states(self):
         seed = profile("dogfood")
         expected = {"glance", "settings", "subscriptions", "quota-4plans", "quota-cmd-a", "quota-range-today",
