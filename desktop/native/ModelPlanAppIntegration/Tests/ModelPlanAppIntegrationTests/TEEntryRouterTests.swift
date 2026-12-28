@@ -173,7 +173,7 @@ import XCTest
         XCTAssertTrue(router.opensCard("b"))
     }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
-        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
+        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceMore(7), .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is
     /// closed only by an entry that closes everything.
     func testNoEntryShowsTheGlanceBesideTheDeckOrClosesAFarDeck() {
@@ -205,6 +205,7 @@ import XCTest
         switch scope {
         case nil: return "keep"
         case .all?: return "all"
+        case .allFromGlance(let offset)?: return "all from \(offset)"
         case .subscription(let id)?: return id
         }
     }

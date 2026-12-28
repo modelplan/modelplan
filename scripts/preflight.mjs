@@ -25,7 +25,7 @@ const startup = cli ? prepareRun() : null;
 const { findRouteContracts, replayPassed, routeContracts } = await import("./merge-gates/route-contracts.mjs");
 const { portTouch, referenceGroups } = await import("./merge-gates/rules.mjs");
 const { parseVisualChange, visualPathsChanged } = await import("./merge-gates/visual.mjs");
-const { missingDeclaration } = await import("./design-captures-plan.mjs");
+const { missingDeclaration, readCaptures } = await import("./design-captures-plan.mjs");
 const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
 
 export const STAMP_HEADER = "preflight v1";
@@ -422,7 +422,7 @@ export function prFormatReport(body, paths) {
     needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
     if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
   }
-  const captures = JSON.parse(readFileSync(new URL("../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+  const captures = readCaptures();
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
   const undeclared = body === null ? null : missingDeclaration(body, paths, captures);
   if (undeclared) fails.push(undeclared);
