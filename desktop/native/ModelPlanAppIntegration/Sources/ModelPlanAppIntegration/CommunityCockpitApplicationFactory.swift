@@ -210,6 +210,10 @@ import ModelPlanTEWindowLayout
         }
         application.firstRunConsentGate = .engine(executable: configuration.executableURL, environment: configuration.allowedEnvironment)
         if owner.usesTE && makeSettingsSurface == nil {
+            application.settingsHost.onDeckLightChange = { [weak owner] in
+                guard let owner else { return }
+                owner.coordinator?.updateAppearance(owner.appearance)
+            }
             let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
                 guard let owner else { return nil }
                 owner.prepare()

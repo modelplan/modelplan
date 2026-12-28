@@ -447,6 +447,7 @@
           "SettingsEntryJourneyTests",
           "SettingsPluginsRefreshTests",
           "TEApprovedBehaviourTests",
+          "TEGeneralSectionTests",
           "TEGlanceFinishTests",
           "TEGlanceMountTests"
         ]
