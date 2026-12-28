@@ -10,7 +10,7 @@ const DAY = 24 * HOUR;
 export const tapeSpan = (range: CockpitRange) => range === 'today' ? DAY : range === '7d' ? 7 * DAY : 30 * DAY;
 export type TapeLabel = WireText;
 
-export const recovery = (window: QuotaWindow, now: number) => window.reset > now ? window.reset : Infinity;
+const recovery = (window: QuotaWindow, now: number) => window.reset > now ? window.reset : Infinity;
 
 export function effectiveReset(window: QuotaWindow, now: number, earlyReset: number) {
   const reset = recovery(window, now);

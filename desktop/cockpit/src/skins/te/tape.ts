@@ -2,7 +2,7 @@
 import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend, teShortWindow } from '../../strings/te/quota.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
-import { effectiveReset, HOUR, noticesFor, recovery, tapeFacts, tapeSpan, unavailable, type TapeInputs, type TapeLabel } from '../../display/events.js';
+import { HOUR, effectiveReset, noticesFor, tapeFacts, tapeSpan, unavailable, type TapeInputs, type TapeLabel } from '../../display/events.js';
 import { dayOffset } from '../../calendar-time.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -61,6 +61,8 @@ function monthMarkerWindow(windows: QuotaWindow[], now: number): QuotaWindow | u
   return exhausted ?? tight ?? known.find(window => window.wire.role === 'weekly') ??
     known.sort((a, b) => a.remaining! - b.remaining!)[0];
 }
+
+const recovery = (window: QuotaWindow, now: number) => window.reset > now ? window.reset : Infinity;
 
 type BandKind = 'available' | 'metered' | 'empty-rail' | 'forecast';
 
