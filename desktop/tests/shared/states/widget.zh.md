@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（63 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（64 个状态）
 
 ## 1. tile-current-s-m
 
@@ -590,7 +590,19 @@
 - 出处：coordinator 2026-12-26 (#3553)
 - 引擎场景：reset-on-account
 
-## 49. card-long-names
+## 49. card-arrived-reset
+
+- 中文字样：官方额度重置；已公告 / 已确认；本账号 12月25日 12:00 起已重置；本机已读到新的每周周期
+- 英文字样：Official limit reset; Announced / Confirmed; Reset on this account since Dec 25 12:00; This Mac now reads the new weekly period
+- 情形：The engine reports a direct reset on this account, with or without public confirmation. A later announcement has ended or there is none.
+- 要看到：Official limit reset, public status and arrival time. The second line appears only with a readable current weekly window.
+- 操作：none
+- 不能出现：News dot for this reset, countdown, awaiting confirmation
+- 放不下时：The title wraps with the English date and clock together.
+- 出处：#3494, #3752
+- 引擎场景：arrived-announced,arrived-confirmed
+
+## 50. card-long-names
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -602,7 +614,7 @@
 - 出处：design v5
 - 引擎场景：run_out_long_name
 
-## 50. card-suppressed
+## 51. card-suppressed
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -615,7 +627,7 @@
 - 引擎场景：empty
 - 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
 
-## 51. strip-rest
+## 52. strip-rest
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -628,7 +640,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
 
-## 52. strip-hover
+## 53. strip-hover
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -641,7 +653,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
 
-## 53. strip-keyboard-focus
+## 54. strip-keyboard-focus
 
 - 中文字样：挂件（已收起）
 - 英文字样：Widget (tucked away)
@@ -654,7 +666,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848). [differs: native]
 
-## 54. strip-run-out
+## 55. strip-run-out
 
 - 中文字样：会提前用完
 - 英文字样：runs out early
@@ -667,7 +679,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
 
-## 55. strip-used-up
+## 56. strip-used-up
 
 - 中文字样：已用完
 - 英文字样：used up
@@ -680,7 +692,7 @@
 - 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
 
-## 56. strip-failed
+## 57. strip-failed
 
 - 中文字样：读不到
 - 英文字样：unreadable
@@ -693,7 +705,7 @@
 - 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
 
-## 57. strip-old
+## 58. strip-old
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -705,7 +717,7 @@
 - 出处：design v5
 - 引擎场景：old
 
-## 58. strip-unread
+## 59. strip-unread
 
 - 中文字样：2 条未读
 - 英文字样：2 unread
@@ -718,7 +730,7 @@
 - 引擎场景：unread_alerts
 - 代码与设计不同处：main: no unread mark on the strip. [differs: native]
 
-## 59. strip-refill
+## 60. strip-refill
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -731,7 +743,7 @@
 - 引擎场景：refill
 - 代码与设计不同处：main: notice pulse.
 
-## 60. strip-label
+## 61. strip-label
 
 - 中文字样：挂件（已收起）：2 条未读；Codex 会提前用完；Claude 已用完
 - 英文字样：Widget (tucked away): 2 unread; Codex runs out early; Claude used up
@@ -744,7 +756,7 @@
 - 引擎场景：strip_marks
 - 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读提醒". [differs: native]
 
-## 61. a11y-cell
+## 62. a11y-cell
 
 - 中文字样：Codex，周额度剩 34%，4天14时后重置，运行中
 - 英文字样：Codex, weekly quota 34% left, resets in 4d 14h, running
@@ -756,7 +768,7 @@
 - 出处：design v5
 - 引擎场景：spoken
 
-## 62. a11y-cell-states
+## 63. a11y-cell-states
 
 - 中文字样：预计 1天2时后用完；周额度用完，1天2时后恢复；读不到 · 上次成功 09:20；读不到额度。重新登录 Gemini 后再读；按量付费，今天 $3.40
 - 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go, today $3.40
@@ -769,7 +781,7 @@
 - 引擎场景：strip_marks,network_kept,login_lost,spent_today
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
-## 63. a11y-key-and-add
+## 64. a11y-key-and-add
 
 - 中文字样：打开完整面板；收起完整面板；接入订阅
 - 英文字样：Open the Deck; Close the Deck; Add a subscription

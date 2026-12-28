@@ -28,7 +28,7 @@ func (b *SharedBackend) populateRefreshDeadlines(projection *rows.Projection, p 
 		if !ok {
 			continue
 		}
-		candidate := memberDeadline{route: rows.Route(definition.Route)}
+		candidate := memberDeadline{route: memberRefreshRoute(definition)}
 		permitted := false
 		for _, value := range allowed {
 			if value == scope {
