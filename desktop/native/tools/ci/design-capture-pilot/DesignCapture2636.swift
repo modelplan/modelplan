@@ -125,7 +125,8 @@ extension G1SettingsJourneys {
         // change either one. The window server's metadata can jump directly between the endpoints.
         page.verificationArrivalFrame = { [weak self] window in
             guard let self, self.flight == nil, window === self.panel, window.isVisible, window.windowNumber > 0,
-                  window.alphaValue > 0.15, window.alphaValue < 0.85 else { return }
+                  window.alphaValue > 0.15, window.alphaValue < 0.85,
+                  self.cue.outline != nil || window.frame.midX > self.target.midX else { return }
             self.flight = (window.frame, window.alphaValue, self.cue.outline != nil)
         }
         cue.release { [weak self] arrival in
