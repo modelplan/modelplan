@@ -135,7 +135,7 @@ export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string 
     const usedEfforts = new Set(facts.usedEfforts?.get(key.model.id));
     if (key.current) usedEfforts.add(key.current);
     return [{ model: { id: key.model.id, name: key.model.name, recommended, efforts }, used: !key.unused, extra: key.extra, useUnknown: key.useUnknown,
-      lastUsedAt: facts.lastUsedAt?.get(key.model.id), usedEfforts }];
+      offeredBy: key.offeredBy, lastUsedAt: facts.lastUsedAt?.get(key.model.id), usedEfforts }];
   });
   const comparison = buildModelsComparison(models, { selectedModelId, showAll,
     subscriptionModelIds: facts.subscription ? new Set(models.map(entry => entry.model.id)) : undefined });
