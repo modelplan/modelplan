@@ -143,10 +143,9 @@ import ModelPlanWire
     private func admittedScopes(_ tool: String) -> [WireConsentScope] {
         scopes(tool).filter { entry.controller.isReading($0.scope) }
     }
-    /// #3621: a tool has local usage history when a history path of it is read now, or when the engine says that a
-    /// stopped one still has its saved usage on this Mac.
-    static func hasLocalHistory(_ scopes: [WireConsentScope], isReading: (String) -> Bool) -> Bool {
-        scopes.contains { $0.scope.hasSuffix(".local_history") && ($0.historyKept == true || isReading($0.scope)) }
+    /// The engine reports saved local usage for both active and stopped history paths.
+    static func hasLocalHistory(_ scopes: [WireConsentScope]) -> Bool {
+        scopes.contains { $0.scope.hasSuffix(".local_history") && $0.historyKept == true }
     }
     private func toolTitle(_ tool: String) -> String {
         let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
@@ -625,7 +624,7 @@ import ModelPlanWire
             // Every consent scope of the tool goes in one confirmation; the sheet below is the only way to confirm it.
             guard window.attachedSheet == nil,
                   let confirmation = controller.requestRemoval(forTool: tool) else { return }
-            let hasHistory = Self.hasLocalHistory(scopes(tool)) { controller.isReading($0) }
+            let hasHistory = Self.hasLocalHistory(scopes(tool))
             let alert = Self.removalAlert(name: row.name, language: language, hasLocalHistory: hasHistory, canHide: row.canChangeVisibility)
             alert.beginSheetModal(for: window) { [weak self, weak window] reply in
                 Task { @MainActor in
