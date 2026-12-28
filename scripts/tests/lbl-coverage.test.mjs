@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -99,6 +100,67 @@ product.test("#3467: every bubble counts the three tour steps", () => {
   const bubbles = featureTour.slice(featureTour.indexOf("public static func bubble("));
   assert.match(bubbles, /let n = TourStep\.allCases\.count/);
   assert.equal(bubbles.match(/\.init\(step: step, count: n,/g)?.length, 3);
+});
+
+product.test("#3467: the panel displays 1/3, 2/3 and 3/3", () => {
+  const coordinator = fs.readFileSync(path.join(root,
+    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TourCoordinator.swift"), "utf8");
+  const counter = coordinator.match(/counter: "([^"]+)"/);
+  assert.ok(counter, "expected the panel counter");
+  assert.match(featureTour, /var number: Int \{ Self\.allCases\.firstIndex\(of: self\)! \+ 1 \}/);
+  const cases = featureTour.match(/enum TourStep[^{]*\{\s*case ([^\n]+)/)[1].split(",");
+  let rawValue = 0;
+  const labels = cases.map((entry, index) => {
+    const explicit = entry.split("=")[1];
+    rawValue = explicit === undefined ? rawValue + 1 : Number(explicit);
+    return counter[1].replace("\\(bubble.step.number)", String(index + 1))
+      .replace("\\(bubble.step.rawValue)", String(rawValue))
+      .replace("\\(bubble.count)", String(cases.length));
+  });
+  assert.deepEqual(labels, ["1/3", "2/3", "3/3"]);
+});
+
+product.test("#3467: the cockpit query returns only the slider cap or its track", () => {
+  const layout = fs.readFileSync(path.join(root,
+    "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController+Layout.swift"), "utf8");
+  const query = layout.match(/func refreshTourAnchors\(\)[\s\S]*?let script = ([\s\S]*?)\n\s*Task \{/);
+  assert.ok(query, "expected the tour anchor query");
+  const script = [...query[1].matchAll(new RegExp(quoted, "g"))].map((part) => part[1]).join("");
+  const controls = new Map([
+    ["[data-shutter]", 1], ["[data-bigfield]", 2],
+    [".fd-chs .fd-cap:not([hidden])", 3], [".fd-chs .fd-travel", 4],
+  ]);
+  const document = {
+    querySelectorAll(selector) {
+      if (!controls.has(selector)) return [];
+      return [{ isConnected: true, getClientRects: () => [1],
+        getBoundingClientRect: () => ({ x: controls.get(selector), y: 0, width: 10, height: 10 }) }];
+    },
+  };
+  const frames = () => JSON.parse(runInNewContext(script, { document }, { timeout: 1000 }));
+  assert.deepEqual(frames(), { cap: [3, 0, 10, 10] });
+  controls.delete(".fd-chs .fd-cap:not([hidden])");
+  assert.deepEqual(frames(), { cap: [4, 0, 10, 10] });
+  controls.delete(".fd-chs .fd-travel");
+  assert.deepEqual(frames(), {});
+});
+
+product.test("#3467: the standalone field hint requires a finished tour, dwell and an unseen hint", () => {
+  const hints = fs.readFileSync(path.join(root,
+    "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FirstUseHints.swift"), "utf8");
+  const field = hints.match(/case \.field: return ([^\n]+)/);
+  assert.equal(field?.[1], "context.cockpitOpen != nil && context.captureReady && preferences.tour.isFinished");
+  assert.match(featureTour, /var isFinished: Bool \{ phase == \.done \|\| phase == \.skipped \}/);
+  const dwell = hints.slice(hints.indexOf("func beginDwell("), hints.indexOf("func cancelDwell("));
+  assert.match(dwell, /\[\.ignition,\.field,\.drag\]\.contains\(kind\), !preferences\.seen\.contains\(kind\)/);
+  assert.match(dwell, /!context\.v1MinimalHints \|\| contextSupports\(kind\)/);
+  assert.match(dwell, /dwell\[kind\] = now \+ Self\.dwellSeconds/);
+  assert.match(hints, /dwellSeconds = 0\.5\b/);
+  assert.match(hints, /let ready = dwell\.filter \{ now >= \$0\.value \}/);
+  assert.match(hints, /for kind in ready \{ .*dwellReady\.insert\(kind\); request\(kind\) \}/);
+  const allowed = hints.slice(hints.indexOf("func allowed("), hints.indexOf("func offerContextualTriggers("));
+  assert.match(allowed, /guard contextSupports\(kind\), !preferences\.seen\.contains\(kind\)/);
+  assert.match(allowed, /\[\.ignition,\.field,\.drag\]\.contains\(kind\) && !dwellReady\.contains\(kind\)/);
 });
 
 // Budgets need each string's surface, which the code does not record.

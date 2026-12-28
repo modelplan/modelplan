@@ -55,6 +55,22 @@ final class FeatureTourTests: XCTestCase {
         try seen.updateContext(context, at: 0)
         XCTAssertNil(try seen.nextOffer(placeable: [.shutter], at: 0))
     }
+    func testStandaloneFieldHintRespectsDwellAndTheSeenLedgerAfterTheTour() throws {
+        var context = HintContext(cockpitOpen: UUID())
+        context.v1MinimalHints = true
+        context.captureReady = true
+        let progress = TourProgress(phase: .done, step: .effortSliders, completed: Set(TourStep.allCases))
+        var unseen = FirstUseHints(preferences: .init(tour: progress))
+        try unseen.updateContext(context, at: 0)
+        try unseen.beginDwell(.field, at: 0)
+        XCTAssertNil(try unseen.nextOffer(placeable: [.field], at: 0.49))
+        XCTAssertEqual(try unseen.nextOffer(placeable: [.field], at: 0.5)?.kind, .field)
+
+        var seen = FirstUseHints(preferences: .init(seen: [.field], tour: progress))
+        try seen.updateContext(context, at: 0)
+        try seen.beginDwell(.field, at: 0)
+        XCTAssertNil(try seen.nextOffer(placeable: [.field], at: 0.5))
+    }
     func testEscapeEqualsSkipAndInviteSkipEndsForGood() {
         XCTAssertEqual(run([.start, .escape]).0.tour.phase, .skipped)
         let (p, _) = run([.skip])

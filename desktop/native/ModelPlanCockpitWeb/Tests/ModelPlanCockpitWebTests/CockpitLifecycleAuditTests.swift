@@ -63,6 +63,35 @@ import ModelPlanWire
     page.verificationReceive(try reply(load, type: "ready", sequence: 1), source: source)
   }
 
+  func testTourQueryReturnsOnlyTheSliderAndWindow() async throws {
+    let page = try page(try bundle(), reduceMotion: true, icon: try menuBarIcon())
+    defer { page.discard() }
+    page.open(); detachSyntheticLoad(page)
+    let web = try XCTUnwrap(page.verificationWebView)
+    for _ in 0..<150 where web.isLoading || web.url == nil {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    // Keep both retired controls visible so a restored query would return extra frames.
+    _ = try await web.evaluateJavaScript("""
+      document.body.innerHTML = '<button data-shutter>Shutter</button><button data-bigfield>Expand</button>' +
+        '<div class="fd-chs"><button class="fd-cap">Cap</button><button class="fd-travel">Track</button></div>';
+      true
+      """)
+    page.refreshTourAnchors()
+    for _ in 0..<150 where page.tourAnchorFrames.isEmpty {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertEqual(Set(page.tourAnchorFrames.keys), ["window", "cap"])
+    let cap = try XCTUnwrap(page.tourAnchorFrames["cap"])
+    _ = try await web.evaluateJavaScript("document.querySelector('.fd-cap').hidden = true")
+    page.refreshTourAnchors()
+    for _ in 0..<150 where page.tourAnchorFrames["cap"] == cap {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertEqual(Set(page.tourAnchorFrames.keys), ["window", "cap"])
+    XCTAssertNotEqual(page.tourAnchorFrames["cap"], cap)
+  }
+
   /// macrevb-1785-1 (b15): the engine connection is lost while the Deck shows data. The coordinator marks the page busy and
   /// clears it to an unknown floor. Once the page acknowledges the clear (no private view left) its waiting state stays on
   /// screen with the busy line, instead of a withdrawn web view (a blank Deck) for the whole restart; the old data is gone

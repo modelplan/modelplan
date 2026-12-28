@@ -1,11 +1,48 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanInstruments
+import ModelPlanSettings
 import XCTest
 @testable import ModelPlanAppIntegration
 
 @MainActor final class TourPlacementTests: XCTestCase {
     private let visible = CGRect(x: 0, y: 0, width: 1440, height: 860)
     private let size = CGSize(width: 360, height: 140)
+
+    func testTourPanelDisplaysThreeConsecutiveCounters() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SettingsStore(url: directory.appendingPathComponent("settings.json"))
+        let overlay = InstrumentHelpOverlay(layer: HelpUILayerView())
+        let host = await HintExecutionHost.restored(persistence: store, scheduler: HintCommonModeScheduler(), overlay: overlay)
+        let anchor = CGRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY, width: 20, height: 20)
+        var showing = false
+        let coordinator = TourCoordinator(.init(
+            host: host, language: { .english }, reduceMotion: { true },
+            cockpitEntryAvailable: { true }, hasSubscription: { true }, widgetShown: { true },
+            widgetTurnedOff: { false }, helpMapVisible: { false }, dragging: { false },
+            widgetFrame: { anchor }, launchButtonFrame: { anchor }, menuBarIconFrame: { anchor },
+            cockpitAttachmentKey: { nil }, cockpitTourFrames: { ["window": screen.visibleFrame, "cap": anchor] },
+            refreshCockpitFrames: {}, cockpitShowing: { showing }, openCockpit: { showing = true },
+            windowPolicy: { (.none, []) }))
+        defer { coordinator.dispose(); host.dispose() }
+
+        func counter() throws -> String {
+            let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.contentView is TourBubbleView })
+            let labels = try XCTUnwrap(panel.contentView).subviews.compactMap { $0 as? NSTextField }
+            return try XCTUnwrap(labels.first { $0.stringValue.contains("/") }).stringValue
+        }
+        XCTAssertTrue(coordinator.startFromFirstRun())
+        XCTAssertEqual(try counter(), "1/3")
+        coordinator.apply(.openItForMe)
+        XCTAssertEqual(try counter(), "2/3")
+        coordinator.apply(.next)
+        XCTAssertEqual(try counter(), "3/3")
+        await host.flushPersistence()
+    }
 
     func testBubbleHangsBelowATargetThatHasRoomUnderIt() {
         let target = CGRect(x: 600, y: 700, width: 40, height: 40)
