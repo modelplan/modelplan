@@ -702,6 +702,45 @@ import ModelPlanWire
     XCTAssertTrue(rig.deck.installedWeb === rig.page.verificationWebView)
   }
 
+  /// #2636: the capture reuses a rendered, ordered-out Deck. Observe the actual window writes,
+  /// including the stationary fade, before the completion callback releases the outline.
+  func testTEArrivalUpdatesTheVisibleWindowBeforeCompletion() async throws {
+    XCTAssertEqual(CockpitWindowController.arrivalProgress(0.5), 0.883, accuracy: 0.001)
+    let session = CockpitShellSession()
+    let rig = try deckRig(session: session), page = rig.page
+    defer { page.discard() }
+    try await openVisible(rig)
+    let window = try XCTUnwrap(page.window), target = window.frame
+    let landing = CockpitDeckPlacement.Result(frame: target, source: .record, display: nil)
+    for reduced in [false, true] {
+      window.orderOut(nil)
+      var arrival = TEDeckArrival(landing: landing, point: CGPoint(x: target.midX + 300, y: target.midY),
+                                  glance: nil, reduced: reduced)
+      var frames: [(CGRect, CGFloat)] = []
+      var completed = false
+      arrival.finished = { completed = true }
+      session.nextArrival = arrival
+      page.verificationArrivalFrame = { panel in
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(completed)
+        frames.append((panel.frame, panel.alphaValue))
+      }
+      page.open()
+      for _ in 0..<100 where !completed { try await Task.sleep(for: .milliseconds(10)) }
+      XCTAssertTrue(completed)
+      XCTAssertEqual(frames.first?.0, target.offsetBy(dx: reduced ? 0 : 24, dy: 0))
+      XCTAssertEqual(frames.first?.1, 0)
+      let middle = try XCTUnwrap(frames.first { $0.1 > 0.15 && $0.1 < 0.85 })
+      if reduced { XCTAssertEqual(middle.0, target) }
+      else {
+        XCTAssertGreaterThan(middle.0.midX, target.midX)
+        XCTAssertLessThan(middle.0.midX, target.midX + 24)
+      }
+      XCTAssertEqual(frames.last?.0, target)
+      XCTAssertEqual(frames.last?.1, 1)
+    }
+  }
+
   /// #2624 on the real window: a press elsewhere, another app and another key window leave the TE Deck open; it is an
   /// ordinary window under the mark too; its own close asks the app's entry decision first.
   func testTheTEDeckStaysOpenOnAPressElsewhereAndClosesThroughTheEntryDecision() async throws {

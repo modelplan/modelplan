@@ -23,6 +23,14 @@ import QuartzCore
 
   func cancelMotion() { motion = nil }
 
+  func completeMotion() {
+    guard let current = motion else { return }
+    motion = nil
+    stopTimer()
+    current.step(1)
+    current.done()
+  }
+
   func ensureTimer(tick: @escaping @MainActor @Sendable () -> Void) {
     guard timer == nil else { return }
     let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
@@ -64,6 +72,10 @@ import QuartzCore
   /// stands where it stopped, so no later layout takes it on to the landing.
   func finishMotion() {
     guard animation.isMoving else { return }
+    if arriving {
+      animation.completeMotion()
+      return
+    }
     let wasReturningHome = returningHome
     stopMotion()
     if wasReturningHome { latch() }
@@ -72,6 +84,7 @@ import QuartzCore
   }
 
   func stopMotion() {
+    if arriving { animation.completeMotion() }
     animation.cancelMotion()
     animation.stopTimer()
     returningHome = false

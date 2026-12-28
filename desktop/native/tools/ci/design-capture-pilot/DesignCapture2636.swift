@@ -36,6 +36,7 @@ extension G1SettingsJourneys {
     let target: CGRect
     let cue = TEPlaceCue()
     private var arrived = false
+    private var flight: (frame: CGRect, opacity: CGFloat, outlined: Bool)?
     private var source: CGImage?
     private var sourceFrame = CGRect.zero
     private var glanceWindow: TEGlanceWindow?
@@ -74,7 +75,7 @@ extension G1SettingsJourneys {
                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
-    private func picture(_ name: String, deckVisible: Bool = false, opacity: CGFloat? = nil) throws {
+    private func picture(_ name: String, deckVisible: Bool = false, inFlight: Bool = false) throws {
         let desktop = CGRect(x: target.minX - 48, y: target.minY - 48, width: target.width + 600,
                              height: max(target.height + 96, 760))
         let bitmap = try context(desktop.size)
@@ -97,11 +98,14 @@ extension G1SettingsJourneys {
             bitmap.setAlpha(1)
         }
         if deckVisible {
-            bitmap.setAlpha(opacity ?? panel.alphaValue)
-            bitmap.draw(deck, in: panel.frame)
+            let sample = inFlight ? flight : nil
+            bitmap.setAlpha(sample?.opacity ?? panel.alphaValue)
+            bitmap.draw(deck, in: sample?.frame ?? panel.frame)
             bitmap.setAlpha(1)
         }
-        if cue.outline != nil { bitmap.draw(try XCTUnwrap(outline), in: target) }
+        if inFlight ? flight?.outlined == true : cue.outline != nil {
+            bitmap.draw(try XCTUnwrap(outline), in: target)
+        }
         XCTAssertNil(pictures[name])
         pictures[name] = try XCTUnwrap(bitmap.makeImage())
     }
@@ -116,6 +120,14 @@ extension G1SettingsJourneys {
 
     private func release() {
         arrived = false
+        flight = nil
+        // Sample immediately after the controller applies both properties, before another tick can
+        // change either one. The window server's metadata can jump directly between the endpoints.
+        page.verificationArrivalFrame = { [weak self] window in
+            guard let self, self.flight == nil, window === self.panel, window.isVisible, window.windowNumber > 0,
+                  window.alphaValue > 0.15, window.alphaValue < 0.85 else { return }
+            self.flight = (window.frame, window.alphaValue, self.cue.outline != nil)
+        }
         cue.release { [weak self] arrival in
             guard let self, var arrival else { return }
             let finish = arrival.finished
@@ -128,53 +140,18 @@ extension G1SettingsJourneys {
         }
     }
 
-    /// The animator sets the window's destination. Read the opacity of the window actually on screen,
-    /// including on the fade-only path where there are no frame changes to observe.
-    private func presentedOpacity() -> CGFloat? {
-        guard panel.isVisible, panel.windowNumber > 0 else { return nil }
-        let id = CGWindowID(panel.windowNumber)
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .optionIncludingWindow], id) as? [[String: Any]]
-        guard let info = list?.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }),
-              (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true,
-              let alpha = info[kCGWindowAlpha as String] as? NSNumber else { return nil }
-        return CGFloat(alpha.doubleValue)
-    }
-
     private func arrival(_ name: String, reduced: Bool) async throws {
-        let start = ContinuousClock.now
-        var sample: CGFloat?
-        var visible = false
-        var displayed = false
-        var minimum: CGFloat = 1
-        var maximum: CGFloat = 0
-        var appKitIntermediate = false
-        var firstVisible: Duration?
-        var firstCompletion: Duration?
-        defer {
-            print("\(name) visible=\(visible) onScreen=\(displayed) alpha=\(minimum)...\(maximum) "
-                + "appKitIntermediate=\(appKitIntermediate) sampled=\(sample != nil) completed=\(arrived) "
-                + "firstVisible=\(String(describing: firstVisible)) firstCompletion=\(String(describing: firstCompletion))")
-        }
-        try await g1Wait("\(name) in flight") {
-            if self.arrived && firstCompletion == nil { firstCompletion = ContinuousClock.now - start }
-            if self.panel.isVisible && firstVisible == nil { firstVisible = ContinuousClock.now - start }
-            appKitIntermediate = appKitIntermediate || (self.panel.isVisible && self.panel.alphaValue > 0.15 && self.panel.alphaValue < 0.85)
-            visible = visible || self.panel.isVisible
-            guard let alpha = self.presentedOpacity() else { return false }
-            displayed = true
-            minimum = min(minimum, alpha)
-            maximum = max(maximum, alpha)
-            guard alpha > 0.15, alpha < 0.85 else { return false }
-            sample = alpha
-            return true
-        }
-        XCTAssertEqual(cue.outline != nil, reduced)
-        if reduced { XCTAssertEqual(panel.frame, target) }
-        else { XCTAssertGreaterThan(panel.frame.midX, target.midX) }
-        try picture(name, deckVisible: true, opacity: try XCTUnwrap(sample))
+        defer { page.verificationArrivalFrame = nil }
+        try await g1Wait("\(name) in flight") { self.flight != nil || self.arrived }
+        let sample = try XCTUnwrap(flight, "\(name) finished without an intermediate frame")
+        XCTAssertEqual(sample.outlined, reduced)
+        if reduced { XCTAssertEqual(sample.frame, target) }
+        else { XCTAssertGreaterThan(sample.frame.midX, target.midX) }
+        try picture(name, deckVisible: true, inFlight: true)
         try await g1Wait("the Deck settled") { self.arrived }
         XCTAssertNil(cue.outline)
         XCTAssertEqual(panel.frame, target)
+        XCTAssertEqual(panel.alphaValue, 1)
         try picture(name + "-settled", deckVisible: true)
         panel.orderOut(nil)
     }

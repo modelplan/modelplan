@@ -69,11 +69,42 @@ extension CockpitWindowController {
     return destination
   }
 
-  private func animateArrival(_ arrival: TEDeckArrival, in panel: NSWindow, to destination: CGRect, context: NSAnimationContext) {
-    context.duration = arrival.duration
-    context.timingFunction = arrival.reduced ? CAMediaTimingFunction(name: .linear)
-      : CAMediaTimingFunction(controlPoints: 0.3, 0.4, 0.15, 1)
-    if arrival.offset != .zero { panel.animator().setFrame(destination, display: true) }
+  /// Drive the visible panel and its shadow together. An animator proxy exposes the end value,
+  /// and starting the animation on an ordered-out panel can spend the entrance before it is visible.
+  private func animateArrival(_ arrival: TEDeckArrival, in panel: NSWindow, to destination: CGRect,
+                              done: @escaping @MainActor () -> Void) {
+    arriving = true
+    runMotion(arrival.duration, step: { [weak self, weak panel] time in
+      guard let panel else { return }
+      let progress = arrival.reduced ? time : Self.arrivalProgress(time)
+      if arrival.offset != .zero {
+        panel.setFrameOrigin(CGPoint(x: destination.minX + arrival.offset.x * (1 - progress),
+                                     y: destination.minY + arrival.offset.y * (1 - progress)))
+      }
+      panel.alphaValue = progress
+      #if MODELPLAN_TEST_ONLY_SPI
+      self?.verificationArrivalFrame?(panel)
+      #endif
+    }, done: { [weak self] in
+      self?.arriving = false
+      arrival.finished?()
+      done()
+    })
+  }
+
+  /// The approved open curve (.3, .4, .15, 1). Solve the time axis before reading the opacity axis.
+  static func arrivalProgress(_ time: CGFloat) -> CGFloat {
+    guard time > 0, time < 1 else { return time }
+    func axis(_ first: CGFloat, _ second: CGFloat, _ t: CGFloat) -> CGFloat {
+      let u = 1 - t
+      return 3 * first * t * u * u + 3 * second * t * t * u + t * t * t
+    }
+    var low: CGFloat = 0, high: CGFloat = 1
+    for _ in 0..<24 {
+      let mid = (low + high) / 2
+      if axis(0.3, 0.15, mid) < time { low = mid } else { high = mid }
+    }
+    return axis(0.4, 1, (low + high) / 2)
   }
 
   public func prewarm() {
@@ -83,6 +114,7 @@ extension CockpitWindowController {
   public func open() {
     // P2-50 rule 3: an open that waits for the kept page's clear keeps Glance's frame for then.
     if freezeInProgress { reopenAfterFreeze = true; reopenGlance = shellSession.nextGlance; return }
+    if arriving { animation.completeMotion() }
     let arrival = usesTE ? shellSession.nextArrival : nil
     shellSession.nextArrival = nil
     // G3-123: an open during a running entrance (fade) continues that transition's clock.
@@ -137,19 +169,20 @@ extension CockpitWindowController {
         fadeEntranceTimingCount += 1
         let fade = fadeEntranceTimingCount
         fadeEntranceTiming = fade
-        NSAnimationContext.runAnimationGroup({ context in
-          if let arrival { animateArrival(arrival, in: panel, to: destination, context: context) }
-          else { context.duration = Self.openFade }
-          Self.animateOpacity(of: panel, to: 1)
-        }, completionHandler: { [weak self] in
-          Task { @MainActor in
-            arrival?.finished?()
-            guard let self else { return }
-            if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
-            guard self.closeTask == nil, !self.ending else { return }
-            self.timing(self.transitionTiming.openStage("animation-complete"))
-          }
-        })
+        let complete: @MainActor () -> Void = { [weak self] in
+          guard let self else { return }
+          if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
+          guard self.closeTask == nil, !self.ending else { return }
+          self.timing(self.transitionTiming.openStage("animation-complete"))
+        }
+        if let arrival {
+          animateArrival(arrival, in: panel, to: destination, done: complete)
+        } else {
+          NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.openFade
+            Self.animateOpacity(of: panel, to: 1)
+          }, completionHandler: { Task { @MainActor in complete() } })
+        }
       } else {
         timing(transitionTiming.openStage("animation-complete"))
       }
@@ -183,23 +216,23 @@ extension CockpitWindowController {
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
     if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
     if let arrival, !wasClosing {
+      finishMotion()
       let destination = beginArrival(arrival, in: panel)
       panel.alphaValue = 0
-      NSAnimationContext.runAnimationGroup({ context in
-        animateArrival(arrival, in: panel, to: destination, context: context)
-        Self.animateOpacity(of: panel, to: 1)
-      }, completionHandler: {
-        Task { @MainActor in arrival.finished?() }
-      })
-    } else if arrival == nil { panel.alphaValue = 1 }
-    else { arrival?.finished?() }
-    // b9-owner-81: every open path (cold or shown, attached or detached) activates the app before ordering front.
-    bringToFront(panel)
+      bringToFront(panel)
+      animateArrival(arrival, in: panel, to: destination) { [weak self] in
+        guard let self, !self.ending else { return }
+        self.timing(self.transitionTiming.openStage("animation-complete"))
+      }
+    } else {
+      if arrival == nil { panel.alphaValue = 1 }
+      else { arrival?.finished?() }
+      bringToFront(panel)
+    }
     timing(transitionTiming.openStage("window-visible"))
-    // A re-open during the fade-in sets full alpha above, which ends that entrance now (its own completion is then a
-    // duplicate and dropped); the stage still counts from the first click.
+    // A new arrival reports completion from the last tick, after the panel has reached its place.
     fadeEntranceTiming = nil
-    timing(transitionTiming.openStage("animation-complete"))
+    if !arriving { timing(transitionTiming.openStage("animation-complete")) }
     applyPresentationTraits()
     // A panel grown from Glance may have left a detached place: the Dock presence follows it back.
     if shellSession.detached || regrown || moved { onPresenceChanged?(shellSession.detached) }

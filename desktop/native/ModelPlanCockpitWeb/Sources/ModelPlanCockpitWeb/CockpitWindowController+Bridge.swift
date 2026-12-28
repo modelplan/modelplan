@@ -288,7 +288,7 @@ extension CockpitWindowController {
     if value.reduceMotion {
       if closeTask != nil { discard(); return }
       // Audit A-6: only a shown cockpit goes to full opacity; a prewarmed page (warm-painting at alpha 0) stays hidden.
-      if shown { window?.alphaValue = 1 }
+      if shown && !arriving { window?.alphaValue = 1 }
     }
     // Settings "Cockpit size" applies live to an open cockpit; the relayout publishes the appearance.
     if resized, window != nil { applyLayout() } else { publishAppearance() }

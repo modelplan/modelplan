@@ -107,6 +107,7 @@ extension CockpitWindowController {
   }
 
   func applyLayout(animated: Bool = false) {
+    if arriving { animation.completeMotion() }
     guard closeTask == nil, let window, let (fit, frame) = placement() else { return }
     layout = fit
     standsOn = windowLayout.display(holding: frame)
