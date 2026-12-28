@@ -150,14 +150,22 @@ const DefaultBalanceBasis = BasisSinceTopUp
 type DeepSeekMark struct {
 	Peak  float64   `json:"peak"`
 	SetAt time.Time `json:"setAt"`
+	Last  *float64  `json:"last,omitempty"`
 }
 
-// AdvanceDeepSeekMark: a first sight and a rise (a top-up) both set the mark; anything else leaves it.
+// A rise since the last reading sets a new peak, even below the previous peak.
 func AdvanceDeepSeekMark(mark *DeepSeekMark, balance float64, now time.Time) DeepSeekMark {
-	if mark == nil || balance > mark.Peak {
-		return DeepSeekMark{Peak: math.Max(balance, 0), SetAt: now.UTC()}
+	next := DeepSeekMark{Peak: math.Max(balance, 0), SetAt: now.UTC(), Last: &balance}
+	if mark != nil {
+		last := mark.Peak // Marks written before the last reading was stored.
+		if mark.Last != nil {
+			last = *mark.Last
+		}
+		if balance <= last {
+			next.Peak, next.SetAt = mark.Peak, mark.SetAt
+		}
 	}
-	return *mark
+	return next
 }
 
 // DeepSeekUsedFraction: how much of the peak is gone, nil when there is no denominator (peak 0 is an
@@ -178,7 +186,7 @@ type balanceMarks struct {
 	Marks map[string]DeepSeekMark `json:"marks"`
 }
 
-// advanceBalanceMarks advances the reading's currency mark and sets Credits.Peak/PeakSince. Marks of another key
+// advanceBalanceMarks advances each reported currency and sets Credits.Peak/PeakSince for the chosen wallet. Marks of another key
 // (a different reference) are dropped, never carried. Without a reference (identity off) no mark is kept and the
 // reading has no peak. Only balances and times are kept, never the key.
 func advanceBalanceMarks(prev *balanceMarks, ref string, c *Credits, now time.Time) *balanceMarks {
@@ -194,12 +202,20 @@ func advanceBalanceMarks(prev *balanceMarks, ref string, c *Credits, now time.Ti
 			next.Marks[cur] = m
 		}
 	}
-	var old *DeepSeekMark
-	if m, ok := next.Marks[c.Currency]; ok {
-		old = &m
+	advance := func(currency string, balance float64) {
+		var old *DeepSeekMark
+		if m, ok := next.Marks[currency]; ok {
+			old = &m
+		}
+		next.Marks[currency] = AdvanceDeepSeekMark(old, balance, now)
 	}
-	mark := AdvanceDeepSeekMark(old, *c.Balance, now)
-	next.Marks[c.Currency] = mark
+	for _, wallet := range c.Wallets {
+		if wallet.Currency != c.Currency {
+			advance(wallet.Currency, wallet.Balance)
+		}
+	}
+	advance(c.Currency, *c.Balance)
+	mark := next.Marks[c.Currency]
 	peak, since := mark.Peak, mark.SetAt
 	c.Peak, c.PeakSince = &peak, &since
 	return next

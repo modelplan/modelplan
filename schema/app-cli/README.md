@@ -438,6 +438,10 @@ records a look and replans queued reads under the usual limits. Widget queries,
 previews and background updates omit this field. The client asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
+For a live query, optional `glanceExpiries` gives successive Glance pictures in
+time order. At each entry's `at`, use its `glance` until the next entry or a new
+answer, even during a pending query. These pictures change expired readings
+and their conclusions. A countdown alone only calls for another query.
 A Glance row has two quotas, `short` (five hours) and `long` (the week or the
 month, whichever blocks first), under the titles in `columns`; `value` to `bar`
 repeat the main one. ZCode's MCP call count is in none of them. `rangeDays` is

@@ -162,7 +162,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   // Imports and background reviews have no listed session: without a session count the label names records.
   const unboundLabel = (n: number, atLeast = false) => {
     if (!n) return words.unboundHistory;
-    const label = atLeast ? words.unboundAtLeast : n === 1 ? words.unboundOne : words.unboundCount;
+    if (atLeast) return words.unboundAtLeast(n);
+    const label = n === 1 ? words.unboundOne : words.unboundCount;
     return label.replace('{n}', String(n));
   };
   const group = selected && unbound.length ? {

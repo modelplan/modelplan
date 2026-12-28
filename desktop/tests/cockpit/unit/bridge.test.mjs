@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
+import { summaryText } from '../../../cockpit/.tmp/compiled/src/display/messages.js';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { reminderUnreadIDs } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
@@ -50,6 +51,23 @@ test('real Go cockpit encoding is the typed display input, ready once',()=>{
   const data=capture();assert.equal(f.bridge.receive(f.send('display',{data}),source),true);
   assert.deepEqual(f.retained(),data);assert.notEqual(f.retained(),data);
   assert.equal(f.bridge.state,'ready');
+});
+test('a newer summary key keeps the entire display and its delivered bilingual summary',()=>{
+  const f=fixture(),data=capture();
+  data.summaryMessage={key:'summary.new',args:{}};
+  assert.equal(f.bridge.receive(f.send('display',{data}),source),true);
+  assert.deepEqual(f.retained().projection,data.projection);
+  assert.deepEqual(f.retained().subscriptions,data.subscriptions);
+  assert.deepEqual(summaryText(f.retained()),data.projection.rowsSummary.text);
+});
+test('a newer summary key still requires a valid message and display',()=>{
+  const f=fixture(),data=capture();
+  for(const summaryMessage of [
+    {key:42,args:{}},{key:'summary.new'},{key:'summary.new',args:null},
+    {key:'summary.new',args:{tools:{en:'missing translation'}}},{key:'summary.new',args:{},extra:true},
+  ])assert.equal(f.bridge.receive(f.send('display',{data:{...data,summaryMessage}}),source),false);
+  assert.equal(f.bridge.receive(f.send('display',{data:{...data,summaryMessage:{key:'summary.new',args:{}},extra:true}}),source),false);
+  assert.equal(f.retained(),null);
 });
 test('unknown, malformed, over-limit and unauthorized bridge messages have no effects',()=>{
   const f=fixture(),before=f.calls.length,base=JSON.parse(f.send('display',{data:capture()}));

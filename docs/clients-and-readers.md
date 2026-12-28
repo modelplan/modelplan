@@ -1,17 +1,17 @@
 # Clients, readers and updates
 
-Owner decisions, 2026-10-27. This is the reference for how the Mac App, the plugins, the Skill and the CLI fit together; how a tool's usage is detected and read; and how detection, CodexBar and the CLI itself are kept current. Anything not decided here stays as it is.
+The Mac App, plugins, Skill and CLI use the same engine. This guide covers detection, permissions, usage reads and updates.
 
 ## 1. Roles
 
 | Surface | Role | Who it is for | Owns | Never |
 |---|---|---|---|---|
 | **CLI** (`modelplan`) | The single data engine | Everyone, usually without knowing it; terminal and Linux users directly | Verified publication sync, tool detection, quota readers, history, advice, consent records | A UI of its own beyond the terminal |
-| **Mac App** | A dashboard for people | Mac users who want quota at a glance outside any agent | Dock, cockpit, notifications, Settings, the first-run consent screen, one-click plugin install | Reading quota or computing advice itself: it asks its bundled CLI |
+| **Mac App** | A dashboard for people | Mac users who want quota at a glance outside any agent | Dock, cockpit, notifications, Settings, consent, Keychain access and plugin install | Reading quota or computing advice itself |
 | **Plugins** (Claude Code, Codex) | Automatic in-agent help | People who use Claude Code or Codex | Prompt-time hints and the task-start brief (hooks), slash commands, Codex's panel; bundle the Skill and fetch the pinned CLI | Duplicating CLI logic; the Codex panel is feature-frozen |
 | **Skill** (`model-plan`) | The playbook an agent follows | Any coding agent; also the light option for people who do not want hooks | How to answer model/effort questions and how to call the CLI | Installing anything without asking once |
 
-**The ladder:** Skill (public data only) → Skill + CLI (your own quota, when asked) → plugin (automatic). The App sits alongside any rung. Public pages lead with three entries: App, plugins, Skill. The standalone CLI is "Advanced".
+The Skill can use public data alone or ask the CLI for personal quota. Plugins provide automatic hints. The App works independently of both.
 
 **Who installs the CLI:** plugins fetch their pinned copy; the App bundles one; the Skill asks once and then runs `scripts/install-cli.sh` (pinned version, SHA-256 checked, into `~/.local/bin`). GitHub Releases remain the distribution source for all of them.
 
@@ -19,22 +19,23 @@ Owner decisions, 2026-10-27. This is the reference for how the Mac App, the plug
 
 A machine may hold the plugin's copy (`~/.cache/modelplan-cli/<version>/`), the App's bundled copy, and a standalone copy. They share one data directory (cache, consent, readings, history).
 
-- Every shared file carries a schema version. Changes are additive, and readers ignore unknown fields, so an older copy never breaks on a newer copy's files and the other way round.
-- Exception, planned in [foundation v2](architecture/foundation-v2.md): a change in what a store *means* (per-scope consent) cannot be additive. Consent moves to schema 2, which shipped copies reject: they read readers off and never write it.
-- One refresh lock per provider. Whichever process holds it calls the provider; the others read the cache. At most one read per provider every 5 minutes (section 4), with backoff on errors.
+- Consent uses schema 2. On the first writable load of schema 1 the engine locks the store, saves the original bytes in `consent.v1.bak`, assigns a new store epoch and maps tool decisions to the scopes they covered. Receipts move under that epoch. The backup grants no access. Schema 1 clients reject schema 2.
+- CLI copies share reader locks, cached readings and request budgets. The usual five-minute interval has exceptions, including Codex's first retries (section 4).
 - A copy managed by a plugin or by the App never updates itself; its owner updates it (section 6).
 
 ## 3. Detection and consent
 
-1. `modelplan detect` lists the tools found on this machine from the **detector catalogue** (section 5). It reads presence only: app bundle IDs, config/credential *paths*, Keychain item *names*, CLI presence. No credential is read and no network call is made.
-2. **One consent** covers every detected tool. The App's first-run page, or `modelplan connect --detected` in a terminal or agent, lists the detected tools pre-checked. For each tool it shows where the reading comes from, which provider host receives the tool's own credential, and whether CodexBar reads it. One confirmation enables all checked tools.
-3. A tool detected later is offered on its own: an App badge or a one-line CLI hint. Earlier choices are never re-asked.
-4. `modelplan disconnect <tool|--all>` and the App's "Forget readings" revoke consent and delete that tool's cached readings.
+1. `modelplan detect` checks local presence using the cached or built-in catalogue (section 5). For OpenCode Go it can query `opencode.db` read-only for an active `opencode-go` row or scan up to 64 KiB of `auth.json` for that top-level key. It selects no credential column, skips JSON values and makes no network call.
+2. Permissions apply to each read scope across the App, plugins and CLI copies on this user account. Automatic mode can read default scopes without asking. Other routes require a grant. See section 4 for the defaults and destinations.
+3. The App offers choices by scope. `modelplan connect --detected` offers available tools together for confirmation. Browser sessions require a separate choice per provider.
+4. `modelplan disconnect <tool|--all>` revokes access and removes ModelPlan's cached readings and local history for each tool. The tool's own files stay intact.
 
-### App–CLI contract
+### App–engine contract
+
+The App starts one bundled `modelplan app-server` and uses [JSON-RPC over stdio](../schema/app-cli/app-server.md). The engine schedules reads and sends rows to the App. The commands below serve CLI clients.
 
 The [command inventory, behavior contract and generation instructions](../schema/app-cli/README.md)
-cover every app helper invocation, plus `connections` and `doctor readers` diagnostics.
+cover CLI commands including `connections` and `doctor readers`.
 The [JSON Schemas](../schema/app-cli/) distinguish machine values from display text,
 exit behavior, background work and reader floors. Desktop and publication schemas
 reference the frozen v1 contracts rather than introducing a parallel wire format.
@@ -59,23 +60,28 @@ existing command returns `instructions` (exit 0) for a missing host and `failed`
 host-present manual-step error is also `failed`. App installer decoder tests
 must load these captures and use the manifest exit codes rather than inventing
 a separate success/failure shape. The app owner wires the confirmed Settings
-action separately; this contract addition changes no install behavior.
+action through the engine.
 
 插件安装接口同样使用真实 CLI 合成样例；缺少宿主并非失败状态，宿主命令失败可保留
 已完成步骤。App 授权操作与解码测试须采用同一契约。
 
-### App consent API
+### CLI consent API
 
-`modelplan consent --json` is a cache-only, presence-only read. It returns
-`generation`, integer `consentTextVersion`, effective `mode`
-(`automatic|passive|off`), `consentText: {"en": "…", "zh": "…"}`, and detected
-`tools`. Each tool includes `id`, `displayName`, `accessClass`
+`modelplan consent --json` reads the store and checks local presence, including
+the OpenCode Go entry check above. It starts no reader or network request.
+Loading a v1 store can write the migration. On a fresh home, run
+`modelplan consent init --json` to establish an epoch before granting access.
+The read returns `storeEpoch`, `generation`, integer `consentTextVersion`, effective `mode`
+(`automatic|passive|off`), `consentText: {"en": "…", "zh": "…"}`, and
+`tools` for detected or previously recorded tools. Use `scopes` for each route's
+detection, saved decision, default selection, cleanup status and applicable
+Keychain choice. Each tool includes `id`, `displayName`, `accessClass`
 (`standard|browser-session|not-read`), `detected`, saved `allowed`, catalogue
 `backend` and `readerId`, Keychain consent `keychain` (`allowed|denied|unset`), and provider
-`hosts` and structured `hostDetails`. Show the returned text and hosts before submitting consent. Detection
-does not establish a login, and saved permission does not override privacy or a
-catalogue kill switch. No credentials, network, processes or cache writes are
-used by this read.
+`hosts` and structured `hostDetails`. Show the consent text and all destinations
+before granting access. The tool labels omit Gemini's token endpoint and ZCode's
+billing and reset host (section 4). Detection alone cannot establish a login.
+Privacy settings and catalogue blocks still apply.
 
 Each tool always includes both fields, with this exact schema:
 
@@ -91,168 +97,142 @@ context, or the empty string. For example, Codex returns
 `"https://chatgpt.com (Codex runtime)"` label. Local-only, loopback and unknown
 destinations have `hostDetails: []`; their descriptions remain in `hosts`.
 The field is display metadata, never a URL or an instruction to contact a host.
-New grant responses use the same shape. Replaying a receipt from an older CLI
-returns its original response, which may lack `hostDetails`; use a fresh read
-for the current schema.
+Legacy tool grants return tool rows. Scoped grants return a receipt. Use a
+fresh read for current host details.
 
 `hostDetails` 将裸 DNS 主机名和说明分开，保留原有 `hosts` 展示字符串；本机记录、
-回环或未知目的地返回空数组。新授权响应包含相同字段，旧回执重放保持原始响应。
+回环或未知目的地返回空数组。按范围授权返回回执，重新读取可获取当前主机信息。
 
-After consent, an online `desktop --json` poll schedules admitted native readers
-that are due, including an immediate first attempt when no reader attempt exists.
-It returns cached data while one detached `connections refresh --quiet --scheduled`
-worker fills the caches; a following poll shows completed readings. A kernel lock
-inherited by that worker prevents concurrent polls from stacking native children
-and releases automatically on exit or termination. The worker rechecks due state
-and waits through reader-admission contention (for example, a Codex runtime
-refresh), without retrying an already attempted provider request. It uses the
-existing provider floors, budgets, generation fences and non-interactive
-Keychain policy (about two seconds per Keychain attempt). `--offline` and
-`--read-only` never schedule a refresh. Quota/advice and online hooks share this
-scheduler. JSON Codex grants also permit its separate runtime account refresh.
+An online `desktop --json` call returns a snapshot and can schedule due Codex,
+native reader, CodexBar and publication refreshes in the background. `--offline` and
+`--read-only` suppress scheduling. The App uses its engine's scheduler.
 
 `modelplan consent grant --json` accepts one JSON object on stdin (at most 64 KiB):
 
 ```json
-{"requestId":"d91cd465-a255-4bd4-bfed-47ddab82f682","expectGeneration":0,"consentTextVersion":2,"allow":["claude","codex"],"deny":[],"keychain":{"claude":"allow"}}
+{"requestId":"d91cd465-a255-4bd4-bfed-47ddab82f682","expectStoreEpoch":"0123456789abcdef0123456789abcdef","expectGeneration":0,"consentTextVersion":2,"allow":["claude.account_usage.saved_login","codex.runtime_usage"],"deny":[],"keychain":{"claude.account_usage.saved_login":"allow"}}
 ```
 
-Copy both version fields from the read response; do not hardcode the example.
-The command atomically applies all listed decisions and increments generation
-once. Omitted tools keep their records. Success returns
-`{"ok":true,"requestId":"…","generation":1,"tools":[…]}` with the same tool
-shape as the read. Repeating the same UUID and request returns the saved result
-without writing, even after a later decision; changed contents with that UUID
-fail with `request_id_conflict`. Receipts, pending Forget obligations and
-Keychain restrictions survive writes by pre-API CLI copies sharing schema 1.
-Retained receipts share the consent file's
-256 KiB bound; a full file rejects a new transaction without changing grants.
+Copy `storeEpoch` into `expectStoreEpoch`, `generation` into `expectGeneration`
+and `consentTextVersion` from the read. Use a fresh UUID per decision. The CLI
+commits the listed scopes together and increments generation once. A successful
+receipt includes `requestId`, `storeEpoch`, `committed: true`,
+`committedGeneration` and `code: "ok"`. Repeating the same request in the same
+epoch replays a retained receipt. Changed contents with that UUID fail with
+`request_mismatch`.
 
 Failures use JSON `{"ok":false,"error":"…"}` and a nonzero exit status.
-`stale_generation` and `stale_consent_text` change no permissions: reread and
-show the current text before a new request. Unknown or undetected IDs fail the
-whole transaction with `unknown_tool`. Only standard routes can be allowed;
-browser sessions require their separate advanced action. Disabled readers fail
-with `readers_off`, including `MODELPLAN_READERS=off`; passive settings remain
-restrictive. Keychain entries must name a listed decision and use `allow|deny`.
-Only the native Claude route uses this permission; choices for other routes fail
-atomically with `keychain_not_supported`, and their readback stays `unset`.
-Readback and production share the same consent policy: legacy `connect` grants
-include Keychain permission and report `allowed`; passive/off or source Deny
-reports `denied`. New API grants default to `unset` and cannot use Keychain
-until allowed. Omitting a choice preserves existing permission. Recording a
-choice never prompts. Existing source Deny and local-source opt-outs remain in
-force.
-On macOS, an allowed native Claude grant with Keychain unset includes `notice` and
-`nextStep: "Allow Keychain for Claude Code in Settings"`. A refresh that needs
-Keychain reports the same cause/action; a file-based login still works without
-Keychain permission. Linux keeps the saved-login notice and omits the macOS
-Keychain remedy from consent readback. Omitting `--json` prints command usage
-on stderr.
+`consent_stale`, `stale_generation` and `stale_consent_text` require a fresh
+read and review. Scoped allows require a detected native tool. Unknown scopes
+fail with `unknown_scope`, undetected tools with `unknown_tool` and off mode
+with `readers_off`. The legacy tool-ID form uses `request_id_conflict`
+and returns `ok`, `generation` and `tools`.
 
-Denials revoke first and perform the same scoped Forget cleanup as disconnect,
-retaining request gates, identities and other tools. If cleanup cannot finish,
-the durable response is `cleanup_pending` with the committed `generation` and
-`pendingForget` IDs; permissions remain revoked. Cookie-cache obligations also
-stay pending because this API never starts a helper that could prompt Keychain.
-Use the explicit `disconnect <tool>` / advanced Forget action to retry cleanup;
-replaying the request returns its original receipt. New production paths admit
-the new generation, and old in-flight reads fail their `StillValid` fence.
+Use `keychain` on the saved-login scope for Claude Code or ZCode
+(`zai.account_usage.saved_login`). A new choice defaults to `unset`.
+Omitting it preserves a recorded choice. Put the scope in `allow` to grant
+Keychain access. The legacy tool form supports only Claude for Keychain.
+The App can request a foreground read after a grant. A file-based Claude
+login works without Keychain access.
 
-应用使用 `consent --json` 显示返回的中英文授权原文及服务商主机，再以同一文本版本和
-generation 提交 `consent grant --json`。请求以 UUID 幂等，标准授权不包含浏览器会话，
-只记录钥匙串选择、不触发提示；拒绝先撤销权限，未完成的清理以 `cleanup_pending`
-返回并保留义务，可通过显式断开操作重试。隐私限制、拒绝状态及停用开关始终有效。
+Codex saved-login access depends on `codex.runtime_usage`. Gemini token
+refresh depends on `gemini.account_usage.saved_login`. Grant each extension
+alone. Revoking its prerequisite stops the dependent read.
+
+`deny` and `forget` revoke before cleanup. Withdrawing `local_history` erases
+that tool's local history, including derived usage and speed records. The
+App's `stopHistory` action stops new reads and keeps saved usage. Forget also
+requests erasure of the scope's identity records. Shared request budgets
+survive. A `cleanup_pending` receipt lists unfinished scopes in `cleanupPending`.
+Retry with `modelplan consent cleanup --json`. For a pending browser cookie
+clear, use explicit disconnect. Replaying a receipt does no cleanup.
+
+CLI 使用 `consent --json` 读取授权文本、主机和各读取范围的状态。提交
+`consent grant --json` 时，复制 `storeEpoch` 到 `expectStoreEpoch`、
+`generation` 到 `expectGeneration`，并传入 `consentTextVersion`。
+同一存储周期内可用原 UUID 重放已保留的回执。浏览器会话须单独授权。
+撤销本地历史权限会清除该工具的本地历史。应用的 `stopHistory` 只停止新读取。
+清理未完成时返回 `cleanup_pending`，权限仍已撤销。
 
 ## 4. Readers
 
-**Head providers, native** (ours): Claude Code, Codex (desktop app, CLI, IDE), ZCode / GLM, Cursor (including The X Subscription's shared pool), Grok Build, GitHub Copilot, Gemini CLI.
+**Native readers** include Claude Code, Codex, ZCode / GLM, Cursor, Grok Build, GitHub Copilot, Gemini CLI, Kimi Code, Kiro, Antigravity, MiniMax, DeepSeek and OpenCode Go.
 
-**Long tail:** every other provider CodexBar supports is read through the **bundled CodexBar CLI**. It is fetched at a pinned version with a SHA-256 check, under its MIT licence notice, and the user never installs it. It runs only for detected tools that have no native reader, under the same consent, which names CodexBar, and only for providers whose CodexBar path is **audited** at the pinned version: no token refresh, no copy or cache of the tool's credentials, no launching the provider's CLI, no inference. Unaudited providers show "not yet supported". (CodexBar 0.81.0 refreshes some providers' tokens, launches provider CLIs and caches credentials in its own Keychain item, so the audit is per provider.)
+**CodexBar CLI:** the engine can download the pinned release and check its SHA-256. The bridge lists Copilot, Cursor, Z.ai, Kiro and OpenCode Go. It runs one enabled provider per call, normally at least ten minutes apart. ModelPlan's `observed/codexbar.json` keeps sanitised readings, timestamps, status, source, plan, windows and any local subscription reference. It excludes credentials, raw account IDs and errors naming local paths.
 
-**CodexBar access classes** (owner-approved 2026-10-27), recorded per provider in the catalogue:
-- **Standard:** the tool's own local login or CLI, no token refresh. CodexBar runs with `CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1` (no credential cache, no Chromium cookie decryption) **and** cookie source `off` for every provider, because Firefox cookies are plaintext and Safari's are readable with Full Disk Access, neither needing the Keychain. Included in the one-click consent.
-- **Browser session (advanced):** providers readable only from a browser sign-in (about 50 at 0.81.0, e.g. Windsurf, Devin, Augment, Qoder, Trae CN, Perplexity, Manus, Mistral). Off by default and never in the one-click consent. The user turns each one on separately; the explanation says macOS will ask for the browser's "Safe Storage" key, which unlocks that browser's saved sign-ins, and that CodexBar keeps the session cookie in its own Keychain item. "Forget readings" also clears that cookie cache. Background refreshes never trigger a Keychain prompt; only a user action may, and a denial is not re-asked for six hours (CodexBar's own policy).
-- **Not read:** providers whose CodexBar path refreshes tokens (e.g. Antigravity, Factory, StepFun, Vertex AI); head providers use our native readers instead. API-key-only platforms are not offered.
+**CodexBar access classes** are recorded per provider in the catalogue.
+- **Standard:** audited local login or read-only CLI, with no token refresh. ModelPlan sets `CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1` and turns cookie import off.
+- **Browser session:** off by default. Use `modelplan connect <provider> --browser-session` for separate consent. macOS may ask for the browser's Safe Storage key, which unlocks saved sign-ins. CodexBar keeps the session cookie in its own Keychain item. Explicit disconnect requests removal of that cache.
+- **Not read:** unaudited, unknown or blocked routes cannot run.
 
-**Where users choose:** the first-run page lists the tools detected from local signals in two groups: standard (pre-checked) and browser session (advanced, unchecked, with a one-line note; checking one shows the full explanation). Settings → Subscriptions has a per-subscription reading-source switch, and "Add subscription" for web-only services with no local signal. Detection never scans browser data.
+**Automatic mode** admits undecided local history (except `opencode.local_history`), runtime usage, Claude Code and Codex saved logins, and the GLM key in ZCode's provider file without a confirmation. A refusal or a reset requiring fresh consent blocks these defaults. ZCode's QR sign-in, the OpenCode credential store, Gemini refresh and Keychain access require separate choices. Detection never scans browser data.
 
 **Routing**, per provider, from the catalogue: `preferred: native | codexbar | off`.
 
-- **Native first; CodexBar fallback only through an audited path.** Head providers follow the same audit as the long tail: fallback is allowed for a provider only when CodexBar's path for it is in the standard class (no token refresh). At 0.81.0 CodexBar's Claude, Codex, Gemini and Grok paths refresh tokens and Copilot uses CodexBar's own GitHub login, so those have no fallback; Cursor's local-app path may qualify after the audit. Without an eligible path, a native reader that fails on an upstream change shows "temporarily unavailable" until our fix ships.
-- **Remote switch.** Flipping `preferred` in the catalogue moves every user within hours, for example to an audited CodexBar path while our fix ships. `off` is the kill switch if a provider must stop being read.
-- **One reading per subscription.** Identities are keyed hashes, so a subscription reached through several tools (Codex app/CLI/IDE; Grok and Cursor on The X Subscription) is shown once, from one reader, with the source in the details.
+- **Route selection.** CodexBar requires an enabled connection, an audited access class and `preferred: codexbar`. Native failures trigger no automatic fallback. `off` blocks the route.
+- **Account identity.** Cursor and Grok Build have no verified common seat ID for The X Subscription. Their references stay separate and their readings are never summed, even when usage or reset times match.
 
-**Safeguards, all readers:**
-- Never refresh, rewrite, copy or move another tool's credentials. An expired login is reported as "open <tool> to refresh".
+**Safeguards**
+- Never rewrite another tool's credentials. For an expired login, open the tool to refresh it. Gemini's separately authorised exchange below keeps the new access token in memory only.
 - Never call inference or consume reset credits.
-- One **read** per provider every 5 minutes or more. A read is a fixed, documented set of at most two requests (for example Claude usage + profile, Cursor plan info + period usage, Gemini project + quota); stable metadata is cached for up to 24 hours, so most reads are one request.
-- Never print or store secret values; store only sanitised readings and keyed-hash identities.
-- Tell the user, in the consent text and the privacy page, that a tool's credential is sent to that tool's own provider to authenticate.
-- On macOS, read Keychain items through `/usr/bin/security`. "Always Allow" then attaches to Apple's stable binary rather than to each new ad-hoc-signed CLI build, so updates do not re-prompt. This applies to our own readers; the pinned, stably signed CodexBar binary may use its own Keychain access.
+- Keep sign-in secrets out of logs, output and caches. Store sanitised readings and keyed references.
+- Disclose every destination before sending a credential to authenticate a usage request.
+- On macOS the App uses Security.framework under its own identity to read Claude Code's `Claude Code-credentials` or ZCode 3.19+'s `ZCode Credential Encryption` key for the encrypted store. Each requires its own saved-login and Keychain permissions. The engine receives the result in memory. A standalone CLI cannot read these items.
 - Launching a provider's CLI is allowed only for an audited read-only command that consumes no quota (for example `copilot --headless … account.getQuota`).
 
-**No prerequisite installs (owner, firm):** nothing may require the plugin or the Claude Code status line. Claude Code's current model, effort and Fast state are read passively from its own local session records, the same way Codex rollouts are read. The status line and plugin hooks are optional extra sources only.
+**Local sessions:** Claude Code's model, effort and Fast state come from its local records. The status line and plugin hooks are optional sources.
 
-Codex needs no credential: `codex app-server` reports the account's windows (`quota --refresh-account`). The App runs that refresh on start, on resume and every 5 minutes while a Dock or cockpit is visible.
+**Native HTTP requests** are pinned by scope. A read uses at most two usage requests, or three requests for Gemini with token refresh. No stage repeats. Cached metadata can skip a request.
+
+| Route | Hosts | Requests |
+|---|---|---|
+| Claude Code | `api.anthropic.com` | 2, profile and usage |
+| Codex saved login | `chatgpt.com` | 2, usage and reset credits |
+| Cursor | `cursor.com`, `api2.cursor.sh` | 2, plan and period usage respectively |
+| Grok Build | `cli-chat-proxy.grok.com` | 2, billing and models |
+| Gemini CLI | `cloudcode-pa.googleapis.com` | 2, project and quota |
+| Gemini token refresh | `oauth2.googleapis.com` | 1 additional exchange of the saved refresh token for a new access token |
+| Kimi Code | `api.kimi.com` for saved login, that host or `api.kimi.ai` for a key | 2 for login (usage and models), 1 for a key |
+| GLM key | `api.z.ai` or `open.bigmodel.cn` | 1 quota request |
+| ZCode sign-in | `api.z.ai` or `open.bigmodel.cn` for quota, `zcode.z.ai` for z.ai accounts only | 1 balance or quota request, plus up to 1 reset status request after quota |
+| MiniMax | `api.minimax.io` or `api.minimaxi.com` | 2 on the same regional host |
+| DeepSeek | `api.deepseek.com` | 1 balance request |
+| OpenCode Go | `opencode.ai` | 1 usage request with the configured key or separately authorised store entry |
+
+**Codex timing.** The local `codex app-server` can report account windows without handing ModelPlan a credential. `quota --refresh-account` uses the account reader. Its normal interval is five minutes. Before the first success, the first three failures allow retries after 20 seconds, one minute and five minutes. The ordinary failure wait is 30 minutes. Transient failures use five, ten, twenty and then thirty minutes.
 
 ## 5. The detector catalogue (data, not code)
 
-The catalogue is a new section of the signed public publication. The CLI already fetches the publication every 10 minutes with jitter: a pointer with an ETag, then an immutable manifest, then content-addressed components, each verified before the cache switches, all behind Cloudflare.
+The CLI normally checks the public pointer after ten minutes plus jitter, or after three minutes during a pending reset announcement. It uses the cached ETag only with a verified copy. Before switching, it checks the manifest's SHA-256 against the pointer, recomputes the publication ID and validates the graph. It checks the client component's SHA-256, size, schema and dependencies against the manifest and parses it. These checks establish consistency with the pointer.
 
-- **`detectors[]`:** provider id, display name, signals (whitelisted types only: `bundleId`, `path` within a documented home-relative set, `keychainItem` name, `command` presence), the reader id, `preferred`, and the minimum CLI version.
-- **`codexbar`:** version plus per-platform SHA-256. This replaces the pin compiled into the CLI, so a tested CodexBar upgrade reaches users without a CLI release. A checksum mismatch keeps the last good binary.
-- **`cli`:** latest version plus per-platform SHA-256 (section 6).
+The client component supplies `detectors[]`. Each entry names a provider, reader, preferred route, CodexBar audit and access class, and minimum CLI version (`minCli`). Signals cover bundle IDs, safe relative paths, Keychain item names, command presence and the presence of `DEEPSEEK_API_KEY`. Unknown signal types are ignored. The engine implements the OpenCode Go entry check locally.
 
-No executable content, arbitrary commands or arbitrary paths. Unknown signal types are ignored by older CLIs. The first catalogue ports CodexBar's provider detection signals, with attribution.
-
-| Change | Path | Time to users |
-|---|---|---|
-| A tool CodexBar already supports, or a moved path or renamed Keychain item | Catalogue entry | Hours |
-| A new tool supported by a newer CodexBar | Catalogue `codexbar` pin + detector | Hours, after our test |
-| A new or changed native reader | CLI release, then plugin pin / App update | Days |
+The catalogue supplies data only. Changes to native readers or the CodexBar pin require an engine release.
 
 ## 6. Keeping things current
 
-- **CodexBar monitor:** the existing `codexbar-pin` workflow runs **daily**. It detects new releases, runs the live contract test, diffs CodexBar's provider list and detection signals, and opens one PR proposing the new pin plus catalogue changes. After review it is published in the catalogue.
-- **The CLI itself:** a plugin's copy updates with the plugin (`cli-pin.json`), and the App's copy updates with the App (Sparkle, once distribution is enabled). A standalone or Skill-installed copy reads `cli` from the publication, never the GitHub API, and prints one hint: "a newer version is available; run `modelplan update`". It updates only on that explicit command, with the same checksum rule.
-- **Breakage signals** (no telemetry): CodexBar release notes, the daily monitor, our contract tests, and user reports. `modelplan doctor --share` prints a sanitised source/status report users can paste into an issue.
+- **CodexBar:** the engine embeds [codexbar-pin.json](../cli/internal/quota/codexbar-pin.json) with the version and per-platform archive checksums. The weekly `codexbar-pin` workflow checks for a new release, tests JSON parsing without credentials and proposes a changed pin.
+- **CLI:** plugins update through `cli-pin.json` and the App updates its bundled engine. For a standalone or Skill-installed copy, explicit `modelplan update` reads the optional `cli` pin from the verified publication and checks the release archive's SHA-256.
+- **Compatibility:** below `minCli`, detection reports `update-required` and "update to read <tool>". The App says "Update ModelPlan to read this". There is no general new-version reminder.
+- **Diagnostics:** `modelplan doctor --share` prints a sanitised cache report without starting readers or contacting the network.
 
 ## 7. Plugin install from the App
 
-The App's Settings offer "Install for Claude Code" and "Install for Codex". When the `claude` / `codex` CLI is present, the button runs the documented commands (`claude plugin marketplace add modelplan/modelplan` and `… install modelplan@modelplan`; `codex plugin marketplace add …`) after one confirmation. Otherwise it copies the commands and opens the docs.
+Settings offers installation for Claude Code and Codex. After confirmation the App asks the engine to install the plugin. If the host CLI is missing, the installer returns commands and a documentation link.
 
-## 8. Open items
+## 8. Local sources
 
-- The X Subscription: both the Cursor and Grok Build readers can see the shared pool, but no provider ID proves two readings are the same seat yet. Until a verified common ID or link exists, they stay separate and labelled "shared-pool link unverified", never summed (FEEDFIX design note).
-- Claude Code session fields: confirmed on the owner's machine on 2026-10-27 with a sanitised probe (field names and short enums only): assistant records carry top-level `effort` (e.g. `high`), `message.model` and `message.usage.speed` (`standard`/`fast`). The passive reader still treats them as optional, because older records may lack them.
-- ZCode: no decryption of its encrypted credential store in v1.
-- Codex desktop app session-log location (M2 audit) for the passive path.
-- Privacy page and in-app consent wording, reviewed by the owner before the first credential-reading release.
-- Licence notices for CodexBar (MIT) and any Pulse-derived logic (Apache-2.0) in the CLI's `THIRD-PARTY-NOTICES.md` and the App's About → Licences.
+Claude Code assistant records may include top-level `effort`, `message.model` and `message.usage.speed`. The reader handles each field independently. Codex session records come from rollouts under the Codex home.
 
-## 9. Gaps closed by design (coordinator review, 2026-10-27)
+## 9. Privacy and display rules
 
-**Must hold before the first credential-reading release**
-1. **Consent scope:** one consent covers ModelPlan on this macOS user account: the App, the plugins and every CLI copy, because they share the data directory. The consent text says so.
-2. **Privacy levels (owner-approved 2026-10-27):** Settings and `connect` offer **Automatic** (the default: detected tools, including credential-based readers) and **Passive only** (no credential reads: Codex app-server, session logs, the optional Claude Code status line, explicit keys). Cautious users and managed Macs keep working without credential reads. `MODELPLAN_READERS=passive|off` enforces the same.
-3. **Keychain prompt UX:** the consent page warns that macOS will ask once per tool. A "Deny" marks that tool denied and is never re-prompted automatically; the user can retry from Settings.
+1. **Privacy levels:** Automatic is the default (section 4). Passive allows local history, runtime and explicit key scopes subject to their own permissions. Off blocks reads. `MODELPLAN_READERS=passive|off` restricts access.
+2. **Keychain prompts:** only an explicit Settings action may request interactive access to a saved sign-in. Background reads never prompt. A denial can be revisited in Settings.
+3. **Scheduling:** the engine checks consent, due times and shared budgets before dispatch. The App can withhold automatic reads for hidden subscriptions.
 4. **Plans without quota windows:** API-key / pay-as-you-go use and team or enterprise pools the user cannot see are shown as "pay-as-you-go" or "managed by your organisation", never as 0% or 100%.
 5. **Several accounts per provider:** personal and work logins (several `CLAUDE_CONFIG_DIR`s, Codex profiles) are separate subscriptions with their own keyed refs and user aliases.
-6. **Proxies:** an App launched from Finder has no proxy environment. The App passes any proxy variables it has through the child environment; when none is set, the CLI reads the macOS system proxy itself (`cli/internal/netproxy`, cached 30 seconds). One policy covers provider, publication and update calls. PAC is not evaluated and is reported as `pac-unsupported`.
-7. **Beta label (owner-approved 2026-10-27):** a reader stays "beta" in the UI and the catalogue until it has been verified on a real account (the owner's or an opted-in tester's). Beta readers still respect every safeguard.
+6. **Proxies:** the CLI uses proxy environment variables first. When none is set, it reads the macOS system proxy (`cli/internal/netproxy`, cached 30 seconds). PAC is reported as `pac-unsupported`.
+7. **Beta label:** a reader stays "beta" in the UI and the catalogue until verified on a real account. Beta readers still respect every safeguard.
 8. **Failure display:** no tool detected, denied, expired login, unsupported, estimated and stale are distinct states, each with one next step. A broken reader never shows a guessed number.
 9. **Notices and legal:** CodexBar (MIT) and any Pulse-derived logic (Apache-2.0) are listed in `THIRD-PARTY-NOTICES.md` and the App's About → Licences. The privacy page is updated and reviewed by the owner.
-
-**Operations**
-10. **Rollback:** a bad catalogue or pin is reverted by publishing the previous publication. Clients keep the last verified catalogue and CodexBar binary if a newer one fails to verify.
-11. **Version skew:** each catalogue entry carries `minCli`. An older CLI skips entries it cannot serve, and the App says "update to read <tool>" instead of failing silently.
-12. **Energy:** background refresh runs only while a Dock, cockpit, plugin hook or explicit command needs it. Per-provider calls stay at five minutes or more, and CodexBar runs only for detected, consented tools.
-13. **Upstream watch:** the existing official-source monitoring also watches the head tools' release notes and auth/usage docs, so breaking changes surface before users report them.
-14. **Support matrix:** the website shows a "supported tools" table generated from the catalogue: native, via CodexBar, beta.
-
-**Later**
-15. Linux credential stores (Secret Service) for tools that use them; Linux keeps file-based and passive sources first.
-16. A China-reachable mirror of the publication (China and the US are the main markets), if users in China report sync failures (to verify).
-17. Team/enterprise admin readers, only if a provider offers a member-visible endpoint.
-18. Keep terms distinct: the App's red threshold is a level (remaining ≤ threshold); the CLI's "tight" is a pace (on track to run out before the reset). Both appear consistently in the App, the hints and the docs.
+10. **Thresholds:** the App's red threshold is a level (remaining ≤ threshold). The CLI's "tight" is a pace (on track to run out before the reset).
