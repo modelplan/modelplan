@@ -149,7 +149,11 @@ import ModelPlanWire
     private func refreshSettings() {
         let view = entry.view
         view.rowActions.retry = entry.controller.onRetryTool
-        view.rowActions.checkUpdate = editor.context.capabilities.updateServiceAvailable ? checkForUpdates : nil
+        if editor.context.capabilities.updateServiceAvailable, let checkForUpdates {
+            view.rowActions.checkUpdate = checkForUpdates
+        } else {
+            view.rowActions.checkUpdate = nil
+        }
         var items: [String: SettingsScopeConsentView.SubscriptionManagement] = [:]
         for row in rows() {
             let removal = removal(for: row.tool)
