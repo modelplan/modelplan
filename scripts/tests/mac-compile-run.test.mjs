@@ -147,15 +147,49 @@ fi`);
 
 const skippedCase = "Test Case '-[ModelPlanAppIntegrationTests.Suite testListed]' skipped (0.001 seconds).";
 
-test("#4079: only a trusted skipped case can account for a changed file beside a passing sibling", () => {
+test("#4079: ActualClientTests reports its own skip beside a passing sibling", () => {
+  const pkg = "desktop/native/ModelPlanCockpitWeb";
+  const file = `${pkg}/Tests/ModelPlanCockpitWebTests/ActualClientTests.swift`;
+  const sibling = file.replace("ActualClientTests", "V2BridgeContractTests");
+  const files = [`${pkg}/Package.swift`, file, sibling];
+  const read = (f) => fs.readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+  const rows = forHosted(plan([file], files, read));
+  const passed = "Test Case '-[ModelPlanCockpitWebTests.V2BridgeContractTests testFrozenLoadIncludesInitialClosedShellAndNativeTier]' passed (0.001 seconds).";
+  const skipped = "Test Case '-[ModelPlanCockpitWebTests.ActualClientTests testPublishedCLIQueryAndClearThroughActualClientConstructor]' skipped (0.001 seconds).";
+  const replay = (log) => {
+    const d = setupTests("filter", `cat <<'RESULTS'\n${log}\nRESULTS`);
+    fs.writeFileSync(path.join(d, "plan.tsv"), toTsv(rows) + "\n");
+    return run(d, { PHASE: "test" });
+  };
+  const missing = replay(passed);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stdout, /No test result for .*ActualClientTests\.swift/);
+  const result = replay(passed + "\n" + skipped);
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /::warning::.*ActualClientTests\.swift/);
+  const ownPass = replay(passed + "\n" + skipped.replace("skipped", "passed"));
+  assert.equal(ownPass.status, 0, ownPass.stdout);
+  assert.doesNotMatch(ownPass.stdout, /::warning::.*ActualClientTests\.swift/);
+  const onlySkip = replay(skipped);
+  assert.notEqual(onlySkip.status, 0);
+  assert.match(onlySkip.stdout, /no tests ran/);
+});
+
+test("#4079: a skipped case accounts for a changed file beside a passing sibling regardless of the partition", () => {
   const sibling = "Test Case '-[ModelPlanAppIntegrationTests.Other testSibling]' passed (0.001 seconds).";
   const evidence = [{ file: "Tests/Suite.swift", classes: ["Suite"] }];
   const log = sibling + "\n" + skippedCase;
-  assert.equal(runWithSkips(log, ["Suite/testListed"], { evidence }).status, 0);
-  const unlisted = runWithSkips(log, [], { evidence });
-  assert.notEqual(unlisted.status, 0);
-  assert.match(unlisted.stdout, /No test result for Tests\/Suite.swift/);
-  assert.notEqual(runWithSkips(log.replace("testListed", "testUnlisted"), [], { evidence, replacePartition: true }).status, 0);
+  for (const allowed of [["Suite/testListed"], []]) {
+    const result = runWithSkips(log, allowed, { evidence });
+    assert.equal(result.status, 0, result.stdout);
+    assert.match(result.stdout, /::warning::.*Tests\/Suite.swift/);
+  }
+  const mixed = runWithSkips(log + "\n" + skippedCase.replace("skipped", "passed"), [], { evidence });
+  assert.equal(mixed.status, 0, mixed.stdout);
+  assert.doesNotMatch(mixed.stdout, /::warning::.*Tests\/Suite.swift/);
+  const onlySkip = runWithSkips(skippedCase, [], { evidence, replacePartition: true });
+  assert.notEqual(onlySkip.status, 0);
+  assert.match(onlySkip.stdout, /no tests ran/);
 });
 
 test("#3970: only a filter with exclusively trusted skipped IDs can pass without a pass", () => {

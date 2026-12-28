@@ -76,31 +76,34 @@ limited() {
 # Older plans end at the compiler flags. New rows carry the changed files
 # separately from the package filter, including on whole-package runs.
 check_evidence() {
-  python3 -I - "$dir" "$tlog" "$mode" 3<<<"$MAC_COMPILE_PARTITION" 4<<<"$evidence" <<'PY'
+  python3 -I - "$tlog" 3<<<"$evidence" <<'PY'
 import json, re, sys
 
-package, log, mode = sys.argv[1:]
+log = sys.argv[1]
 with open(3) as f:
-    app = json.load(f)["packages"]["app-integration"]
-with open(4) as f:
     files = json.load(f)
-seen = set()
+# A skip proves the test started. B20 separately decides whether the row can pass.
+passed = set()
+skipped = set()
 with open(log) as f:
     for line in f:
         case = re.match(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|skipped)\b", line)
         if not case:
             continue
-        module, name, method, outcome = case.groups()
-        if outcome == "passed" or (
-            mode == "filter" and package == app["packagePath"] and module == app["testModule"]
-            and f"{name}/{method}" in app["allowedSkips"]
-        ):
-            seen.update((name, f"{name}/{method}"))
+        _, name, method, outcome = case.groups()
+        results = passed if outcome == "passed" else skipped
+        results.update((name, f"{name}/{method}"))
 missing = False
 for item in files:
     if "excluded" in item:
         print(f"{item['file']}: {item['excluded']}")
-    elif not seen.intersection(item.get("cases", item["classes"])):
+        continue
+    expected = item.get("cases", item["classes"])
+    if passed.intersection(expected):
+        continue
+    if skipped.intersection(expected):
+        print(f"::warning::All reported tests for {item['file']} were skipped")
+    else:
         print(f"::error::No test result for {item['file']} ({', '.join(item['classes'])})")
         missing = True
 sys.exit(missing)
