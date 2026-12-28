@@ -133,6 +133,10 @@ import ModelPlanTEWindowLayout
         // The package selects the Deck independently of the old Settings skin. Its mark uses the same decision.
         application.usesPackagedTEDeck = owner.usesTE
         // CKP-SHELL-50 / MENU-52: the page reads and requests the same app-owned range as the menu bar, before its load.
+        owner.coordinator?.onHistoryBindings = { [weak application] bindings in
+            application?.updateHistoryDiagnostics(bindings)
+        }
+        application.settingsHost.onDiagnosticsShown = { [weak owner] in owner?.coordinator?.refreshHistoryDiagnostics() }
         owner.coordinator?.rangeState = application.cockpitRange
         application.selectTEDeckScope = { [weak owner] scope in
             switch scope {
@@ -163,7 +167,7 @@ import ModelPlanTEWindowLayout
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
             application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
-                                          addSubscription: { [weak owner] in owner?.settingsSubscriptions?() },
+                                          addSubscription: { [weak application] in application?.openEmptyGlanceTarget() },
                                           deckPlace: { [weak owner] frame in
                 guard let owner else { return nil }
                 return owner.currentPage?.deckPlace(fromGlance: frame)
@@ -203,8 +207,9 @@ import ModelPlanTEWindowLayout
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })
             }
         }
+        application.firstRunConsentGate = .engine(executable: configuration.executableURL, environment: configuration.allowedEnvironment)
         if owner.usesTE && makeSettingsSurface == nil {
-            application.settingsHost.makeTEWindow = { [weak owner] in
+            let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
@@ -214,8 +219,10 @@ import ModelPlanTEWindowLayout
                     return nil
                 }
                 SettingsFramePreview.configureTypography()
-                return TEAuxiliaryPanel(bundle: bundle, surface: surface)
+                return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
+            application.settingsHost.makeTEWindow = { await window(.subscriptions) }
+            application.settingsHost.makeFirstRunWindow = { await window(.firstRun) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
@@ -949,8 +956,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func bringCockpitBack() { owner.coordinator?.bringCockpitBack() }
     func ownsWindow(_ window: NSWindow?) -> Bool { CockpitWindowController.owns(window) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
-    var tourAnchorFrames: [String: CGRect] { wantsVisible ? owner.coordinator?.tourAnchorFrames ?? [:] : [:] }
-    func refreshTourAnchors() { if wantsVisible { owner.coordinator?.refreshTourAnchors() } }
     func show() { show(fromStatusItem: false) }
     func show(fromStatusItem: Bool) {
         wantsVisible=true

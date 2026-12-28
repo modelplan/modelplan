@@ -87,7 +87,12 @@ func glanceRowIDs(t *testing.T) []string {
 	out := []string{}
 	refs := readGlanceRefs(t)
 	for _, row := range table {
-		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool { return r.ID == row.ID && slices.Equal(r.Scene, row.Scene) }) {
+		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool {
+			if r.ID != row.ID || !slices.Equal(r.Scene, row.Scene) {
+				return false
+			}
+			return r.ID != "tight-announced-reset" || (slices.Equal(r.Scene, sceneNames{"tight_announced"}) && len(r.Gaps) == 0)
+		}) {
 			t.Errorf("%s: table scene %q does not match the shared reference", row.ID, row.Scene)
 		}
 		out = append(out, row.ID)
@@ -263,6 +268,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	months, mixed := words("monthly-column-only", ""), words("second-column-mixed", "")
 	old, keptDense := words("old", "")[0], words("kept-dense-old", "")[0]
 	failedKept, failedTip := words("failed-reading-no-action", "")[0], words("failed-reading-no-action", "tooltip")[0]
+	earlier := words("failed-reading-earlier-day", "")[0]
+	earlierTip := words("failed-reading-earlier-day", "tooltip")[0]
 	mustAct := text(strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].ZH, "? "),
 		strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].EN, "? "))
 	lost := words("failed-no-valid-reading-must-act", "", "12/18", "{t}")
@@ -353,7 +360,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		},
 		"lanes-rest": {
 			fact("three lanes", func(s scene) bool { return len(stripLanes(s)) == 3 }),
-			fact("one of the three lines about the rest", func(s scene) bool {
+			fact("a line about the rest", func(s scene) bool {
 				line := glance(s).LanesRest
 				return line != nil && slices.ContainsFunc(rest, func(w rows.Text) bool { return reads(*line, w) })
 			}),
@@ -386,6 +393,19 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 				return r.Plan == failedKept && r.Emphasis == wire.SurfaceEmphasisNone && r.Mark != wire.SurfaceMarkQuestion
 			}),
 			said("the full cause sentence", failedTip),
+		},
+		"failed-reading-earlier-day": {
+			anyRow("the earlier date beside the last-read label", func(r wire.SurfaceRow) bool {
+				return r.Plan == earlier
+			}),
+			anyRow("the full timestamp in the tooltip", func(r wire.SurfaceRow) bool {
+				return r.Tooltip != nil && *r.Tooltip == earlierTip
+			}),
+			anyRow("the reset time without a warning", func(r wire.SurfaceRow) bool {
+				return r.Plan != (rows.Text{}) && r.Mark == wire.SurfaceMarkNone && slices.ContainsFunc(cells(r), func(c wire.SurfaceCell) bool {
+					return c.Detail != (rows.Text{}) && c.Mark != wire.SurfaceMarkWarning
+				})
+			}),
 		},
 		"failed-reading-user-must-act": {
 			anyRow("the kept numbers, grey", func(r wire.SurfaceRow) bool { return len(cells(r)) > 0 && r.Emphasis == wire.SurfaceEmphasisNone }),
@@ -420,6 +440,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 		},
 		"some-unreadable-rest-last": {conclusion(words("some-unreadable-rest-last", "")[0])},
+		"one-readable-rest-last":    {conclusion(wholeCell(t, "one-readable-rest-last"))},
 		"conclusion-calm":           {conclusion(pace(choice(calm, 0)), choice(calm, 1))},
 		"conclusion-run-out": {
 			conclusion(words("conclusion-run-out", "", when...)[0]),
@@ -461,6 +482,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			said("the full label", words("prepaid-balance", "tooltip")[0]),
 		},
+		"tight-announced-reset": {conclusion(words("tight-announced-reset", "")[0])},
 		"announced-reset": {
 			fact("a mark on the lane", func(s scene) bool {
 				return slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool { return r.Lane != nil && len(r.Lane.Announced) > 0 }) &&
@@ -468,7 +490,16 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			conclusion(longName(announced)),
 		},
-		"confirmed-reset": {conclusion(confirmed)},
+		"confirmed-reset": {
+			conclusion(longName(confirmed)),
+			fact("the newest confirmation's subscription opens on the Deck", func(s scene) bool {
+				subject := glance(s).Subject
+				return subject != nil && subject.MemberID != "" && reads(subject.Rest, text(" "+confirmed.ZH, " "+confirmed.EN)) &&
+					slices.ContainsFunc(listed(s), func(r wire.SurfaceRow) bool {
+						return r.RowID == "codex" && subject.MemberID == r.MemberID && subject.Name == r.Name
+					})
+			}),
+		},
 		"strip": {
 			fact("\"now\" and a tick for each day", func(s scene) bool {
 				g := glance(s)
@@ -497,9 +528,12 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			return len(s.Hidden) == 1 && len(listed(s)) == 1 && !rowOf(s, "claude") &&
 				!slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool { return strings.Contains(got.EN, "Claude") })
 		})},
-		"all-hidden":                            {said("the all-hidden words", hidden[0]), said("the way to restore one", hidden[1]), noStrip, noRows, addRow("the restore action", hidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
-		"some-hidden-rest-empty":                {said("the nothing-to-show words", someHidden[0]), said("the hidden words", someHidden[1]), noRows, noStrip, addRow("the subscriptions action", someHidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
-		"nothing-readable-none-has-information": {said("the nothing-to-show words", words("nothing-readable-none-has-information", "")[0]), noRows, noStrip, fact("no add action", func(s scene) bool { return len(glance(s).Rows) == 0 })},
+		"all-hidden":             {said("the all-hidden words", hidden[0]), said("the way to restore one", hidden[1]), noStrip, noRows, addRow("the restore action", hidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
+		"some-hidden-rest-empty": {said("the nothing-to-show words", someHidden[0]), said("the hidden words", someHidden[1]), noRows, noStrip, addRow("the subscriptions action", someHidden[1], func(r wire.SurfaceRow) rows.Text { return r.Name })},
+		"nothing-readable-none-has-information": {
+			said("the nothing-to-show words", words("nothing-readable-none-has-information", "")[0]), noRows, noStrip,
+			addRow("the action opens Subscriptions", text("订阅管理", "Subscriptions"), func(r wire.SurfaceRow) rows.Text { return r.Name }),
+		},
 		"no-tool": {
 			addRow("the way to add a tool", noTool[0], func(r wire.SurfaceRow) rows.Text { return r.Name }),
 			addRow("that none was found", noTool[1], func(r wire.SurfaceRow) rows.Text { return r.Plan }),

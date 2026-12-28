@@ -2,8 +2,9 @@
 // Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
 import { pathToFileURL } from 'node:url';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
-import { withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
+import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { withQuotaDisplay } from './quota-display-fixture.mjs';
+import { resetEvent, scene, sub, win } from './quota-states-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
@@ -20,6 +21,107 @@ const countOnlyTools = [
 // The names the native capture waits for. `noticed` is the third key's tool, whose local history is incomplete.
 export const countTools = { first: countOnlyTools[0].name, noticed: countOnlyTools[2].name, model: 'Qwen 3.6 Plus' };
 const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
+
+// #3293: records that match no account. Each state names the keys the native capture presses and what the page must then
+// show. The browser test runs the same words without a Mac.
+const all = selector => `document.querySelectorAll('${selector}').length`;
+const shownColumns = (unconfirmed, own) => `${all('[data-role=te-usage-unconfirmed]')} === ${unconfirmed} && ` +
+  `${all('[data-role=te-usage-bar]')} === ${own} && ${all('[data-role=te-usage-key]')} === 1`;
+const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
+  `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
+export const unconfirmedScenes = {
+  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6) },
+  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) },
+  'usage-unconfirmed-all': { keys: ['key-page-usage'],
+    shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
+  'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
+  'where-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
+  'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+  'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(0, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+};
+
+/** Codex and Claude Code over the seven days the Deck opens on. A record's `days` are thousands of tokens, today last. */
+function unconfirmedRecords(data, scenario, at, seed) {
+  data.projection.rows = data.projection.rows.slice(0, 2);
+  data.subscriptions = data.subscriptions.slice(0, 2);
+  const tools = data.projection.rows.map((row, index) => ({ source: row.id, ref: data.subscriptions[index].subscriptionRef }));
+  const [codex, claude] = tools;
+  const onToday = thousands => [0, 0, 0, 0, 0, 0, thousands];
+  const bound = (tool, sessions, days) => ({ ...tool, state: 'bound', sessions, days });
+  const unbound = ({ source }, sessions, days, reason) => ({ source, ref: null, state: 'unbound', sessions, days, ...reason && { reason } });
+  const own = [500, 500, 5000, 0, 3300, 1200, 800];
+  const records = {
+    'usage-unconfirmed-mixed': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'signed_out_at_read')],
+    'usage-unconfirmed-only': [unbound(codex, 2, [300, 2000, 1000, 3000, 3000, 0, 400], 'signed_out_at_read')],
+    // Background review runs and imports belong to no listed session.
+    'usage-unconfirmed-all': [bound(codex, 2, own), bound(claude, 1, [1000, 0, 2000, 1500, 0, 2500, 600]),
+      unbound(codex, 0, [400, 0, 300, 0, 500, 0, 200]), unbound(claude, 0, [2000, 1500, 0, 0, 1000, 0, 0], 'imported_without_session')],
+    'where-unconfirmed-only': [unbound(codex, 3, onToday(900), 'signed_out_at_read')],
+    'where-unconfirmed-mixed': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
+    'where-unconfirmed-full-sessions': [bound(codex, 4, onToday(1000)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
+    'where-unconfirmed-full-records': [bound(codex, 4, onToday(1000)), unbound(codex, 0, onToday(500), 'imported_without_session')],
+  }[scenario];
+  const sum = list => list.reduce((total, count) => total + count, 0);
+  const used = record => sum(record.days) * 1000;
+  const mine = ref => records.filter(record => record.ref === ref);
+  const day = index => at(-(6 - index) * 24 * 60);
+  const price = count => ({ pricedTokens: count, unpricedTokens: 0, estimatedUsd: count / 1_000_000 });
+
+  // Where: the account's sessions and those without one, each in its own project. The first unconfirmed one runs.
+  const listed = !scenario.startsWith('where-') ? [] : scenario === 'where-unconfirmed-only' ?
+    [[null, 'Workshop', 500, true], [null, 'Field notes', 300], [null, 'Atlas', 100]] :
+    [[codex.ref, 'Workshop', 450], [codex.ref, 'Field notes', 250], [null, 'Atlas', 350, true], [null, 'Orchard', 150]];
+  if (scenario.startsWith('where-unconfirmed-full-')) {
+    listed.splice(2, scenario === 'where-unconfirmed-full-records' ? 2 : 0,
+      [codex.ref, 'Studio', 200], [codex.ref, 'Library', 100]);
+  }
+  const sessions = listed.map(([ref, project, thousands, running = false], index) => ({ ...seed, title: null,
+    sessionRef: (400 + index).toString(16).padStart(16, '0'), subscriptionRef: ref, source: codex.source,
+    projectRef: 'p' + (index + 1), projectLabel: project, running, firstObservedAt: at(-90 - index),
+    lastObservedAt: at(running ? -1 : -30 - index), tokens: tokens(thousands * 1000),
+    share: thousands / sum(listed.map(session => session[2])) }));
+
+  // Usage: the account's own models, four of them, so the list above the chart is full.
+  const scopes = tools.filter(tool => mine(tool.ref).length).map(tool => {
+    const [record] = mine(tool.ref);
+    const total = used(record);
+    const projects = sessions.filter(session => session.subscriptionRef === tool.ref)
+      .map(session => ({ kind: session.projectKind, label: session.projectLabel, tokens: session.tokens.total, sessions: 1 }));
+    const models = [['model-a'], ['model-b'], ['unknown', unpublishedNames[0]], ['unknown', unpublishedNames[1]]]
+      .map(([model, modelDisplay], index) => ({ model, ...modelDisplay && { modelDisplay }, effort: null,
+        lastObservedAt: at(-30 - index), tokens: total * [4, 3, 2, 1][index] / 10 }));
+    return { subscriptionRef: tool.ref, sessionCount: record.sessions, projects, otherProjects: 0, models };
+  });
+
+  const total = sum(records.map(used));
+  const window = { ...data.history.usage.today, tokens: tokens(total), costUsd: total / 1_000_000, costState: 'priced',
+    sessions, sessionCount: sum(records.map(record => record.sessions)), projects: [], projectCount: 0,
+    subscriptionProjects: scopes,
+    bindings: records.map(record => ({ source: record.source, subscriptionRef: record.ref, state: record.state,
+      ...record.reason && { reason: record.reason }, sessions: record.sessions, tokens: tokens(used(record)),
+      pricedTokens: used(record), costUsd: used(record) / 1_000_000, slots: record.days.map(thousands => thousands * 1000) })) };
+  data.history.usage.today = data.history.usage.recent7d = data.history.usage.recent30d = window;
+
+  // The time buckets are per source, with or without an account.
+  data.history.cost.daily = tools.flatMap(({ source }) => Array.from({ length: 7 }, (_, index) => ({ source, index,
+    count: sum(records.filter(record => record.source === source).map(record => record.days[index])) * 1000 })))
+    .filter(bucket => bucket.count).map(({ source, index, count }) => ({ at: day(index).slice(0, 10), source, ...price(count) }));
+  data.history.cost.hourly = [];
+  const models = tools.map(({ source }, index) => ({ model: index ? 'model-b' : 'model-a', source,
+    ...price(sum(records.filter(record => record.source === source).map(used))) })).filter(entry => entry.pricedTokens);
+  data.history.cost.models = { today: models, recent7d: models, recent30d: models };
+
+  // The engine's per-account figure counts linked records only.
+  data.history.sources = tools.map(tool => tool.source);
+  data.history.subscriptions = data.history.subscriptions.filter(entry => tools.some(tool => tool.ref === entry.subscriptionRef))
+    .map(entry => {
+      const measured = { state: 'measured', tokens: sum(mine(entry.subscriptionRef).map(used)), unit: 'total' };
+      return { ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } };
+    });
+}
 
 const countSource = ({ id, measure, availability, models }, subscriptionRef) => {
   // The longer ranges hold more than today, so a wrong range shows.
@@ -104,7 +206,29 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (scenario === 'alerts-keychain-busy') {
+  if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
+    // The wire reports 300 of 300 requests used as zero remaining, with full indicating paid extra use.
+    const paid = scenario !== '30d-overage-off';
+    const announced = scenario === '30d-announced-monthly';
+    const month = win('month', { left: 0, full: paid, reset: at(5 * 1440) });
+    const week = win('week', { reset: at(6 * 1440) });
+    const windows = [month];
+    if (scenario === '30d-hard-stop-then-paid') windows.unshift(win('five', { left: 0, reset: at(360) }));
+    if (announced) windows.unshift(week);
+    const plan = sub('copilot', { name: 'Copilot', ref: '0000000000000036', observed: at(-2), windows });
+    const plans = [plan];
+    if (!announced) plans.push(sub('claude', { observed: at(-2), windows: [week] }));
+    const resetEvents = announced ? [{
+      ...resetEvent('announced', at(2 * 1440), { rowId: plan.id }),
+      provider: plan.id, publishedAt: at(-10), expiresAt: at(7 * 1440),
+    }] : [];
+    const quota = scene(plans, { now: clock, resetEvents }).data;
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.resetEvents = resetEvents;
+    data.details.subscriptions = [];
+    withoutLedger(data);
+  } else if (scenario === 'alerts-keychain-busy') {
     const code = 'keychain_temporarily_unavailable';
     const account = row.accounts[0];
     const observedAt = at(-1440);
@@ -142,6 +266,9 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
           state: 'unbound', reason, sessions: 1, tokens: tokens((5 - index) * 1000), pricedTokens: 0, costUsd: null })),
       ];
     }
+  } else if (Object.hasOwn(unconfirmedScenes, scenario)) {
+    unconfirmedRecords(data, scenario, at, makeSession(0));
+    return withQuotaDisplay(data);
   } else if (scenario === 'usage-unpublished') {
     // As the engine reports it: an unpublished model has the id "unknown" and its readable name in modelDisplay.
     const used = [{ model: 'model-a' }, ...unpublishedNames.map(modelDisplay => ({ model: 'unknown', modelDisplay }))];
@@ -253,6 +380,62 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     } else if (scenario === 'models-capped') {
       data.details.effortComparisons.today.find(scope => scope.scope === 'all').otherModels = 1;
     }
+  } else if (scenario === 'models-off-dock') {
+    // A moves from fourth to first. Only B has a session, and neither High observation has a current ladder.
+    const [visible, hidden] = data.projection.rows;
+    hidden.surfaces = ['menu', 'settings'];
+    data.projection.rows = [visible, hidden];
+    data.subscriptions = data.subscriptions.slice(0, 2);
+    const history = data.history.subscriptions.find(entry => entry.subscriptionRef === ref);
+    withoutLedger(data);
+    data.history.sources = [visible.id];
+    data.history.providerHistory = [{ tool: visible.id, availability: 'ok' }];
+    const catalog = ['A', 'B', 'C', 'D'].map((name, index) => ({
+      ...data.details.publication.models[0], id: 'off-dock-' + name, name: 'Model ' + name,
+      recommended: 'medium', efforts: [
+        { effort: 'low', label: 'Low', ability: 10 + index, cost: 1, time: 24, star: false },
+        { effort: 'medium', label: 'Medium', ability: 20 + index, cost: 2, time: 30, star: true },
+        { effort: 'high', label: 'High', ability: 30 + index, cost: 3, time: 42, star: false },
+        { effort: 'xhigh', label: 'Extra high', ability: 35 + index, cost: 4, time: 50, star: false },
+      ],
+    }));
+    data.details.publication.models = catalog.slice(0, 3);
+    data.details.publishedModels = catalog;
+    data.details.subscriptions = data.subscriptions.map(({ subscriptionRef }) => ({
+      subscriptionRef, credits: null, today: [], resetCounts: [],
+      reportedModels: subscriptionRef === ref ? catalog.map(model => model.id) : [],
+    }));
+    const models = catalog.map(({ id }, index) => ({
+      model: id, tokens: [60, 100, 95, 80][index], effort: index < 2 ? 'high' : 'medium',
+      lastObservedAt: at(-5 - index),
+    }));
+    const unbound = { ...models[0], tokens: 90 };
+    const boundTotal = models.reduce((sum, entry) => sum + entry.tokens, 0);
+    const measured = { state: 'measured', tokens: boundTotal, unit: 'total' };
+    data.history.subscriptions = [{ ...history, usage: { today: measured, recent7d: measured, recent30d: measured } }];
+    const binding = (subscriptionRef, count) => ({
+      source: visible.id, subscriptionRef, state: subscriptionRef ? 'bound' : 'unbound',
+      sessions: subscriptionRef ? 1 : 0, tokens: tokens(count), pricedTokens: 0, costUsd: null,
+    });
+    Object.assign(today, {
+      tokens: tokens(boundTotal + unbound.tokens), bindings: [binding(ref, boundTotal), binding(null, unbound.tokens)],
+      unboundModels: [unbound],
+      subscriptionProjects: [{ subscriptionRef: ref, models, projects: [], otherProjects: 0, sessionCount: 1 }],
+    });
+    const { model, effort, lastObservedAt, tokens: totalTokens } = models[1];
+    data.details.recentSessions = [{ model, effort, lastObservedAt, totalTokens, subscriptionRef: ref,
+      source: visible.id, sessionRef: '00000000000001f4', projectLabel: null }];
+    const rank = includeUnbound => models.map(entry => ({ model: entry.model, current: null,
+      tokens: entry.tokens + (includeUnbound && entry.model === unbound.model ? unbound.tokens : 0),
+    })).sort((a, b) => b.tokens - a.tokens);
+    const scopes = [
+      { scope: 'all', models: rank(true), otherModels: 0 },
+      { scope: ref, models: rank(false), otherModels: 0 },
+      { scope: hidden.accounts[0].subscriptionRef, models: [], otherModels: 0 },
+    ];
+    data.details.effortComparisons = { publicationId: data.details.publication.publicationId,
+      today: scopes, recent7d: scopes, recent30d: scopes, ladders: [], fallbackLadders: catalog.map(fallbackLadder),
+      truncated: false };
   } else if (scenario === 'models-mixed') {
     // #3270: one tool's local history is read and the other's waits for permission. Each tool reports its own models.
     const [read, waiting] = data.projection.rows;
@@ -335,6 +518,6 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools :
-    process.argv[2] === 'count-tools' ? countTools : teEdgeFixture(process.argv[2], process.argv[3])));
+  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : process.argv[2] === 'count-tools' ? countTools :
+    process.argv[2] === 'unconfirmed-scenes' ? unconfirmedScenes : teEdgeFixture(process.argv[2], process.argv[3])));
 }

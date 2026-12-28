@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"time"
@@ -62,15 +63,17 @@ func agentQuotaCmd(stdout io.Writer) int {
 	if err != nil {
 		return printJSON(stdout, unavailableAgentQuota())
 	}
-	// Publish under the same generation fence as the app. A changed consent
-	// generation must never release a summary from the discarded view.
-	result := 0
-	err = backend.Publish(ctx, view.Stamp, func() error {
-		result = printJSON(stdout, projectAgentQuota(view))
-		return nil
-	})
-	if err != nil {
+	var line bytes.Buffer
+	if code := printJSON(&line, projectAgentQuota(view)); code != 0 {
+		return code
+	}
+	started, err := backend.WritePrivateLine(ctx, view.Stamp, stdout, line.Bytes())
+	if err == nil {
+		return 0
+	}
+	if !started {
 		return printJSON(stdout, unavailableAgentQuota())
 	}
-	return result
+	// A fallback would complete the partial response with its newline.
+	return exitErr
 }
