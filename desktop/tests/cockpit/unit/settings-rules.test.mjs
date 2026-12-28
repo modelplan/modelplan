@@ -55,8 +55,8 @@ test('the login item says why it cannot be switched (#3387)', () => {
   assert.deepEqual(said('login'), [unavailable[1], unavailable[0]]);
   assert.deepEqual(said('notificationConsent'),
     ['Not available in this copy. Use Notifications in System Settings', '此副本不支持，请用系统设置里的通知']);
-  // The first-run journey, which only a Mac runs, expects the same English words.
-  const journey = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryFirstRunWindowJourneyTests.swift');
+  // The Settings journey, which only a Mac runs, expects the same English words.
+  const journey = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntrySettingsJourneyTests.swift');
   for (const key of ['login', 'notificationConsent']) {
     assert.equal(found(journey, new RegExp(`\\.${key}: "([^"]+)",`)), said(key)[0], `${key} in the journey`);
   }
