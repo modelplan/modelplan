@@ -15,7 +15,7 @@
 // partition check (python3), the workflow policy tests (PyYAML) and the label rules. A missing tool is a recorded SKIP and prevents a stamp.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 // A gate can throw while loading a working-tree registry. Invalidate the old
@@ -474,8 +474,10 @@ export async function withSnapshotAsync(root, sha, fn) {
 
 function openSnapshot(root, sha) {
   const common = resolve(root, git(["rev-parse", "--git-common-dir"], root));
-  const snap = resolve(common, "preflight", `snap-${sha.slice(0, 12)}-${process.pid}`);
-  mkdirSync(dirname(snap), { recursive: true });
+  // The body gate can open the same commit inside the outer snapshot.
+  const parent = resolve(common, "preflight");
+  mkdirSync(parent, { recursive: true });
+  const snap = mkdtempSync(resolve(parent, `snap-${sha.slice(0, 12)}-`));
   git(["worktree", "add", "--detach", "--force", snap, sha], root);
   const cleanup = () => {
     try { git(["worktree", "remove", "--force", snap], root); } catch { /* fall through */ }
@@ -549,7 +551,11 @@ async function runNodeBatch(files, options) {
       // used when Linux lacks Swift, so the message alone cannot excuse it.
       const macDeckSkip = process.platform === "darwin" && file === `${COCKPIT_UNIT}deck-light.test.mjs` &&
         /^# skipped 1$/m.test(result.stdout) && /^ok \d+ - .* on Linux # SKIP no Swift compiler on this Linux machine; the hosted Mac runs the class$/m.test(result.stdout);
-      const complete = /^# skipped 0$/m.test(result.stdout) || macDeckSkip;
+      // Only the three comparisons against the optional external prototype may skip.
+      const prototypeSkips = file === `${COCKPIT_UNIT}te-params.test.mjs` && !options.env.TE_PROTO_DIR &&
+        /^# skipped 3$/m.test(result.stdout) &&
+        result.stdout.match(/^ok \d+ - .* # SKIP no prototype \(set TE_PROTO_DIR\)$/gm)?.length === 3;
+      const complete = /^# skipped 0$/m.test(result.stdout) || macDeckSkip || prototypeSkips;
       if (result.status === 0 && passed && complete) continue;
       const reason = result.timedOut ? "timed out" : !passed ? "no passing tests reported" : !complete ? "skipped tests" : "failed";
       failures.push(`${file}: ${reason}\n${result.stdout}\n${result.stderr}`);

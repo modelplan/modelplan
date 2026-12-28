@@ -628,6 +628,20 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   return { dir, git, preflight, bin };
 }
 
+test("a PR body on main gets a separate snapshot of the same commit", (t) => {
+  const { dir, git, preflight } = routeRepo(t);
+  writeFileSync(join(dir, "scripts/check-pr-body.mjs"), "");
+  git("add", "scripts/check-pr-body.mjs");
+  git("commit", "-qm", "body gate");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const body = join(dir, ".git/PR_BODY.md");
+  writeFileSync(body, "Part of #3397, left: historical replays");
+  const result = preflight({ PR_BODY_FILE: body });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /PASS  pr body:/);
+  assert.ok(!git("worktree", "list").includes("/preflight/snap-"));
+});
+
 const replayFixture = (route) => route.inputs.find((path) => path.includes("/testdata/replay/"));
 const replayRoute = routeContracts.find((route) => route.inputs.filter((path) => path.includes("/testdata/replay/")).length > 1);
 
@@ -885,6 +899,29 @@ function cockpitRepo(t) {
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   return { ...repo, write };
 }
+
+test("te-params permits only the three prototype skips without TE_PROTO_DIR", async (t) => {
+  const { dir, write } = cockpitRepo(t);
+  const file = "desktop/tests/cockpit/unit/te-params.test.mjs";
+  const step = { cmd: "node", args: ["--test", file] };
+  const env = { ...process.env, NODE_TEST_CONTEXT: undefined, TE_PROTO_DIR: undefined };
+  const source = fileURLToPath(new URL("../../" + file, import.meta.url));
+  symlinkSync(source, join(dir, file));
+  const result = await runStep(dir, step, env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.notEqual((await runStep(dir, step, { ...env, TE_PROTO_DIR: dir })).status, 0);
+
+  // A missing tool must still fail even when the total skip count is the same.
+  rmSync(join(dir, file));
+  write(file, `import test from "node:test";
+    test("local", () => {});
+    test("first", { skip: "no prototype (set TE_PROTO_DIR)" }, () => {});
+    test("second", { skip: "no prototype (set TE_PROTO_DIR)" }, () => {});
+    test("tool", { skip: "missing tool" }, () => {});`);
+  const missing = await runStep(dir, step, env);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stdout, /skipped tests/);
+});
 
 test("a schema change accepts the Deck's Linux-only skip on macOS but refuses missing Swift on Linux", (t) => {
   const { dir, git, bin, write, preflight } = cockpitRepo(t);
