@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Owner decision 2026-11-06 (G3-19/G3-20): standard routes the compiled policy checks by
@@ -18,6 +19,7 @@ func TestLiveRefreshScopesHonourDefaultsAndExplicitGrants(t *testing.T) {
 		consent.ScopeCursorAccountUsageSavedLogin,
 		consent.ScopeCopilotRuntimeUsage,
 		consent.ScopeKimiAccountUsageSavedLogin,
+		consent.ScopeKimiAccountUsageAPIKey,
 		consent.ScopeGrokAccountUsageSavedLogin,
 		consent.ScopeKiroRuntimeUsage,
 		consent.ScopeAntigravityRuntimeUsage,
@@ -67,6 +69,25 @@ func TestLiveRefreshScopesHonourDefaultsAndExplicitGrants(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiveRefreshScopesSelectOneKimiRoute(t *testing.T) {
+	state := consent.Empty()
+	state.RequireConsent = true
+	login, key := consent.ScopeKimiAccountUsageSavedLogin, consent.ScopeKimiAccountUsageAPIKey
+	allowed := consent.Record{Allowed: true, ConsentTextVersion: consent.TextVersion}
+	state.Scopes[login], state.Scopes[key] = allowed, allowed
+	check := func(want string) {
+		t.Helper()
+		if got := liveRefreshScopes(state, consent.Automatic); len(got) != 1 || got[0] != want {
+			t.Fatalf("scheduled %v, want only %s", got, want)
+		}
+	}
+	check(login)
+	state.Tools[toolid.Kimi] = consent.Record{KeyEnv: "KIMI_CODE_API_KEY"}
+	check(key)
+	state.Scopes[key] = consent.Record{Allowed: false, ConsentTextVersion: consent.TextVersion}
+	check(login)
 }
 
 func TestLiveRefreshScopesExcludeLocalHistory(t *testing.T) {

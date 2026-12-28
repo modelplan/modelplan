@@ -53,14 +53,15 @@ function surfaces(seen,locale){
  };
 }
 
-// The All rows are narrow and take the short words (#2512); the header keeps the long ones.
+// Deck All starts with the header wording and keeps it in the title when the short dated line fits.
 test('#2592 after a timeout the digits turn old and the quota status says it cannot be read, in Deck All and the header',()=>{
  for(const [locale,long,short] of [['en',"Can't read · last read ","Can't read · "],['zh-CN','读不到 · 上次成功 ','读不到 · ']]){
   const seen=scene(),drawn=surfaces(seen,locale);
   for(const [surface,html] of Object.entries(drawn)){
-   const status=(surface==='single'?long:short)+clock(seen.observed);
+   const status=long+clock(seen.observed);
    assert.ok(html.includes(`>${status}</small>`),`${locale} ${surface}: ${status}`);
   }
+  assert.ok(drawn.deckAll.includes(`title="${long}${clock(seen.observed)}" data-compact="${short}${clock(seen.observed)}"`));
   assert.match(drawn.deckAll,/class="te-reading stale /,locale+' turns the digits old');
   assert.match(drawn.deckAll,/data-reading="zai#api_key_api:s"\s+data-remaining="60"/,locale+' keeps the numbers');
   assert.doesNotMatch(drawn.deckAll,/data-reading-value=/,locale+' draws no number as current');
