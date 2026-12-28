@@ -105,7 +105,6 @@ import ModelPlanWire
         let application = NSApplication.shared
         let appearance = application.appearance
         defer { application.appearance = appearance }
-        SettingsFramePreview.configureTypography()
         var images = [[String: Any]]()
         for finish in folder == nil ? [.silver] : TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
@@ -132,7 +131,20 @@ import ModelPlanWire
                     await host.prepareFirstRun()
                     XCTAssertTrue(host.showFirstRun(focus: scene.focus), file)
                     let window = try XCTUnwrap(host.firstRunWindow, file)
-                    let web = try XCTUnwrap(window.contentView.flatMap(webView(in:)), file)
+                    let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, file)
+                    XCTAssertTrue(window.styleMask.contains(.titled), file)
+                    XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
+                    XCTAssertFalse(window.titlebarAppearsTransparent, file)
+                    XCTAssertEqual(window.titleVisibility, .visible, file)
+                    XCTAssertEqual(window.title, english ? "Set up ModelPlan" : "开始使用 ModelPlan", file)
+                    XCTAssertTrue(window.isOpaque, file)
+                    XCTAssertFalse(frame.subviews.contains { $0 is NSImageView }, file)
+                    XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty, file)
+                    let web = try XCTUnwrap(webView(in: frame), file)
+                    let footer = try XCTUnwrap(frame.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden }, file)
+                    XCTAssertTrue(frame.bounds.contains(web.frame), file)
+                    XCTAssertTrue(frame.bounds.contains(footer.frame), file)
+                    XCTAssertGreaterThan(footer.frame.minY, web.frame.maxY, file)
                     try await wait(for: scene.shows, in: web, file)
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()

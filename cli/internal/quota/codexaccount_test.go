@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
@@ -808,6 +809,280 @@ func TestCodexConsentWithdrawnBeforePluginsRetryStartsNothingMore(t *testing.T) 
 	wantLaunches(t, launches(), codexPluginsOffLaunch)
 	if s := loadAccount(cache); s != nil && s.Status == "ok" {
 		t.Fatalf("a reading was recorded after the revocation: %+v", s)
+	}
+}
+
+func TestCodexSessionBindingAfterAccountReadAndQuotaFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		keep        bool
+	}{
+		{"signed out", `{"id":3,"result":{"account":null}}`, false},
+		{"API key", `{"id":3,"result":{"account":{"type":"apiKey"}}}`, false},
+		{"identity error", `{"id":3,"error":{"code":-32000,"message":"synthetic"}}`, true},
+		{"identity timeout", `{"id":3,"error":{"code":-32000,"message":"timeout"}}`, true},
+		{"missing account field", `{"id":3,"result":{}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			cache := t.TempDir()
+			t.Setenv("CODEX_HOME", t.TempDir())
+			writeCodexAuth(t, CodexHome(), map[string]any{})
+			ctx := context.Background()
+			good, _ := fakeCodex(t, acctResponse)
+			if err := RefreshCodexAccount(ctx, cache, good, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			ref := CodexSubscription(cache, acctNow)
+			if ref == "" {
+				t.Fatal("missing initial account")
+			}
+			bad := codexStub(t, filepath.Join(t.TempDir(), "codex"), "", codexInitOK,
+				`{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":"invalid"}}}}`, "")
+			script, err := os.ReadFile(bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := strings.Replace(string(script), `{"id":3,"result":{"account":null}}`, tc.reply, 1)
+			if err := os.WriteFile(bad, []byte(reply), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			at := acctNow.Add(time.Hour)
+			if err := RefreshCodexAccount(ctx, cache, bad, at); err == nil || loadAccount(cache).ErrorCode != "schema_changed" {
+				t.Fatal("expected failed quota read")
+			}
+			got, since := CodexSessionBinding(cache, at)
+			if tc.keep && (got != ref || !since.Equal(acctNow)) || !tc.keep && (got != "" || !since.IsZero()) {
+				t.Errorf("during failure: account %q since %v", got, since)
+			}
+			at = at.Add(time.Hour)
+			if err := RefreshCodexAccount(ctx, cache, good, at); err != nil {
+				t.Fatal(err)
+			}
+			wantSince := at
+			if tc.keep {
+				wantSince = acctNow
+			}
+			if got, since := CodexSessionBinding(cache, at); got != ref || !since.Equal(wantSince) {
+				t.Errorf("after recovery: account %q since %v, want %q since %v", got, since, ref, wantSince)
+			}
+		})
+	}
+}
+
+func TestCodexSessionBindingAcrossFailedReading(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	writeCodexAuth(t, CodexHome(), map[string]any{})
+	good, _ := fakeCodex(t, acctResponse)
+	bad, _ := fakeCodex(t, `{"rateLimits":{"primary":{"usedPercent":"lots"}}}`)
+	start := acctNow
+	if err := RefreshCodexAccount(context.Background(), cache, good, start); err != nil {
+		t.Fatal(err)
+	}
+	want, since := CodexSessionBinding(cache, start)
+	if want == "" || !since.Equal(start) {
+		t.Fatalf("initial binding %q since %v", want, since)
+	}
+	sessions := []speed.BindingDecision{speed.BindingOutcome(want, ""), {}}
+	failedAt := start.Add(time.Hour)
+	turns := []time.Time{start, failedAt}
+	if err := RefreshCodexAccount(context.Background(), cache, bad, failedAt); err == nil {
+		t.Fatal("expected failed reading")
+	}
+	if s := loadAccount(cache); s.Status == "ok" || s.ErrorCode != "schema_changed" {
+		t.Fatalf("expected schema_changed, got %s / %s", s.Status, s.ErrorCode)
+	}
+	for _, at := range []time.Time{failedAt, failedAt.Add(time.Hour)} {
+		if at != failedAt {
+			if err := RefreshCodexAccount(context.Background(), cache, good, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ref, cutoff := CodexSessionBinding(cache, at)
+		if ref != want || !cutoff.Equal(start) {
+			t.Errorf("at %v: binding %q since %v, want %q since %v", at, ref, cutoff, want, start)
+		}
+		for i, session := range sessions {
+			sessions[i] = speed.ApplyBinding(speed.BindingPolicyFor("codex"), session.SubscriptionRef, session.Reason, ref, turns[i].Before(cutoff))
+			if sessions[i].SubscriptionRef != want || sessions[i].State != speed.BindingBound {
+				t.Errorf("at %v: session %d: %+v", at, i, sessions[i])
+			}
+		}
+	}
+}
+
+func TestCodexSessionBindingOutlivesWindowsButNotVerification(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	writeCodexAuth(t, CodexHome(), map[string]any{})
+	good, _ := fakeCodex(t, g320PrimaryOnly("pro", acctNow.Add(time.Minute)))
+	bad, _ := fakeCodex(t, `{"rateLimits":{"primary":{"usedPercent":"lots"}}}`)
+	if err := RefreshCodexAccount(context.Background(), cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	ref := CodexSubscription(cache, acctNow)
+	if ref == "" {
+		t.Fatal("missing initial account")
+	}
+	for _, at := range []time.Time{acctNow.Add(time.Hour), acctNow.Add(2 * time.Hour)} {
+		if err := RefreshCodexAccount(context.Background(), cache, bad, at); err == nil {
+			t.Fatal("expected failure")
+		}
+		if s := loadAccount(cache); s.Good != nil || s.Status == "ok" {
+			t.Fatal("expired windows survived the failure")
+		}
+		// Reopen the file without any in-memory evidence, as on restart.
+		forgetCacheMemo()
+		b := loadAccount(cache).FailedReadBinding
+		if b == nil || !b.Observed.Equal(acctNow) || !b.Since.Equal(acctNow) {
+			t.Fatalf("failed read changed the verification: %+v", b)
+		}
+		if got, since := CodexSessionBinding(cache, at); got != ref || !since.Equal(acctNow) {
+			t.Fatalf("binding %q since %v", got, since)
+		}
+	}
+	if got := CodexSubscription(cache, acctNow.Add(accountKeep)); got != "" {
+		t.Fatalf("failed readings renewed verification for %q", got)
+	}
+}
+
+func TestCodexSessionBindingEndsAfterFailure(t *testing.T) {
+	for _, boundary := range []string{"signed out", "login changed", "different account", "consent withdrawn", "hidden", "expired", "unknown login", "identity off", "conflicting identity"} {
+		t.Run(boundary, func(t *testing.T) {
+			isolateHome(t)
+			cache := t.TempDir()
+			t.Setenv("CODEX_HOME", t.TempDir())
+			if boundary != "unknown login" {
+				writeCodexAuth(t, CodexHome(), map[string]any{})
+			}
+			if boundary == "consent withdrawn" {
+				codexGrant(t, consent.ScopeCodexRuntimeUsage)
+			}
+			good, _ := fakeCodex(t, acctResponse)
+			bad, _ := fakeCodex(t, `{"rateLimits":{"primary":{"usedPercent":"lots"}}}`)
+			ctx := context.Background()
+			start := acctNow
+			if err := RefreshCodexAccount(ctx, cache, good, start); err != nil {
+				t.Fatal(err)
+			}
+			ref := CodexSubscription(cache, start)
+			if ref == "" {
+				t.Fatal("missing initial account")
+			}
+			at := start.Add(time.Hour)
+			if err := RefreshCodexAccount(ctx, cache, bad, at); err == nil {
+				t.Fatal("expected failure")
+			}
+			if boundary != "unknown login" && CodexSubscription(cache, at) != ref {
+				t.Fatal("lost account before boundary")
+			}
+			at = at.Add(time.Hour)
+			switch boundary {
+			case "signed out":
+				out := codexStub(t, filepath.Join(t.TempDir(), "codex"), "", `{"id":1,"error":{"code":-32603,"message":"codex account authentication required to read rate limits"}}`, "", "")
+				if err := RefreshCodexAccount(ctx, cache, out, at); err == nil || loadAccount(cache).ErrorCode != "not_signed_in" {
+					t.Fatal("expected sign-out")
+				}
+			case "login changed":
+				writeCodexAuth(t, CodexHome(), map[string]any{"changed": true})
+			case "different account":
+				good = fakeCodexLogin(t, "other@example.com", acctResponse)
+			case "identity off":
+				t.Setenv("MODELPLAN_IDENTITY", "off")
+				if CodexSubscription(cache, at) != "" {
+					t.Fatal("identity off exposed the memoized binding")
+				}
+				if err := RefreshCodexAccount(ctx, cache, bad, at); err == nil {
+					t.Fatal("expected failed reading")
+				}
+				t.Setenv("MODELPLAN_IDENTITY", "")
+			case "conflicting identity":
+				other := fakeCodexLogin(t, "other@example.com", `{"rateLimits":{"primary":{"usedPercent":"lots"}}}`)
+				if err := RefreshCodexAccount(ctx, cache, other, at); err == nil {
+					t.Fatal("expected failed reading")
+				}
+			case "consent withdrawn":
+				s, err := consent.EnsureStore(consent.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				request := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{consent.ScopeCodexRuntimeUsage}}
+				hooks := consent.GrantHooks{Cleanup: func(scope string, forget bool) error {
+					return EraseScope(Paths{Cache: cache}, scope, forget)
+				}}
+				if _, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil {
+					t.Fatal(err)
+				}
+			case "hidden":
+				if err := RefreshCodexAccount(hiding(cache, ref), cache, good, at); err != nil || !loadAccount(cache).Withheld {
+					t.Fatal("expected hidden snapshot")
+				}
+			case "expired":
+				at = start.Add(accountKeep + time.Minute)
+			}
+			if boundary != "different account" {
+				if got, since := CodexSessionBinding(cache, at); got != "" || !since.IsZero() {
+					t.Fatalf("retained %q since %v", got, since)
+				}
+			}
+			if boundary == "consent withdrawn" {
+				s, err := consent.EnsureStore(consent.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				request := consent.Grant{RequestID: "regrant", ExpectStoreEpoch: s.StoreEpoch, ExpectGeneration: s.Generation, ConsentTextVersion: consent.TextVersion, Allow: []string{consent.ScopeCodexRuntimeUsage}}
+				hooks := consent.GrantHooks{Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+					return consent.Record{ReaderID: "native:codex", Backend: "native"}, nil
+				}}
+				if receipt, err := consent.ApplyGrant(consent.Path(), request, hooks); err != nil || len(receipt.CleanupPending) != 0 {
+					t.Fatalf("regrant: %v %+v", err, receipt)
+				}
+				if got := CodexSubscription(cache, at); got != "" {
+					t.Fatalf("regrant revived %q", got)
+				}
+			}
+			at = at.Add(time.Hour)
+			if err := RefreshCodexAccount(ctx, cache, good, at); err != nil {
+				t.Fatal(err)
+			}
+			got, since := CodexSessionBinding(cache, at)
+			if got == "" || !since.Equal(at) || (got != ref) != (boundary == "different account") {
+				t.Fatalf("new binding %q since %v, previous %q", got, since, ref)
+			}
+		})
+	}
+}
+
+func TestCodexSessionBindingLateTurnAfterRecovery(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	writeCodexAuth(t, CodexHome(), map[string]any{})
+	good, _ := fakeCodex(t, acctResponse)
+	bad, _ := fakeCodex(t, `{"rateLimits":{"primary":{"usedPercent":"lots"}}}`)
+	ctx := context.Background()
+	if err := RefreshCodexAccount(ctx, cache, good, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	want := loadAccount(cache).SubscriptionRef
+	if want == "" {
+		t.Fatal("missing initial account")
+	}
+	gap := acctNow.Add(time.Hour)
+	if err := RefreshCodexAccount(ctx, cache, bad, gap); err == nil || loadAccount(cache).ErrorCode != "schema_changed" {
+		t.Fatal("expected failed reading")
+	}
+	// No observer ran between the failure and recovery.
+	recovered := gap.Add(time.Hour)
+	if err := RefreshCodexAccount(ctx, cache, good, recovered); err != nil {
+		t.Fatal(err)
+	}
+	ref, cutoff := CodexSessionBinding(cache, recovered)
+	if ref != want || !cutoff.Equal(acctNow) || gap.Before(cutoff) {
+		t.Fatalf("late turn at %v: binding %q since %v, want %q since %v", gap, ref, cutoff, want, acctNow)
 	}
 }
 

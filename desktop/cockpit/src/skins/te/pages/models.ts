@@ -4,7 +4,9 @@ import { unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { compare, compareModels } from '../overlays/comparison.js';
-import { historySettingsOffer, historyWaiting, providerHistoryNotice } from '../usage-data.js';
+import { historySettingsOffer, historyWaiting, localCountUnit, localCountWindows, providerHistoryNotice, usageNumber } from '../usage-data.js';
+import { countedDay, sameLocalDay } from '../usage.js';
+import { teUsageWords } from '../../../strings/te/usage.js';
 import { modelMap } from '../models.js';
 import { comparisonOf, entryLower, historyRead, modelUsage, unreadUnknown, unscoredCount } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
@@ -30,6 +32,21 @@ export function createModelsPage(): ModelsPage {
       // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
       unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
       const scoped = v.selected ? [v.selected] : v.rows;
+      const locale = v.appearance.locale;
+      const range = c.tapeHome ?? v.range;
+      const delivery = countedDay(v.model?.data.calculatedOn);
+      const currentDay = sameLocalDay(new Date(v.now), new Date(delivery));
+      const retained = range !== 'today' && !currentDay && Number.isFinite(delivery);
+      const asOf = retained ? teUsageWords[locale].asOf.replace('{date}',
+        new Date(delivery).toLocaleDateString(locale, { month: 'short', day: 'numeric' })) : '';
+      const counts = v.selected && (currentDay || retained) ?
+        localCountWindows(v.model?.data, scoped, v.selected, range)
+          .filter(({ source }) => source.subscriptionRef === null) : [];
+      const toolUse = counts.map(({ source, window }) => [
+        teUsageWords[locale].toolWide, usageNumber(window.tokens!).join('') + ' ' + localCountUnit(window.measure, locale),
+        asOf,
+        source.availability === 'partial' ? teUsageWords[locale].incomplete : '',
+      ].filter(Boolean).join(' · ')).join(' · ');
       const read = historyRead(v.model?.data, scoped);
       const facts = { subscription: !!v.selected, unfolded, read,
         ...modelUsage(v.model?.data, scoped, !!v.selected, c.tapeHome ?? c.range, v.now) };
@@ -42,11 +59,12 @@ export function createModelsPage(): ModelsPage {
       // A permission request can accompany published scores even after a model key is lit.
       const settingsOffer = historySettingsOffer(providerNotice, v.appearance.locale);
       // Other tools' models keep their chart; the waiting tools are named in the strip under it.
-      const beside = waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${waiting.markup}</p>` : '';
+      const beside = toolUse && keys.length ? `<p class="te-muted te-map-waiting" title="${html(toolUse)}">${html(toolUse)}</p>` :
+        waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${waiting.markup}</p>` : '';
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
       const strongest = !v.modelKey && !wireframe ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
       const key = keys.find(entry => entry.model.id === (v.modelKey?.model.id ?? strongest)) ?? v.modelKey;
-      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key || settingsOffer ? undefined : notice, c.showAllModels,
+      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key || settingsOffer ? undefined : toolUse || notice, c.showAllModels,
         { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
       if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true };
       const unscored = !!key && key.model.efforts.length === 0;

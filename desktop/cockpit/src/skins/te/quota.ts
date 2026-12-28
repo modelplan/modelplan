@@ -416,6 +416,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   // A reader without a quota route can report counts alongside another tool's subscription (#1863).
   const localCounts = currentDay && (all || rows[0]) ?
     localCountWindows(data, rows, all ? undefined : rows[0], range).filter(({ source }) => {
+      if (!all && source.subscriptionRef === null) return false;
       if (admitted(source)) return true;
       if (!all || source.subscriptionRef !== null) return false;
       const provider = providerCatalogue.providers.find(p => (p.countSources as readonly string[]).includes(source.source));
