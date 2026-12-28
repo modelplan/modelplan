@@ -2863,6 +2863,7 @@ struct StatusNoticePresentation {
     /// no display) ends the wait instead: nothing is sent later, so no row still says so.
     private func holdRetries(_ tools: Set<String>, _ state: AppLifecycleState) {
         let note = state.osGateOpen ? RetryNotice.waiting(Self.retryWait(state.reason)) : nil
+        DiagnosticsLog.shared.info("retry", note == nil ? "dropped gate" : "held reason=\(state.reason.rawValue)")
         if note == nil { waitingRetries.subtract(tools) } else { waitingRetries.formUnion(tools) }
         for tool in tools { scopeConsentEntry.controller.setRetryNotice(note, tool: tool) }
     }
@@ -2886,22 +2887,48 @@ struct StatusNoticePresentation {
         // Asked right before the request leaves: the hidden list goes out first, and the app can move on meanwhile.
         let proceed: @MainActor () -> Bool = { [weak self] in
             // A gate that closed since then dropped the press, also when it is open again by now.
-            guard let self, !self.terminating, self.gateClosures == closures else { return false }
+            guard let self, !self.terminating else {
+                DiagnosticsLog.shared.info("retry", "dropped stopped")
+                return false
+            }
+            guard self.gateClosures == closures else {
+                DiagnosticsLog.shared.info("retry", "dropped gate")
+                return false
+            }
             // The app moved on before the request: the press waits again, or goes to the reader that is there now.
-            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else { self.sendOrHoldRetries(tools); return false }
+            guard !self.lifecyclePaused, self.lifecycleState?.delivery == delivery else {
+                DiagnosticsLog.shared.info("retry", "deferred delivery")
+                self.sendOrHoldRetries(tools)
+                return false
+            }
             DiagnosticsLog.shared.info("retry", "request")
             return true
         }
+        DiagnosticsLog.shared.info("retry", "queued")
         Task { [weak self] in
-            guard let self else { return }
+            DiagnosticsLog.shared.info("retry", "task")
+            guard let self else {
+                DiagnosticsLog.shared.info("retry", "dropped stopped")
+                return
+            }
             await self.composition.refresh(proceed: proceed, onResult: { result in
-                guard !self.terminating, self.gateClosures == closures else { return }
+                guard !self.terminating, self.gateClosures == closures else {
+                    DiagnosticsLog.shared.info("retry", self.terminating ? "dropped stopped" : "dropped gate")
+                    return
+                }
                 // The reader was replaced while it had the request, so the one that is there now has not been asked.
-                guard self.lifecycleState?.delivery == delivery else { return self.sendOrHoldRetries(tools) }
+                guard self.lifecycleState?.delivery == delivery else {
+                    DiagnosticsLog.shared.info("retry", "deferred delivery")
+                    return self.sendOrHoldRetries(tools)
+                }
                 switch result {
                 case .success(let reply):
-                    DiagnosticsLog.shared.info("retry", "reply")
-                    for tool in tools { controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool]) }
+                    for tool in tools {
+                        let scope = reply.scheduled.first { $0.scope == tool + ".runtime_usage" }
+                        let decision = scope.map { $0.disabledReason?.rawValue ?? "scheduled" } ?? "missing"
+                        DiagnosticsLog.shared.info("retry", "reply runtime=\(DiagnosticsLog.safeID(decision))")
+                        controller.setRetryNotice(RetryNotice.reply(reply.scheduled, tool: tool), tool: tool, continuing: running[tool])
+                    }
                 case .failure:
                     DiagnosticsLog.shared.info("retry", "failed")
                     // The reader went down with the request: the press waits for it, and no row says it did not answer.

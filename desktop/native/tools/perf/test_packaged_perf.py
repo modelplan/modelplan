@@ -32,6 +32,22 @@ class SamplingTests(unittest.TestCase):
         lines = ["info [retry] pressed reason=awaiting-consent", "info [retry] request", "info [retry] reply"]
         self.assertTrue(perf.after_press(0, lines).endswith("Retry: pressed reason=awaiting-consent, request, reply"))
 
+    def test_retry_timeout_identifies_where_the_ready_press_stopped(self):
+        for stages in (
+            ["queued"],
+            ["queued", "task"],
+            ["queued", "task", "dropped gate"],
+            ["queued", "task", "deferred delivery", "held reason=awaiting-rows"],
+            ["queued", "task", "request", "reply runtime=cooldown"],
+            ["queued", "task", "request", "reply runtime=scheduled"],
+        ):
+            with self.subTest(stages=stages):
+                lines = ["info [retry] pressed reason=ready", *[f"info [retry] {stage}" for stage in stages]]
+                lines.append("info [retry] unrelated private text")
+                self.assertEqual(perf.after_press(0, lines),
+                                 "0 readings asked after the press, row then: unchanged; Retry: "
+                                 + ", ".join(["pressed reason=ready", *stages]))
+
     def test_manual_refresh_uses_the_settings_page_retry_button(self):
         ui = Mock()
         ui.await_target.return_value = {"id": "subscriptions.fix.codex.account"}
