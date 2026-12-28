@@ -75,6 +75,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
     func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
@@ -106,7 +107,11 @@ extension G1SettingsJourneys {
             let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "quota-status" {
+                if area == "month-strip" {
+                    for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-status" {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -619,6 +624,10 @@ extension G1SettingsJourneys {
         }
         owner.coordinator = coordinator
         coordinator.updateAppearance(owner.appearance)
+        if area.hasPrefix("30d-") {
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(.thirtyDays)
+        }
         let client = EdgeRouteClient()
         coordinator.bind(client: client)
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
@@ -694,6 +703,57 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelectorAll('[data-role=te-usage-rows] .te-usage-caption').length === 2")
             images.append(try await image(prefix + "usage"))
+        case "30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly":
+            let lever = try XCTUnwrap(mount.input.parts["range-lever"])
+            let tape = "document.querySelector('[data-role=quota-tape][data-range=\"30d\"]')"
+            let announced = area == "30d-announced-monthly"
+            let hardStop = area == "30d-hard-stop-then-paid"
+            let paid = area != "30d-overage-off"
+            let lane = "\(tape)?.querySelector('.te-tape-lane:has(.te-tape-\(paid ? "metered" : "unavailable"))')"
+            let boundary = announced ? 22.5 : 56.3
+            func waitForStrip() async throws {
+                try await g1Wait("30-day range lever") {
+                    mount.input.canUse(lever) && mount.lastFrame?.sliderPosition == 2 && !deck.engineBusy
+                }
+                try await waitDOM("""
+                    (() => {
+                      const lane = \(lane);
+                      const included = lane?.querySelector('.te-tape-available');
+                      if (!included || Math.abs(Number(included.getAttribute('x')) - \(boundary)) > 0.1) return false;
+                      const tick = lane.querySelector('.te-tape-reset');
+                      if (\(announced)) {
+                        return !tick && \(tape).querySelectorAll('.te-tape-announced[data-confirmed=false]').length === 2;
+                      }
+                      const reset = \(hardStop) ? 2.8 : 56.3;
+                      return tick && Math.abs(Number(tick.getAttribute('x1')) - reset) <= 0.1;
+                    })()
+                    """)
+            }
+            if !announced {
+                try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2 && \(tape)?.dataset.lanes === '2'")
+                try await waitForStrip()
+                if hardStop {
+                    try await waitDOM("\(lane)?.querySelector('rect')?.classList.contains('te-tape-unavailable') && Math.abs(Number(\(lane).querySelector('.te-tape-metered').getAttribute('x')) - 2.8) <= 0.1")
+                }
+                images.append(try await image("deck-" + area + (hardStop ? "" : "-all")))
+            }
+            if !hardStop {
+                try await press("key-sub-1")
+                try await waitDOM("!!document.querySelector('[data-role=quota-home-window-scroll]') && \(tape)?.dataset.lanes === '\(announced ? 2 : 1)'")
+                try await waitForStrip()
+                if area == "30d-overage-paid" && !dark {
+                    _ = try await web.evaluateJavaScript("""
+                        const band = \(lane).querySelector('.te-tape-metered');
+                        const box = band.getBoundingClientRect();
+                        localStorage.setItem('te-tape-hover-help', '1');
+                        band.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse',
+                          clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
+                        """)
+                    let legend = locale == "en-US" ? "Available, pay-as-you-go" : "按量付费可用"
+                    try await waitDOM("document.querySelector('[data-role=te-tape-legend]:not([hidden])')?.textContent.includes('\(legend)')")
+                }
+                images.append(try await image("deck-" + area))
+            }
         case "quota-payg-alone", "quota-payg-shared":
             let shared = area == "quota-payg-shared"
             let slot = shared ? 4 : 1

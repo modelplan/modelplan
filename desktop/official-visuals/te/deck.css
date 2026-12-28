@@ -483,6 +483,9 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-time[data-range="30d"] .te-tape-announced { width:12px; height:12px; top:-2.5px;
   display:block; background:none; border:0; transform:translateX(-50%) }
 .te-deck .te-time[data-range="30d"] .te-tape-announced svg { display:block }
+/* Keep the change to included quota visible in the 7px band. The next band starts 9px below it. */
+.te-deck .te-time[data-range="30d"] .te-tape-announced[data-below] { top:100%; height:7px }
+.te-deck .te-time[data-range="30d"] .te-tape-announced[data-below] svg { height:100% }
 .te-deck .te-tape-overlay { position:absolute; inset:15.5px 0 5.5px 96px; pointer-events:none }
 /* Time tape (designer, #1879): the line and the white bar run x 114-550; the content keeps its place. */
 .te-deck[data-form=deck] .te-time { top:-1px; margin-left:-24px; margin-right:1px; padding-left:24px }
