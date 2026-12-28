@@ -11,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -114,6 +115,9 @@ type accountSnap struct {
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// SessionBindingSince is the first observation of this uninterrupted subscription.
 	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
+	// A failed attempt can outlive the windows in Good. Keep only the original
+	// verification and its grant, separately from the quota display.
+	FailedReadBinding *codexSessionEvidence `json:"failedReadBinding,omitempty"`
 	// ReportedModels (D98): the model ids Codex itself lists for the signed-in account (app-server
 	// model/list), ids only, read with the same refresh and never more often. Empty when Codex did not
 	// answer or is too old to list models; then the published plan list and the developer match decide.
@@ -156,12 +160,20 @@ const (
 // also be admitted now, in the current mode: MODELPLAN_READERS=passive (or any mode that refuses a
 // credential scope) changes no persisted grant, so the watermarks above would still pass. A snapshot
 // that came through the saved sign-in (its stamp or its route) is withheld until it is admitted again.
+type codexSessionEvidence struct {
+	speed.AccountEvidence
+	Admission *consent.CaptureStamp `json:"admission,omitempty"`
+}
+
 func codexCaptureAllowed(admission consent.Admission, snap *accountSnap) bool {
 	if snap == nil {
 		return true
 	}
-	stamp := snap.Admission
-	if snap.Route == "oauth" || stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+	return codexGrantCurrent(admission, snap.Route, snap.Admission)
+}
+
+func codexGrantCurrent(admission consent.Admission, route string, stamp *consent.CaptureStamp) bool {
+	if route == "oauth" || stamp != nil && stamp.Scope == consent.ScopeCodexAccountUsageSavedLogin {
 		if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexAccountUsageSavedLogin); !allowed {
 			return false
 		}
@@ -193,6 +205,10 @@ func forgetCodexSavedLoginReading(cache string) error {
 		return nil
 	}
 	changed := discardAmbiguousCodexWindows(s)
+	if b := s.FailedReadBinding; b != nil && b.Admission != nil && b.Admission.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+		s.FailedReadBinding = nil
+		changed = true
+	}
 	if s.UsageAdmission != nil && s.UsageAdmission.Scope == consent.ScopeCodexAccountUsageSavedLogin ||
 		s.UsageRoute == "oauth" || s.UsageAdmission == nil && codexSavedLoginSnap(s.Good) {
 		s.Usage, s.UsageRead = nil, false
@@ -914,13 +930,6 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
-		if s.Status == "ok" && s.SubscriptionRef != "" {
-			since := s.ObservedAt
-			if previous != nil && previous.Status == "ok" && previous.SubscriptionRef == s.SubscriptionRef && !previous.loginChanged(loginGeneration) {
-				since = previous.sessionBindingStart()
-			}
-			s.SessionBindingSince = &since
-		}
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
 		// forgetting that scope withdraws it; a runtime reading keeps the runtime scope.
 		scope := consent.ScopeCodexRuntimeUsage
@@ -1007,7 +1016,9 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				}
 			}
 		}
-		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
+		current := consent.Capture()
+		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(current, old))
+		s.updateSessionBinding(previous, current, now)
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
 		if s.Status != "ok" {
