@@ -65,7 +65,7 @@ export function buildMetalScenes(shared, prototypeSHA256) {
     uniforms.uWP = wells;
 
     const material = finishValues(captured, theme, 'params');
-    const changes = Object.fromEntries(['glance', 'widget', 'window'].map(surface => [surface, surfaces[surface][theme]]));
+    const changes = Object.fromEntries(['glance', 'widget'].map(surface => [surface, surfaces[surface][theme]]));
     for (const values of Object.values(changes)) for (const [name, value] of Object.entries(values)) {
       assert.notEqual(value, material[name], name + ' repeats the Deck value');
     }
@@ -83,7 +83,7 @@ export function buildMetalScenes(shared, prototypeSHA256) {
       dpr: captured.dpr,
       uniforms: Object.fromEntries(Object.keys(uniforms).sort().map(key => [key, uniforms[key]])),
       params: { ...material, ...sharedValues },
-      // What Glance, the edge widget and the Settings windows change in those params.
+      // What Glance and the edge widget change in those params.
       surfaces: changes,
     };
     outputs[theme + 'Scene'] = JSON.stringify(scene, null, 1) + '\n';
