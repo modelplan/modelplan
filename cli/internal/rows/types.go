@@ -19,7 +19,9 @@ type Name struct {
 
 type Reason struct {
 	Code Code `json:"code"`
-	Text Text `json:"text"`
+	// Class (causeFactsV1, #3313) is what the cause asks of the user; the client keeps no list of its own.
+	Class Class `json:"class,omitempty" null:"forbidden"`
+	Text  Text  `json:"text"`
 	// LastCause (lastCauseV1, #3001) is how the last read of a paused never_read row ended: the client
 	// keeps that cause's own words and button. Absent on every other row.
 	LastCause Code `json:"lastCause,omitempty" null:"forbidden"`
@@ -193,9 +195,14 @@ type Credits struct {
 	DisplayUntil *time.Time `json:"displayUntil,omitempty" null:"forbidden"`
 }
 
+// Failure is how the last read of one account ended. Class, Text and NextStep (causeFactsV1, #3313) are the words of its
+// cause for this tool, the same as on a row without a reading.
 type Failure struct {
-	Code Code      `json:"code"`
-	At   time.Time `json:"at"`
+	Code     Code      `json:"code"`
+	At       time.Time `json:"at"`
+	Class    Class     `json:"class,omitempty" null:"forbidden"`
+	Text     *Text     `json:"text,omitempty" null:"forbidden"`
+	NextStep *Text     `json:"nextStep,omitempty" null:"forbidden"`
 }
 
 type ModelScope struct {

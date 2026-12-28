@@ -57,7 +57,7 @@ func (s sharedCockpit) ReadCockpit(ctx context.Context, a queries.CockpitAdmissi
 			false, // the cockpit projection contains publication reset events
 			appserver.APIAccountsEnabled(ctx), appserver.WindowDeadlinesEnabled(ctx), appserver.QuotaDisplayEnabled(ctx),
 			false, // the refill cue belongs to the widget's rows stream
-			appserver.WindowExpiryEnabled(ctx), appserver.LocalUsageEnabled(ctx), appserver.LastCauseEnabled(ctx), appserver.ResetArrivalsEnabled(ctx)),
+			appserver.WindowExpiryEnabled(ctx), appserver.LocalUsageEnabled(ctx), appserver.LastCauseEnabled(ctx), appserver.ResetArrivalsEnabled(ctx), appserver.CauseFactsEnabled(ctx)),
 		Subscriptions: []wire.CockpitSubscription{},
 	}
 	if appserver.CockpitPublicationStateEnabled(ctx) {

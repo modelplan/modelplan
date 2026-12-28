@@ -341,22 +341,10 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	c := &wire.SurfaceCard{Name: m.name, Plan: planLine(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
 	c.LastOK, _ = b.lastOK(m)
 	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
-		c.Cause = cause(m)
-		code, _ := failure(m)
-		switch code {
-		case rows.CodeLoginExpired, rows.CodeHTTP401:
-			c.NextStep = wordf("重新登录 %s 后再读", "Sign in to %s again", text(strings.TrimSuffix(m.row.Name.ZH, " CLI"), strings.TrimSuffix(m.row.Name.EN, " CLI")))
-		case rows.CodeFileUnreadable:
-			c.NextStep = text("系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan", "System Settings › Privacy & Security › Full Disk Access › ModelPlan")
-		case rows.CodeFileLinked:
-			// A link is refused whatever access the app has, so the card says that and asks for no permission.
-			c.NextStep = rows.Describe(code).Text
-		default:
-			if rows.Describe(code).State == rows.StateNeedsKeychain {
-				c.NextStep = text("在订阅管理中查看该工具的钥匙串访问权限", "Review this tool’s Keychain access in Subscriptions.")
-			} else if rows.Describe(code).Class == rows.ClassUserMustAct && m.row.NextStep != nil {
-				c.NextStep = m.row.NextStep.Text
-			}
+		last := failure(m)
+		c.Cause = *last.Text
+		if last.Class == rows.ClassUserMustAct && last.NextStep != nil {
+			c.NextStep = *last.NextStep
 		}
 	}
 	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {

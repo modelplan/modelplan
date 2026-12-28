@@ -3708,6 +3708,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -3946,6 +3947,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -3978,6 +3980,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -4231,6 +4234,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -4263,6 +4267,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -4428,6 +4433,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -4460,6 +4466,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -4624,6 +4631,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -6100,6 +6108,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -6432,6 +6441,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -7174,6 +7184,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -7426,6 +7437,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -7458,6 +7470,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -7715,6 +7728,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -7747,6 +7761,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -7862,6 +7877,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -9072,6 +9088,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -9109,7 +9126,16 @@
                 "freshUntil": "2026-12-14T16:00:00Z",
                 "lastFailure": {
                   "code": "network",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
                 },
                 "windows": [
                   {
@@ -9264,6 +9290,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -9311,7 +9338,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Codex again",
+                    "zh": "重新登录 Codex 后再读"
+                  }
                 },
                 "windows": [
                   {
@@ -10271,6 +10307,7 @@
             "state": "needs_consent",
             "reason": {
               "code": "consent_required",
+              "class": "not_applicable",
               "text": {
                 "en": "Reader consent is needed",
                 "zh": "需要读取授权"
@@ -10279,8 +10316,8 @@
             "nextStep": {
               "action": "open_settings_consent",
               "text": {
-                "en": "Review reader consent in Settings",
-                "zh": "在设置中检查读取授权"
+                "en": "Review permission in Settings",
+                "zh": "在设置检查授权"
               }
             },
             "accounts": [],
@@ -10317,9 +10354,10 @@
             "state": "needs_consent",
             "reason": {
               "code": "consent_required",
+              "class": "not_applicable",
               "text": {
-                "en": "Reader consent is needed",
-                "zh": "需要读取授权"
+                "en": "ZCode sign-in found; reading it needs your permission",
+                "zh": "已找到 ZCode 登录，读取需要你的授权"
               }
             },
             "nextStep": {
@@ -10363,6 +10401,7 @@
             "state": "needs_consent",
             "reason": {
               "code": "consent_required",
+              "class": "not_applicable",
               "text": {
                 "en": "Reader consent is needed",
                 "zh": "需要读取授权"
@@ -10371,8 +10410,8 @@
             "nextStep": {
               "action": "open_settings_consent",
               "text": {
-                "en": "Review reader consent in Settings",
-                "zh": "在设置中检查读取授权"
+                "en": "Review permission in Settings",
+                "zh": "在设置检查授权"
               }
             },
             "accounts": [],
@@ -10680,6 +10719,7 @@
             "state": "pending",
             "reason": {
               "code": "not_read_yet",
+              "class": "nothing_to_do",
               "text": {
                 "en": "Waiting for the first reading",
                 "zh": "还没读过"
@@ -10756,6 +10796,7 @@
             "state": "pending",
             "reason": {
               "code": "not_read_yet",
+              "class": "nothing_to_do",
               "text": {
                 "en": "Waiting for the first reading",
                 "zh": "还没读过"
@@ -11131,6 +11172,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -11369,6 +11411,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -11401,6 +11444,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -11626,6 +11670,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -12481,6 +12526,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -12719,6 +12765,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -12751,6 +12798,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -13004,6 +13052,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -13036,6 +13085,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -13200,6 +13250,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -13232,6 +13283,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -13396,6 +13448,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -13428,6 +13481,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -13593,6 +13647,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -13625,6 +13680,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -13789,6 +13845,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -13821,6 +13878,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -13985,6 +14043,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -14017,6 +14076,7 @@
             "state": "fresh",
             "reason": {
               "code": "usage_not_reported",
+              "class": "reading",
               "text": {
                 "en": "This plan reports no usage percentage; only the balance is shown",
                 "zh": "该订阅不提供用量百分比，只显示余额"
@@ -14185,6 +14245,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -16580,6 +16641,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -16818,6 +16880,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -16850,6 +16913,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -17103,6 +17167,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -17135,6 +17200,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -17300,6 +17366,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -17332,6 +17399,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -17496,6 +17564,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -17528,6 +17597,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -17692,6 +17762,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -17724,6 +17795,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -17889,6 +17961,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -17921,6 +17994,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -18085,6 +18159,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -18117,6 +18192,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -18281,6 +18357,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -18313,6 +18390,7 @@
             "state": "fresh",
             "reason": {
               "code": "usage_not_reported",
+              "class": "reading",
               "text": {
                 "en": "This plan reports no usage percentage; only the balance is shown",
                 "zh": "该订阅不提供用量百分比，只显示余额"
@@ -18481,6 +18559,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -20742,6 +20821,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -20907,6 +20987,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -20939,6 +21020,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -21117,6 +21199,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -21903,6 +21986,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -22141,6 +22225,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -22173,6 +22258,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -22338,6 +22424,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -22370,6 +22457,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -22680,6 +22768,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -23895,6 +23984,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -24133,6 +24223,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -24165,6 +24256,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -24324,6 +24416,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -25103,6 +25196,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -25351,6 +25445,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -25383,6 +25478,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -25640,6 +25736,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -25672,6 +25769,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -25837,6 +25935,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -25869,6 +25968,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -26033,6 +26133,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -27542,6 +27643,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -27752,6 +27854,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -27784,6 +27887,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -28041,6 +28145,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -28073,6 +28178,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -28238,6 +28344,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -28270,6 +28377,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -28434,6 +28542,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -29935,6 +30044,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -30145,6 +30255,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -30177,6 +30288,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -30434,6 +30546,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -30466,6 +30579,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -30630,6 +30744,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -30662,6 +30777,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -30826,6 +30942,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -30858,6 +30975,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -31022,6 +31140,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -31054,6 +31173,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -31219,6 +31339,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -31251,6 +31372,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -31415,6 +31537,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -31447,6 +31570,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -31611,6 +31735,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -34136,6 +34261,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -34346,6 +34472,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -34378,6 +34505,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -34425,7 +34553,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Codex again",
+                    "zh": "重新登录 Codex 后再读"
+                  }
                 },
                 "windows": [
                   {
@@ -35396,6 +35533,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -35634,6 +35772,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -35666,6 +35805,7 @@
             "state": "fresh",
             "reason": {
               "code": "usage_not_reported",
+              "class": "reading",
               "text": {
                 "en": "This plan reports no usage percentage; only the balance is shown",
                 "zh": "该订阅不提供用量百分比，只显示余额"
@@ -35871,6 +36011,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -36714,6 +36855,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -37029,6 +37171,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -37778,6 +37921,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -38031,6 +38175,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -38063,6 +38208,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -38381,6 +38527,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -39244,6 +39391,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -39478,6 +39626,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -39510,6 +39659,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -39671,6 +39821,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -40518,6 +40669,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -40692,6 +40844,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -40724,6 +40877,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -40898,6 +41052,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -41673,16 +41828,17 @@
             "state": "failed",
             "reason": {
               "code": "file_unreadable",
+              "class": "user_must_act",
               "text": {
-                "en": "The file cannot be opened",
-                "zh": "要读的文件打不开"
+                "en": "No permission to read",
+                "zh": "没有读取权限"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+                "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
               }
             },
             "accounts": [
@@ -41700,7 +41856,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "file_unreadable",
-                  "at": "2026-12-15T02:30:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "No permission to read",
+                    "zh": "没有读取权限"
+                  },
+                  "nextStep": {
+                    "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+                    "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -42048,6 +42213,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -42213,6 +42379,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -42710,6 +42877,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -42963,6 +43131,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -43609,6 +43778,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -43783,6 +43953,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -43815,6 +43986,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -43976,6 +44148,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -44784,6 +44957,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -44954,6 +45128,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -45448,6 +45623,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -45481,7 +45657,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Gemini again",
+                    "zh": "重新登录 Gemini 后再读"
+                  }
                 },
                 "windows": [
                   {
@@ -45984,16 +46169,17 @@
             "state": "needs_action",
             "reason": {
               "code": "login_expired",
+              "class": "user_must_act",
               "text": {
-                "en": "The saved sign-in has expired",
-                "zh": "已保存的登录已过期"
+                "en": "Sign-in expired",
+                "zh": "登录过期"
               }
             },
             "nextStep": {
               "action": "open_tool",
               "text": {
-                "en": "Open the tool to renew its sign-in",
-                "zh": "打开这个工具重新登录"
+                "en": "Sign in to Gemini again",
+                "zh": "重新登录 Gemini 后再读"
               },
               "hint": {
                 "signInCommand": "gemini",
@@ -46018,7 +46204,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:30:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Gemini again",
+                    "zh": "重新登录 Gemini 后再读"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -46364,6 +46559,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -46397,7 +46593,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "network",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
                 },
                 "windows": [
                   {
@@ -46901,6 +47106,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -47039,6 +47245,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -47526,6 +47733,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -47686,6 +47894,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -48162,6 +48371,7 @@
             "state": "fresh",
             "reason": {
               "code": "usage_not_reported",
+              "class": "reading",
               "text": {
                 "en": "This plan reports no usage percentage; only the balance is shown",
                 "zh": "该订阅不提供用量百分比，只显示余额"
@@ -48330,6 +48540,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -48664,6 +48875,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -48824,6 +49036,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -49316,16 +49529,17 @@
             "state": "failed",
             "reason": {
               "code": "timeout",
+              "class": "nothing_to_do",
               "text": {
-                "en": "Reading timed out",
-                "zh": "读取超时"
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "No action needed; it retries on its own",
+                "zh": "会自动重试，不用处理"
               }
             },
             "accounts": [
@@ -49349,7 +49563,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "timeout",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "No action needed; it retries on its own",
+                    "zh": "会自动重试，不用处理"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -49395,16 +49618,17 @@
             "state": "failed",
             "reason": {
               "code": "network",
+              "class": "nothing_to_do",
               "text": {
-                "en": "Cannot reach the provider",
-                "zh": "连不上服务商"
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "Check the connection; it retries on its own",
+                "zh": "请检查网络，会自动重试"
               }
             },
             "accounts": [
@@ -49428,7 +49652,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "network",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -49475,6 +49708,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -49709,6 +49943,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -50325,6 +50560,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -50559,6 +50795,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -50591,6 +50828,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -50825,6 +51063,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -51688,6 +51927,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -51926,6 +52166,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -51958,6 +52199,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -52201,6 +52443,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -53063,6 +53306,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -53297,6 +53541,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -53329,6 +53574,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -53563,6 +53809,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -53595,6 +53842,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -53829,6 +54077,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -53861,6 +54110,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -54095,6 +54345,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -54127,6 +54378,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -54361,6 +54613,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -54393,6 +54646,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -54627,6 +54881,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -56777,6 +57032,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -57011,6 +57267,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -57043,6 +57300,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -57277,6 +57535,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -57309,6 +57568,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -57543,6 +57803,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -57575,6 +57836,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -57809,6 +58071,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -57841,6 +58104,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -58001,6 +58265,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -58033,6 +58298,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -58267,6 +58533,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -60352,6 +60619,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -60586,6 +60854,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -60618,6 +60887,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -60818,6 +61088,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -61052,6 +61323,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -61084,6 +61356,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -61318,6 +61591,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -61350,6 +61624,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -61584,6 +61859,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -61616,6 +61892,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -61850,6 +62127,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -63993,6 +64271,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -64227,6 +64506,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -64259,6 +64539,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -64292,7 +64573,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "timeout",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "No action needed; it retries on its own",
+                    "zh": "会自动重试，不用处理"
+                  }
                 },
                 "windows": [
                   {
@@ -65271,6 +65561,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -65308,7 +65599,16 @@
                 "freshUntil": "2026-12-14T16:00:00Z",
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Claude Code again",
+                    "zh": "重新登录 Claude Code 后再读"
+                  }
                 },
                 "windows": [
                   {
@@ -65408,6 +65708,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -65642,6 +65943,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -65674,6 +65976,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -65711,7 +66014,16 @@
                 "freshUntil": "2026-12-05T03:00:00Z",
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Cursor again",
+                    "zh": "重新登录 Cursor 后再读"
+                  }
                 },
                 "windows": [
                   {
@@ -65811,6 +66123,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -66045,6 +66358,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -66077,6 +66391,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -66311,6 +66626,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -66343,6 +66659,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -66577,6 +66894,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -66609,6 +66927,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -66843,6 +67162,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -69174,6 +69494,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -69408,6 +69729,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -69440,6 +69762,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -69473,7 +69796,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "keychain_denied",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Keychain access needed",
+                    "zh": "需要钥匙串访问权限"
+                  },
+                  "nextStep": {
+                    "en": "Review this tool’s Keychain access in Subscriptions.",
+                    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                  }
                 },
                 "windows": [
                   {
@@ -70442,6 +70774,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -70676,6 +71009,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -70708,6 +71042,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -70741,7 +71076,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "keychain_denied",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Keychain access needed",
+                    "zh": "需要钥匙串访问权限"
+                  },
+                  "nextStep": {
+                    "en": "Review this tool’s Keychain access in Subscriptions.",
+                    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                  }
                 },
                 "windows": [
                   {
@@ -71710,6 +72054,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -71944,6 +72289,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -71976,6 +72322,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -72009,7 +72356,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "keychain_denied",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Keychain access needed",
+                    "zh": "需要钥匙串访问权限"
+                  },
+                  "nextStep": {
+                    "en": "Review this tool’s Keychain access in Subscriptions.",
+                    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                  }
                 },
                 "windows": [
                   {
@@ -72979,6 +73335,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -73213,6 +73570,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -73245,6 +73603,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -73278,7 +73637,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "keychain_denied",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Keychain access needed",
+                    "zh": "需要钥匙串访问权限"
+                  },
+                  "nextStep": {
+                    "en": "Review this tool’s Keychain access in Subscriptions.",
+                    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                  }
                 },
                 "windows": [
                   {
@@ -74247,6 +74615,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -74280,7 +74649,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "network",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
                 },
                 "windows": [
                   {
@@ -74435,6 +74813,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -74468,7 +74847,16 @@
                 "freshUntil": "2026-12-15T01:50:00Z",
                 "lastFailure": {
                   "code": "network",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
                 },
                 "windows": [
                   {
@@ -75426,6 +75814,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -75660,6 +76049,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -75692,16 +76082,17 @@
             "state": "needs_action",
             "reason": {
               "code": "login_expired",
+              "class": "user_must_act",
               "text": {
-                "en": "The saved sign-in has expired",
-                "zh": "已保存的登录已过期"
+                "en": "Sign-in expired",
+                "zh": "登录过期"
               }
             },
             "nextStep": {
               "action": "open_tool",
               "text": {
-                "en": "Open the tool to renew its sign-in",
-                "zh": "打开这个工具重新登录"
+                "en": "Sign in to Codex again",
+                "zh": "重新登录 Codex 后再读"
               },
               "hint": {
                 "signInCommand": "codex login",
@@ -75726,7 +76117,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:30:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Codex again",
+                    "zh": "重新登录 Codex 后再读"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -76416,16 +76816,17 @@
             "state": "failed",
             "reason": {
               "code": "http_403",
+              "class": "user_must_act",
               "text": {
-                "en": "The provider denied the request",
-                "zh": "服务商拒绝了请求"
+                "en": "No permission to read",
+                "zh": "没有读取权限"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "The provider denied the request; check the account's access there",
+                "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
               }
             },
             "accounts": [
@@ -76443,7 +76844,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "http_403",
-                  "at": "2026-12-15T02:30:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "No permission to read",
+                    "zh": "没有读取权限"
+                  },
+                  "nextStep": {
+                    "en": "The provider denied the request; check the account's access there",
+                    "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -76490,16 +76900,17 @@
             "state": "needs_action",
             "reason": {
               "code": "login_expired",
+              "class": "user_must_act",
               "text": {
-                "en": "The saved sign-in has expired",
-                "zh": "已保存的登录已过期"
+                "en": "Sign-in expired",
+                "zh": "登录过期"
               }
             },
             "nextStep": {
               "action": "open_tool",
               "text": {
-                "en": "Open the tool to renew its sign-in",
-                "zh": "打开这个工具重新登录"
+                "en": "Sign in to Codex again",
+                "zh": "重新登录 Codex 后再读"
               },
               "hint": {
                 "signInCommand": "codex login",
@@ -76524,7 +76935,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "login_expired",
-                  "at": "2026-12-15T02:30:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Codex again",
+                    "zh": "重新登录 Codex 后再读"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -76571,16 +76991,17 @@
             "state": "needs_keychain",
             "reason": {
               "code": "keychain_denied",
+              "class": "user_must_act",
               "text": {
-                "en": "Keychain access was denied",
-                "zh": "钥匙串访问已拒绝"
+                "en": "Keychain access needed",
+                "zh": "需要钥匙串访问权限"
               }
             },
             "nextStep": {
               "action": "open_settings_keychain",
               "text": {
-                "en": "Allow Keychain for Claude Code in Settings",
-                "zh": "在设置中允许 Claude Code 访问钥匙串"
+                "en": "Review this tool’s Keychain access in Subscriptions.",
+                "zh": "在订阅管理中查看该工具的钥匙串访问权限"
               }
             },
             "accounts": [
@@ -76598,7 +77019,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "keychain_denied",
-                  "at": "2026-12-15T02:30:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Keychain access needed",
+                    "zh": "需要钥匙串访问权限"
+                  },
+                  "nextStep": {
+                    "en": "Review this tool’s Keychain access in Subscriptions.",
+                    "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -76645,16 +77075,17 @@
             "state": "needs_action",
             "reason": {
               "code": "http_401",
+              "class": "user_must_act",
               "text": {
-                "en": "The provider rejected the saved sign-in",
-                "zh": "服务商拒绝了已保存的登录"
+                "en": "Sign-in expired",
+                "zh": "登录过期"
               }
             },
             "nextStep": {
               "action": "open_settings_consent",
               "text": {
-                "en": "Review reader consent in Settings",
-                "zh": "在设置中检查读取授权"
+                "en": "Sign in to Kimi Code again",
+                "zh": "重新登录 Kimi Code 后再读"
               }
             },
             "accounts": [
@@ -76672,7 +77103,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "http_401",
-                  "at": "2026-12-15T02:30:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Sign-in expired",
+                    "zh": "登录过期"
+                  },
+                  "nextStep": {
+                    "en": "Sign in to Kimi Code again",
+                    "zh": "重新登录 Kimi Code 后再读"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -76718,16 +77158,17 @@
             "state": "failed",
             "reason": {
               "code": "network",
+              "class": "nothing_to_do",
               "text": {
-                "en": "Cannot reach the provider",
-                "zh": "连不上服务商"
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "Check the connection; it retries on its own",
+                "zh": "请检查网络，会自动重试"
               }
             },
             "accounts": [
@@ -76751,7 +77192,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "network",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -77105,8 +77555,8 @@
                   "zh": "没有读取权限"
                 },
                 "nextStep": {
-                  "en": "Refresh later",
-                  "zh": "稍后再刷新"
+                  "en": "The provider denied the request; check the account's access there",
+                  "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
                 },
                 "today": {
                   "en": "",
@@ -77159,8 +77609,8 @@
                   "zh": "读不到 · 上次成功 12/11"
                 },
                 "nextStep": {
-                  "en": "Refresh later",
-                  "zh": "稍后再刷新"
+                  "en": "The provider denied the request; check the account's access there",
+                  "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
                 }
               },
               "kind": "subscription",
@@ -77577,7 +78027,7 @@
       }
     },
     {
-      "name": "never_read",
+      "name": "saved_key_kept",
       "projection": {
         "rowsVersion": 1,
         "consentGeneration": 0,
@@ -77600,6 +78050,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -77834,6 +78285,2164 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
+                "text": {
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
+                }
+              },
+              "nextStep": {
+                "action": "refresh",
+                "text": {
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
+                }
+              }
+            }
+          },
+          {
+            "id": "zai",
+            "kind": "tool",
+            "order": 7,
+            "name": {
+              "en": "ZCode / GLM",
+              "zh": "ZCode / GLM"
+            },
+            "vendorKey": "glm",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "stale",
+            "reason": {
+              "code": "stale_reading",
+              "class": "reading",
+              "text": {
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
+              }
+            },
+            "nextStep": {
+              "action": "refresh",
+              "text": {
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
+              }
+            },
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "api_key_api",
+                "subscriptionRef": "0000000000000001",
+                "accountLocator": null,
+                "plan": {
+                  "id": "pro",
+                  "name": {
+                    "en": "Pro",
+                    "zh": "Pro"
+                  }
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "retained",
+                "observedAt": "2026-12-15T01:20:00Z",
+                "freshUntil": "2026-12-15T01:50:00Z",
+                "lastFailure": {
+                  "code": "saved_key_refused",
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Key no longer works",
+                    "zh": "密钥已失效"
+                  },
+                  "nextStep": {
+                    "en": "Replace or remove the key in Settings",
+                    "zh": "在设置中更换或移除密钥"
+                  }
+                },
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "role": "weekly",
+                    "durationSeconds": 604800,
+                    "label": {
+                      "en": "Weekly",
+                      "zh": "每周"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 40,
+                    "resetsAt": "2026-12-19T02:30:00Z",
+                    "observedAt": "2026-12-15T01:20:00Z",
+                    "current": false,
+                    "validUntil": "2026-12-15T01:50:00Z",
+                    "displayUntil": "2026-12-19T02:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-19T02:30:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-12-19T02:30:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "failed",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "failed"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-19T02:30:00Z",
+                    "state": "failed",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": null,
+            "stateAfterExpiry": null
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      },
+      "surfaces": {
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · All",
+            "zh": "额度 · 全部"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "5h",
+              "zh": "5时"
+            },
+            "long": {
+              "en": "Week",
+              "zh": "周"
+            }
+          },
+          "sentence": {
+            "en": "The 1 that can be read last",
+            "zh": "读得到的 1 个都够用到下次重置"
+          },
+          "note": {
+            "en": "(at current pace)",
+            "zh": "（按当前速度）"
+          },
+          "noteDrops": true,
+          "rows": [
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": false,
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "62",
+                "zh": "62"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "in 3h",
+                "zh": "3时后"
+              },
+              "mark": "none",
+              "emphasis": "value",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "short": {
+                "value": {
+                  "en": "62",
+                  "zh": "62"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 3h",
+                  "zh": "3时后"
+                },
+                "detailShort": {
+                  "en": "3h",
+                  "zh": "3时"
+                },
+                "mark": "none",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 8,
+                  "needle": 0.6
+                }
+              },
+              "long": {
+                "value": {
+                  "en": "71",
+                  "zh": "71"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d",
+                  "zh": "4天后"
+                },
+                "detailShort": {
+                  "en": "4d",
+                  "zh": "4天"
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 9,
+                  "needle": 0.5714
+                }
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Claude Code, 5-hour quota 62% left, resets in 3h, Return opens the Deck on it",
+                "zh": "Claude Code，5时额度剩 62%，3时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              },
+              "tooltip": {
+                "en": "Claude Code · last ok 10:29",
+                "zh": "Claude Code · 上次成功 10:29"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "zai",
+              "vendorKey": "glm",
+              "markDimmed": false,
+              "name": {
+                "en": "ZCode / GLM",
+                "zh": "ZCode / GLM"
+              },
+              "plan": {
+                "en": "Key no longer works",
+                "zh": "密钥已失效"
+              },
+              "label": {
+                "en": "7d",
+                "zh": "周"
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "40",
+                "zh": "40"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "in 4d",
+                "zh": "4天后"
+              },
+              "mark": "question",
+              "emphasis": "none",
+              "bar": {
+                "lit": 5,
+                "needle": 0.5714
+              },
+              "long": {
+                "value": {
+                  "en": "40",
+                  "zh": "40"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d",
+                  "zh": "4天后"
+                },
+                "detailShort": {
+                  "en": "4d",
+                  "zh": "4天"
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 5,
+                  "needle": 0.5714
+                }
+              },
+              "peak": false,
+              "spoken": {
+                "en": "ZCode / GLM, Key no longer works · last ok 09:20, Return opens the Deck on it",
+                "zh": "ZCode / GLM，密钥已失效 · 上次成功 09:20，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              },
+              "tooltip": {
+                "en": "Key no longer works · last ok 09:20 · Peak rules unavailable",
+                "zh": "密钥已失效 · 上次成功 09:20 · 读不到高峰规则"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "lanes": [
+            {
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              }
+            },
+            {
+              "memberId": "0000000000000001",
+              "rowId": "zai",
+              "vendorKey": "glm",
+              "name": {
+                "en": "ZCode / GLM",
+                "zh": "ZCode / GLM"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": false
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              }
+            }
+          ]
+        },
+        "widget": {
+          "state": "ready",
+          "title": {
+            "en": "Quota Bar",
+            "zh": "额度条"
+          },
+          "range": {
+            "en": "",
+            "zh": ""
+          },
+          "sentence": {
+            "en": "ZCode / GLM unreadable",
+            "zh": "ZCode / GLM 读不到"
+          },
+          "note": {
+            "en": "",
+            "zh": ""
+          },
+          "rows": [
+            {
+              "card": {
+                "name": {
+                  "en": "Claude Code",
+                  "zh": "Claude Code"
+                },
+                "plan": {
+                  "en": "",
+                  "zh": ""
+                },
+                "windows": [
+                  {
+                    "name": {
+                      "en": "Week",
+                      "zh": "周"
+                    },
+                    "value": {
+                      "en": "71",
+                      "zh": "71"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 4d",
+                      "zh": "4天后"
+                    },
+                    "period": {
+                      "en": "every 7d",
+                      "zh": "每 7 天"
+                    },
+                    "pace": {
+                      "en": "under pace",
+                      "zh": "用得比时间慢"
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "none",
+                    "bar": {
+                      "lit": 9,
+                      "needle": 0.5714
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  },
+                  {
+                    "name": {
+                      "en": "5h",
+                      "zh": "5时"
+                    },
+                    "value": {
+                      "en": "62",
+                      "zh": "62"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 3h",
+                      "zh": "3时后"
+                    },
+                    "period": {
+                      "en": "every 5h",
+                      "zh": "每 5 小时"
+                    },
+                    "pace": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "value",
+                    "bar": {
+                      "lit": 8,
+                      "needle": 0.6
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  }
+                ],
+                "lastOk": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                },
+                "cause": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "resetEvent": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "Claude Code",
+                  "zh": "Claude Code"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "5-hour",
+                  "zh": "5时"
+                },
+                "value": {
+                  "en": "62%",
+                  "zh": "62%"
+                },
+                "state": {
+                  "en": "left",
+                  "zh": "剩"
+                },
+                "timing": {
+                  "en": "resets in 3h",
+                  "zh": "3时后重置"
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": false,
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "labelLong": {
+                "en": "5h 3h",
+                "zh": "5时 3时"
+              },
+              "value": {
+                "en": "62",
+                "zh": "62"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "value",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "tile": "normal",
+              "reset": {
+                "en": "in 3h",
+                "zh": "3时后"
+              },
+              "spokenPlain": {
+                "en": "Claude Code, 5-hour quota, resets in 3h",
+                "zh": "Claude Code，5时额度，3时后重置"
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Claude Code, 5-hour quota 62% left, resets in 3h",
+                "zh": "Claude Code，5时额度剩 62%，3时后重置"
+              }
+            },
+            {
+              "card": {
+                "name": {
+                  "en": "ZCode / GLM",
+                  "zh": "ZCode / GLM"
+                },
+                "plan": {
+                  "en": "Pro",
+                  "zh": "Pro"
+                },
+                "windows": [
+                  {
+                    "name": {
+                      "en": "Week",
+                      "zh": "周"
+                    },
+                    "value": {
+                      "en": "40",
+                      "zh": "40"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "period": {
+                      "en": "every 7d",
+                      "zh": "每 7 天"
+                    },
+                    "pace": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "none",
+                    "bar": {
+                      "lit": 5
+                    },
+                    "tooltip": {
+                      "en": "last ok 09:20",
+                      "zh": "上次成功 09:20"
+                    }
+                  }
+                ],
+                "lastOk": {
+                  "en": "last ok 09:20",
+                  "zh": "上次成功 09:20"
+                },
+                "cause": {
+                  "en": "Key no longer works",
+                  "zh": "密钥已失效"
+                },
+                "nextStep": {
+                  "en": "Replace or remove the key in Settings",
+                  "zh": "在设置中更换或移除密钥"
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "resetEvent": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "ZCode / GLM",
+                  "zh": "ZCode / GLM"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "weekly",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "40%",
+                  "zh": "40%"
+                },
+                "state": {
+                  "en": "left",
+                  "zh": "剩"
+                },
+                "timing": {
+                  "en": "",
+                  "zh": ""
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "can't read · last ok 09:20",
+                  "zh": "读不到 · 上次成功 09:20"
+                },
+                "nextStep": {
+                  "en": "Replace or remove the key in Settings",
+                  "zh": "在设置中更换或移除密钥"
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "zai",
+              "vendorKey": "glm",
+              "markDimmed": false,
+              "name": {
+                "en": "ZCode / GLM",
+                "zh": "ZCode / GLM"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "old",
+                "zh": "旧"
+              },
+              "labelLong": {
+                "en": "old",
+                "zh": "旧"
+              },
+              "value": {
+                "en": "40",
+                "zh": "40"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "question",
+              "emphasis": "none",
+              "bar": {
+                "lit": 5
+              },
+              "tile": "kept",
+              "needsUser": true,
+              "spokenPlain": {
+                "en": "ZCode / GLM, weekly quota, resets in 4d. can't read, last read 09:20",
+                "zh": "ZCode / GLM，周额度，4天后重置。读不到，上次成功 09:20"
+              },
+              "peak": false,
+              "spoken": {
+                "en": "ZCode / GLM, weekly quota 40% left, resets in 4d. can't read, last read 09:20",
+                "zh": "ZCode / GLM，周额度剩 40%，4天后重置。读不到，上次成功 09:20"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T02:31:00Z"
+      }
+    },
+    {
+      "name": "saved_key_lost",
+      "projection": {
+        "rowsVersion": 1,
+        "consentGeneration": 0,
+        "rows": [
+          {
+            "id": "claude",
+            "kind": "tool",
+            "order": 0,
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "vendorKey": "claude",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "fresh",
+            "reason": {
+              "code": "ok",
+              "class": "reading",
+              "text": {
+                "en": "Reading available",
+                "zh": "已读到用量"
+              }
+            },
+            "nextStep": null,
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "saved_login_api",
+                "subscriptionRef": "0000000000000002",
+                "accountLocator": null,
+                "plan": {
+                  "id": "unknown"
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "freshUntil": "2026-12-15T02:59:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 62,
+                    "resetsAt": "2026-12-15T05:30:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-15T05:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  },
+                  {
+                    "id": "weekly:604800:main:main",
+                    "role": "weekly",
+                    "durationSeconds": 604800,
+                    "label": {
+                      "en": "Weekly",
+                      "zh": "每周"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 71,
+                    "resetsAt": "2026-12-19T02:30:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-19T02:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-12-15T02:39:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "normal",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "normal"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "normal"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T02:39:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T03:29:00.001Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-15T05:30:00Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000029.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-19T02:30:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": "2026-12-15T02:59:00Z",
+            "stateAfterExpiry": {
+              "state": "stale",
+              "reason": {
+                "code": "stale_reading",
+                "class": "reading",
+                "text": {
+                  "en": "Showing the last reading",
+                  "zh": "显示的是上次读到的数"
+                }
+              },
+              "nextStep": {
+                "action": "refresh",
+                "text": {
+                  "en": "Refresh later",
+                  "zh": "稍后再刷新"
+                }
+              }
+            }
+          },
+          {
+            "id": "zai",
+            "kind": "tool",
+            "order": 7,
+            "name": {
+              "en": "ZCode / GLM",
+              "zh": "ZCode / GLM"
+            },
+            "vendorKey": "glm",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "needs_action",
+            "reason": {
+              "code": "saved_key_refused",
+              "class": "user_must_act",
+              "text": {
+                "en": "Key no longer works",
+                "zh": "密钥已失效"
+              }
+            },
+            "nextStep": {
+              "action": "open_settings_consent",
+              "text": {
+                "en": "Replace or remove the key in Settings",
+                "zh": "在设置中更换或移除密钥"
+              }
+            },
+            "accounts": [
+              {
+                "route": "unknown",
+                "subscriptionRef": "0000000000000001",
+                "accountLocator": null,
+                "plan": {
+                  "id": "unknown"
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "none",
+                "observedAt": "2026-12-12T02:30:00Z",
+                "freshUntil": null,
+                "lastFailure": {
+                  "code": "saved_key_refused",
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "user_must_act",
+                  "text": {
+                    "en": "Key no longer works",
+                    "zh": "密钥已失效"
+                  },
+                  "nextStep": {
+                    "en": "Replace or remove the key in Settings",
+                    "zh": "在设置中更换或移除密钥"
+                  }
+                },
+                "windows": [],
+                "quotaDisplay": [
+                  {
+                    "state": "failed",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": null,
+            "stateAfterExpiry": null
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      },
+      "surfaces": {
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · All",
+            "zh": "额度 · 全部"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "5h",
+              "zh": "5时"
+            },
+            "long": {
+              "en": "Week",
+              "zh": "周"
+            }
+          },
+          "sentence": {
+            "en": "The 1 that can be read last",
+            "zh": "读得到的 1 个都够用到下次重置"
+          },
+          "note": {
+            "en": "(at current pace)",
+            "zh": "（按当前速度）"
+          },
+          "noteDrops": true,
+          "rows": [
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": false,
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "62",
+                "zh": "62"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "in 3h",
+                "zh": "3时后"
+              },
+              "mark": "none",
+              "emphasis": "value",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "short": {
+                "value": {
+                  "en": "62",
+                  "zh": "62"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 3h",
+                  "zh": "3时后"
+                },
+                "detailShort": {
+                  "en": "3h",
+                  "zh": "3时"
+                },
+                "mark": "none",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 8,
+                  "needle": 0.6
+                }
+              },
+              "long": {
+                "value": {
+                  "en": "71",
+                  "zh": "71"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 4d",
+                  "zh": "4天后"
+                },
+                "detailShort": {
+                  "en": "4d",
+                  "zh": "4天"
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 9,
+                  "needle": 0.5714
+                }
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Claude Code, 5-hour quota 62% left, resets in 3h, Return opens the Deck on it",
+                "zh": "Claude Code，5时额度剩 62%，3时后重置，按回车打开完整面板并选中"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              },
+              "tooltip": {
+                "en": "Claude Code · last ok 10:29",
+                "zh": "Claude Code · 上次成功 10:29"
+              }
+            },
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "zai",
+              "vendorKey": "glm",
+              "markDimmed": false,
+              "name": {
+                "en": "ZCode / GLM",
+                "zh": "ZCode / GLM"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "Key no longer works",
+                "zh": "密钥已失效"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "last ok 12/12",
+                "zh": "上次成功 12/12"
+              },
+              "mark": "question",
+              "emphasis": "value",
+              "peak": false,
+              "spoken": {
+                "en": "ZCode / GLM, quota can't be read. Key no longer works. last ok 12/12 10:30, Return opens the Deck on it",
+                "zh": "ZCode / GLM，读不到额度。密钥已失效。上次成功 12/12 10:30，按回车打开完整面板并选中"
+              },
+              "tooltip": {
+                "en": "Key no longer works · last ok 12/12 10:30",
+                "zh": "密钥已失效 · 上次成功 12/12 10:30"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "lanes": [
+            {
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "lane": {
+                "bands": [
+                  {
+                    "usable": true
+                  }
+                ],
+                "resets": [
+                  "2026-12-19T02:30:00Z"
+                ]
+              }
+            }
+          ]
+        },
+        "widget": {
+          "state": "ready",
+          "title": {
+            "en": "Quota Bar",
+            "zh": "额度条"
+          },
+          "range": {
+            "en": "",
+            "zh": ""
+          },
+          "sentence": {
+            "en": "ZCode / GLM unreadable",
+            "zh": "ZCode / GLM 读不到"
+          },
+          "note": {
+            "en": "",
+            "zh": ""
+          },
+          "rows": [
+            {
+              "card": {
+                "name": {
+                  "en": "Claude Code",
+                  "zh": "Claude Code"
+                },
+                "plan": {
+                  "en": "",
+                  "zh": ""
+                },
+                "windows": [
+                  {
+                    "name": {
+                      "en": "Week",
+                      "zh": "周"
+                    },
+                    "value": {
+                      "en": "71",
+                      "zh": "71"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 4d",
+                      "zh": "4天后"
+                    },
+                    "period": {
+                      "en": "every 7d",
+                      "zh": "每 7 天"
+                    },
+                    "pace": {
+                      "en": "under pace",
+                      "zh": "用得比时间慢"
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "none",
+                    "bar": {
+                      "lit": 9,
+                      "needle": 0.5714
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  },
+                  {
+                    "name": {
+                      "en": "5h",
+                      "zh": "5时"
+                    },
+                    "value": {
+                      "en": "62",
+                      "zh": "62"
+                    },
+                    "unit": {
+                      "en": "%",
+                      "zh": "%"
+                    },
+                    "detail": {
+                      "en": "in 3h",
+                      "zh": "3时后"
+                    },
+                    "period": {
+                      "en": "every 5h",
+                      "zh": "每 5 小时"
+                    },
+                    "pace": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "paceBasis": {
+                      "en": "",
+                      "zh": ""
+                    },
+                    "mark": "none",
+                    "emphasis": "value",
+                    "bar": {
+                      "lit": 8,
+                      "needle": 0.6
+                    },
+                    "tooltip": {
+                      "en": "last ok 10:29",
+                      "zh": "上次成功 10:29"
+                    }
+                  }
+                ],
+                "lastOk": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                },
+                "cause": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "resetEvent": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "Claude Code",
+                  "zh": "Claude Code"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "5-hour",
+                  "zh": "5时"
+                },
+                "value": {
+                  "en": "62%",
+                  "zh": "62%"
+                },
+                "state": {
+                  "en": "left",
+                  "zh": "剩"
+                },
+                "timing": {
+                  "en": "resets in 3h",
+                  "zh": "3时后重置"
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "",
+                  "zh": ""
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000002",
+              "rowId": "claude",
+              "vendorKey": "claude",
+              "markDimmed": false,
+              "name": {
+                "en": "Claude Code",
+                "zh": "Claude Code"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "5h",
+                "zh": "5时"
+              },
+              "labelLong": {
+                "en": "5h 3h",
+                "zh": "5时 3时"
+              },
+              "value": {
+                "en": "62",
+                "zh": "62"
+              },
+              "unit": {
+                "en": "%",
+                "zh": "%"
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "value",
+              "bar": {
+                "lit": 8,
+                "needle": 0.6
+              },
+              "tile": "normal",
+              "reset": {
+                "en": "in 3h",
+                "zh": "3时后"
+              },
+              "spokenPlain": {
+                "en": "Claude Code, 5-hour quota, resets in 3h",
+                "zh": "Claude Code，5时额度，3时后重置"
+              },
+              "peak": false,
+              "spoken": {
+                "en": "Claude Code, 5-hour quota 62% left, resets in 3h",
+                "zh": "Claude Code，5时额度剩 62%，3时后重置"
+              }
+            },
+            {
+              "card": {
+                "name": {
+                  "en": "ZCode / GLM",
+                  "zh": "ZCode / GLM"
+                },
+                "plan": {
+                  "en": "",
+                  "zh": ""
+                },
+                "windows": [],
+                "lastOk": {
+                  "en": "last ok 12/12",
+                  "zh": "上次成功 12/12"
+                },
+                "cause": {
+                  "en": "Key no longer works",
+                  "zh": "密钥已失效"
+                },
+                "nextStep": {
+                  "en": "Replace or remove the key in Settings",
+                  "zh": "在设置中更换或移除密钥"
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "resetEvent": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "ZCode / GLM",
+                  "zh": "ZCode / GLM"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "",
+                  "zh": ""
+                },
+                "value": {
+                  "en": "",
+                  "zh": ""
+                },
+                "state": {
+                  "en": "quota can't be read",
+                  "zh": "读不到额度"
+                },
+                "timing": {
+                  "en": "",
+                  "zh": ""
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "can't read · last ok 12/12",
+                  "zh": "读不到 · 上次成功 12/12"
+                },
+                "nextStep": {
+                  "en": "Replace or remove the key in Settings",
+                  "zh": "在设置中更换或移除密钥"
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "zai",
+              "vendorKey": "glm",
+              "markDimmed": true,
+              "name": {
+                "en": "ZCode / GLM",
+                "zh": "ZCode / GLM"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "No data",
+                "zh": "读不到"
+              },
+              "labelLong": {
+                "en": "No data",
+                "zh": "读不到"
+              },
+              "value": {
+                "en": "—",
+                "zh": "—"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "question",
+              "emphasis": "none",
+              "tile": "unreadable",
+              "needsUser": true,
+              "peak": false,
+              "spoken": {
+                "en": "ZCode / GLM, quota can't be read. Key no longer works",
+                "zh": "ZCode / GLM，读不到额度。密钥已失效"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T02:31:00Z"
+      }
+    },
+    {
+      "name": "never_read",
+      "projection": {
+        "rowsVersion": 1,
+        "consentGeneration": 0,
+        "rows": [
+          {
+            "id": "claude",
+            "kind": "tool",
+            "order": 0,
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "vendorKey": "claude",
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "fresh",
+            "reason": {
+              "code": "ok",
+              "class": "reading",
+              "text": {
+                "en": "Reading available",
+                "zh": "已读到用量"
+              }
+            },
+            "nextStep": null,
+            "accounts": [
+              {
+                "resetCards": {
+                  "state": "unknown",
+                  "count": null,
+                  "truncated": false,
+                  "sources": []
+                },
+                "route": "saved_login_api",
+                "subscriptionRef": "0000000000000002",
+                "accountLocator": null,
+                "plan": {
+                  "id": "unknown"
+                },
+                "beta": false,
+                "credits": null,
+                "valueState": "current",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "freshUntil": "2026-12-15T02:59:00Z",
+                "lastFailure": null,
+                "windows": [
+                  {
+                    "id": "session:18000:main:main",
+                    "role": "session",
+                    "durationSeconds": 18000,
+                    "label": {
+                      "en": "5 hours",
+                      "zh": "5 小时"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 62,
+                    "resetsAt": "2026-12-15T05:30:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-15T05:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  },
+                  {
+                    "id": "weekly:604800:main:main",
+                    "role": "weekly",
+                    "durationSeconds": 604800,
+                    "label": {
+                      "en": "Weekly",
+                      "zh": "每周"
+                    },
+                    "limitKey": "main",
+                    "poolKey": "main",
+                    "resetMode": "fixed",
+                    "remainingPercent": 71,
+                    "resetsAt": "2026-12-19T02:30:00Z",
+                    "observedAt": "2026-12-15T02:29:00Z",
+                    "current": true,
+                    "validUntil": "2026-12-15T02:59:00Z",
+                    "displayUntil": "2026-12-19T02:30:00Z",
+                    "displayEnds": "reset",
+                    "nextChangeAt": "2026-12-15T02:39:00Z"
+                  }
+                ],
+                "nextChangeAt": "2026-12-15T02:39:00Z",
+                "quotaDisplay": [
+                  {
+                    "state": "normal",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "normal"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "normal"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T02:39:00Z",
+                    "state": "stale",
+                    "available": true,
+                    "payAsYouGo": false,
+                    "readingUsable": true,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ]
+                  },
+                  {
+                    "from": "2026-12-15T03:29:00.001Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000038.00",
+                    "limitingWindowId": "session:18000:main:main",
+                    "tightestWindowId": "session:18000:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "session:18000:main:main",
+                        "state": "stale"
+                      },
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-15T05:30:00Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000029.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
+                    "cells": [
+                      {
+                        "windowId": "session:18000:main:main"
+                      },
+                      {
+                        "windowId": "weekly:604800:main:main"
+                      }
+                    ],
+                    "windows": [
+                      {
+                        "id": "weekly:604800:main:main",
+                        "state": "stale"
+                      }
+                    ],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-19T02:30:00Z",
+                    "state": "none",
+                    "available": false,
+                    "payAsYouGo": false,
+                    "readingUsable": false,
+                    "order": "000000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 3,
+                      "showWithAvailable": true,
+                      "heading": {
+                        "en": "Readings are out of date",
+                        "zh": "读数已过期"
+                      },
+                      "detail": {
+                        "en": "Updates after the next successful read.",
+                        "zh": "下次成功读取后更新"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": "2026-12-15T02:59:00Z",
+            "stateAfterExpiry": {
+              "state": "stale",
+              "reason": {
+                "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -77865,16 +80474,17 @@
             "state": "failed",
             "reason": {
               "code": "network",
+              "class": "nothing_to_do",
               "text": {
-                "en": "Cannot reach the provider",
-                "zh": "连不上服务商"
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "Check the connection; it retries on its own",
+                "zh": "请检查网络，会自动重试"
               }
             },
             "accounts": [
@@ -77898,7 +80508,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "network",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -78529,6 +81148,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -78763,6 +81383,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -78794,16 +81415,17 @@
             "state": "failed",
             "reason": {
               "code": "timeout",
+              "class": "nothing_to_do",
               "text": {
-                "en": "Reading timed out",
-                "zh": "读取超时"
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "No action needed; it retries on its own",
+                "zh": "会自动重试，不用处理"
               }
             },
             "accounts": [
@@ -78827,7 +81449,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "timeout",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "No action needed; it retries on its own",
+                    "zh": "会自动重试，不用处理"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -79457,16 +82088,17 @@
             "state": "failed",
             "reason": {
               "code": "timeout",
+              "class": "nothing_to_do",
               "text": {
-                "en": "Reading timed out",
-                "zh": "读取超时"
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "No action needed; it retries on its own",
+                "zh": "会自动重试，不用处理"
               }
             },
             "accounts": [
@@ -79490,7 +82122,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "timeout",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "No action needed; it retries on its own",
+                    "zh": "会自动重试，不用处理"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -79699,6 +82340,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -79933,6 +82575,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -79965,6 +82608,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -80199,6 +82843,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -80231,6 +82876,7 @@
             "state": "stale",
             "reason": {
               "code": "stale_reading",
+              "class": "reading",
               "text": {
                 "en": "Showing the last reading",
                 "zh": "显示的是上次读到的数"
@@ -81606,6 +84252,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -81840,6 +84487,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -81872,6 +84520,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -82093,6 +84742,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -82932,6 +85582,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -83079,6 +85730,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -83111,6 +85763,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -83258,6 +85911,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -83953,6 +86607,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -84187,6 +86842,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -84219,6 +86875,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -84374,6 +87031,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -85149,6 +87807,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -85383,6 +88042,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -85415,6 +88075,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -85576,6 +88237,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -86456,6 +89118,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -86690,6 +89353,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -86722,6 +89386,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -86956,6 +89621,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -87845,6 +90511,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -88079,6 +90746,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -88111,6 +90779,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -88345,6 +91014,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -89234,6 +91904,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -89473,6 +92144,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -89505,6 +92177,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -89739,6 +92412,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -90656,6 +93330,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -90817,6 +93492,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -91384,6 +94060,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -91618,6 +94295,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -91650,6 +94328,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -91884,6 +94563,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -92789,6 +95469,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -93023,6 +95704,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -93055,6 +95737,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -93518,6 +96201,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -94706,6 +97390,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -94940,6 +97625,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -94972,6 +97658,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -95206,6 +97893,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -95825,6 +98513,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -96059,6 +98748,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -96091,6 +98781,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -96325,6 +99016,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -96516,16 +99208,17 @@
             "state": "failed",
             "reason": {
               "code": "timeout",
+              "class": "nothing_to_do",
               "text": {
-                "en": "Reading timed out",
-                "zh": "读取超时"
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
               }
             },
             "nextStep": {
               "action": "refresh",
               "text": {
-                "en": "Refresh later",
-                "zh": "稍后再刷新"
+                "en": "No action needed; it retries on its own",
+                "zh": "会自动重试，不用处理"
               }
             },
             "accounts": [
@@ -96549,7 +99242,16 @@
                 "freshUntil": null,
                 "lastFailure": {
                   "code": "timeout",
-                  "at": "2026-12-15T02:29:00Z"
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "nextStep": {
+                    "en": "No action needed; it retries on its own",
+                    "zh": "会自动重试，不用处理"
+                  }
                 },
                 "windows": [],
                 "quotaDisplay": [
@@ -96596,6 +99298,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -96830,6 +99533,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -97191,6 +99895,7 @@
             "state": "needs_consent",
             "reason": {
               "code": "consent_required",
+              "class": "not_applicable",
               "text": {
                 "en": "Reader consent is needed",
                 "zh": "需要读取授权"
@@ -97199,8 +99904,8 @@
             "nextStep": {
               "action": "open_settings_consent",
               "text": {
-                "en": "Review reader consent in Settings",
-                "zh": "在设置中检查读取授权"
+                "en": "Review permission in Settings",
+                "zh": "在设置检查授权"
               }
             },
             "accounts": [],
@@ -97239,6 +99944,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -97473,6 +100179,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -98089,6 +100796,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -98323,6 +101031,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -98355,6 +101064,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -98589,6 +101299,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -99452,6 +102163,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -99686,6 +102398,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -100403,6 +103116,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -100637,6 +103351,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"
@@ -101353,6 +104068,7 @@
             "state": "fresh",
             "reason": {
               "code": "ok",
+              "class": "reading",
               "text": {
                 "en": "Reading available",
                 "zh": "已读到用量"
@@ -101587,6 +104303,7 @@
               "state": "stale",
               "reason": {
                 "code": "stale_reading",
+                "class": "reading",
                 "text": {
                   "en": "Showing the last reading",
                   "zh": "显示的是上次读到的数"

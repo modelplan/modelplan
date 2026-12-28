@@ -4112,6 +4112,15 @@
           "format": "date-time",
           "type": "string"
         },
+        "class": {
+          "enum": [
+            "reading",
+            "user_must_act",
+            "nothing_to_do",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
         "code": {
           "enum": [
             "ok",
@@ -4180,6 +4189,12 @@
             "no_dock_rows"
           ],
           "type": "string"
+        },
+        "nextStep": {
+          "$ref": "#/$defs/Text"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
         }
       },
       "required": [
@@ -5946,6 +5961,15 @@
     "Reason": {
       "additionalProperties": false,
       "properties": {
+        "class": {
+          "enum": [
+            "reading",
+            "user_must_act",
+            "nothing_to_do",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
         "code": {
           "enum": [
             "ok",

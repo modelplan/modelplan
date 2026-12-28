@@ -424,6 +424,15 @@ from the same function. Without the capability the field is removed.
 names it in words; the code lets a client keep that cause's own button and
 diagnosis. Without the capability the field is removed.
 
+`causeFactsV1` (#3313) adds the engine's facts of a cause: `class` on a
+`reason` and `class`, `text` and `nextStep` on an account's `lastFailure`. `class`
+says what the cause asks of the user: `reading` (there is a reading),
+`user_must_act`, `nothing_to_do` or `not_applicable` (Settings only). `text` is the
+sentence and `nextStep` the one step for this tool, both in both languages, the
+same as the row's own `reason.text` and `nextStep.text` when it has no reading. A
+client draws them and keeps no list of causes; only its buttons are its own.
+Without the capability the four fields are removed.
+
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
 content of the two native forms, the Glance and the widget: rows in the shared
 order, numbers, marks, the conclusion, what VoiceOver says, all in both
