@@ -30,15 +30,18 @@ export function historyRead(data: WireCockpitData | undefined, rows: readonly Qu
     history.subscriptions.some(binding => rows.some(row => row.id === binding.subscriptionRef));
 }
 
-/** #3217: only say unused when every carrier of this model has a history reading. */
+/**
+ * A model with no recorded use counts as unused only if every account offering it has a history binding
+ * and its tool is not waiting for permission.
+ */
 export function unreadUnknown(keys: readonly ModelKey[], data: WireCockpitData | undefined, rows: readonly QuotaRow[],
   waiting: ReadonlySet<string>): readonly ModelKey[] {
   if (!data || !historyRead(data, rows)) return keys;
-  const tools = new Set(rows.filter(row => !waiting.has(row.row.id) && historyRead(data, [row])).map(row => row.row.id));
-  if (!waiting.size && rows.every(row => tools.has(row.row.id))) return keys;
+  const read = (row: QuotaRow) => !waiting.has(row.row.id) && historyRead(data, [row]);
+  if (!waiting.size && rows.every(read)) return keys;
   const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
   const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
-    read: tools.has(row.row.id),
+    read: read(row),
     makerIDs: providerCatalogue.providers.find(provider => provider.id === row.row.id)?.defaultMakers ?? [],
     models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
   }] : []);

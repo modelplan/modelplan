@@ -53,8 +53,11 @@ extension CockpitWindowController {
   }
   var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
   func displayTheme(_ value: CockpitAppearance) -> CockpitAppearance.Theme {
+    Self.displayTheme(value, bundle: bundle)
+  }
+  static func displayTheme(_ value: CockpitAppearance, bundle: VerifiedCockpitBundle) -> CockpitAppearance.Theme {
     guard bundle.edition == "official", value.skin.usesTE else { return CockpitDayPolicy.resolve(value.theme) }
-    return value.skin.teTheme(systemIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    return value.skin.teTheme(systemIsDark: NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
   }
   private static func animateOpacity(of window: NSWindow, to alpha: CGFloat) {
     window.animator().alphaValue = alpha

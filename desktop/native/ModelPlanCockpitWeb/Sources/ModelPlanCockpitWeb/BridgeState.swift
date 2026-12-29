@@ -915,7 +915,7 @@ public final class CockpitBridgeState {
     else { return nil }
     return n
   }
-  public func accept(_ raw: String, source: CockpitMessageSource, admitsDeckConsent: Bool = false) throws -> CockpitReceipt {
+  public func accept(_ raw: String, source: CockpitMessageSource, admitsDeckConsent: Bool = false, nativeDeck: Bool = false) throws -> CockpitReceipt {
     guard !disposed, source.mainFrame, source.origin == "modelplan-cockpit://bundle" else {
       throw CockpitBridgeError.invalidMessage
     }
@@ -988,11 +988,10 @@ public final class CockpitBridgeState {
       let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
-      // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
-      // the host may close a shown window or cancel its queued reopen. Other actions wait for an unblocked page.
-      let blockedDismissal = blocked && dismissal
-      guard Set(m.keys) == base.union(extra), ready, !blocked || blockedDismissal,
-        running ? pluginsSent : visibility.active || resetsTape || blockedDismissal, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
+      // F05: blocked pages get no visibility updates. A visible native Deck accepts Close before it becomes key.
+      let canDismiss = dismissal && (blocked || (nativeDeck && visibility.visible && !visibility.occluded))
+      guard Set(m.keys) == base.union(extra), ready, !blocked || canDismiss,
+        running ? pluginsSent : visibility.active || resetsTape || canDismiss, !pluginEdit || pluginsSent, !pluginClose || pluginsSent, !newsLook || newsSent
       else { throw CockpitBridgeError.invalidMessage }
       let intent: CockpitIntent
       switch action {

@@ -301,6 +301,18 @@ func Test3427OpenCodePreviousKeyAfterRestart(t *testing.T) {
 	}
 }
 
+func removeOpenCodeGoEntry(t *testing.T) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(openCodeGoDataDir(), "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`DELETE FROM credential WHERE integration_id = 'opencode-go'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func Test3433OpenCodeRemovedKey(t *testing.T) {
 	for _, route := range []string{openCodeGoFromEnv, openCodeGoFromStore} {
 		t.Run(route, func(t *testing.T) {
@@ -317,15 +329,7 @@ func Test3433OpenCodeRemovedKey(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				db, err := sql.Open("sqlite", filepath.Join(openCodeGoDataDir(), "opencode.db"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, err = db.Exec(`DELETE FROM credential WHERE integration_id = 'opencode-go'`)
-				db.Close()
-				if err != nil {
-					t.Fatal(err)
-				}
+				removeOpenCodeGoEntry(t)
 			}
 			p = Paths{Cache: p.Cache, ConnectionsFile: p.ConnectionsFile, CLIVersion: p.CLIVersion}
 			r := ReadPermitted(p, now.Add(time.Minute))
