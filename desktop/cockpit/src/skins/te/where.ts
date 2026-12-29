@@ -115,8 +115,6 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   const full = drawnRows >= rowsInView;
   const fixedNotice = full ? (group ? sessionNotice : listClause) : '';
   const listNotice = full ? '' : sessionNotice;
-  // At the top of the list the group's heading may hold one of the row places.
-  const shownAtTop = Math.min(listed, group && listedRows.length < rowsInView ? rowsInView - 1 : rowsInView);
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
   // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
@@ -129,7 +127,6 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
   ].join('');
   return {
-    header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${shownAtTop} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
       ${listNotice || (!sessions && !group) ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(

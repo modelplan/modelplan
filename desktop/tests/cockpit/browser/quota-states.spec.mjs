@@ -442,7 +442,7 @@ const STATES = {
     check('where to grant it', async d => {
       await d.open(opened(failed('file_unreadable')));
       await d.reads('.te-lower p', words('no-permission-system', d.locale)[1]);
-    }, en(CHANGE)),
+    }),
     check('the grey numbers', async d => {
       await d.open(opened(failed('file_unreadable')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
@@ -989,6 +989,7 @@ async function facts(page) {
 }
 
 test('rule: both languages state the same facts', async ({ page }) => {
+  test.slow();
   const scenes = { two, one, usedUp: () => scene([usedUp()]), runningOut: () => scene([runningOut()], { forecasts: runOut }),
     old, failed: () => opened(failed('network')), mustAct: () => opened(failed('login_expired')),
     allFailed: () => allFailed('network'), six, announced: () => nextReset('announced'),

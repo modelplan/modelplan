@@ -259,9 +259,9 @@ private actor SettingsSceneEngine: EngineClient {
         return nil
     }
 
-    /// Opens the collapsed list and then the DeepSeek key field with the buttons a user presses.
+    /// Presses Add, which opens the supported tools, and then opens the DeepSeek key field.
     private func openDeepSeekKey(_ frame: NSView) async throws {
-        for id in ["subscriptions.notInstalled.toggle", "subscriptions.fix.deepseek"] {
+        for id in ["subscriptions.connect", "subscriptions.fix.deepseek"] {
             try await wait(id) { control(id, in: frame) != nil }
             try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
             frame.layoutSubtreeIfNeeded()
@@ -271,9 +271,9 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(200))
     }
 
-    /// Removes the saved DeepSeek key with the button a user presses, the collapsed list opened first.
+    /// Presses Add, which opens the supported tools, and then removes the saved DeepSeek key.
     private func removeDeepSeekKey(_ frame: NSView) async throws {
-        for id in ["subscriptions.notInstalled.toggle", "readerkey.deepseek.remove"] {
+        for id in ["subscriptions.connect", "readerkey.deepseek.remove"] {
             try await wait(id) { (control(id, in: frame) as? NSButton)?.isEnabled == true }
             try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
             frame.layoutSubtreeIfNeeded()
@@ -289,7 +289,15 @@ private actor SettingsSceneEngine: EngineClient {
         let provider = ReaderKeyProvider.zai
         let tool = provider.rawValue
         let entryID = "readerkey." + tool
+        let editor = app.settingsHost.application.editor
         let removeID = entryID + ".remove"
+        // A saved key on an added subscription is inside its row details.
+        if control(removeID, in: frame) == nil {
+            let subscription = try XCTUnwrap(editor.context.subscriptions.first { $0.tool == tool })
+            let detailsID = "subscriptions.details." + subscription.id
+            try XCTUnwrap(control(detailsID, in: frame) as? NSButton, detailsID).performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+        }
         try await wait(removeID) { (control(removeID, in: frame) as? NSButton)?.isEnabled == true }
         try XCTUnwrap(control(removeID, in: frame) as? NSButton).performClick(nil)
         let expected = ReaderKeyOutcome.removed.message.value(app.settingsHost.application.editor.snapshot?.preferences.language ?? .fallback)
@@ -299,7 +307,6 @@ private actor SettingsSceneEngine: EngineClient {
 
         let facts = try facts(tools: scenes.tools.filter { $0 != tool }, keyProvider: provider)
         app.scopeConsentEntry.controller.receiveAcceptedFacts(facts)
-        let editor = app.settingsHost.application.editor
         var context = editor.context
         context.subscriptions.removeAll { $0.tool == tool }
         editor.update(context: context)
