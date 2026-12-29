@@ -84,8 +84,9 @@ export function inputOwner(c: TE) {
 }
 
 export function allowsAction(c: TE, action: string | undefined, button?: HTMLElement) {
-  if (!c.active) return false;
   const owner = inputOwner(c);
+  // The native Close key accepts first mouse even while another app is active.
+  if (!c.active) return !!c.hardware && action === 'close' && !owner;
   if (owner === 'tour') {
     // A knob detent and a level on the chart share an action: without a pressed control, the button is the one meant.
     const named = action ? '[data-act="' + CSS.escape(action) + '"]' : '';

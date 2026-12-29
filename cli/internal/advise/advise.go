@@ -218,6 +218,13 @@ func Derive(in Input) []Event {
 				a, plan = &eff, p
 			}
 		}
+		// Both the exhausted-window suggestion and the expiry notice need a
+		// current inventory. Keep the original account for other consumers.
+		if len(a.Cards) != 0 && !a.ReadingFreshAt(now) {
+			withoutCards := *a
+			withoutCards.Cards = nil
+			a = &withoutCards
+		}
 		var es []Event
 		// A declared plan a session is linked to is advised through that session.
 		if !(a.Source == "user" && linked[strings.ToLower(a.Plan)]) {
@@ -339,7 +346,7 @@ func windowKey(prefix string, a *quota.Account, w *quota.Window) string {
 }
 
 func freshForSurplus(a *quota.Account, w *quota.Window, now time.Time) bool {
-	return !a.Stale && !w.Stale && now.Sub(a.ObservedAt) <= quota.ObservationFreshness &&
+	return a.ReadingFreshAt(now) && !w.Stale &&
 		now.Sub(w.ObservedAt) <= quota.ObservationFreshness
 }
 
