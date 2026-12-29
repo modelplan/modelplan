@@ -127,6 +127,8 @@ public struct ReaderKeyStatus: Equatable, Sendable {
                                                "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
     public static let keptBySignedAppLine = SettingsText("The signed ModelPlan app keeps this key in the Keychain. This build does not read or remove it.",
                                                          "这个密钥由已签名的 ModelPlan 应用保管在钥匙串中，当前版本不会读取或移除它。")
+    /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
+    public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
     /// The standing line about where the key is, when the user has something to know or decide.
     public var keychainLine: SettingsText? { foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
     /// There is a key to test, remove or use, so the entry stays reachable.
@@ -145,6 +147,10 @@ public struct ReaderKeyReply: Equatable, Sendable {
 /// The engine seam: `readerkey/set`, `readerkey/test` and `readerkey/remove`. `key` is nil to test
 /// the key already stored.
 @MainActor public protocol ReaderKeyBackend: AnyObject {
+    /// Where this backend saves a newly pasted key.
+    var savesInKeychain: Bool { get }
+    /// The last recorded location of this provider's saved key, if any.
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool?
     func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply
@@ -164,6 +170,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
 }
 
 public extension ReaderKeyBackend {
+    var savesInKeychain: Bool { false }
+    func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 

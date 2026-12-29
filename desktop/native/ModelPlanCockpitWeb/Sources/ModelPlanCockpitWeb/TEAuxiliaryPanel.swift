@@ -11,16 +11,18 @@ import WebKit
     }
 }
 
-/// Hosts the subscription glass in the shared native TE window.
+/// Hosts the glass of Subscriptions, or of the one-page first run, in the shared native TE window.
 @MainActor public final class TEAuxiliaryPanel: NSObject, WKNavigationDelegate, NSWindowDelegate {
-    public enum Intent {
-        case manage(tool: String, action: String), move(tool: String, target: String)
+    public enum Kind: Sendable { case subscriptions, firstRun }
+    public enum Intent: Equatable {
+        case manage(tool: String, action: String), move(tool: String, target: String), subscriptions, retryEngine
     }
-    private struct Request: Decodable {
+    struct Request: Decodable {
         let action: String
         let key: String?
         let value: String?
     }
+    public let kind: Kind
     private let bundle: VerifiedCockpitBundle
     private let surface: TELayout.Surface
     private let glassRect: NSRect
@@ -39,8 +41,9 @@ import WebKit
     public var onIntent: ((Intent) -> Void)?
     public var onClose: ((NSWindow) -> Void)?
 
-    public init?(bundle: VerifiedCockpitBundle, surface: TELayout.Surface) {
+    public init?(bundle: VerifiedCockpitBundle, surface: TELayout.Surface, kind: Kind = .subscriptions) {
         guard let glass = surface.parts.first(where: { $0.id == "lcd-main" })?.rect else { return nil }
+        self.kind = kind
         self.bundle = bundle
         self.surface = surface
         self.glassRect = NSRect(x: glass.x, y: glass.y, width: glass.w, height: glass.h)
@@ -52,7 +55,13 @@ import WebKit
     }
 
     private var chinese: Bool { state["locale"] as? String == "zh-CN" }
-    private var title: String { chinese ? "订阅" : "Subscriptions" }
+    private var title: String {
+        switch kind {
+        case .subscriptions: chinese ? "订阅" : "Subscriptions"
+        case .firstRun: chinese ? "开始使用 ModelPlan" : "Set up ModelPlan"
+        }
+    }
+    static func page(_ kind: Kind) -> String { kind == .firstRun ? "first-run" : "subscriptions" }
 
     @discardableResult
     public func show(state: [String: Any]) -> Bool {
@@ -61,8 +70,8 @@ import WebKit
             window.makeKeyAndOrderFront(nil)
             return true
         }
-        guard let frame = try? TEWindowFrame(surface: surface, finish: finish(for: state)) else { return false }
-        let destination = URL(string: "modelplan-cockpit://bundle/index.html?skin=te&panel=subscriptions&chrome=host&pageId=\(UUID())")!
+        let frame = TEWindowFrame(surface: surface, finish: finish(for: state))
+        let destination = URL(string: "modelplan-cockpit://bundle/index.html?skin=te&panel=\(Self.page(kind))&chrome=host&pageId=\(UUID())")!
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(BundleScheme(bundle), forURLScheme: "modelplan-cockpit")
@@ -93,19 +102,27 @@ import WebKit
 
     private func mount(_ frame: TEWindowFrame, browser: WKWebView) {
         self.frame = frame
-        browser.frame = glassRect
+        // The surface includes the title bar. AppKit supplies it outside the flipped content view.
+        browser.frame = glassRect.offsetBy(dx: 0, dy: -frame.titlebarHeight)
         frame.addSubview(browser)
-        let key = TEWindowFrame.makeKey("", style: .light, finish: frame.finish)
-        key.frame = NSRect(x: surface.width - 88, y: 8, width: 76, height: 24)
-        key.target = self
-        key.action = #selector(toggleAdding)
-        key.nextKeyView = browser
-        frame.addSubview(key)
-        addKey = key
+        // Only Subscriptions offers manual entry. Keep its button across theme changes.
+        if kind == .subscriptions, addKey == nil, let window = frame.window {
+            let key = TEWindowFrame.makeKey("", style: .light, finish: frame.finish)
+            key.frame = NSRect(x: 0, y: 0, width: 76, height: 24)
+            key.target = self
+            key.action = #selector(toggleAdding)
+            let accessory = NSTitlebarAccessoryViewController()
+            accessory.layoutAttribute = .right
+            accessory.view = key
+            window.addTitlebarAccessoryViewController(accessory)
+            addKey = key
+        }
+        addKey?.nextKeyView = browser
         let footer = NSTextField(wrappingLabelWithString: "")
-        footer.font = TEWindowFrame.latinFont(11, .medium)
+        footer.font = .systemFont(ofSize: 11, weight: .medium)
         footer.textColor = .secondaryLabelColor
-        footer.frame = NSRect(x: 20, y: glassRect.maxY + 16, width: surface.width - 40, height: 32)
+        let footerTop: CGFloat = browser.frame.maxY + 16
+        footer.frame = NSRect(x: 20, y: footerTop, width: surface.width - 40, height: 32)
         frame.addSubview(footer)
         self.footer = footer
     }
@@ -114,7 +131,7 @@ import WebKit
     public static func addKeyTitle(chinese: Bool) -> String { chinese ? "接入…" : "Add…" }
 
     private func refreshChrome() {
-        if let frame, let window, window.title != title { frame.setTitle(title, in: window) }
+        if let window, window.title != title { window.title = title }
         addKey?.title = adding ? (chinese ? "返回" : "Back") : Self.addKeyTitle(chinese: chinese)
         addKey?.isEnabled = pageAcceptedState && !changingMode
         footer?.stringValue = chinese
@@ -139,8 +156,8 @@ import WebKit
         state["systemWindowControls"] = true
         self.state = state
         let finish = finish(for: state)
-        if let window, let browser, frame?.finish != finish,
-           let next = try? TEWindowFrame(surface: surface, finish: finish) {
+        if let window, let browser, frame?.finish != finish {
+            let next = TEWindowFrame(surface: surface, finish: finish)
             let addWasFocused = window.firstResponder === addKey
             next.install(in: window, title: title)
             mount(next, browser: browser)
@@ -207,23 +224,26 @@ import WebKit
             return
         }
         guard message.name == "tePanel", loaded else { return }
-        if request.action == "adding", request.key == nil, let value = request.value, ["true", "false"].contains(value) {
+        if kind == .subscriptions, request.action == "adding", request.key == nil, let value = request.value, ["true", "false"].contains(value) {
             adding = value == "true"
             refreshChrome()
             return
         }
         guard window?.isKeyWindow == true else { return }
-        switch request.action {
-        case "close" where request.key == nil && request.value == nil: close()
-        case "move":
-            if let tool = request.key, let target = request.value {
-                onIntent?(.move(tool: tool, target: target))
-            }
-        case "manage":
-            if let tool = request.key, let action = request.value {
-                onIntent?(.manage(tool: tool, action: action))
-            }
-        default: break
+        if request.action == "close", request.key == nil, request.value == nil { close() }
+        else if let intent = Self.intent(request, kind: kind) { onIntent?(intent) }
+    }
+
+    /// What a page may ask for. The first-run page asks about one named tool at a time, and only for these actions.
+    static func intent(_ request: Request, kind: Kind) -> Intent? {
+        switch (kind, request.action, request.key, request.value) {
+        case (.firstRun, "firstRunSubscriptions", nil, nil): .subscriptions
+        case (.firstRun, "firstRunRetry", nil, nil): .retryEngine
+        case (.firstRun, "manage", let tool?, let action?) where ["allow", "permissions", "retry", "update"].contains(action):
+            .manage(tool: tool, action: action)
+        case (.subscriptions, "manage", let tool?, let action?): .manage(tool: tool, action: action)
+        case (.subscriptions, "move", let tool?, let target?): .move(tool: tool, target: target)
+        default: nil
         }
     }
 }

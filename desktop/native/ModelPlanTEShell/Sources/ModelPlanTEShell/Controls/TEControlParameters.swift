@@ -88,7 +88,10 @@ public struct TEControlParameters: Equatable, Sendable {
 
     public var minAngle: Double { -2 * degreesPerLevel }
     public var maxAngle: Double { 2 * degreesPerLevel }
-    public func angle(of level: TEEffortLevel) -> Double { Double(level.rawValue - 2) * degreesPerLevel }
+    public func angle(of level: TEEffortLevel) -> Double {
+      if case .unmarked(_, _, let angle) = level { return angle }
+      return Double(level.rawValue - 2) * degreesPerLevel
+    }
     /// Cap-centre drag: degrees per pt of vertical travel.
     public var degreesPerCapPt: Double { degreesPerLevel / capPtPerLevel }
   }

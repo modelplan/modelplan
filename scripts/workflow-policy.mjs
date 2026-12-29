@@ -721,7 +721,7 @@ export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result =
 // write, which runs no repository code. No other workflow may call it, and neither file may name a secret.
 export const MAC_PR_PATH = ".github/workflows/mac-compile-pr.yml";
 export const MAC_PR_JOB_PATH = ".github/workflows/mac-compile-pr-job.yml";
-export const MAC_PR_PLAN_IF = "if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}";
+export const MAC_PR_PLAN_IF = "if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}";
 export const MAC_PR_MAC_IF = "if: ${{ needs.plan.outputs.mac == 'true' }}";
 const MAC_PR_CALL = "uses: ./.github/workflows/mac-compile-pr-job.yml";
 

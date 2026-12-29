@@ -79,7 +79,11 @@ func kimiHistoryRoot(home string) string {
 		}
 	}
 	if len(roots) == 0 {
-		roots = []string{filepath.Join(home, ".kimi", "sessions"), filepath.Join(home, ".kimi-code", "sessions")}
+		codeHome := strings.TrimSpace(os.Getenv("KIMI_CODE_HOME"))
+		if !filepath.IsAbs(codeHome) || strings.ContainsRune(codeHome, filepath.ListSeparator) {
+			codeHome = filepath.Join(home, ".kimi-code")
+		}
+		roots = []string{filepath.Join(home, ".kimi", "sessions"), filepath.Join(codeHome, "sessions")}
 	}
 	return strings.Join(roots, string(os.PathListSeparator))
 }
@@ -334,12 +338,11 @@ func ForgetProductionHistoryLocked(cache, tool string) error {
 	if _, err := os.Stat(filepath.Dir(lockPath)); os.IsNotExist(err) {
 		return nil
 	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return errors.New("local history refresh must finish before cleanup")
 	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	entries, err := os.ReadDir(filepath.Join(cache, "observed"))
 	if err != nil {
 		return err
@@ -434,7 +437,11 @@ func CheckUsage(ctx context.Context, home, cache, tool string, now time.Time, ad
 		} else {
 			entries := state.Entries
 			if tool == toolid.Kimi {
-				entries = kimiUnpairedEntries(entries, cutoff, now)
+				var partial bool
+				entries, partial = kimiLedger(entries, cutoff, now)
+				if partial && status == "ok" {
+					status = "partial"
+				}
 			}
 			for _, entry := range entries {
 				emit(entry)

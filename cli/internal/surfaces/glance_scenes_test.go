@@ -53,7 +53,12 @@ func tableScenes() []scene {
 	}
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
+	older := reset("older", "confirmed", now.Add(-2*time.Hour))
+	older.PublishedAt = now.Add(-2 * time.Hour)
+	older.RowID, older.ConfirmedAt, older.ConfirmedAtBasis = "claude", in(-2*time.Hour), "publication"
 	two := []sub{lasting("codex"), lasting("claude")}
+	// The card shows a return in 4d 7h, with 30% of the quota and 61% of the week left.
+	cardRunOut := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(30, 4*day+7*hour+10*time.Minute), 190200*time.Second)}}
 	// kept: a row whose 5-hour cell says more than a countdown, under the longest cause of the table.
 	kept := func(short rows.WindowInput) []sub {
 		return []sub{failed(sub{tool: "codex", windows: []rows.WindowInput{short, judged(week(71, 4*day))}}, rows.CodeKeychainDenied, read0920), lasting("claude")}
@@ -98,6 +103,9 @@ func tableScenes() []scene {
 		// Each account was last read on its own day, which its "?" row names (#2990). The one the network fails has no row.
 		{Name: "causes", input: []sub{lost("zai", rows.CodeNetwork), lost("codex", rows.CodeLoginExpired),
 			aged(lost("claude", rows.CodeHTTP403), 4*day), aged(lost("cursor", rows.CodeKeychainDenied), 5*day), lost("kimi", rows.CodeHTTP401)}},
+		// A saved key that is refused, beside kept numbers and without any: the sentence must fit both places (#3313).
+		{Name: "saved_key_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeSavedKeyRefused, read0920), lasting("claude")}},
+		{Name: "saved_key_lost", input: []sub{lost("zai", rows.CodeSavedKeyRefused), lasting("claude")}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},
@@ -105,6 +113,8 @@ func tableScenes() []scene {
 		{Name: "used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(five(0, hour)), week(40, 4*day)}}, lasting("claude")}},
 		{Name: "all_used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(week(0, hour))}}, {tool: "claude", windows: []rows.WindowInput{noReturn(week(0, hour))}}}},
 		{Name: "overage", input: []sub{{tool: "cursor", windows: []rows.WindowInput{paid}}, lasting("claude")}},
+		{Name: "tight_announced", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}, lasting("claude")},
+			ResetEvents: []rows.ResetEvent{tightAnnouncement()}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday2042))}},
 		{Name: "announced_claude", input: two, ResetEvents: []rows.ResetEvent{func() rows.ResetEvent {
 			e := reset("announced", "announced", now.Add(29*hour))
@@ -113,7 +123,9 @@ func tableScenes() []scene {
 		}()}},
 		{Name: "run_out_long_name", Aliases: []wire.SurfaceAlias{{MemberID: ref(0), Alias: "Claude Code of the research group"}},
 			input: []sub{{tool: "claude", plan: "max", windows: []rows.WindowInput{five(62, 130*time.Minute), runsOut(week(30, 4*day), 53*hour)}}, lasting("codex")}},
-		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done}},
+		{Name: "card_run_out", input: []sub{cardRunOut},
+			Forecasts: wire.ProjectForecasts(project(cardRunOut), func(string) bool { return true }, now)},
+		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done, older}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
 			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},

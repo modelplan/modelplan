@@ -3,6 +3,7 @@ package quota
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
@@ -51,6 +52,32 @@ func checkLocked(t *testing.T, r Report, now time.Time, want map[string]lockedWa
 	}
 	if (a.Headroom == "exhausted") != spent {
 		t.Errorf("headroom = %q, a spent account window: %v", a.Headroom, spent)
+	}
+}
+
+func TestIssue3906ClaudeCriticalWithoutPercentage(t *testing.T) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{
+		"five_hour":{"utilization":11},"seven_day":{"utilization":11},"seven_day_opus":{"utilization":11},
+		"limits":[
+			{"kind":"session","percent":null,"severity":"critical"},
+			{"kind":"weekly_all","severity":"critical","resets_at":"2000-01-01T00:00:00Z"},
+			{"kind":"weekly_scoped","severity":"critical","scope":{"model":{"display_name":"Opus"}}}
+		]}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	ws, ok := parseClaudeUsage(raw, claudeTestNow)
+	if !ok || len(ws) != 3 {
+		t.Fatal(ws)
+	}
+	for _, w := range ws {
+		want := 100.0
+		if w.Kind == "weekly" && w.Limit == "" {
+			want = 11
+		}
+		if w.UsedPercent == nil || *w.UsedPercent != want {
+			t.Errorf("%s/%s: want %v used, got %+v", w.Kind, w.Limit, want, w)
+		}
 	}
 }
 
@@ -105,6 +132,27 @@ var (
 
 func lockedCodexWant(five, week float64) map[string]lockedWant {
 	return map[string]lockedWant{"five_hour/": {five, lockedFive}, "weekly/": {week, lockedWeek}}
+}
+
+func TestIssue3906CodexRefusalAfterReset(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	var app rlResponse
+	if err := json.Unmarshal([]byte(`{"ordinaryUsageAllowed":false,"rateLimits":{
+		"primary":{"usedPercent":22,"windowDurationMins":300,"resetsAt":1800003600},
+		"secondary":{"usedPercent":90,"windowDurationMins":10080,"resetsAt":1800000000}
+	}}`), &app); err != nil {
+		t.Fatal(err)
+	}
+	saved := whamMainSnapshot([]byte(`{"spend_control":{"reached":true},"rate_limit":{
+		"primary_window":{"used_percent":22,"limit_window_seconds":18000,"reset_at":1800003600},
+		"secondary_window":{"used_percent":90,"limit_window_seconds":604800,"reset_at":1799999999}
+	}}`), now)
+	for route, r := range map[string]*rlResponse{"app-server": &app, "saved": {RateLimits: saved}} {
+		ws := snapFrom(r, now).Windows
+		if len(ws) == 0 || ws[0].Kind != "five_hour" || ws[0].UsedPercent == nil || *ws[0].UsedPercent != 100 {
+			t.Errorf("%s: live window did not show spent", route)
+		}
+	}
 }
 
 func TestIssue3180CodexSavedSignInShowsASpentLimitAsSpent(t *testing.T) {

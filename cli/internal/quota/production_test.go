@@ -313,7 +313,7 @@ var productionLegacyTests = map[string]func(*testing.T) (time.Time, func() int){
 }
 
 func TestProductionNativeRegistryHasAdmissionCoverage(t *testing.T) {
-	for id, n := range nativeReaders {
+	for id, n := range sharedReaders {
 		if n.Managed != nil {
 			if productionManagedTests[id] == nil {
 				t.Error("no production managed test", id)
@@ -362,7 +362,7 @@ func TestProductionLegacyAdmission(t *testing.T) {
 				t.Setenv("MODELPLAN_READERS", mode)
 				// Saved-login/runtime imports stay off in passive; explicit environment-key
 				// routes retain their existing passive policy and are covered separately.
-				if mode == "passive" && nativeReaders[provider].KeyEnv != "" {
+				if mode == "passive" && nativeFor(provider).KeyEnv != "" {
 					continue
 				}
 				_ = RefreshNative(context.Background(), paths(), at.Add(time.Hour))

@@ -16,7 +16,7 @@ test('reader rejects credential-bearing/nonlocal plain HTTP bases',async()=>{
  assert.equal((await publicContentHash(encodePublicJSON({synthetic:true}))).length,64);
 });
 test('a manifest kind this reader does not know is skipped, never downloaded', async()=>{
- const v=JSON.parse(await readFile(new URL('../../codex/tests/fixtures/client-publication.json',import.meta.url),'utf8'));
+ const v=JSON.parse(await readFile(new URL('../../testdata/client-publication.json',import.meta.url),'utf8'));
  const {schemaVersion,comparisonVersion,methods}=v.manifest;
  const components={...v.manifest.components,'calendar-week-zh':{schemaVersion:2,hash:'d'.repeat(64),bytes:300000}};
  const publicationId=(await publicContentHash(encodePublicJSON({schemaVersion,comparisonVersion,methods,components}))).slice(0,24);

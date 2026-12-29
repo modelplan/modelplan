@@ -6,6 +6,7 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
+import ModelPlanTEWindowLayout
 @testable import ModelPlanTEShell
 import ModelPlanTEWindowLayout
 import WebKit
@@ -71,10 +72,12 @@ switch (state) {
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
+    func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
     func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
@@ -84,13 +87,17 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
 
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
+    func testHostedDesignCapture3229() async throws { try await edgeCaptures("quota-counted-used") }
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
+    func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
     func testHostedDesignCapture3775UsageShare() async throws { try await edgeCaptures("usage-share") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
+    func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
     func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
     func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
+    func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
 
     private func edgeCaptures(_ area: String) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
@@ -104,8 +111,16 @@ extension G1SettingsJourneys {
             let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "quota-status" {
+                if area == "month-strip" {
+                    for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-status" {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "quota-payg" {
+                    for variant in ["quota-payg-alone", "quota-payg-shared"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-rows" {
@@ -122,11 +137,19 @@ extension G1SettingsJourneys {
                     try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
                         .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
                                           into: capture.output, dark: dark, locale: locale)
+                    try await captureManager(capture: capture, suffix: suffix, locale: locale, dark: dark)
                     for variant in ["kiro-format-update", "kiro-format-no-updater"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
+                } else if area == "kiro-kept" {
+                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
+                        .drawKiroKeptCard(into: capture.output, dark: dark, locale: locale)
+                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
                 } else if area == "cause-words" {
                     try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
+                    #if MODELPLAN_CAUSE_GLANCE
+                    try TEGlanceFaceTests.drawSavedKeyScenes(into: capture.output, dark: dark, locale: locale)
+                    #endif
                     for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -139,6 +162,21 @@ extension G1SettingsJourneys {
                     images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
                 } else {
                     images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
+                    #if MODELPLAN_COUNTED_USED_GLANCE
+                    if area == "quota-counted-used" {
+                        for size in ["four", "eight"] {
+                            let name = "quota-counted-used-glance-\(size)-\(suffix)"
+                            let png = try TEGlanceFaceTests.countedUsedPNG(size, chinese: locale == "zh-CN", dark: dark)
+                            let file = name + ".png"
+                            try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
+                            images.append([
+                                "scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
+                                "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
+                                "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
+                            ])
+                        }
+                    }
+                    #endif
                 }
                 // #3293: each state of records that match no account has its own app, so that the Deck's keys match its rows.
                 let unconfirmed = ["usage": ["usage-unconfirmed-mixed", "usage-unconfirmed-only", "usage-unconfirmed-all"],
@@ -234,52 +272,54 @@ extension G1SettingsJourneys {
     // The subject's existing Deck fixture supplies the wire envelope and its history. Keep the
     // review data in the harness and exercise it independently in the plan test.
     private static let reviewScenes = """
-    function reviewScene(teEdgeFixture, scene, clock, vendor, title) {
+    function reviewScene(teEdgeFixture, scene, clock, vendor, title, causes) {
       const now = Date.parse(clock);
       const at = minutes => new Date(now + minutes * 60000).toISOString();
-      if (scene === 'extreme' || scene === 'none') {
-        const data = teEdgeFixture('models-five', clock);
-        const { publishedModels, publication, effortComparisons, recentSessions } = data.details;
-        const levels = [
-          ['low', 'Low', 30, 1], ['medium', 'Medium', 40, 2], ['high', 'High', 50, 3],
-          ['xhigh', 'Extra high', 55, 4], ['max', 'Max', 60, 5],
-        ].map(([effort, label, ability, cost]) => ({ effort, label, ability, cost, time: 60, star: effort === 'high' }));
-        const compared = { effort: scene, label: scene === 'none' ? 'None' : 'Extreme',
-          ability: scene === 'none' ? 20 : 65, cost: scene === 'none' ? 0.5 : 6, time: 15, star: false };
-        if (scene === 'none') levels.unshift(compared);
-        else levels.push(compared);
-        for (const model of [publishedModels[0], publication.models[0]]) {
-          model.efforts = levels;
-          model.recommended = 'high';
-        }
-        const id = publishedModels[0].id;
-        for (const range of ['today', 'recent7d', 'recent30d']) {
-          for (const scope of effortComparisons[range]) {
-            for (const entry of scope.models) if (entry.model === id && entry.current) entry.current.effort = scene;
-          }
-        }
-        recentSessions.find(session => session.model === id).effort = scene;
-        for (const ladder of effortComparisons.ladders.filter(item => item.model === id)) {
-          ladder.current = scene;
-          ladder.efforts = levels.map(level => level.effort);
-          ladder.targets = levels.map(level => {
-            const delta = level.ability - compared.ability;
-            return { effort: level.effort, abilityBaseline: compared.ability, abilityTarget: level.ability,
-              abilityDelta: delta, abilityRelative: delta / compared.ability, abilityRatio: level.ability / compared.ability,
-              abilityPercent: Math.round(delta / compared.ability * 100), costCurrent: compared.cost, costTarget: level.cost,
-              costRatio: level.cost / compared.cost, timeCurrent: compared.time, timeTarget: level.time,
-              speedRatio: compared.time / level.time };
-          });
-        }
-        return data;
-      }
+      if (scene === 'extreme' || scene === 'none') return teEdgeFixture('models-' + scene, clock);
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
+      if (scene === 'quota-payg-alone' || scene === 'quota-payg-shared') {
+        const key = rows.find(row => row.name.en === 'Gemini CLI');
+        const { subscriptionRef, observedAt, freshUntil } = key.accounts[0];
+        const account = {
+          kind: 'api', route: 'api_key_api', subscriptionRef, accountLocator: subscriptionRef,
+          plan: { id: 'api', name: { en: 'Pay as you go', zh: '按量付费' } },
+          beta: false, valueState: 'current', observedAt, freshUntil, windows: [], lastFailure: null,
+          credits: { unit: 'money', balance: 12.5, currency: 'CNY', observedAt, displayUntil: at(1440) },
+          quotaDisplay: [{
+            state: 'normal', available: true, payAsYouGo: true, readingUsable: true,
+            order: '110000000000000000.00', cells: [{}, {}], windows: [],
+            balance: { label: { en: 'Wallet balance', zh: '钱包余额' }, amount: { en: '¥12.50', zh: '¥12.50' },
+              read: { en: 'last read ' + observedAt.slice(11, 16), zh: '上次成功 ' + observedAt.slice(11, 16) } }
+          }]
+        };
+        key.accounts = [account];
+        const member = data.subscriptions.find(item => item.subscriptionRef === subscriptionRef);
+        // The Deck fixture adds the engine display to the projected rows after copying their accounts.
+        for (const row of rows) {
+          const current = row.accounts[0];
+          data.subscriptions.find(item => item.subscriptionRef === current.subscriptionRef).accounts[0].account = current;
+        }
+        const history = data.history.subscriptions.find(item => item.subscriptionRef === subscriptionRef);
+        history.usage.today = { ...history.usage.today, estimatedUsd: 1.5 };
+        history.usage.recent7d = { ...history.usage.recent7d, estimatedUsd: 4.25 };
+        if (scene === 'quota-payg-alone') {
+          data.projection.rows = [key];
+          data.subscriptions = [member];
+          data.history.subscriptions = [history];
+          data.history.sources = [key.id];
+          const today = data.history.usage.today;
+          today.sessions = today.sessions.filter(session => session.subscriptionRef === subscriptionRef);
+          today.sessionCount = today.sessions.length;
+        }
+        return data;
+      }
+      const countedUsed = scene === 'quota-counted-used';
       const single = scene.startsWith('rows-');
       const noUsage = scene === 'no-usage-source';
-      rows.length = single ? 1 : scene === 'quota-all-named-countdown' ? 2 : scene === 'quota-all-spare-resets' ? 3 : 4;
-      if (noUsage) rows.length = 2;
+      rows.length = single ? 1 : noUsage || scene === 'quota-all-named-countdown' ? 2 :
+        countedUsed || scene === 'quota-all-spare-resets' ? 3 : 4;
       const plans = ['Pro', 'Pro 200', 'Pro 200 Extended Research and Development Subscription'];
       const reserve = single || scene === 'quota-all-spare-resets';
       data.details.subscriptions = [];
@@ -294,21 +334,30 @@ extension G1SettingsJourneys {
         Object.assign(row, { state: 'fresh', reason: { code: 'ok', text: { en: 'Reading available', zh: '已有读数' } },
           nextStep: null, expiresAt: null, stateAfterExpiry: null });
         delete row.refreshNotBefore;
-        for (const key of ['activity', 'today', 'credits', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        for (const key of ['activity', 'today', 'widgetRefill', 'refreshNotBefore', 'resetCards']) delete account[key];
+        account.credits = null;
         account.plan = { id: 'plan-' + index, name: { en: plan, zh: plan } };
         const failed = scene === 'rows-failed' || scene === 'quota-all-failed' && index < 3;
-        const kept = failed || scene === 'rows-old';
+        const kept = failed || scene === 'rows-old' || countedUsed && index === 2;
         const age = scene === 'quota-all-failed' ? [20, 1440, 4320, 1][index] : kept ? 80 : 1;
         const observed = at(-age);
         const code = index === 2 ? 'login_expired' : 'network';
         Object.assign(account, { observedAt: observed, freshUntil: at(kept ? -1 : 60),
-          valueState: kept ? 'retained' : 'current', lastFailure: failed ? { code, at: at(-1) } : null });
+          valueState: kept ? 'retained' : 'current', lastFailure: null });
         if (kept) {
           row.state = failed ? 'failed' : 'stale';
-          row.reason = { code: failed ? code : 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
+          if (failed) {
+            const cause = causes.find(entry => entry.code === code && entry.tools.includes(row.id));
+            if (!cause) throw new Error('Missing cause for ' + row.id + ': ' + code);
+            row.reason = { code, class: cause.class, text: cause.text };
+            row.nextStep = { action: code === 'login_expired' ? 'open_tool' : 'refresh', text: cause.nextStep };
+            account.lastFailure = { ...row.reason, at: at(-1), nextStep: cause.nextStep };
+          } else {
+            row.reason = { code: 'stale_reading', text: { en: 'Showing the last reading', zh: '显示的是上次读到的数' } };
+          }
         }
         const windows = account.windows.slice(0, 2);
-        if (single || scene === 'quota-all-named-countdown') {
+        if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
           const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
@@ -324,13 +373,28 @@ extension G1SettingsJourneys {
             observedAt: observed, current: !kept, resetsAt: reset, validUntil: reset, displayUntil: reset });
           delete window.expiresAt;
         }
+        if (countedUsed) {
+          // The first subscription has a full bar, an empty extra bar and 80% left in five hours.
+          const remaining = [[80, 100, 0], [62, 48], [75, 60]][index];
+          windows.forEach((window, position) => { window.remainingPercent = remaining[position]; });
+          windows[0].resetsAt = windows[0].validUntil = windows[0].displayUntil = at(60);
+        }
         account.windows = windows;
         const limiting = windows.at(-1).id;
         const display = account.quotaDisplay[0];
         Object.assign(display, { state: kept ? 'stale' : single || windows.length === 2 ? 'normal' : 'used_up',
-          limitingWindowId: limiting, tightestWindowId: limiting, cells: windows.slice(0, 2).map(w => ({ windowId: w.id })),
+          limitingWindowId: limiting, tightestWindowId: limiting, cells:
+            [0, 1].map(position => windows[position] ? { windowId: windows[position].id } : {}),
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
+        if (countedUsed && kept) Object.assign(display, { available: false, readingUsable: false });
+        if (countedUsed && index === 1) {
+          const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: limiting,
+            observedAt: observed, runsOutAt: at(180), pace: 'tight', basis: 'recent-rate' };
+          data.details.forecasts = data.projection.forecasts = [forecast];
+          display.state = 'runs_out';
+          Object.assign(display.windows[1], { state: 'runs_out', runsOutAt: forecast.runsOutAt });
+        }
         if (reserve) {
           const expiry = at(7 * 1440);
           const cards = { state: 'complete', count: 1, earliestExpiresAt: expiry, truncated: false,
@@ -363,17 +427,22 @@ extension G1SettingsJourneys {
     private func reviewFixture(_ name: String, clock: String) throws -> WireCockpitData {
         let process = Process()
         let pipe = Pipe()
-        let module = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs")
+        let root = CommunityCockpitEntryTests.repoRoot()
+        let module = root.appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs")
+        let words = root.appendingPathComponent("desktop/tests/shared/cause-words.json")
         let script = Self.reviewScenes + """
 
         const { teEdgeFixture } = await import(process.argv[1]);
-        process.stdout.write(JSON.stringify(reviewScene(teEdgeFixture, process.argv[2], process.argv[3], process.argv[4], { en: process.argv[5], zh: process.argv[6] })));
+        const { readFileSync } = await import('node:fs');
+        const { causes } = JSON.parse(readFileSync(process.argv[7], 'utf8'));
+        process.stdout.write(JSON.stringify(reviewScene(teEdgeFixture, process.argv[2], process.argv[3], process.argv[4],
+          { en: process.argv[5], zh: process.argv[6] }, causes)));
         """
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         let vendor = name == "no-usage-source" ? SettingsConnectionTool.kiro.rawValue : ReaderKeyProvider.zai.rawValue
         let title = SettingsScopeConsentView.toolName(vendor)
         process.arguments = ["node", "--input-type=module", "-e", script, module.absoluteString, name, clock,
-                             vendor, title.english, title.chinese]
+                             vendor, title.english, title.chinese, words.path]
         process.standardOutput = pipe
         try process.run()
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -385,7 +454,21 @@ extension G1SettingsJourneys {
     }
 
     private func causeRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
-        try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).failureRows(code, kept: kept)
+        let snapshot = try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
+            .failureRows(code, kept: kept)
+        let row = try XCTUnwrap(snapshot.projection.rows.first)
+        XCTAssertEqual(row.reason.code.rawValue, code)
+        XCTAssertNotNil(row.reason.class)
+        let step = try XCTUnwrap(row.nextStep)
+        if kept {
+            let failure = try XCTUnwrap(row.accounts.first?.lastFailure)
+            XCTAssertEqual(failure.class, row.reason.class)
+            XCTAssertEqual(failure.text?.en, row.reason.text.en)
+            XCTAssertEqual(failure.text?.zh, row.reason.text.zh)
+            XCTAssertEqual(failure.nextStep?.en, step.text.en)
+            XCTAssertEqual(failure.nextStep?.zh, step.text.zh)
+        }
+        return snapshot
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
@@ -394,26 +477,35 @@ extension G1SettingsJourneys {
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
         let codes = ["kiro-format-update": "schema_changed", "kiro-format-no-updater": "schema_changed",
+                     "kiro-kept": "schema_changed",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
                      "unread-keychain": "keychain_denied", "unread-network": "network"]
         var rows: [[String: Any]]
         if let code = codes[area] {
-            let kept = code == "schema_changed" || area.hasSuffix("-kept") || code == "network"
+            let kept = area.hasSuffix("-kept") || code == "network"
             let snapshot = try causeRows(code, kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
             if !kept {
                 // A previously known subscription with no surviving reading still owns a key on the Deck.
+                let row = try XCTUnwrap(rows.first)
+                var failure = try XCTUnwrap(row["reason"] as? [String: Any])
+                let step = try XCTUnwrap(row["nextStep"] as? [String: Any])
+                failure["at"] = clock
+                failure["nextStep"] = try XCTUnwrap(step["text"])
                 let display: [String: Any] = ["state": "failed", "available": false, "payAsYouGo": false,
                     "readingUsable": false, "order": "110000000000000000.00", "cells": [[String: String](), [:]], "windows": []]
                 let account: [String: Any] = [
                     "kind": "subscription", "route": "unknown", "subscriptionRef": NSNull(), "accountLocator": NSNull(),
                     "plan": ["id": "unknown"], "beta": false, "valueState": "none", "windows": [],
                     "observedAt": NSNull(), "freshUntil": NSNull(), "credits": NSNull(),
-                    "lastFailure": ["code": code, "at": clock],
+                    "lastFailure": failure,
                     "quotaDisplay": [display]
                 ]
                 rows[0]["accounts"] = [account]
+                // The engine lists the place it holds on the Dock, which the Deck reads; the failure rows that the
+                // widget's empty card takes are not on it.
+                rows[0]["surfaces"] = ["dock", "menu", "settings"]
             }
         } else {
             let source = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
@@ -442,10 +534,19 @@ extension G1SettingsJourneys {
             account["freshUntil"] = stamp(kept ? -10 : 1800)
             account["valueState"] = kept ? "retained" : "current"
             account.removeValue(forKey: "lastFailure")
-            if kept { account["lastFailure"] = ["code": "network", "at": stamp(-5)] }
             if kept {
+                let url = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/shared/cause-words.json")
+                let table = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+                let causes = try XCTUnwrap(table["causes"] as? [[String: Any]])
+                let words = try XCTUnwrap(causes.first {
+                    $0["code"] as? String == "network" && ($0["tools"] as? [String])?.contains(tool) == true
+                })
+                let kind = try XCTUnwrap(words["class"]), text = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
+                let reason: [String: Any] = ["code": "network", "class": kind, "text": text]
                 row["state"] = "failed"
-                row["reason"] = ["code": "network", "text": ["en": "Can't reach the service", "zh": "连不上服务"]]
+                row["reason"] = reason
+                row["nextStep"] = ["action": "refresh", "text": step]
+                account["lastFailure"] = reason.merging(["at": stamp(-5), "nextStep": step]) { _, new in new }
             }
             var windows = Array(try XCTUnwrap(base["windows"] as? [[String: Any]]).prefix(2))
             for index in windows.indices {
@@ -507,13 +608,15 @@ extension G1SettingsJourneys {
     }
 
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
-    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
+                  visit: (@MainActor (CockpitWindowController, CockpitShellSession) async throws -> Void)? = nil) async throws -> [[String: Any]] {
         let now = Date()
         let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
-        let review = area.hasPrefix("quota-all-") || area.hasPrefix("rows-") || area == "no-usage-source"
+        let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
+            || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
         else if quota { fixture = try quotaFixture(area, clock: clock) }
@@ -527,7 +630,8 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: true, size: .percent100, skin: dark ? .teBlack : .teSilver,
+                                 profile: .full, reduceMotion: true, showUsedPercent: area == "quota-counted-used",
+                                 size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { true }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -547,6 +651,10 @@ extension G1SettingsJourneys {
         }
         owner.coordinator = coordinator
         coordinator.updateAppearance(owner.appearance)
+        if area.hasPrefix("30d-") {
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(.thirtyDays)
+        }
         let client = EdgeRouteClient()
         coordinator.bind(client: client)
         let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
@@ -582,10 +690,12 @@ extension G1SettingsJourneys {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
-        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1) async throws -> [String: Any] {
+        func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
+                   holdingComparison: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
-            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered)
+            try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
+                                       holdingComparison: holdingComparison)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: area == "no-usage-source" ? 2 : scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
@@ -596,6 +706,13 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
+        case "quota-counted-used":
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
+            try await waitDOM("!!document.querySelector('.te-home-usage-value .te-used-percent') && !!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")
+            images.append(try await image("quota-counted-used-all"))
+            try await press("key-sub-1")
+            try await waitDOM("document.querySelectorAll('.te-home-window-row .te-used-percent').length === 3")
+            images.append(try await image("quota-counted-used-single"))
         case "no-usage-source":
             let prefix = "deck-no-usage-source-"
             try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage] .te-home-line-two').length === 2")
@@ -613,6 +730,73 @@ extension G1SettingsJourneys {
             try await press("key-page-usage")
             try await waitDOM("document.querySelectorAll('[data-role=te-usage-rows] .te-usage-caption').length === 2")
             images.append(try await image(prefix + "usage"))
+        case "30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly":
+            let lever = try XCTUnwrap(mount.input.parts["range-lever"])
+            let tape = "document.querySelector('[data-role=quota-tape][data-range=\"30d\"]')"
+            let announced = area == "30d-announced-monthly"
+            let hardStop = area == "30d-hard-stop-then-paid"
+            let paid = area != "30d-overage-off"
+            let lane = "\(tape)?.querySelector('.te-tape-lane:has(.te-tape-\(paid ? "metered" : "unavailable"))')"
+            let boundary = announced ? 22.5 : 56.3
+            func waitForStrip() async throws {
+                try await g1Wait("30-day range lever") {
+                    mount.input.canUse(lever) && mount.lastFrame?.sliderPosition == 2 && !deck.engineBusy
+                }
+                try await waitDOM("""
+                    (() => {
+                      const lane = \(lane);
+                      const included = lane?.querySelector('.te-tape-available');
+                      if (!included || Math.abs(Number(included.getAttribute('x')) - \(boundary)) > 0.1) return false;
+                      const tick = lane.querySelector('.te-tape-reset');
+                      if (\(announced)) {
+                        return !tick && \(tape).querySelectorAll('.te-tape-announced[data-confirmed=false]').length === 2;
+                      }
+                      const reset = \(hardStop) ? 2.8 : 56.3;
+                      return tick && Math.abs(Number(tick.getAttribute('x1')) - reset) <= 0.1;
+                    })()
+                    """)
+            }
+            if !announced {
+                try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2 && \(tape)?.dataset.lanes === '2'")
+                try await waitForStrip()
+                if hardStop {
+                    try await waitDOM("\(lane)?.querySelector('rect')?.classList.contains('te-tape-unavailable') && Math.abs(Number(\(lane).querySelector('.te-tape-metered').getAttribute('x')) - 2.8) <= 0.1")
+                }
+                images.append(try await image("deck-" + area + (hardStop ? "" : "-all")))
+            }
+            if !hardStop {
+                try await press("key-sub-1")
+                try await waitDOM("!!document.querySelector('[data-role=quota-home-window-scroll]') && \(tape)?.dataset.lanes === '\(announced ? 2 : 1)'")
+                try await waitForStrip()
+                if area == "30d-overage-paid" && !dark {
+                    _ = try await web.evaluateJavaScript("""
+                        const band = \(lane).querySelector('.te-tape-metered');
+                        const box = band.getBoundingClientRect();
+                        localStorage.setItem('te-tape-hover-help', '1');
+                        band.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse',
+                          clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
+                        """)
+                    let legend = locale == "en-US" ? "Available, pay-as-you-go" : "按量付费可用"
+                    try await waitDOM("document.querySelector('[data-role=te-tape-legend]:not([hidden])')?.textContent.includes('\(legend)')")
+                }
+                images.append(try await image("deck-" + area))
+            }
+        case "quota-payg-alone", "quota-payg-shared":
+            let shared = area == "quota-payg-shared"
+            let slot = shared ? 4 : 1
+            try await waitDOM("document.querySelector('[data-role=te-subscription][data-act=\"\(slot - 1)\"]')?.ariaLabel.includes('Gemini CLI')")
+            try await press("key-sub-\(slot)")
+            try await waitDOM("!!document.querySelector('[data-role=quota-home-balance]')")
+            try await waitDOM("""
+                ['today', '7d'].every(range => {
+                  const row = document.querySelector('[data-role=quota-home-single-usage][data-range="' + range + '"]');
+                  const link = row?.querySelector('button[data-act=page1]');
+                  return !!link && row.querySelector('.te-home-usage-value b')?.textContent.startsWith('$')
+                    && link.parentElement.textContent.includes('%') === \(shared);
+                })
+                """)
+            XCTAssertEqual(window.frame.size, NSSize(width: 580, height: 528))
+            images.append(try await image("deck-" + area))
         case "quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets":
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
@@ -647,14 +831,16 @@ extension G1SettingsJourneys {
                     images.append(try await image("rows-end"))
                 }
             }
-        case "kiro-format-update", "kiro-format-no-updater", "unread-retired", "unread-retired-kept",
+        case "kiro-format-update", "kiro-format-no-updater", "kiro-kept", "unread-retired", "unread-retired-kept",
              "unread-keychain", "unread-network":
             try await press("key-sub-1")
-            try await waitDOM("!!document.querySelector('[data-role=te-screen] h2') && !!document.querySelector('[data-primary]')")
+            // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
+            let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
+            let control = area.hasPrefix("unread-retired")
+                ? "!!document.querySelector('.te-lower p') && !document.querySelector('.te-lower [data-act=retry]')"
+                : "!!document.querySelector('[data-primary]')"
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && \(control)")
             images.append(try await image("deck-" + area))
-            if area == "kiro-format-update" {
-                try await captureManager(app, bundle: bundle, capture: capture, suffix: suffix, locale: locale, dark: dark)
-            }
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
@@ -663,6 +849,13 @@ extension G1SettingsJourneys {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
             images.append(try await image("deck-" + name))
+        case "where-unassigned":
+            try await press("key-page-where")
+            let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
+            try await waitDOM("\(rows).length === 4 && \(rows)[0].querySelector('.te-vendor') !== null")
+            try await waitDOM("[...\(rows)].slice(1).every(row => !row.querySelector('.te-vendor'))")
+            try await waitDOM("\(rows)[2].querySelector('b')?.textContent.length > 30")
+            images.append(try await image("where-unassigned"))
         case "where":
             try await press("key-page-where")
             try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1')")
@@ -691,6 +884,11 @@ extension G1SettingsJourneys {
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
             try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
+            if let visit {
+                try await edgeLampsSettled(window, mount, web, scenario: "place cue")
+                try await visit(deck, owner.shell)
+                return []
+            }
             images.append(try await image("deck-quota-overview"))
             try await press("key-sub-2")
             try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('\(tools.second)')")
@@ -873,12 +1071,12 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
-            let empty = locale == "en-US" ? "No models used in this range" : "范围内没有型号记录"
+            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有型号记录"
             try await waitDOM("\(chart)?.textContent === '\(empty)'")
             images.append(try await image("deck-models-empty-range"))
             fixture = try edgeData("models-unscored-range", clock: clock)
             coordinator.refresh()
-            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这个范围内用过的型号没有已发布的档位"
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的型号没有公开的档位数据"
             try await waitDOM("\(chart)?.textContent === '\(unscored)'")
             images.append(try await image("deck-models-unscored-range"))
             fixture = try edgeData("models-no-chart", clock: clock)
@@ -898,7 +1096,15 @@ extension G1SettingsJourneys {
                 try await press("key-model-1")
                 coordinator.refresh()
                 let mark = below ? "NONE" : "EXTR"
-                try await waitDOM("document.querySelector('[data-role=te-base]')?.textContent.includes('Model 1') && !document.querySelector('[data-role=te-preview-point]') && document.querySelector('[data-model-id=comparison-0]')?.dataset.cost === '3'")
+                // The lit point is read-only. Its High tier costs 3, like Model 3, whose selectable point
+                // carries the absolute cost. Both must show the same multiplier against the lit tier.
+                let lit = "\(chart)?.querySelector('[data-role=te-lit-model]')"
+                let equalCost = "document.querySelector('[data-model-id=comparison-2]')"
+                try await waitDOM("""
+                    \(plate) === '\(vs)Model 1 ★H' && !document.querySelector('[data-role=te-preview-point]') &&
+                    \(lit)?.dataset.cost === '3' && \(lit)?.getAttribute('aria-label')?.includes('×1.0') &&
+                    \(equalCost)?.dataset.cost === '3' && \(equalCost)?.getAttribute('aria-label')?.includes('×1.0')
+                    """)
                 XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
                 if !below { images.append(try await image("deck-models-outside-tier-entry")) }
                 // An outside tier has no physical detent. Start from the native knob's actual
@@ -926,6 +1132,94 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+            func comparisonTable(_ scene: String, gain: String, columns: Int, reasons: Int) async throws {
+                fixture = try edgeData(scene, clock: clock)
+                coordinator.refresh()
+                try await press("key-model-1")
+                let figures = "document.querySelectorAll('.te-entry-figure[data-deciding]')"
+                try await waitDOM("""
+                    \(plate) === '\(vs)Model 1 ★M' && !document.querySelector('[data-role=te-preview-point]') &&
+                    document.querySelectorAll('.te-entry-columns > span').length === \(columns) &&
+                    document.querySelector('[data-role=te-answer-gain]')?.textContent === '\(gain)' &&
+                    \(figures).length === \(reasons) &&
+                    document.querySelectorAll('[data-role=te-answer-why]:not([hidden])').length === \(reasons)
+                    """)
+            }
+            try await comparisonTable("models-combined-reasons", gain: "+100%", columns: 3, reasons: 3)
+            images.append(try await image("deck-models-combined-reasons"))
+            try await comparisonTable("models-wide-gain", gain: "+200%", columns: 3, reasons: 1)
+            images.append(try await image("deck-models-wide-gain"))
+            try await comparisonTable("models-no-speed", gain: "+3%", columns: 2, reasons: 2)
+            images.append(try await image("deck-models-no-speed"))
+            fixture = try edgeData("models-current-high", clock: clock)
+            coordinator.refresh()
+            try await g1Wait("current H ready for preview") {
+                mount.lastFrame?.currentTier?.rawValue == "H" && mount.input.knob.shown == .high &&
+                mount.input.canUse(knob) && !deck.engineBusy
+            }
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            let marker = locale == "en-US" ? "now H" : "当前 H"
+            try await waitDOM("""
+                document.querySelector('.te-compare-head .te-badge')?.textContent.endsWith('XH') &&
+                document.querySelectorAll('.te-comparison > div').length === 3 &&
+                Array.from(document.querySelectorAll('.te-comparison > div')).every(column =>
+                    column.querySelector('em')?.textContent === '\(marker)' &&
+                    column.querySelector('small')?.textContent.startsWith('\(vs)H · '))
+                """)
+            images.append(try await image("deck-models-current-h-preview-xh"))
+        case "models-off-dock":
+            try await press("key-page-models")
+            let knob = try XCTUnwrap(mount.input.parts["knob"])
+            let dot = "document.querySelector('[data-role=te-dot]')"
+            let selected = "document.querySelector('[data-role=te-model-key][aria-pressed=true]')"
+            let recommended = locale == "en-US" ? "Recommended" : "推荐"
+            try await waitDOM("""
+                Array.from(document.querySelectorAll('[data-role=te-model-key]'), key => key.title).slice(0, 3)
+                    .join(',') === 'Model A,Model B,Model C' &&
+                document.querySelector('[data-act=model3]').textContent.endsWith('+1') &&
+                \(selected)?.title === 'Model A' && \(dot)?.getAttribute('aria-label')?.endsWith(' M') &&
+                document.querySelector('[data-role=te-lit-model] .model-name')?.getAttribute('aria-label') === 'Model A'
+                """)
+            try await g1Wait("the recommended tier on the knob and the first model key") {
+                mount.lastFrame?.currentTier == nil && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-1" }?.recommended == true
+            }
+            images.append(try await image("deck-models-off-dock-order"))
+
+            // Turning unfolds the levels. Holding Space returns to the baseline without folding the bars away.
+            func space(_ type: NSEvent.EventType) throws {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+                XCTAssertTrue(mount.routeKey(event))
+            }
+            func holdComparison(_ name: String, tier: String) async throws {
+                try await g1Wait("knob ready for \(name)") { mount.input.canUse(knob) && !deck.engineBusy }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                try await g1Wait("preview for \(name)") { mount.lastFrame?.previewTier != nil }
+                XCTAssertTrue(window.makeFirstResponder(knob))
+                try space(.keyDown)
+                try await waitDOM("""
+                    document.querySelector('.te-compare-name')?.textContent === '\(name)' &&
+                    document.querySelector('.te-compare-head .te-badge')?.textContent === '★M' &&
+                    \(selected)?.title === '\(name)' && \(dot)?.getAttribute('aria-label')?.endsWith(' \(tier)') &&
+                    document.querySelector('[data-level=high] circle')?.classList.contains('current') === ('\(tier)' === 'H') &&
+                    Array.from(document.querySelectorAll('[data-role=comparison-now]'), mark => mark.textContent)
+                        .filter(text => text === '\(recommended) ★M').length === 3
+                    """)
+            }
+            try await holdComparison("Model A", tier: "M")
+            images.append(try await image("deck-models-off-dock-history-level", holdingComparison: true))
+            try space(.keyUp)
+            try await g1Wait("the preview returns after the hold") { mount.lastFrame?.previewTier != nil }
+            try await press("key-model-2")
+            try await g1Wait("the session's High on the knob and the second model key") {
+                mount.lastFrame?.currentTier?.rawValue == "H" && mount.lastFrame?.recommendedTier?.rawValue == "M" &&
+                mount.lastFrame?.legends?.first { $0.partId == "key-model-2" }?.detail == "H"
+            }
+            try await holdComparison("Model B", tier: "H")
+            images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
+            try space(.keyUp)
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
@@ -999,30 +1293,50 @@ extension G1SettingsJourneys {
         return images
     }
 
-    private func captureManager(_ app: EngineDockMenuApplication, bundle: VerifiedCockpitBundle,
-                                capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+    /// The Subscriptions window over a kept reading, with the row the focus opens: its status, button and whole sentence.
+    private func captureManager(capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws {
+        let app = try await entry(locale: locale, updateService: EdgeCaptureUpdater(), captureSkin: dark ? .teBlack : .teSilver,
+                                  captureRows: try causeRows("schema_changed", kept: true))
+        defer { app.removeStatusItem() }
+        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
         let layout = try TELayout.decode(Data(contentsOf: url))
         let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
-        SettingsFramePreview.configureTypography()
         let panel = try XCTUnwrap(TEAuxiliaryPanel(bundle: bundle, surface: surface))
         defer { panel.close() }
         let editor = app.settingsHost.application.editor
+        try await g1Wait("the kept rows reach the app") { app.composition.store.snapshot.rows != nil }
+        // The capture runs without native Dock panels. Project the delivered accounts through the host
+        // so the manager gets the member ID, provider and retained failure even before a Dock refresh.
+        let provider = EngineDockContentProvider(source: app.composition.provider)
+        let content = provider.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
         var context = editor.context
+        context.subscriptions = content.snapshot.subscriptions
         context.capabilities.updateServiceAvailable = true
         editor.update(context: context)
         await editor.reload()
         let tool = try DesignCapture3051.providerID(for: "schema_changed")
         let manager = TEManagedSubscriptions(entry: app.scopeConsentEntry, editor: editor, focus: tool)
         var state = manager.snapshot()
-        state.merge(["version": 1, "locale": locale, "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
+        let tools = try XCTUnwrap(state["subscriptionTools"] as? [[String: Any]])
+        let row = try XCTUnwrap(tools.first { $0["tool"] as? String == tool })
+        let member = try XCTUnwrap(row["id"] as? String)
+        XCTAssertEqual(state["subscriptionFocus"] as? String, member)
+        XCTAssertEqual(row["status"] as? String, "failed")
+        XCTAssertEqual(row["reason"] as? String, "schema_changed")
+        XCTAssertTrue((row["actions"] as? [String])?.contains("update") == true)
+        // The picture uses en-US, but the panel takes the same language code as SettingsWindowHost.
+        state.merge(["version": 1, "locale": SettingsLanguage.resolve(preferredLanguages: [locale]).rawValue,
+                     "theme": dark ? "night" : "day", "appearance": dark ? "night" : "day",
                      "reduceMotion": true, "motion": "on", "contrast": false, "channel": "stable", "canUpdate": true,
                      "keySounds": false, "haptics": false, "selfTest": false, "appVersion": "1.0.0"]) { _, new in new }
         XCTAssertTrue(panel.show(state: state))
         let window = try XCTUnwrap(panel.window)
         let browser = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
         try await g1Wait("the subscription manager's failed reading") {
-            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]')")) as? Bool == true
+            (try? await browser.evaluateJavaScript("!!document.querySelector('[data-role=te-sub-manager] [data-sub-action=update]') && !!document.querySelector('.te-sub-cause')")) as? Bool == true
         }
         _ = try await capture.capture(window, scenario: "subscriptions-manager-kiro-format-" + suffix, locale: locale, scale: 1)
     }
@@ -1041,7 +1355,8 @@ extension G1SettingsJourneys {
     /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
     private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
-                                  hullCovered: Bool = false, seconds: Double = 10) async throws {
+                                  hullCovered: Bool = false, holdingComparison: Bool = false,
+                                  seconds: Double = 10) async throws {
         /// What differs now; nil when all lamps agree.
         func difference() async -> String? {
             let page = (try? await web.callAsyncJavaScript(edgePageLamps, arguments: [:], in: nil, contentWorld: .page)) as? [String: String]
@@ -1052,7 +1367,15 @@ extension G1SettingsJourneys {
                     .map { "\($0) \(seen[$0] ?? "absent"), not \(wanted[$0] ?? "absent")" }.joined(separator: "; ")
             }
             if native != page { return "native frame has " + list(native, page) }
-            if !mount.input.pressed.isEmpty { return "a key is still pressed" }
+            // Space keeps the cap down throughout A/B. Wait for the needle to settle at A and require
+            // the held cap alone. Releasing it here would restore the preview before the picture.
+            if holdingComparison {
+                let knob = mount.input.knob
+                guard knob.holdingSpace, knob.comparing, knob.shown == knob.real, knob.nextDeadlineMs == nil,
+                      frame.previewTier == nil, mount.input.pressed == ["knob": .knob] else {
+                    return "the knob alone must be held at the comparison tier"
+                }
+            } else if !mount.input.pressed.isEmpty { return "a key is still pressed" }
             if hullCovered { return nil }
             guard let image = try? await captureSingleWindow(window, scale: 1) else { return "no window image yet" }
             // A disabled key dims its lamp, so its colour is not compared.

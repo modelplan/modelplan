@@ -153,6 +153,7 @@ for (const [locale, asOf, full] of [['en', 'As of Dec 16', 'As of Dec 16, 2026']
 }
 
 const context = locale => ({
+  rows: [],
   appearance: { locale }, text: key => teCopy[locale][key], local: value => value[locale === 'en' ? 'en' : 'zh'],
   shortTime: () => '09:00', since: () => '30m',
 });
@@ -183,7 +184,7 @@ for (const [locale, stale, success, last, labels] of [
   test('CKP-08: a failed read dates its last successful reading: ' + locale, () => {
     for (const [at, day] of days) {
       const observed = at.getTime();
-      const selected = { observed, failed: true, stale: true, windows: [], display: {}, account: { lastFailure: { code: 'network' } }, row: { reason: {} } };
+      const selected = { observed, failed: true, stale: true, windows: [], display: {}, account: { lastFailure: { code: 'network', text: { en: "Can't reach the service", zh: '连不上服务' } } }, row: { reason: {} } };
       assert.ok(unread(context(locale), selected, now).includes(`<small>${last}${labels[day]}</small>`), day);
       const item = { level: 'grey', kind: 'read', text: { en: 'Codex', zh: 'Codex' },
         readFailure: { cause: 'causeNetwork', lastSuccessfulAt: observed } };

@@ -1,6 +1,7 @@
 package digest
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -33,6 +34,65 @@ func near(t *testing.T, name string, got *float64, want float64) {
 	t.Helper()
 	if got == nil || math.Abs(*got-want) > 1e-9 {
 		t.Fatalf("%s = %v, want %v", name, got, want)
+	}
+}
+
+func TestFormerScoresStaySeparateFromCurrentEfforts(t *testing.T) {
+	old, err := v16Parse(t, v17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Model(v16Pending).FormerScore != nil || old.Publication().FormerScores != nil {
+		t.Fatal("old publication gained a score")
+	}
+	next, err := v16Parse(t, func(d map[string]any) {
+		v17(d)
+		score := map[string]any{
+			"benchmarkVersion": "example-v1", "asOf": "2026-10-15", "recommended": "medium",
+			"efforts": []any{
+				map[string]any{"effort": "medium", "ability": 42, "cost": 0.5, "time": 12},
+				map[string]any{"effort": "high", "ability": 48, "cost": 1, "time": 18},
+			},
+		}
+		d["formerScores"] = map[string]any{v16Pending: score, "astra": score}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := next.Model(v16Pending)
+	s := m.FormerScore
+	if s == nil || s.BenchmarkVersion != "example-v1" || s.AsOf != "2026-10-15" || s.Recommended != "medium" ||
+		len(s.Efforts) != 2 || s.Efforts[0] != (FormerEffort{Effort: "medium", Ability: 42, Cost: 0.5, Time: 12}) {
+		t.Fatalf("former score = %+v", s)
+	}
+	if m.Rec() != nil || m.Recommended != "" || len(m.Efforts) != 0 || next.Model("astra").Recommended != old.Model("astra").Recommended {
+		t.Fatal("history changed a current recommendation")
+	}
+	var published map[string]FormerScore
+	if err := json.Unmarshal(next.Publication().FormerScores, &published); err != nil || len(published) != 2 || published[v16Pending].Recommended != "medium" {
+		t.Fatalf("published scores = %v, err = %v", published, err)
+	}
+}
+
+func TestMalformedFormerScoresDropOnlyTheAffectedEntries(t *testing.T) {
+	d, err := v16Parse(t, func(d map[string]any) {
+		score := map[string]any{
+			"benchmarkVersion": "example-v1", "asOf": "2026-10-15", "recommended": "medium",
+			"efforts": []any{map[string]any{"effort": "medium", "ability": 42, "cost": 0.5, "time": 12}},
+		}
+		d["formerScores"] = map[string]any{
+			v16Pending: score, "unknown": score, "astra": map[string]any{"asOf": "2026-02-30"},
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Dropped) != 2 || d.Model("astra").FormerScore != nil || d.Model(v16Pending).FormerScore == nil {
+		t.Fatalf("dropped = %v", d.Dropped)
+	}
+	var published map[string]FormerScore
+	if err := json.Unmarshal(d.Publication().FormerScores, &published); err != nil || len(published) != 1 || published[v16Pending].Recommended != "medium" {
+		t.Fatalf("published scores = %v, err = %v", published, err)
 	}
 }
 

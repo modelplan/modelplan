@@ -201,34 +201,33 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/);
   assert.match(cell, /te-home-line-two">Observed locally</);
   assert.doesNotMatch(home(true).detailRows(row).join(''), /%/);
-  // The same two readings give 50% in both ranges, with wording that names the omission.
+  // The same two readings give 50% of measured usage in both ranges.
   const shares = (en, zh) => {
     for (const [locale, wording] of [['en', en], ['zh-CN', zh]]) {
       for (const detail of home(true, locale).detailRows(other)) assert.match(detail, wording);
     }
   };
-  shares(/50% excl\. local counts/, /不含本地计数占 50%/);
+  const partialShares = () => shares(/50% of measured usage/, /占已统计用量的 50%/);
+  partialShares();
   const fourth = 'abcdefabcdefabcd';
   data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: fourth });
   rows.push({ ...row, id: fourth, account: { ...row.account, subscriptionRef: fourth } });
-  // A local count takes precedence over a missing record.
-  shares(/50% excl\. local counts/, /不含本地计数占 50%/);
+  partialShares();
   const unassigned = { source: row.row.id, subscriptionRef: null, state: 'unbound', sessions: 1, tokens: { total: 0, output: 0, complete: true } };
   const window = { bindings: [unassigned] };
   data.history.usage = { today: window, recent7d: window };
-  // Unassigned history takes precedence over both a local count and a missing record.
-  shares(/50% of assigned usage/, /占已归属用量的 50%/);
+  partialShares();
   rows.pop();
   data.subscriptions.pop();
   delete data.history.usage;
   data.history.localCounts = [];
-  shares(/50% of measured usage/, /占已统计用量的 50%/);
+  partialShares();
   assert.match(home(true).column(row), /No record/);
   const zero = { ...measured, tokens: 0 };
   data.history.subscriptions.push({ subscriptionRef: row.id, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
   data.history.usage = { today: window, recent7d: window };
   assert.match(home(true).column(row), /Unassigned history/);
-  shares(/50% of assigned usage/, /占已归属用量的 50%/);
+  partialShares();
   // Only the week has unassigned tokens. Today's empty binding is harmless.
   const empty = { ...unassigned, sessions: 0 };
   const unlisted = { ...unassigned, source: 'codex' };
@@ -236,17 +235,16 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   data.history.usage.recent7d = { bindings: [{ ...empty, tokens: { ...empty.tokens, total: 42 } }] };
   const [today, week] = home(true).detailRows(other);
   assert.match(today, /50% of all subscriptions/);
-  assert.match(week, /50% of assigned usage/);
+  assert.match(week, /50% of measured usage/);
   data.history.usage.today = { bindings: [{ ...empty, tokens: { ...empty.tokens, output: 42 } }] };
-  shares(/50% of assigned usage/, /占已归属用量的 50%/);
+  partialShares();
   data.history.subscriptions.pop();
   delete data.history.usage;
   // The only measured subscription has no share to draw.
   rows.splice(2);
   assert.doesNotMatch(home(true).detailRows(other).join(''), /%/);
   rows.splice(0, 1, third);
-  assert.match(home(true).detailRows(other).join(''), /50% of all subscriptions/);
-  assert.match(home(true, 'zh-CN').detailRows(other).join(''), /占全部订阅的 50%/);
+  shares(/50% of all subscriptions/, /占全部订阅的 50%/);
 });
 
 test('after local midnight Usage and Quota keep 7 and 30 day local counts under their date, and clear today', async () => {
@@ -329,6 +327,86 @@ const countScene = async () => {
     true, now).detailRows(rows[0]).join('');
   return { data, rows, source, published, count, usage, detail };
 };
+
+test('#4055 a sole unverified account sees tool-wide counts in Usage and Models in every range', async () => {
+  const { data, rows, source } = await countScene();
+  const now = new Date(2026, 10, 4, 12).getTime();
+  const afterMidnight = new Date(2026, 10, 5, 0, 1).getTime();
+  const [selected] = rows;
+  selected.account.subscriptionRef = null;
+  selected.id = 'fixture';
+  data.subscriptions = [];
+  data.history.subscriptions = [];
+  source.subscriptionRef = null;
+  const blank = () => '';
+  for (const [range, key, tokens] of [['today', 'today', 42], ['7d', 'recent7d', 72], ['30d', 'recent30d', 93]]) {
+    source[key] = { measure: 'reader-total', tokens, models: [{ model: 'unknown', tokens }] };
+    for (const [locale, label] of [['en', 'all use on this Mac'], ['zh-CN', '本机全部用量']]) {
+      const page = usageHTML(data, rows, rows, selected, [], now, now, range, locale, blank, blank, () => 'SHARE');
+      assert.ok(page.top.includes(label));
+      assert.match(page.top, new RegExp('data-reading-value="' + tokens + '"'));
+      assert.doesNotMatch(page.top, /unknown|SHARE|\$/);
+      assert.doesNotMatch(page.lower, new RegExp(tokens + ' token'));
+      const renderModels = instant => createModelsPage().render({ screenPage: 3, detected: [], local: name => name.en }, {
+        model: { data }, now: instant, range, appearance: { locale }, rows, selected, models: [], preview: null,
+      });
+      const models = renderModels(now);
+      assert.ok(models.top.includes(label));
+      assert.ok(models.top.includes(String(tokens)));
+      const retained = renderModels(afterMidnight).top;
+      if (range === 'today') {
+        assert.ok(!retained.includes(label));
+        assert.ok(!retained.includes(String(tokens)));
+        continue;
+      }
+      const usage = usageHTML(data, rows, rows, selected, [], afterMidnight, now, range, locale, blank, blank, blank);
+      const date = locale === 'en' ? 'As of Nov 4' : '截至 11月4日';
+      assert.ok(usage.lower.includes(date), range);
+      assert.ok(retained.includes(label), range);
+      assert.ok(retained.includes(String(tokens)), range);
+      assert.ok(retained.includes(date), range);
+    }
+  }
+  source.today = { measure: '', tokens: null, models: [] };
+  assert.deepEqual(localCountWindows(data, rows, selected, 'today'), []);
+});
+
+test('#4055 a second account keeps tool-wide counts in All even when only one account is visible', async () => {
+  const { data, rows, source, count, usage } = await countScene();
+  count(0, 42);
+  const [first] = rows;
+  assert.match(usage('en', first).lower, /42 token/);
+  assert.doesNotMatch(usage('en', first).top, /all use on this Mac/);
+  source.subscriptionRef = null;
+  const second = { ...first, id: 'second', account: { ...first.account, subscriptionRef: null } };
+  // The Deck's display row omits the account list. Add the hidden account to the original delivery.
+  data.projection.rows.find(row => row.id === first.row.id).accounts.push(second.account);
+  for (const selected of [first, second]) {
+    assert.deepEqual(localCountWindows(data, [selected], selected, 'today'), []);
+    assert.doesNotMatch(usage('en', selected).top, /data-reading-value="42"/);
+  }
+  assert.match(usage('en', undefined).top, /data-reading-value="42"/);
+});
+
+test('#4055 a tool count stays outside measured subscription usage, cost and shares', async () => {
+  const { data, rows, source, count, usage, published } = await countScene();
+  const { quotaUsageView } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage-data.js');
+  const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+  const [selected] = rows;
+  source.subscriptionRef = null;
+  count(40, 2);
+  const measured = { state: 'measured', tokens: 15, unit: 'output', estimatedUsd: 0.5 };
+  data.history.subscriptions = [{ subscriptionRef: selected.id, sources: [], usage: { today: measured } }];
+  const page = usage('en', selected);
+  assert.match(page.top, /all use on this Mac/);
+  assert.doesNotMatch(page.top, /Counted Model|Share |\$/);
+  assert.match(page.lower, /15 output tokens/);
+  assert.doesNotMatch(page.lower, /57 output tokens/);
+  const { values } = quotaUsageView(data, rows, true, 'today');
+  assert.deepEqual(values.get(selected.id), { tokens: 15, unit: 'output', usd: 0.5 });
+  const keys = modelKeys(data, rows, 'today', Date.parse('2026-11-04T12:00:00Z'), false);
+  assert.ok(!keys.some(key => key.model.id === published.id));
+});
 
 test('a selected subscription totals its own count and says when models are not listed', async () => {
   const { rows, count, usage } = await countScene();

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 package appserver
 
-import "github.com/modelplan/modelplan/cli/internal/consent"
+import (
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
+)
 
 // liveRefreshScopes is a closed list of quota routes. In particular it does not
 // infer quota from local history. Standard routes that the compiled policy turns
@@ -11,14 +16,25 @@ import "github.com/modelplan/modelplan/cli/internal/consent"
 // RequireConsent and readers-off still win, through consent.AllowsScope. Every
 // caller must still recheck the fence, admission and provider-wide budget at
 // execution time.
-func liveRefreshScopes(state consent.State, mode string) []string {
+func liveRefreshScopes(p quota.Paths, state consent.State, mode string) []string {
+	// Each pair shares one slot. When both grants stand, only the adapter
+	// knows which source the current paths select.
+	selected := func(tool, key, login string) string {
+		if !state.AllowsScope(key, mode) {
+			return login
+		}
+		if !state.AllowsScope(login, mode) {
+			return key
+		}
+		return quota.SelectedRefreshScope(p, tool)
+	}
 	candidates := []string{
 		consent.ScopeCodexRuntimeUsage,
 		consent.ScopeClaudeAccountUsageSavedLogin,
 		consent.ScopeGeminiAccountUsageSavedLogin,
 		consent.ScopeCursorAccountUsageSavedLogin,
 		consent.ScopeCopilotRuntimeUsage,
-		consent.ScopeKimiAccountUsageSavedLogin,
+		selected(toolid.Kimi, consent.ScopeKimiAccountUsageAPIKey, consent.ScopeKimiAccountUsageSavedLogin),
 		consent.ScopeGrokAccountUsageSavedLogin,
 		consent.ScopeKiroRuntimeUsage,
 		consent.ScopeAntigravityRuntimeUsage,
@@ -26,7 +42,7 @@ func liveRefreshScopes(state consent.State, mode string) []string {
 		consent.ScopeZaiAccountUsageSavedLogin,
 		consent.ScopeMiniMaxAccountUsageAPIKey,
 		consent.ScopeDeepSeekAccountUsageAPIKey,
-		consent.ScopeOpenCodeGoAccountUsageAPIKey,
+		selected(toolid.OpenCodeGo, consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore),
 	}
 	var scopes []string
 	for _, scope := range candidates {
@@ -35,4 +51,13 @@ func liveRefreshScopes(state consent.State, mode string) []string {
 		}
 	}
 	return scopes
+}
+
+// OpenCode's store permission describes a credential read, but the account
+// shown on the card uses the same API-key route whichever key was sent.
+func memberRefreshRoute(d consent.ScopeDefinition) rows.Route {
+	if d.ID == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore {
+		return routeForSource("native:" + d.Tool)
+	}
+	return rows.Route(d.Route)
 }

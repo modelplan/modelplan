@@ -3,7 +3,7 @@
 // here as GitHub evaluates them.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { jobLines, read } from "../mac-ci-routing.mjs";
 import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
+import { SCENE_DIR } from "../design-captures-plan.mjs";
 
 // Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
 const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
@@ -206,7 +207,8 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
   const put = (name, text) => { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); git("add", name); };
   try {
     git("init", "-q");
-    put("desktop/native/tools/ci/design-capture-registry.json", readFileSync(new URL("../../desktop/native/tools/ci/design-capture-registry.json", import.meta.url), "utf8"));
+    cpSync(new URL("../../" + SCENE_DIR, import.meta.url), path.join(dir, SCENE_DIR), { recursive: true });
+    git("add", SCENE_DIR);
     git("commit", "-qm", "base");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     const repo = { full_name: "o/r" };
@@ -307,13 +309,18 @@ test("#3393: a parent cannot exclude a changed test before its exclusion lands o
   assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
 });
 
+test("#3949: a third layer compares against its direct parent", async () => {
+  const { output } = await runPlan({ file: "docs/a.md", stack: { deep: true } });
+  assert.match(output, /^base=parent:[a-f0-9]{40}$/m);
+  assert.match(output, /^mac=false$/m);
+});
+
 test("#3393: an unproven base stops the plan even for documentation", async () => {
   for (const [reason, expected] of [
     ["undeclared", /base is open PR #3036/],
     ["unreadable", /stack membership could not be established/],
     ["stale", /immediate base disagrees/],
     ["outside", /native stack must target main/],
-    ["deep", /native stack exceeds 2 open layers/],
     ["missing", /cannot prove this head contains current parent #3036/],
     ["diverged", /cannot prove this head contains current parent #3036/],
   ]) {
@@ -368,6 +375,8 @@ test("#3032: a lane cancels nothing; the workflow groups decide which waiting ru
   assert.deepEqual(mac(dispatch({ pr: "3032" })), own, "a hand start joins the pull request's group");
   assert.deepEqual(mac(at("synchronize", pictures)), own, "a draft with pictures");
   assert.deepEqual(mac(at("labeled", pictures, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "pictures")), own);
+  assert.deepEqual(mac(at("labeled", { ...pictures, draft: false }, "hold")), none);
   // A run that will start no job must not replace the waiting real one.
   assert.deepEqual(mac(at("labeled", {}, "hold")), none);
   assert.deepEqual(mac(at("synchronize", { draft: true })), none);

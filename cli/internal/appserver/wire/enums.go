@@ -399,11 +399,12 @@ const (
 type SurfaceRowKind string
 
 const (
-	SurfaceRowSubscription SurfaceRowKind = "subscription"
-	SurfaceRowReading      SurfaceRowKind = "reading" // three grey squares in the number's place
-	SurfaceRowRest         SurfaceRowKind = "rest"    // the others: opens the Deck
-	SurfaceRowFront        SurfaceRowKind = "front"   // no longer sent: there is no second view (D925)
-	SurfaceRowAdd          SurfaceRowKind = "add"
+	SurfaceRowSubscription  SurfaceRowKind = "subscription"
+	SurfaceRowReading       SurfaceRowKind = "reading" // three grey squares in the number's place
+	SurfaceRowRest          SurfaceRowKind = "rest"    // the others: opens the Deck
+	SurfaceRowFront         SurfaceRowKind = "front"   // no longer sent: there is no second view (D925)
+	SurfaceRowAdd           SurfaceRowKind = "add"
+	SurfaceRowSubscriptions SurfaceRowKind = "subscriptions" // Glance opens Settings › Subscriptions directly
 )
 
 type SurfaceMark string

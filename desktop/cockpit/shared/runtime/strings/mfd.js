@@ -83,8 +83,10 @@ register('mfd', {
   runOut: ['lcd', RUN_OUT.relative.zh, RUN_OUT.relative.en], // D514: the one run-out wording
   cards: ["silk", "额外重置", "Banked"],
   cardsN: ["lcd", "{n} 次", "{n} ready"],
-  cardExp: ["line", "{d}到期", "Expires {d}"],
-  cardsAria: ["aria", "重置 {n} 次，最近一次{d}到期", {"one": "{n} reset; first expires {d}", "other": "{n} resets; first expires {d}"}],
+  cardExp: ["line", "{n} 次重置{d}到期", {one: "{n} reset expires {d}", other: "{n} resets expire {d}"}],
+  cardUndated: ["line", "{n} 次重置未注明到期时间", {one: "{n} reset without an expiry", other: "{n} resets without an expiry"}],
+  cardsAria: ["aria", "额外重置 {n} 次", {one: "{n} banked reset", other: "{n} banked resets"}],
+  cardsAriaSeparator: ["aria", "，", "; "],
   dShort: ['lcd', '{n}天', '{n}d'],
   credits: ['silk', '点数', 'Credits'],
   creditsRead: ["lcd", "{t}读取", "Read {t}"],
