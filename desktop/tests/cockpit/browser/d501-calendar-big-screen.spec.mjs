@@ -28,12 +28,12 @@ function band(){
  data.details.subscriptions[0].resetCards={state:'complete',count:1,truncated:false,sources:[],items:[{id:'1'.padStart(64,'0'),expiresAt:iso(local(4,12,0,11)).replace('.000Z','Z')}]};
  return data;
 }
-async function open(page,{locale='zh-CN',range='today',data=band()}={}){
- await page.clock.setFixedTime(new Date(NOW));
+async function open(page,{locale='zh-CN',range='today',data=band(),now=NOW,skin='graphite'}={}){
+ await page.clock.setFixedTime(new Date(now));
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
  await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
- expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range},redBelow:25}))).toBe(true);
+ expect(await receive(send('load',{appearance:{...appearance,locale},skin,shell:{...shell,range},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('plugins',{plugins:PLUGINS}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
@@ -207,4 +207,90 @@ test('D501 a dense day popover stays inside the screen and scrolls to its last r
  await rows.last().scrollIntoViewIfNeeded();
  const [last,p]=await Promise.all([rows.last().boundingBox(),pop.boundingBox()]);expect(last.y+last.height).toBeLessThanOrEqual(p.y+p.height+1);expect(last.y).toBeGreaterThanOrEqual(p.y-1);
  expect(await inBox()).toBe(true);
+});
+
+for(const skin of ['graphite','grey'])for(const locale of ['en','zh-CN'])
+test('#3493 a retained account shows its arrival and only the waiting account counts down ('+skin+', '+locale+')',async({page})=>{
+ await page.setViewportSize({width:636,height:951});
+ const now=local(30,7),data=band(),row=data.projection.rows[0],a=row.accounts[0];
+ const b={...structuredClone(a),subscriptionRef:'00000000000000cc'};
+ row.accounts.push(b);data.subscriptions.push({subscriptionRef:b.subscriptionRef,accounts:[]});
+ a.valueState='retained';a.freshUntil=iso(now-H);
+ const at=iso(local(30,10)),event={version:1,id:'direct-1130',provider:'openai',rowId:row.id,kind:'direct_reset',status:'announced',
+  publishedAt:iso(now-H),expiresAt:iso(now+24*H),source:{kind:'publication',publicationId:'0123456789abcdef01234567'},
+  schedule:{from:at,through:at,precision:'window'},arrivals:[{subscriptionRef:a.subscriptionRef,state:'arrived',arrivedAt:iso(now-600e3)},
+   {subscriptionRef:b.subscriptionRef,state:'not_arrived'}]};
+ data.details.resetEvents=[event];
+ const {cal,send,receive}=await open(page,{locale,skin,data,now});
+ await expect(page.locator('html')).toHaveAttribute('data-skin',skin);
+ const check=async prefix=>{
+  const chip=cal.locator('.'+prefix+'-rc.official.past'),badge=cal.locator('.'+prefix+'-nt');
+  await expect(badge).toHaveText('07:00');
+  await expect(chip).toBeVisible();
+  const [c,t]=await Promise.all([chip.boundingBox(),badge.boundingBox()]);
+  expect(t.x+t.width).toBeLessThanOrEqual(c.x);
+  const lines=await cal.locator('.'+prefix+'-now').evaluateAll(es=>es.map(el=>Number(getComputedStyle(el).zIndex)));
+  expect(lines).toHaveLength(prefix==='ag'?1:2);
+  expect(await chip.evaluate(el=>Number(getComputedStyle(el).zIndex))).toBeGreaterThan(Math.max(...lines));
+  await expect(chip).toHaveCSS('background-color','rgb(13, 16, 21)');
+ };
+ await check('ag');
+ const arrived=cal.locator('.ag-rc.official.past'),upcoming=cal.locator('.ag-w.official .aw-w');
+ await expect(arrived).toContainText(locale==='en'?'Reset on this account since 06:50':'本账号 06:50 起已重置');
+ await expect(arrived).not.toHaveClass(/\bann\b/);
+ await expect(upcoming).toHaveCount(1);
+ await expect(upcoming).toContainText('2');
+ expect(await cal.locator('.ag-rc.official,.ag-w.official .aw-w').evaluateAll(es=>es.every(e=>e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1))).toBe(true);
+ await arrived.hover();
+ await expect(cal.locator('.cal-pop .cp-l')).not.toContainText(locale==='en'?'in ':'后');
+ expect(await receive(send('shell',{...shell,range:'7d'}))).toBe(true);
+ await expect(cal).toHaveAttribute('data-view','7d');
+ await check('w7');
+ const chips=cal.locator('.w7-rc.official');
+ await expect(chips).toHaveCount(2);
+ const [past,live]=await Promise.all([cal.locator('.w7-rc.official.past').boundingBox(),cal.locator('.w7-rc.official.news').boundingBox()]);
+ expect(live.y).toBeGreaterThanOrEqual(past.y+past.height-.5);
+ event.arrivals[1]={...event.arrivals[0],subscriptionRef:b.subscriptionRef};
+ expect(await receive(send('display',{data}))).toBe(true);
+ await expect(chips).toHaveCount(1);
+ await expect(chips).toHaveText(locale==='en'?'Reset':'重置');
+ expect(await receive(send('shell',{...shell,range:'today'}))).toBe(true);
+ await expect(upcoming).toHaveCount(0);
+ await expect(cal.locator('.ag-rc.official.news')).toHaveCount(0);
+ await check('ag');
+});
+
+for(const locale of ['en','zh-CN'])
+test('#3956 a confirmed reset names both accounts on the chips and the tool on the shared news line ('+locale+')',async({page})=>{
+ const data=band(),row=data.projection.rows[0],a=row.accounts[0],b={...structuredClone(a),subscriptionRef:'00000000000000cc'};
+ b.plan={id:'plus',name:{en:'Plus',zh:'Plus'}};
+ row.accounts.push(b);data.subscriptions.push({subscriptionRef:b.subscriptionRef,accounts:[]});
+ const event={version:1,id:'confirmed-1130',provider:'openai',rowId:row.id,kind:'direct_reset',status:'confirmed',
+  publishedAt:iso(NOW-H),confirmedAt:iso(NOW-H),expiresAt:iso(NOW+24*H),
+  source:{kind:'publication',publicationId:'0123456789abcdef01234567'},
+  arrivals:[a,b].map(account=>({subscriptionRef:account.subscriptionRef,state:'not_arrived'}))};
+ data.details.resetEvents=[event];
+ const {cal,send,receive}=await open(page,{locale,data});
+ const news=cal.locator('.cal-news'),chips=cal.locator('.ag-chip.official');
+ await expect(chips).toHaveCount(2);
+ await expect(chips.nth(1)).toContainText('Plus');
+ await expect(news).not.toContainText('Plus');
+ await expect(news).toContainText(locale==='en'?'Confirmed':'已确认');
+ event.arrivals[0]={subscriptionRef:a.subscriptionRef,state:'arrived',arrivedAt:iso(NOW-H)};
+ event.arrivals[1].state='cannot_tell';
+ expect(await receive(send('display',{data}))).toBe(true);
+ await expect(news).toContainText('Plus');
+ await expect(news).toContainText(locale==='en'?'This account: unknown':'本账号重置情况未知');
+ const yesterday=iso(local(29,20));
+ event.schedule={from:yesterday,through:yesterday,precision:'deadline'};
+ expect(await receive(send('display',{data}))).toBe(true);
+ await expect(news).toContainText('11/29 20:00');
+ event.kind='reset_credit';
+ delete event.schedule;
+ delete event.arrivals;
+ expect(await receive(send('display',{data}))).toBe(true);
+ const banked=cal.locator('.ag-chip.credit');
+ await expect(banked).toHaveCount(2);
+ await expect(banked.nth(1)).toContainText('Plus');
+ expect(await banked.evaluateAll(es=>es.every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
 });

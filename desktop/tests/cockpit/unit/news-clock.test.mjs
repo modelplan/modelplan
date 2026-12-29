@@ -187,7 +187,7 @@ test('#3956 a regular rollover after confirmation keeps the alert for the cardâ€
  assert.equal(newsLive(e,data,T0+H),true);
  assert.equal(alerts().length,1);
  for(const answer of [undefined,[{subscriptionRef:'other',state:'arrived',arrivedAt:iso(T0+MIN)}],
-  [{subscriptionRef:account.subscriptionRef,state:'cannot_tell'}]]){
+  [{subscriptionRef:account.subscriptionRef,state:'cannot_tell'}],[{subscriptionRef:account.subscriptionRef,state:'unknown'}]]){
   e.arrivals=answer;
   assert.equal(alerts().length,1);
  }
@@ -218,6 +218,9 @@ test('#3956 arrival for one subscription leaves the other subscriptionâ€™s news 
  row.accounts.pop();
  assert.deepEqual(drawnNews(data,now),[]);
  assert.equal(cautionItems(data,now,25).some(x=>x.topic==='news'),false);
+ data.subscriptions.length=0;
+ assert.equal(newsRetired(e,data,now),false,'a fallback row key cannot use an unverified arrival');
+ assert.deepEqual(drawnNews(data,now),[e]);
 });
 
 // b8-owner-65 (2026-12-02): AIhot's post of 12:44 +08:00 announced a Codex reset "before 12-03 16:00 +08:00". The owner

@@ -11,29 +11,30 @@ final class FirstRunConsentGateTests: XCTestCase {
         func add(_ value: [String]) { lock.lock(); values.append(value); lock.unlock() }
         var all: [[String]] { lock.lock(); defer { lock.unlock() }; return values }
     }
-    private let reset = ["consent", "reset", "confirmed", "--json"]
+    private let prepare = ["consent", "first-run", "--json"]
 
     private func scope(_ state: String, cleanupPending: Bool = false) -> String {
         "{\"scope\":\"codex.runtime_usage\",\"tool\":\"codex\",\"state\":\"\(state)\",\"cleanupPending\":\(cleanupPending)}"
     }
     private func calls(epoch: String, mode: String = "automatic", scopes: [String], toolAllowed: Bool = false) async throws -> [[String]] {
         let calls = Calls()
+        // The engine owns the decision. A legacy read would still see this profile.
         let view = "{\"storeEpoch\":\"\(epoch)\",\"generation\":0,\"mode\":\"\(mode)\",\"scopes\":[\(scopes.joined(separator: ","))],\"tools\":[{\"id\":\"codex\",\"allowed\":\(toolAllowed)}]}"
         try await FirstRunConsentGate(run: { arguments in
             calls.add(arguments)
-            return Data((arguments == ["consent", "--json"] ? view : "{\"storeEpoch\":\"new\",\"generation\":1}").utf8)
+            return Data((arguments == ["consent", "--json"] ? view : "{\"ok\":true}").utf8)
         }).requireConsent()
         return calls.all
     }
 
     func testACleanProfileStartsWithAStoreThatAsksForEveryTool() async throws {
         let value = try await calls(epoch: "", scopes: [scope("unset")])
-        XCTAssertEqual(value, [["consent", "--json"], reset])
+        XCTAssertEqual(value, [prepare])
     }
 
     func testAStoreWithoutAnyDecisionAsksToo() async throws {
         let value = try await calls(epoch: "old", scopes: [scope("unset"), scope("unset")])
-        XCTAssertEqual(value.last, reset)
+        XCTAssertEqual(value, [prepare])
     }
 
     func testAnUpgradedOrRevokedStoreIsLeftAsItIs() async throws {
@@ -44,12 +45,12 @@ final class FirstRunConsentGateTests: XCTestCase {
                                               ("passive", [scope("unset")], "passive", false),
                                               ("off", [scope("unset")], "off", false)] {
             let value = try await calls(epoch: "old", mode: mode, scopes: scopes, toolAllowed: allowed)
-            XCTAssertEqual(value, [["consent", "--json"]], name)
+            XCTAssertEqual(value, [prepare], name)
         }
     }
 
     func testAnUnreadableAnswerOrARefusedStoreFails() async {
-        for answers in [["not json"], ["{\"error\":\"consent_unreadable\"}"], ["{\"storeEpoch\":\"\",\"mode\":\"automatic\",\"scopes\":[],\"tools\":[]}", "{\"ok\":false}"]] {
+        for answers in [["not json"], ["{\"error\":\"consent_unreadable\"}"], ["{\"ok\":false}"], ["{\"storeEpoch\":\"\"}"]] {
             let calls = Calls()
             let gate = FirstRunConsentGate(run: { arguments in
                 calls.add(arguments)

@@ -19,7 +19,8 @@
 // 24 h cap still bounds it.
 import type {WireCockpitData,WireResetEvent} from '../generated/wire.js';
 import {cockpitMembers} from './members.js';
-import {pendingBound,resetArrival} from './reset-lifecycle.js';
+import {pendingBound} from './reset-lifecycle.js';
+import {matchesReset,memberArrival} from './reset-events.js';
 
 export const NEWS_LOOK_MS=30*60_000;
 export const NEWS_PRESENT_MS=3*3_600_000;
@@ -162,8 +163,7 @@ export function pendingRetired(e:Pick<WireResetEvent,'status'|'publishedAt'|'sch
  return e.status==='announced'&&now>=pendingBound(e);
 }
 type Member=ReturnType<typeof cockpitMembers>[number];
-export const matchesReset=(e:WireResetEvent,m:Member)=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id));
-const arrived=(e:WireResetEvent,m:Member)=>resetArrival(e,m.account.subscriptionRef)==='arrived';
+const arrived=(e:WireResetEvent,m:Member)=>memberArrival(e,m)==='arrived';
 
 /** Only matching subscriptions still waiting for this reset contribute to its alert. */
 export function waitingMembers(e:WireResetEvent,members:readonly Member[]):Member[] {

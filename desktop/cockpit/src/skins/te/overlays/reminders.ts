@@ -11,6 +11,7 @@ import { teReminderWords } from '../../../strings/te/reminders.js';
 import { icon, print } from '../controls.js';
 import { readAt } from '../page.js';
 import { resetAlertName } from '../quota-events.js';
+import { leadRow } from '../label.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
@@ -153,8 +154,15 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const followup = item.settings ? reminderAction(c, retry ? 'reminder-retry' : 'reminder-settings') : '';
     const tip = item.tip ? ` title="${html(c.local(item.tip))}"` : '';
     const news = item.news ? ` data-news="${html(item.news)}"` : '';
-    return `<li${news} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
-      <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${html(sentence)}${last}${followup}</span>${date(item.at)}</li>`;
+    const member = c.rows.find(row => row.id === item.member && !row.consent);
+    const word = member && c.local(member.row.name);
+    const at = word ? sentence.indexOf(word) : -1;
+    const link = at >= 0 ? leadRow(item.stable, item.member) : '';
+    const text = link ? html(sentence.slice(0, at + word!.length)) + '<span class="te-lead-mark" aria-hidden="true"></span>' +
+      html(sentence.slice(at + word!.length)) : html(sentence);
+    const record = link && item.unreadID ? ` data-unread-id="${html(item.unreadID)}"` : '';
+    return `<li${news}${link}${record} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>
+      <i aria-hidden="true">${forecast ? '!' : ''}</i><span>${text}${last}${followup}</span>${date(item.at)}</li>`;
   }).join('');
 }
 
@@ -165,7 +173,8 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const listed = reminders.filter(item => item.kind !== 'stale' || item.failure);
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}</span></li>` : '';
+  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}${c.appearance.teUpdateRead ? '' :
+    ` <button class="te-reminder-action" data-act="read-update" type="button">${reminderWords.markRead}</button>`}</span></li>` : '';
   return `<section data-role="te-reminder-list">${listed.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>

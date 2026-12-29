@@ -293,11 +293,14 @@ jobs:
       - name: Synthetic fixture integrity
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 desktop/native/tools/check-fixture-manifests.py
-      - name: Tests of the touched packages, the test-only-SPI ones included
+      - name: Tests of the touched packages (Deck light v1)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         env:
           PHASE: test
+          MAC_PR_PLAN: ${{ inputs.plan }}
+          SHA: ${{ inputs.sha }}
+          MAC_PR_BASE: ${{ inputs.base }}
           MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"

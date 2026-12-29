@@ -3,8 +3,20 @@
 // (`confirms`) replaces it: the announcement is not drawn or lit beside the confirmation it led to. When several independent
 // events are live, the one dot and the card show the newest phase (confirmed first on a tie, then the stable id).
 import type {WireResetEvent} from '../generated/wire.js';
+import {resetArrival} from './reset-lifecycle.js';
+
+export type ResetMember={row:{id:string};account:{subscriptionRef:string|null;plan:{id:string}};unstable:boolean};
+export const matchesReset=(e:WireResetEvent,m:ResetMember)=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id));
+/** A fallback row key cannot establish an account's arrival. */
+export function memberArrival(e:WireResetEvent,m:ResetMember) {
+ return resetArrival(e,m.unstable||!matchesReset(e,m)?null:m.account.subscriptionRef);
+}
 
 const ms=(v:string|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
+export function arrivalTime(e:WireResetEvent,m:ResetMember):number|null {
+ if(memberArrival(e,m)!=='arrived')return null;
+ return ms(e.arrivals?.find(a=>a.subscriptionRef===m.account.subscriptionRef)?.arrivedAt);
+}
 /** The ids of announcements that a later confirmation names. */
 export function confirmedAnnouncementIds(events:readonly WireResetEvent[]):ReadonlySet<string> {
  const ids=new Set<string>();

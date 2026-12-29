@@ -154,6 +154,25 @@ test('a failed read with a last value keeps the retained Deck lane on every rang
 test('a failed lane keeps the announced reset',()=>{
  const data=failedRead((value,row)=>{value.details.resetEvents=[announced(row)];});
  assert.deepEqual(classes(deck(data)[0]),['retained','retained-reset','retained-reset','announced']);
+ const account=data.projection.rows[0].accounts[0];
+ data.details.resetEvents[0].arrivals=[{subscriptionRef:account.subscriptionRef,state:'arrived',arrivedAt:at(-10)}];
+ assert.deepEqual(classes(deck(data)[0]),['retained','retained-reset','retained-reset']);
+});
+
+test('#3493 an arrival removes only the matching announcement from the strip and navigation',()=>{
+ const data=reading(-5,(value,row,first)=>{
+  const second={...structuredClone(first),subscriptionRef:'00000000000000cc'};
+  row.accounts.push(second);
+  value.subscriptions.push({subscriptionRef:second.subscriptionRef,accounts:[{tool:row.id,account:second}]});
+  value.details.resetEvents=[{...announced(row),arrivals:[{subscriptionRef:first.subscriptionRef,state:'arrived',arrivedAt:at(-10)}]}];
+ });
+ const rows=quotaRows(withQuotaDisplay(data),now);
+ const events=()=>quotaEvents({model:{data}},rows,now).ordered.filter(x=>x.kind==='announced');
+ assert.deepEqual(events().map(x=>x.row.id),[rows[1].id]);
+ assert.deepEqual(deck(data).map(track=>classes(track).includes('announced')),[false,true]);
+ const event=data.details.resetEvents[0];
+ event.schedule={precision:'date',from:at(48*60),through:at(48*60)};
+ assert.deepEqual(events().map(x=>[x.row.id,x.dateOnly]),[[rows[1].id,true]]);
 });
 
 test('a key refused after an earlier reading, with no last value: the lane says it cannot read, and draws nothing else',()=>{

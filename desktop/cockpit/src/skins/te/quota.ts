@@ -14,8 +14,6 @@ import { accountWorkingUntil } from '../../session-activity.js';
 import { localCountWindows, subscriptionUsageModelRows, usageSourceBindings } from './usage-data.js';
 
 export const PAGE_SIZE = 4;
-/** The four physical subscription keys repeat on each page. */
-export const subscriptionKeyNumber = (index: number) => index % PAGE_SIZE + 1;
 /** How long an activity record counts as running. The age of a quota reading is Go's (quotaDisplay), never compared here. */
 export const STALE_MS = 10 * 60_000;
 
@@ -50,15 +48,6 @@ export interface QuotaRow {
 }
 
 const time = (value?: string | null) => value ? Date.parse(value) : NaN;
-
-/** Use the same physical key on the row, strip and alert when the tool and plan both coincide. */
-export function sharedKeySuffix(rows: readonly QuotaRow[], row: QuotaRow, local: (name: WireRow['name']) => string) {
-  if (!row.account) return '';
-  const plan = row.account.plan.name ? local(row.account.plan.name) : '';
-  const shared = rows.some(other => other !== row && other.row.id === row.row.id && other.account &&
-    (other.account.plan.name ? local(other.account.plan.name) : '') === plan);
-  return shared ? ' ' + subscriptionKeyNumber(rows.indexOf(row)) : '';
-}
 
 /** #2607: a subscription's monthly quota. ZCode's MCP call count is monthly too, but it is a count of its own. */
 export const monthlyQuota = (window: WireWindow): boolean => window.role === 'monthly' && window.limitKey !== 'mcp';
@@ -271,6 +260,8 @@ export interface ModelKey {
   ladder?: WireCockpitEffortLadder;
   unused?: boolean;
   chartExcluded?: boolean;
+  /** Indices of the in-scope subscriptions offering this model, for the comparison chart. */
+  offeredBy?: readonly number[];
   /** No subscription in scope offers it: listed only because "show all models" is on. */
   extra?: boolean;
   /** Left out by a capped ranking, so it may have been used: compared as `unused`, but never said to be. */
@@ -425,6 +416,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   // A reader without a quota route can report counts alongside another tool's subscription (#1863).
   const localCounts = currentDay && (all || rows[0]) ?
     localCountWindows(data, rows, all ? undefined : rows[0], range).filter(({ source }) => {
+      if (!all && source.subscriptionRef === null) return false;
       if (admitted(source)) return true;
       if (!all || source.subscriptionRef !== null) return false;
       const provider = providerCatalogue.providers.find(p => (p.countSources as readonly string[]).includes(source.source));
@@ -475,7 +467,13 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
       .map(model => ({ ...fallbackKey(model), unused: true, ...(complete ? {} : { useUnknown: true }),
         ...(carried(model) ? {} : { extra: true }) }));
-    return [...listed, ...unused];
+    const keys = [...listed, ...unused];
+    if (!compareAll || !all) return keys;
+    return keys.map(key => {
+      const published = byID.get(key.model.id);
+      if (!published || key.extra || key.chartExcluded) return key;
+      return { ...key, offeredBy: carriers.flatMap((carrier, index) => carriesModel(carrier, published) ? [index] : []) };
+    });
   };
   const unlistedModel = (display?: string) => {
     const observed = observedModelName(null, display);

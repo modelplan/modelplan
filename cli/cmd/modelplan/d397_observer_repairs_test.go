@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/idlework"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/testenv"
@@ -314,6 +317,110 @@ func TestObserverNeverCommitsAnEarlierBindingUnderALaterGrant(t *testing.T) {
 	}
 	if _, ok := speed.LoadPerf(h.st.Dir); !ok {
 		t.Fatal("no performance ledger")
+	}
+}
+
+func TestCodexObserverAcrossFailedReading(t *testing.T) {
+	h := newObserverHome(t)
+	t.Setenv("MODELPLAN_CODEX_ACCOUNT", "")
+	start := time.Now().UTC().Truncate(time.Second).Add(-3 * time.Hour)
+	h.write(filepath.Join(h.codex, "auth.json"), `{}`, start)
+	h.write(speed.PerfPath(h.st.Dir), fmt.Sprintf(`{"schemaVersion":1,"since":%q,"rows":[]}`, start.Add(-time.Hour).Format(time.RFC3339)), start)
+	bin := filepath.Join(t.TempDir(), "codex")
+	h.write(bin, `#!/bin/sh
+while IFS= read -r line; do
+ case "$line" in
+  *'"id":1,'*) echo '{"id":1,"result":{"userAgent":"test"}}' ;;
+  *'"method":"account/read"'*) echo '{"id":3,"result":{"account":{"type":"chatgpt","email":"synthetic@example.invalid"}}}' ;;
+  *'"method":"account/rateLimits/read"'*) printf '{"id":2,"result":%s}\n' "$(cat "$0.reply")" ;;
+ esac
+done
+`, start)
+	if err := os.Chmod(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refresh := func(at time.Time, fail bool) {
+		t.Helper()
+		reply := fmt.Sprintf(`{"rateLimits":{"planType":"plus","secondary":{"usedPercent":20,"windowDurationMins":10080,"resetsAt":%d}}}`, start.Add(24*time.Hour).Unix())
+		if fail {
+			reply = `{"rateLimits":{"primary":{"usedPercent":"invalid"}}}`
+		}
+		h.write(bin+".reply", reply, at)
+		if err := quota.RefreshCodexAccount(context.Background(), h.st.Dir, bin, at); (err != nil) != fail {
+			t.Fatalf("refresh at %v: %v", at, err)
+		}
+	}
+	rollout := func(id string, at time.Time) {
+		line := func(offset time.Duration, kind, payload string) string {
+			return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`+"\n", at.Add(offset).Format(time.RFC3339), kind, payload)
+		}
+		path := filepath.Join(h.codex, "sessions", at.Format("2006/01/02"), "rollout-"+id+".jsonl")
+		h.write(path, line(0, "session_meta", fmt.Sprintf(`{"id":%q,"source":"cli"}`, id))+
+			line(time.Second, "event_msg", `{"type":"task_started"}`)+
+			line(2*time.Second, "turn_context", `{"model":"synthetic-model"}`)+
+			line(3*time.Second, "event_msg", `{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":10},"total_token_usage":{"input_tokens":100,"output_tokens":10}}}`)+
+			line(4*time.Second, "event_msg", `{"type":"task_complete","duration_ms":3000}`), at.Add(4*time.Second))
+	}
+	pass := observeForAppIn(h.st, &logindex.Inventory{})
+	refresh(start, false)
+	ref := quota.CodexSubscription(h.st.Dir, start)
+	if ref == "" {
+		t.Fatal("no verified account")
+	}
+	rollout("prior", start.Add(-time.Minute))
+	rollout("first", start.Add(time.Minute))
+	pass(start.Add(2 * time.Minute))
+	failed := start.Add(time.Hour)
+	refresh(failed, true)
+	rollout("during", failed.Add(time.Minute))
+	pass(failed.Add(2 * time.Minute))
+	recovered := failed.Add(time.Hour)
+	refresh(recovered, false)
+	rollout("late", failed.Add(3*time.Minute))
+	now := recovered.Add(time.Minute)
+	pass(now)
+	pass(now.Add(time.Minute))
+	ledger, ok := speed.LoadPerf(h.st.Dir)
+	if !ok || len(ledger.Sessions) != 4 || len(ledger.Live) != 4 {
+		t.Fatalf("sessions %d, live %d", len(ledger.Sessions), len(ledger.Live))
+	}
+	for _, s := range ledger.Sessions {
+		if s.FirstAt.Before(start) {
+			if s.SubscriptionRef != "" || s.SessionBindingReason() != speed.BeforeCutoff {
+				t.Fatalf("prior session: %q %s", s.SubscriptionRef, s.SessionBindingReason())
+			}
+		} else if s.SubscriptionRef != ref {
+			t.Errorf("session at %v: %q %s", s.FirstAt, s.SubscriptionRef, s.SessionBindingReason())
+		}
+	}
+	for _, live := range ledger.Live {
+		if (live.SubscriptionRef == ref) != !live.StartedAt.Before(start) {
+			t.Errorf("live at %v: %q", live.StartedAt, live.SubscriptionRef)
+		}
+	}
+	view := speed.PerfView{Ledger: ledger, OK: true, Now: now.Add(time.Minute)}
+	usage := cockpitUsage(view, map[string]bool{"codex": true}, map[string][]wire.CockpitAccount{ref: nil}, false, nil, nil).Recent7d
+	var assigned, unassigned int64
+	for _, binding := range *usage.Bindings {
+		if binding.SubscriptionRef == nil {
+			unassigned += binding.Tokens.Total
+		} else if *binding.SubscriptionRef == ref {
+			assigned += binding.Tokens.Total
+		}
+	}
+	if assigned != 330 || unassigned != 110 || usage.Tokens.Total != 440 {
+		t.Errorf("Usage: assigned %d, unassigned %d, total %d", assigned, unassigned, usage.Tokens.Total)
+	}
+	var where int64
+	for _, scope := range *usage.SubscriptionProjects {
+		if scope.SubscriptionRef == ref {
+			for _, project := range scope.Projects {
+				where += project.Tokens
+			}
+		}
+	}
+	if where != 330 {
+		t.Errorf("Where: %d tokens", where)
 	}
 }
 

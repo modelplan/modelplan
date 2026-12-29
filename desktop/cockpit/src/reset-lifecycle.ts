@@ -13,7 +13,8 @@ export type AccountNote='weeklyNotSeen'|'weeklyObserved'|'weeklyUnknown'|'credit
 /** Only the engine can identify a direct reset for this subscription. Older replies may omit arrivals. */
 export function resetArrival(e:WireResetEvent,ref:string|null):WireResetArrival['state'] {
  if(!ref||e.kind==='reset_credit')return 'cannot_tell';
- return e.arrivals?.find(a=>a.subscriptionRef===ref)?.state??'cannot_tell';
+ const state=e.arrivals?.find(a=>a.subscriptionRef===ref)?.state;
+ return state==='arrived'||state==='not_arrived'?state:'cannot_tell';
 }
 
 /** Evidence from this Mac's own reading. `readable` false: the account cannot be read now. `fresh`: the reading is current. */

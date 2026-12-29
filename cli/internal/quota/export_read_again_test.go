@@ -279,7 +279,7 @@ func init() { // a tool built on another one cannot stand in the literal
 // readAgainEnvironment reads with a key from the environment, which a running app never sees change.
 func readAgainEnvironment(t *testing.T, scope, provider, body string, start time.Time) ReadAgainTool {
 	isolateHome(t)
-	t.Setenv(nativeReaders[provider].KeyEnv, "synthetic-key-a")
+	t.Setenv(nativeFor(provider).KeyEnv, "synthetic-key-a")
 	f := readAgainBody(t, scope, provider, body, start)
 	d529Set(t, []string{scope}, nil) // the key alone: a saved login would be read first
 	if err := SetConnection(f.Paths(consent.Capture()).ConnectionsFile, QuotaSource{Provider: provider, Backend: BackendNative, Enabled: true}); err != nil {
@@ -329,9 +329,9 @@ func readAgainManaged(provider, scope string) func(*testing.T, func() time.Time)
 		t.Setenv("MODELPLAN_HISTORY", "off")
 		f := readAgainHTTP(t, scope, provider)
 		f.Start = start
-		profile := nativeReaders[provider].Profiles()[0]
+		profile := nativeFor(provider).Profiles()[0]
 		path := profile.AccountFile
-		if files := nativeReaders[provider].LoginFiles; files != nil {
+		if files := nativeFor(provider).LoginFiles; files != nil {
 			path = files(profile)[0]
 		}
 		f.SignIn = func() { readAgainTouch(t, path, now()) }

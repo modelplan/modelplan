@@ -53,6 +53,7 @@ func IsolateHome(t *testing.T) {
 	_ = os.Unsetenv("MODELPLAN_PROFILE_ROOT")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("ZCODE_DATA_BASE_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))

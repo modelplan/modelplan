@@ -20,7 +20,7 @@ public enum WireErrorCode {
 
 // Generated from Go supervision; key names only, never environment values.
 public enum WireChildEnvironment {
-    public static let allowedKeys: Set<String> = ["ALL_PROXY", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEXBAR", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_QWEN", "MODELPLAN_READERS", "MODELPLAN_TASK_BRIEF", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
+    public static let allowedKeys: Set<String> = ["ALL_PROXY", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEXBAR", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_QWEN", "MODELPLAN_READERS", "MODELPLAN_TASK_BRIEF", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "ZCODE_DATA_BASE_DIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
     public static let restrictedValues: [String: Set<String>] = [
         "CODEXBAR_DISABLE_KEYCHAIN_ACCESS": ["1"],
         "MODELPLAN_CODEXBAR": ["off", "0", "false"],
@@ -1570,12 +1570,14 @@ public struct RowsResetCardSource: Codable, Sendable {
 public enum RowsResetCardSourceKind: Codable, Sendable, Equatable {
     case `codexAccount`
     case `codexbar`
+    case `claudeAccount`
     case `zcodeAccount`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
         case "codex-account": self = .`codexAccount`
         case "codexbar": self = .`codexbar`
+        case "claude-account": self = .`claudeAccount`
         case "zcode-account": self = .`zcodeAccount`
         default: self = .unknown(rawValue)
         }
@@ -1584,6 +1586,7 @@ public enum RowsResetCardSourceKind: Codable, Sendable, Equatable {
         switch self {
         case .`codexAccount`: return "codex-account"
         case .`codexbar`: return "codexbar"
+        case .`claudeAccount`: return "claude-account"
         case .`zcodeAccount`: return "zcode-account"
         case .unknown(let value): return value
         }
@@ -9669,6 +9672,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
     case `rest`
     case `front`
     case `add`
+    case `subscriptions`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -9677,6 +9681,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
         case "rest": self = .`rest`
         case "front": self = .`front`
         case "add": self = .`add`
+        case "subscriptions": self = .`subscriptions`
         default: self = .unknown(rawValue)
         }
     }
@@ -9687,6 +9692,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
         case .`rest`: return "rest"
         case .`front`: return "front"
         case .`add`: return "add"
+        case .`subscriptions`: return "subscriptions"
         case .unknown(let value): return value
         }
     }

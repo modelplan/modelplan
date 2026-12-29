@@ -3,9 +3,10 @@
 // (the engine's arrival answer and the account's reserve count). The stage rules themselves are in reset-lifecycle.ts.
 import type {WireCockpitData,WireResetEvent} from '../generated/wire.js';
 import {cockpitMembers} from './members.js';
-import {createReserveLedger,resetArrival,resetState,NO_EVIDENCE,type LocalEvidence,type ResetState} from './reset-lifecycle.js';
+import {createReserveLedger,resetState,NO_EVIDENCE,type LocalEvidence,type ResetState} from './reset-lifecycle.js';
+import {memberArrival} from './reset-events.js';
 
-type Member={key:string;row:{id:string};account:WireCockpitData['projection']['rows'][number]['accounts'][number]};
+type Member=ReturnType<typeof cockpitMembers>[number];
 const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
 /** The page's memory of reserve counts, per subscription (a reopened page has no baseline and says "to be checked"). */
 const reserveLedger=createReserveLedger();
@@ -33,17 +34,15 @@ export function noteReserveReadings(data:WireCockpitData,now:number):void {for(c
 
 /** This Mac's evidence for `e` on member `m` at `now`. */
 export function localEvidence(data:WireCockpitData,m:Member,e:WireResetEvent,now:number):LocalEvidence {
- const account=m.account;if(account.valueState==='none')return NO_EVIDENCE;
+ const account=m.account,arrival=memberArrival(e,m);
+ if(account.valueState==='none')return {...NO_EVIDENCE,arrival};
  // A reading is fresh only until its own freshUntil: the snapshot keeps valueState 'current' while the cockpit stays open (ghglm P1).
  const until=ms(account.freshUntil),fresh=account.valueState==='current'&&(until===null||until>now),confirmed=ms(e.confirmedAt)??ms(e.publishedAt)??now;
  const around=reserveLedger.around(m.key,confirmed);
- return {readable:true,fresh,arrival:resetArrival(e,account.subscriptionRef),reserveCount:around.count,reserveBaseline:around.baseline};
+ return {readable:true,fresh,arrival,reserveCount:around.count,reserveBaseline:around.baseline};
 }
 /** The stage and account note of `e` on `m` (the one answer every surface reads). */
 export function stateOf(data:WireCockpitData,m:Member,e:WireResetEvent,now:number):ResetState {
  noteReserveReading(data,m,now);
- const state=resetState(e,now,e.status==='confirmed'?localEvidence(data,m,e,now):NO_EVIDENCE);
- // The old calendar only has notes for the original reading states.
- if(state.note==='weeklyUnknown')return {...state,note:null};
- return state;
+ return resetState(e,now,localEvidence(data,m,e,now));
 }

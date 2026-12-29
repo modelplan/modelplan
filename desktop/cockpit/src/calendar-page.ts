@@ -12,22 +12,24 @@ import {t} from '../shared/runtime/i18n.js';
 import '../shared/runtime/strings/calendar.js';
 import '../shared/runtime/strings/plugins.js';
 import {dayPieces,hhmm,addDays,startOfDay,dayOffset,wallHours,monthDay,HOUR} from './calendar-time.js';
-import {within,type CalItem,type CalModel} from './calendar-model.js';
+import {covers,within,type CalItem,type CalModel} from './calendar-model.js';
 
 type Locale='en'|'zh-CN';
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,className?:string,text?:string)=>{const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=text;return e;};
 const pct=(v:number)=>`${(Math.max(0,Math.min(1,v))*100).toFixed(3)}%`;
 const nameOf=(model:CalModel,sub:number,locale:Locale)=>{const s=model.subs[sub];return s?(locale==='en'?s.name.en:s.name.zh).split(' / ')[0]!:'';};
+const itemName=(model:CalModel,x:CalItem,locale:Locale)=>x.who?(locale==='en'?x.who.en:x.who.zh):nameOf(model,x.sub,locale);
 /** D466/D519: an announcement chip says its state in one whole short word (never a cut "官方重"); the dot beside it is hollow (announced) or solid (confirmed). */
-const officialWord=(x:CalItem)=>t(x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
+const officialWord=(x:CalItem)=>t(x.stage==='observed'?'cal.legReset':x.stage==='awaiting'?'cal.offAwaitChip':x.status==='confirmed'?'cal.offConfChip':'cal.offAnnChip');
 /** The account sentence of a confirmed message (what changed for THIS account), or '' before a confirmation. */
-const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',weeklyObserved:'cal.noteWeeklyObserved',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
-export const noteWords=(x:CalItem):string=>x.note?t(NOTE[x.note]!):'';
-const stateClass=(x:CalItem)=>x.kind==='official'||x.kind==='credit'?(x.status==='confirmed'?' conf':' ann'):'';
+const NOTE:Record<string,string>={weeklyNotSeen:'cal.noteWeeklyNotSeen',weeklyUnknown:'cal.noteWeeklyUnknown',creditNotSeen:'cal.noteCreditNotSeen',creditObserved:'cal.noteCreditObserved',readingStale:'cal.noteReadingStale',readingUnreadable:'cal.noteReadingUnreadable'};
+export const noteWords=(x:CalItem):string=>x.note==='weeklyObserved'?t('cal.resetOnAccount',{time:hhmm(x.at)}):x.note?t(NOTE[x.note]!):'';
+const stateClass=(x:CalItem)=>x.status===null?'':x.status==='confirmed'?' conf':' ann';
 const weekday=(at:number)=>t('plugin.calWd'+new Date(at).getDay());
 
 /** What an item says, without its time and subscription. */
 export function itemWords(x:CalItem,locale:Locale):string {
+ if(x.kind==='official'&&x.stage==='observed')return noteWords(x);
  switch(x.kind){
   case 'reset5h':return t('cal.reset5h');
   case 'resetWeek':return t('cal.resetWeek');
@@ -52,6 +54,8 @@ const tone=(x:CalItem)=>x.kind==='peak'?'peak':x.kind==='runout'?'warn':x.kind==
 /** §5.3: strip marks sit on a 10-minute grid, so the strip redraws only when a mark would move (the host's deadline scheduler). */
 export const STRIP_STEP=10*60_000;
 export const quantise=(at:number)=>Math.floor(at/STRIP_STEP)*STRIP_STEP;
+export const stripItems=(model:CalModel,sub:number)=>within(model.items,model.now,model.now+24*HOUR)
+ .filter(x=>covers(x,sub)&&!x.allDay&&x.stage!=='observed');
 /** Draws the calm strip of subscription `sub` into `column` (replacing an earlier one): no now bar, no track. A reset is a
  *  notch the rail's width (ink-3), a peak a maker-tint block (≈ 38 %), a run-out an amber dashed tick, a timed official reset
  *  a blue tick. Nothing falls in 24 h: nothing is drawn (the faint rail shows on column hover or focus, so the empty strip
@@ -63,7 +67,7 @@ export function paintStrip(column:HTMLElement,model:CalModel,sub:number,locale:L
  hit.setAttribute('aria-label',t('cal.stripAria',{s:nameOf(model,sub,locale)}));
  const bar=el('span','ec-strip-bar');bar.setAttribute('aria-hidden','true');hit.append(bar);
  const mark=(className:string,at:number,end?:number)=>{const m=el('i',className);m.style.top=pct(Y(at));if(end!==undefined)m.style.height=pct(Y(end)-Y(at));bar.append(m);return m;};
- const own=within(model.items,model.now,model.now+24*HOUR).filter(x=>x.sub===sub&&!x.allDay);
+ const own=stripItems(model,sub);
  for(const x of own){
   if(x.kind==='peak'){const p=mark('st-peak'+(x.tentative?' tent':''),Math.max(x.at,span.from),Math.min(x.end??span.to,span.to));p.style.setProperty('--c',model.subs[sub]!.colour);}
   else if(x.kind==='runout')mark('st-run',x.at);
@@ -75,7 +79,7 @@ export function paintStrip(column:HTMLElement,model:CalModel,sub:number,locale:L
 }
 /** The hover card's lines for one subscription: the next 24 h, else "nothing" and the next two items after it. */
 export function nextLines(model:CalModel,sub:number,locale:Locale):{title:string;now:string|null;lines:{time:string;text:string;tone:string;mark:string|null}[];empty:boolean} {
- const now=model.now,s=model.subs[sub]!,mine=model.items.filter(x=>x.sub===sub&&!x.allDay&&!x.projected);
+ const now=model.now,s=model.subs[sub]!,mine=model.items.filter(x=>covers(x,sub)&&!x.allDay&&!x.projected&&x.stage!=='observed');
  const soon=within(mine,now,now+24*HOUR).sort((a,b)=>a.at-b.at);
  const line=(x:CalItem)=>{
   if(x.kind!=='peak')return {time:itemTime(x),text:itemWords(x,locale),tone:tone(x),mark:x.news?x.mark:null};
@@ -167,7 +171,7 @@ function itemPop(model:CalModel,x:CalItem,locale:Locale):Pop {
   const run=model.items.filter(y=>y.sub===x.sub&&y.kind==='runout'&&y.at>now&&y.at<x.at).sort((a,b)=>a.at-b.at)[0];
   if(run)lines.push({tone:'warn',text:t('cal.before',{x:weekday(run.at)+' '+hhmm(run.at)+' '+itemWords(run,locale)})});
  }
- return {colour:s.colour,title:nameOf(model,x.sub,locale)+' '+itemWords(x,locale),lines};
+ return {colour:s.colour,title:itemName(model,x,locale)+' '+itemWords(x,locale),lines};
 }
 /** The popover of one day: every item of it, all-day first, then by time. A 5-hour reset is today's only. */
 function dayPop(model:CalModel,i:number,locale:Locale):Pop {
@@ -177,7 +181,7 @@ function dayPop(model:CalModel,i:number,locale:Locale):Pop {
  for(const x of items){
   if(x.kind==='reset5h'){if(seen5.has(x.sub))continue;seen5.add(x.sub);}
   const words=x.kind==='peak'?t('cal.peakUntil',{t:x.end===null?'…':hhmm(x.end)}):itemWords(x,locale);
-  rows.push({colour:model.subs[x.sub]!.colour,time:x.kind==='peak'?(x.at<from?'00:00':hhmm(x.at)):itemTime(x),text:nameOf(model,x.sub,locale)+' '+words,tone:tone(x),mark:x.news?x.mark:null});
+  rows.push({colour:model.subs[x.sub]!.colour,time:x.kind==='peak'?(x.at<from?'00:00':hhmm(x.at)):itemTime(x),text:itemName(model,x,locale)+' '+words,tone:tone(x),mark:x.news?x.mark:null});
  }
  return {colour:null,title:popDay(from,locale),rows,quiet:rows.length?undefined:t('cal.nothingDay')};
 }
@@ -195,7 +199,8 @@ function popovers(box:HTMLElement){
  const place=(n:HTMLElement,anchor:HTMLElement)=>{
   const b=box.getBoundingClientRect(),r=anchor.getBoundingClientRect(),w=n.offsetWidth,h=n.offsetHeight;
   const left=Math.max(3,Math.min(b.width-w-3,r.left-b.left+r.width/2-w/2));
-  const below=r.bottom-b.top+4,top=below+h<=b.height-3?below:r.top-b.top-4-h>=3?r.top-b.top-4-h:Math.max(3,b.height-h-3);
+  const below=r.bottom-b.top+4,above=r.top-b.top-4-h;
+  const top=above>=3&&(anchor.matches('.ag-rc.official.past')||below+h>b.height-3)?above:Math.min(below,Math.max(3,b.height-h-3));
   n.style.left=left.toFixed(1)+'px';n.style.top=top.toFixed(1)+'px';
  };
  const hide=()=>{cur?.remove();cur=null;sticky=false;};
@@ -240,15 +245,21 @@ export function paintCalendarPage(page:HTMLElement,model:CalModel,o:CalendarPage
 }
 function newsLine(ctx:Ctx){
  const {model,o,box}=ctx,news=model.items.filter(x=>x.news);if(!news.length)return;
- const x=news[news.length-1]!,line=el('p','cal-news');marked(line,x);line.append(el('i','al-dot '+(x.status==='confirmed'?'solid':'hollow')),el('span','',nameOf(model,x.sub,o.locale)+' '+itemWords(x,o.locale)+' · '+(x.allDay?monthDay(x.at):hhmm(x.at))));
+ const x=news[news.length-1]!,line=el('p','cal-news');
+ const name=x.sharedNews?nameOf(model,x.sub,o.locale):itemName(model,x,o.locale);
+ const when=x.allDay?monthDay(x.at):(dayOffset(model.now,x.at)===0?'':monthDay(x.at)+' ')+hhmm(x.at);
+ const words=x.kind==='official'&&x.status==='confirmed'?t('cal.offConfChip')+
+  (x.sharedNews?'':' · '+(x.note==='weeklyNotSeen'?t('cal.newsNotSeen'):t('cal.noteWeeklyUnknown'))):itemWords(x,o.locale);
+ marked(line,x);line.append(el('i','al-dot '+(x.status==='confirmed'?'solid':'hollow')),el('span','',name+' · '+words+' · '+when));
  box.append(line);
 }
 /** Rows placed at their time never overlap: one that would sit on the one above moves down, and the last ones move up to stay inside. */
 function settle(rows:readonly HTMLElement[],want:readonly number[],h:number,lh:number){
- lh=Math.min(lh,h/Math.max(1,rows.length));// more rows than fit: they overlap a little but all stay inside
+ const heights=rows.map(row=>Math.max(lh,row.offsetHeight+1));
+ const scale=Math.min(1,h/Math.max(1,heights.reduce((sum,height)=>sum+height,0)));
  const ys=[...want];
- for(let i=0;i<ys.length;i++)ys[i]=Math.max(ys[i]!,i?ys[i-1]!+lh:0);
- for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!,i===ys.length-1?h-lh:ys[i+1]!-lh));
+ for(let i=0;i<ys.length;i++)ys[i]=Math.max(ys[i]!,i?ys[i-1]!+heights[i-1]!*scale:0);
+ for(let i=ys.length-1;i>=0;i--)ys[i]=Math.max(0,Math.min(ys[i]!, (ys[i+1]??h)-heights[i]!*scale));
  rows.forEach((r,i)=>{r.style.top=ys[i]!.toFixed(1)+'px';});
 }
 const allDayText=(x:CalItem,locale:Locale)=>x.kind==='reserve'?t('cal.reserveChip'):x.kind==='credit'&&x.stage==='observed'?t('cal.creditChip'):officialWord(x);
@@ -263,7 +274,8 @@ function agenda(ctx:Ctx){
  // The all-day lane.
  const ad=el('div','ag-ad');ad.append(el('span','ag-adl',t('cal.allDay')));
  for(const x of within(model.items,today,tomorrow).filter(x=>x.allDay)){
-  const chip=marked(el('span','ag-chip '+allDayClass(x),allDayText(x,L)),x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);withPop(ctx,chip,itemPop(model,x,L));ad.append(chip);
+  const label=(x.who?itemName(model,x,L)+' · ':'')+allDayText(x,L)+(x.kind==='official'&&x.stage==='observed'?' '+hhmm(x.at):'');
+  const chip=marked(el('span','ag-chip '+allDayClass(x),label),x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);withPop(ctx,chip,itemPop(model,x,L));ad.append(chip);
  }
  const scroller=el('div','ag-body'),area=el('div','ag-in'),lane=el('div','ag-lane');scroller.append(area);
  hourLines(area,'ag-g','ag-h',0);
@@ -282,27 +294,27 @@ function agenda(ctx:Ctx){
   if(x.kind==='runout'){
    const r=el('i','ag-run');r.style.top=pct(wallHours(x.at)/24);r.append(el('span','',nameOf(model,x.sub,L)+' '+t('cal.runChip')));withPop(ctx,r,itemPop(model,x,L));lane.append(r);continue;
   }
-  const c=marked(el('span','ag-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):'')+stateClass(x),nameOf(model,x.sub,L)+' '+shortWords(x,L)),x);
+  const c=marked(el('span','ag-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):'')+stateClass(x),itemName(model,x,L)+' '+shortWords(x,L)),x);
   c.style.setProperty('--c',s.colour);withPop(ctx,c,itemPop(model,x,L));lane.append(c);chips.push({e:c,y:wallHours(x.at)/24});
  }
  const nowAt=pct(wallHours(now)/24),nl=el('i','ag-now');nl.style.top=nowAt;lane.append(nl);
  const nt=el('b','ag-nt',hhmm(now));nt.style.top=nowAt;area.append(nt);
  area.append(lane);day.append(ad,scroller);
  // The next 24 hours.
- const upcoming=within(model.items,now,now+24*HOUR).filter(x=>!x.allDay&&!(x.kind==='peak'&&x.at<=now)).sort((a,b)=>a.at-b.at);
+ const upcoming=within(model.items,now,now+24*HOUR).filter(x=>!x.allDay&&x.stage!=='observed'&&!(x.kind==='peak'&&x.at<=now)).sort((a,b)=>a.at-b.at);
  const state=model.subs.map((s,i)=>s.rules?nextLines(model,i,L).now:null).map((v,i)=>v?(many?nameOf(model,i,L)+' ':'')+v:'').filter(Boolean);
  const words=el('div','ag-words'),nowRow=el('p','ag-now-pill');nowRow.textContent=t('cal.nowLabel')+' '+hhmm(now)+(state.length?' · '+state.join(' · '):'');
  for(const x of upcoming){
-  const p=marked(el('p','ag-w '+tone(x)),x);p.style.setProperty('--c',model.subs[x.sub]!.colour);
+  const p=marked(el('p','ag-w '+tone(x)+(x.kind==='official'?' official':'')),x);p.style.setProperty('--c',model.subs[x.sub]!.colour);
   const when=x.kind==='peak'?hhmm(x.at)+'–'+(x.end===null?'…':hhmm(x.end)):hhmm(x.at),prefix=x.at>=tomorrow?t('cal.tomorrow')+' ':'';
   const top=el('span','aw-t');top.append(el('b','',prefix+when));if(x.kind!=='peak')top.append(el('em','',t('cal.in',{t:rel(x.at-now)})));
-  p.append(top,el('span','aw-w',nameOf(model,x.sub,L)+' '+itemWords(x,L)));words.append(p);
+  p.append(top,el('span','aw-w',itemName(model,x,L)+' '+itemWords(x,L)));words.append(p);
  }
  if(!upcoming.length)words.append(el('p','ag-w quiet',t('cal.nothing24')));
  const later=model.items.filter(x=>!x.allDay&&!x.projected&&x.at>=now+24*HOUR&&x.kind!=='peak').slice(0,1);// one line: the soonest; the week has the rest
  const foot=el('div','cal-later'),fh=el('p','cl-h');fh.append(el('b','',t('cal.later')));
  const more=el('button','cal-more',t('cal.open7s'));more.type='button';more.onclick=e=>{if(e.isTrusted)o.wider();};fh.append(more);foot.append(fh);
- for(const x of later)foot.append(el('span',tone(x),weekday(x.at)+' '+hhmm(x.at)+' '+(many?nameOf(model,x.sub,L)+' ':'')+itemWords(x,L)));
+ for(const x of later)foot.append(el('span',tone(x),weekday(x.at)+' '+hhmm(x.at)+' '+(many?itemName(model,x,L)+' ':'')+itemWords(x,L)));
  side.append(el('p','ag-sh',t('cal.next24h')),nowRow,words,foot);
  body.append(day,side);box.append(body);
  keepScroll(ctx.page,scroller,area,wallHours(now)/24);
@@ -316,6 +328,7 @@ function week(ctx:Ctx){
  const {model,o,box,head,picked}=ctx,now=model.now,today=startOfDay(now),end=addDays(today,DAYS),L=o.locale;
  head.append(el('span','cal-range',rangeWords(today,addDays(today,DAYS-1),L)));
  const grid=el('div','cal-wk7'),days=el('div','w7-days'),allDay=el('div','w7-ad'),scroller=el('div','w7-body'),body=el('div','w7-in');scroller.append(body);
+ grid.append(days,allDay,scroller);box.append(grid);
  allDay.append(el('span','w7-adl',t('cal.allDay')));
  hourLines(body,'w7-g','w7-hl',1);
  const col=(i:number)=>'calc(var(--w7-g) + (100% - var(--w7-g)) * '+(i/DAYS)+')',colW='calc((100% - var(--w7-g)) / '+DAYS+')';
@@ -331,21 +344,23 @@ function week(ctx:Ctx){
  // opens the day) stand for them, and every item stays in the day's popover (macrev2-1291-6).
  const byDay=new Map<number,CalItem[]>();
  for(const x of inWeek.filter(x=>x.allDay)){const i=dayOffset(now,x.at);if(i<0||i>=DAYS)continue;byDay.set(i,[...(byDay.get(i)??[]),x]);}
- let lanes=1;
+ let allDayHeight=15;
  for(const [i,xs] of byDay){
   const shown=xs.length>2?xs.slice(0,1):xs;
-  shown.forEach((x,lane)=>{
+  let top=1;
+  shown.forEach(x=>{
    const chip=el('span','w7-chip '+allDayClass(x),allDayText(x,L));
-   marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);place(chip,i);if(lane)chip.style.top=(1+lane*13)+'px';
+   marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);place(chip,i);chip.style.top=top+'px';
    withPop(ctx,chip,itemPop(model,x,L));allDay.append(chip);
+   top+=chip.offsetHeight+1;
   });
   if(xs.length>2){
-   const more=el('button','w7-chip w7-more','+'+(xs.length-1));more.type='button';more.dataset.day=String(i);place(more,i);more.style.top='14px';
-   more.onclick=e=>{if(e.isTrusted)ctx.pick(i);};withPop(ctx,more,{colour:null,title:popDay(addDays(today,i),L),lines:xs.map(x=>({tone:'when',text:nameOf(model,x.sub,L)+' '+itemWords(x,L)}))});allDay.append(more);
+   const more=el('button','w7-chip w7-more','+'+(xs.length-1));more.type='button';more.dataset.day=String(i);place(more,i);more.style.top=top+'px';
+   more.onclick=e=>{if(e.isTrusted)ctx.pick(i);};withPop(ctx,more,{colour:null,title:popDay(addDays(today,i),L),lines:xs.map(x=>({tone:'when',text:itemName(model,x,L)+' '+itemWords(x,L)}))});allDay.append(more);
   }
-  lanes=Math.max(lanes,Math.min(2,xs.length));
+  allDayHeight=Math.max(allDayHeight,top+(xs.length>2?13:0)+1);
  }
- if(lanes>1)allDay.style.height=(3+13*lanes)+'px';
+ allDay.style.height=allDayHeight+'px';
  // Peaks: blocks in the maker colour, split at local midnights; overlapping subscriptions share the day's width.
  const peakSubs=[...new Set(inWeek.filter(x=>x.kind==='peak').map(x=>x.sub))].sort((a,b)=>a-b);
  for(const x of inWeek.filter(x=>x.kind==='peak'))for(const piece of dayPieces(Math.max(x.at,today),x.end??Math.max(x.at+HOUR,now),today,DAYS)){
@@ -357,20 +372,22 @@ function week(ctx:Ctx){
  }
  // Resets: rounded chips in the maker colour ("5小时", "每周"); today's next 5-hour reset only. Run-out: an amber dashed line.
  const next5=new Set<number>();
+ const chips=Array.from({length:DAYS},()=>[] as HTMLElement[]);
  for(const x of inWeek.filter(x=>!x.allDay&&x.kind!=='peak')){
   const i=dayOffset(now,x.at);if(i<0||i>=DAYS)continue;
   if(x.kind==='reset5h'){if(i!==0||next5.has(x.sub))continue;next5.add(x.sub);}
   if(x.kind==='runout'){const line=el('i','w7-run');line.style.top=pct(wallHours(x.at)/24);place(line,i);line.append(el('span','',t('cal.runChip')));withPop(ctx,line,itemPop(model,x,L));body.append(line);continue;}
   const chip=el('span','w7-rc '+x.kind+(x.kind==='official'||x.kind==='credit'?(x.news?' news':' past'):'')+stateClass(x),chipWord(x,L));
   marked(chip,x);chip.style.setProperty('--c',model.subs[x.sub]!.colour);chip.style.top=pct(wallHours(x.at)/24);chip.style.left='calc('+col(i)+' + 2px)';chip.style.maxWidth='calc('+colW+' - 4px)';
-  withPop(ctx,chip,itemPop(model,x,L));body.append(chip);
+  withPop(ctx,chip,itemPop(model,x,L));body.append(chip);chips[i]!.push(chip);
  }
  // The now line: faint across the week, solid on today, its time in the gutter.
  const nowAt=pct(wallHours(now)/24),across=el('i','w7-now across');across.style.top=nowAt;across.style.left='var(--w7-g)';across.style.right='0';body.append(across);
  const nowLine=el('i','w7-now');nowLine.style.top=nowAt;place(nowLine,0);body.append(nowLine);
  const nt=el('b','w7-nt',hhmm(now));nt.style.top=nowAt;body.append(nt);
- grid.append(days,allDay,scroller);box.append(grid);
  keepScroll(ctx.page,scroller,body,wallHours(now)/24);
+ const h=body.clientHeight||24*HOUR_PX;
+ for(const day of chips)settle(day,day.map(chip=>parseFloat(chip.style.top)*h/100-6),h,13);
 }
 const MONTH=30,MONTH_KINDS:readonly string[]=['peak','resetMonth','resetWeek','runout','reserve','official','credit'];
 /** One mark of a month cell: a dot and a word (a reset), a dash and a word (a run-out), or a chip (reserve, announcement). */
@@ -414,7 +431,7 @@ function month(ctx:Ctx){
    cell.append(el('b','mo-n'+(d===1?' first':''),i===0?String(d):label));
    const xs=byDay.get(i)??[],shown=xs.length>2?xs.slice(0,1):xs,ms=el('span','mo-ms');cell.append(ms);
    for(const x of shown)ms.append(monthMark(ctx,x));
-   if(xs.length>2)ms.append(withPop(ctx,el('span','mo-m mo-more','+'+(xs.length-1)),{colour:null,title:popDay(at,L),lines:xs.slice(1).map(x=>({tone:'when',text:nameOf(model,x.sub,L)+' '+itemWords(x,L)}))}));
+   if(xs.length>2)ms.append(withPop(ctx,el('span','mo-m mo-more','+'+(xs.length-1)),{colour:null,title:popDay(at,L),lines:xs.slice(1).map(x=>({tone:'when',text:itemName(model,x,L)+' '+itemWords(x,L)}))}));
    cell.onclick=e=>{if(e.isTrusted)ctx.pick(i);};row.append(cell);
   }
   mo.append(row);

@@ -333,9 +333,9 @@ func TestHiddenKeyAccountSendsNothing(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			isolateHome(t)
 			t.Setenv("MODELPLAN_READERS", "")
-			t.Setenv(nativeReaders[provider].KeyEnv, "synthetic-key")
+			t.Setenv(nativeFor(provider).KeyEnv, "synthetic-key")
 			p := nativePaths(t)
-			source := QuotaSource{Provider: provider, Backend: BackendNative, Enabled: true, Region: nativeReaders[provider].Regions[0]}
+			source := QuotaSource{Provider: provider, Backend: BackendNative, Enabled: true, Region: nativeFor(provider).Regions[0]}
 			if err := SetConnection(p.ConnectionsFile, source); err != nil {
 				t.Fatal(err)
 			}
@@ -373,14 +373,14 @@ func TestHiddenKeychainKeySendsNothing(t *testing.T) {
 		t.Run(c.provider, func(t *testing.T) {
 			isolateHome(t)
 			t.Setenv("MODELPLAN_READERS", "")
-			t.Setenv(nativeReaders[c.provider].KeyEnv, "")
+			t.Setenv(nativeFor(c.provider).KeyEnv, "")
 			ks := &keyServer{body: c.body}
 			useClient(t, ks.serve(t), c.host)
 			p := nativePaths(t)
 			if err := KeepManualKeyInKeychain(p.Cache, c.provider, c.region); err != nil {
 				t.Fatal(err)
 			}
-			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: c.provider, Backend: BackendNative, Enabled: true, Region: nativeReaders[c.provider].Regions[0]}); err != nil {
+			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: c.provider, Backend: BackendNative, Enabled: true, Region: nativeFor(c.provider).Regions[0]}); err != nil {
 				t.Fatal(err)
 			}
 			productionConsent(t, c.provider, true)
@@ -468,12 +468,11 @@ func TestHiddenToolWithoutAnAccountNameIsNotRead(t *testing.T) {
 			}
 			productionConsent(t, provider, true)
 			at := time.Now().UTC()
-			reader := *nativeReaders[provider]
-			old, reads := nativeReaders[provider], 0
+			reader := *nativeFor(provider)
+			reads := 0
 			answer := codexbarEntry{Status: "error", ErrorCode: "network", ObservedAt: at}
 			reader.Collect = func(context.Context, *http.Client, string, time.Time) codexbarEntry { reads++; return answer }
-			nativeReaders[provider] = &reader
-			t.Cleanup(func() { nativeReaders[provider] = old })
+			installFixtureReader(t, provider, &reader)
 			if err := RefreshNativeProviders(hiding(p.Cache, provider+"#runtime_rpc"), p, at, []string{provider}); err != nil {
 				t.Fatal(err)
 			}

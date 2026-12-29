@@ -56,6 +56,37 @@ func readWidgetTable(t *testing.T) []widgetTableRow {
 
 type widgetFact = sceneFact
 
+func TestNoWidgetRowPromisesAnAmountWithoutASource(t *testing.T) {
+	for _, row := range readWidgetTable(t) {
+		if row.ID == "tile-paid-api" || row.ID == "card-paid-api" {
+			t.Errorf("%s promises spend without a ledger", row.ID)
+		}
+	}
+	// The shared scene supplies spend for Glance. Even then the widget needs a balance.
+	for _, scene := range scenes() {
+		if scene.Name != "spent_today" {
+			continue
+		}
+		list := scene.Surfaces.Widget.Rows
+		i := slices.IndexFunc(list, func(r wire.SurfaceRow) bool { return r.MemberID == "0000000000000001" })
+		if i < 0 {
+			t.Fatal("missing account without a balance")
+		}
+		row := list[i]
+		if row.Tile != wire.SurfaceTileNothing || row.Value != same("—") || row.Detail != (rows.Text{}) {
+			t.Errorf("widget without a balance: %+v", row)
+		}
+		if row.Card == nil || row.Card.Today != (rows.Text{}) || row.Card.SevenDays != (rows.Text{}) {
+			t.Errorf("card without a balance: %+v", row.Card)
+		}
+		if row.Speech == nil || row.Speech.Value != (rows.Text{}) {
+			t.Errorf("speech without a balance: %+v", row.Speech)
+		}
+		return
+	}
+	t.Fatal("missing spent_today scene")
+}
+
 // The native capture substitutes the arrival time. Check the approved templates
 // independently of the Mac capture, including the position of the placeholder.
 func TestAccountResetCardWording(t *testing.T) {
@@ -249,9 +280,6 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"tile-no-consent": {fact("no tile for the waiting tools", func(s scene) bool {
 			return s.Surfaces.Glance.State == wire.SurfaceConsent && len(s.Surfaces.Widget.Rows) == 1 && s.Surfaces.Widget.Rows[0].Kind == wire.SurfaceRowAdd
 		})},
-		"tile-paid-api": {tile("today's amount and word alone", func(r wire.SurfaceRow) bool {
-			return r.Tile == wire.SurfaceTileAmount && r.Value == same("≈$3.4") && r.Detail == text("今天", "today") && r.Bar == nil && r.Reset == nil
-		})},
 		"tile-overage": {tile("overage without a bar", func(r wire.SurfaceRow) bool {
 			return r.Tile == wire.SurfaceTilePaidUse && r.Label == text("恢复", "back") && r.Detail == text("超额", "Overage") && r.Bar != nil && r.Bar.Lit == 0 && r.Value != same("—") && r.Unit != (rows.Text{})
 		})},
@@ -314,7 +342,8 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 				return s.State == text("读不到额度", "quota can't be read") && s.NextStep == text("重新登录 Gemini 后再读", "Sign in to Gemini again")
 			}),
 			speech("paid use", func(s wire.SurfaceSpeech) bool {
-				return s.State == text("按量付费", "pay as you go") && s.Value == text("今天 $3.40", "today $3.40")
+				// In spent_today, tag 1 has no balance. The wallet (tag 2) says the same words.
+				return s.Tag == same("1") && s.State == text("按量付费", "pay as you go") && s.Value == (rows.Text{})
 			})},
 		"a11y-key-and-add": {tile("the add action", func(r wire.SurfaceRow) bool {
 			return r.Kind == wire.SurfaceRowAdd && r.Spoken == text("接入订阅", "Add a subscription")
@@ -365,9 +394,6 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"card-failed-must-act-no-reading": {failure("card-failed-must-act-no-reading", false)},
 		"card-permission-system":          {permission("card-permission-system")},
 		"card-permission-keychain":        {permission("card-permission-keychain")},
-		"card-paid-api": {card("today and seven days without a balance", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
-			return c.Today == same("$3.40") && c.SevenDays == same("$21") && c.Balance == (rows.Text{}) && len(c.Windows) == 0 && r.Bar == nil
-		})},
 		"card-overage": {card("overage and its reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return len(c.Windows) == 1 && c.Windows[0].Detail == text("超额 · 2时后", "Overage · 2h")
 		})},
@@ -606,7 +632,7 @@ func TestWidgetSingleFactChangesAreRefused(t *testing.T) {
 		id, name string
 		change   func(*wire.SurfaceRow)
 	}{
-		{"card-paid-api", "spent_today", func(r *wire.SurfaceRow) { r.Card.SevenDays = rows.Text{} }},
+		{"a11y-cell-states", "spent_today", func(r *wire.SurfaceRow) { r.Speech.State = rows.Text{} }},
 		{"card-arrived-reset", "arrived-announced", func(r *wire.SurfaceRow) { r.Card.Windows[0].Detail = rows.Text{} }},
 		{"card-arrived-reset", "arrived-confirmed", func(r *wire.SurfaceRow) { r.Card.Windows[0].Value = rows.Text{} }},
 		{"card-failed-must-act-kept", "login_kept", func(r *wire.SurfaceRow) { r.Card.Cause = rows.Text{} }},
@@ -618,7 +644,7 @@ func TestWidgetSingleFactChangesAreRefused(t *testing.T) {
 		scenes := widgetScenes(t)
 		list := scenes[test.name].Surfaces.Widget.Rows
 		i := slices.IndexFunc(list, func(r wire.SurfaceRow) bool {
-			return r.Card != nil && (test.name != "spent_today" || r.Card.Today != (rows.Text{}))
+			return r.Card != nil && (test.name != "spent_today" || r.MemberID == "0000000000000001")
 		})
 		if i < 0 {
 			t.Fatal(test.name)

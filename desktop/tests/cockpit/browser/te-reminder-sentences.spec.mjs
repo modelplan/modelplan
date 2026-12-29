@@ -72,7 +72,15 @@ const wrapped = list => list.evaluate(root => {
 });
 
 const sentences = list => list.locator('li > span').evaluateAll(spans =>
-  spans.map(span => span.firstChild.textContent.trim()));
+  spans.map(span => {
+    // The sentence is the text up to the first note; the name that opens the row is part of it.
+    let text = '';
+    for (const node of span.childNodes) {
+      if (node instanceof Text || node.matches('[data-lead-action]')) text += node.textContent;
+      else if (!node.matches('.te-lead-mark')) break;
+    }
+    return text.trim();
+  }));
 
 // WebKit counterpart of D3515ResetArrivalCaptureTests.testCaptureTheResetArrivalDeck.
 for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
@@ -107,7 +115,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const key = await page.locator('[data-role=te-subscription] b').nth(state === 'offset-key' ? 2 : 1).innerText();
     const name = state === 'both-waiting' ? 'Codex' : state === 'different-plans' ? 'Codex Plus' : 'Codex Pro 200 ' + key;
     const sentence = locale === 'en' ? name + ' announced reset ~12:30' : name + ' 官方公告约 12:30 重置';
-    await expect(alert.locator('span')).toHaveText(sentence);
+    await expect(alert.locator(':scope > span')).toHaveText(sentence);
     expect(await wrapped(list)).toEqual([]);
     await page.locator('[data-role=te-alert]').press('Enter');
     const rows = page.locator('.te-quota-home-row .te-reading-name').filter({ hasText: 'Codex' });

@@ -23,7 +23,7 @@ import ModelPlanWire
   var onDisplayAbandoned: (() -> Void)? { get set }
   /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
-  /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
+  /// The cockpit window's frame while it is on screen.
   var cockpitFrame: CGRect? { get }
   /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
   var isVisibleToUser: Bool { get }
@@ -48,10 +48,6 @@ import ModelPlanWire
   func selectScopeFromApp(_ key: String, glanceOffset: Int?)
   /// CKP-SHELL-50: the app's range; before the page loads it only sets what the load carries (no repaint, no flicker).
   func updateRange(_ value: CockpitRange)
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection by public model id; nil clears it.
-  func selectModel(_ id:String?)
-  /// Owner 11-19 (#1062): the enlarged field closed.
-  func fieldClosed()
   /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
   func setAttached(_ attached: Bool)
   /// D635: Center and Move to <display> (the display's frame; nil = where it is) from the Window menu and the menu bar menu.
@@ -118,8 +114,6 @@ public extension CockpitPageSurface {
   func updateScope(_ key:String) {}
   func selectScopeFromApp(_ key: String, glanceOffset: Int?) { updateScope(key) }
   func updateRange(_ value: CockpitRange) {}
-  func selectModel(_ id:String?) {}
-  func fieldClosed() {}
   func setAttached(_ attached: Bool) {}
   func centerCockpit(onDisplay displayFrame: CGRect?) {}
   func bringCockpitBack() {}
@@ -372,10 +366,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       else { stopWatchingMemoryPressure(); releaseWarmPage() }
     }
   }
-  /// WP-17: one speculative load once the engine admits the page.
+  /// WP-17: the first speculative load starts as soon as the engine admits the page.
   public var prewarmDelay: Duration = .zero
-  private var attemptedPrewarm = false
-  private var prewarmTask: Task<Void, Never>?
+  /// Give the system time to recover after pressure or a privacy close.
+  var replacementPrewarmDelay: Duration = .seconds(5)
+  private var replacingReleasedPage = false
+  private(set) var prewarmTask: Task<Void, Never>?
   /// Hidden pages that ended on their own (a failure, not a release or a clear) since the last open.
   /// Three stop prewarming until the next open, so a page that cannot load is not rebuilt in a loop.
   private var warmFailures = 0
@@ -550,8 +546,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     guard client != nil else { onUnavailable?(.noClient); return }
     guard let delivery else { pendingOpen = true; onUnavailable?(.noDelivery); return }
     guard let context = try? Self.bridgeContext(delivery) else { onUnavailable?(.invalidContext); return }
-    prewarmTask?.cancel(); prewarmTask = nil
-    attemptedPrewarm = true
+    cancelPrewarm()
     warmFailures = 0
     if let page {
       if !presented {
@@ -575,6 +570,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     freshLogged = false
     CockpitTimingLog.record("open page=cold clickMs=\(CockpitTimingLog.sinceClick())")
     trace("open.cold")
+    replacingReleasedPage = false
     page = newPage
     if let offset = pendingGlanceOffset {
       pendingGlanceOffset = nil
@@ -709,10 +705,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     trace("query.released")
     refresh()
   }
+  private func cancelPrewarm() {
+    prewarmTask?.cancel()
+    prewarmTask = nil
+  }
   private func schedulePrewarm() {
-    guard prewarmEnabled, !memoryPressured, !attemptedPrewarm, warmFailures < 3, page == nil, prewarmTask == nil,
+    guard prewarmEnabled, !memoryPressured, warmFailures < 3, page == nil, prewarmTask == nil,
       client != nil, delivery != nil else { return }
-    let delay = prewarmDelay
+    let delay = replacingReleasedPage ? replacementPrewarmDelay : prewarmDelay
     prewarmTask = Task { @MainActor [weak self] in
       if delay > .zero { do { try await Task.sleep(for: delay) } catch { return } }
       guard let self, !Task.isCancelled else { return }
@@ -721,11 +721,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
   }
   private func prewarmNow() {
-    guard prewarmEnabled, !memoryPressured, !attemptedPrewarm, warmFailures < 3, page == nil, client != nil,
+    guard prewarmEnabled, !memoryPressured, warmFailures < 3, page == nil, client != nil,
       let delivery, let context = try? Self.bridgeContext(delivery) else { return }
-    attemptedPrewarm = true
     do {
       let warm = try makeWiredPage(context)
+      replacingReleasedPage = false
       page = warm
       warmBuilds += 1; warmBuiltAt = CockpitTimingLog.now
       CockpitTimingLog.record("prewarm build n=\(warmBuilds)")
@@ -773,10 +773,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var emptying: Task<Void, Never>?
   /// Discards the hidden page, never a shown one. A released page is not counted as a failure.
   public func releaseWarmPage() {
-    prewarmTask?.cancel(); prewarmTask = nil
+    cancelPrewarm()
     guard let warm = page, !presented else { return }
     cancelQuery()
     if let held = warm.heldPluginScreen { pluginScreenRequest = held }
+    replacingReleasedPage = true
     page = nil; pageGeneration = nil; scopeMembers.removeAll()
     warm.discard()
     CockpitTimingLog.record("prewarm released")
@@ -847,10 +848,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     // The engine ranks "all" without the hidden subscriptions, so a change asks again (AUD-05).
     if hiddenReferences != previouslyHidden { refresh() }
   }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
-  public func selectModel(_ id: String?) { page?.selectModel(id) }
-  /// Owner 11-19 (#1062): the enlarged field closed; the page guards its porthole against the close's bounce.
-  public func fieldClosed() { page?.fieldClosed() }
   /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
   public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
   public func centerCockpit(onDisplay displayFrame: CGRect?) { guard presented else { return }; page?.centerCockpit(onDisplay: displayFrame) }
@@ -865,8 +862,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func close() {
     pendingOpen = false
     cancelQuery()
-    prewarmTask?.cancel(); prewarmTask = nil
+    cancelPrewarm()
     let previous = page, wasPresented = presented
+    if previous != nil { replacingReleasedPage = true }
     page = nil; pageGeneration = nil; scopeMembers.removeAll(); presented = false; presentedPageRendered = false
     deckReplyID = nil
     openingReply = nil; openingFreshPending = false; openingShown = false
@@ -956,6 +954,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   #endif
   private func adopt(_ next: EngineDeliveryContext) async {
     guard delivery != next else { return }
+    cancelPrewarm()
     cancelQuery()
     lastReply = nil; importState = nil
     // A restored scope (CKP-SHELL-50) waits for the first context; a change of session or floor after that returns to All.
@@ -978,6 +977,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func consume(_ event: EngineClientEvent) async {
     switch event {
     case .clearPrivateViews(let invalidation):
+      cancelPrewarm()
       // b15: set before cancelQuery, whose endBusy shows it on the page that is being cleared.
       // macrevb-1785-2: the replacement child's own first floor arrives with no previous session (its launch closed the
       // delivery gate, so even an unchanged floor is a generationAdvanced clear): that leaves the restart state as it is.
