@@ -728,8 +728,9 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(partition, /runs-on: ubuntu-latest/);
   assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
   const macReader = fs.readFileSync(new URL("../../.github/workflows/reader-perf-macos.yml", import.meta.url), "utf8");
-  assert.match(macReader, /schedule:\n    - cron: "23 9 \* \* \*"/);
-  assert.match(macReader, /workflow_dispatch:/);
+  // #4046: the daily run is paused, so the only trigger is a manual one.
+  const macReaderOn = /^on:\n((?:(?: .*)?\n)+)/m.exec(macReader)[1];
+  assert.deepEqual([...macReaderOn.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]), ["workflow_dispatch"]);
   assert.match(macReader, /runs-on: macos-15/);
   assert.match(macReader, /timeout-minutes: 50/);
   assert.match(macReader, /persist-credentials: false/);
