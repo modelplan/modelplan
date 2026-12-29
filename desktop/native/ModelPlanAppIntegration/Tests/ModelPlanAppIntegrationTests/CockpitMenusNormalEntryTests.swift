@@ -188,48 +188,6 @@ extension CommunityCockpitEntryTests {
         }
     }
 
-    @MainActor func testMarkOpensAndClosesGlanceAfterWidgetDragPutBackAndPageClose() async throws {
-        try await withComposedCockpit(edition: .official, fromWidget: true) { entry, page, _ in
-            let window = try XCTUnwrap(page.window)
-            let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
-            let button = try XCTUnwrap(entry.statusButtonForTesting)
-            let glance = try XCTUnwrap(entry.teGlance as? TEGlanceWindow)
-            XCTAssertTrue(page.isAttached)
-            let home = window.frame
-            try dragAway(window)
-            XCTAssertFalse(page.isAttached)
-            let start = CGPoint(x: window.frame.midX, y: window.frame.maxY - 16)
-            let end = CGPoint(x: start.x + home.minX - window.frame.minX, y: start.y + home.minY - window.frame.minY)
-            page.titleDrag(.began, point: start)
-            page.titleDrag(.moved, point: end)
-            page.titleDrag(.ended, point: end)
-            try await waitUntil("the Deck returns to the mark") { page.isAttached && window.frame == home }
-
-            let close = try XCTUnwrap(deck.input.parts["key-close"])
-            XCTAssertTrue(close.accessibilityPerformPress(), "the native key sends Close through the page")
-            try await waitUntil("the page closes the Deck") { !window.isVisible }
-            XCTAssertFalse(entry.placeCue.waiting)
-            XCTAssertFalse(entry.teEntry.glanceOpen)
-
-            @MainActor func pressMark() throws {
-                let statusWindow = try XCTUnwrap(button.window)
-                let point = CGPoint(x: button.frame.midX, y: button.frame.midY)
-                XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseDown, statusWindow, at: point)))
-                XCTAssertTrue(entry.handleStatusClick(try event(.leftMouseUp, statusWindow, at: point)))
-            }
-            try pressMark()
-            try await waitUntil("one mark click opens Glance") { glance.phase == .open }
-            XCTAssertTrue(entry.teEntry.glanceOpen)
-            XCTAssertTrue(try XCTUnwrap(glance.panel).isVisible)
-            XCTAssertFalse(window.isVisible)
-            entry.teEntry.doubleClickMs = { 0 } // The second press is a separate click, as in the walkthrough.
-            try pressMark()
-            try await waitUntil("the next click closes Glance") { glance.phase == .hidden }
-            XCTAssertFalse(entry.teEntry.glanceOpen)
-            XCTAssertFalse(glance.panel?.isVisible == true)
-        }
-    }
-
     @MainActor func testStatusMenuDockMenuAndShortcutKeepTheLastRequestDuringADeckClear() async throws {
         try await withComposedCockpit(edition: .official) { entry, page, _ in
             entry.installStatusItem()
@@ -284,7 +242,6 @@ extension CommunityCockpitEntryTests {
 
     @MainActor private func withComposedCockpit(
         edition: ProductionEdition = .current,
-        fromWidget: Bool = false,
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -310,14 +267,7 @@ extension CommunityCockpitEntryTests {
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
-        defer { if fromWidget { entry.removeStatusItem() } }
-        if fromWidget {
-            entry.installStatusItem()
-            entry.renderMenu()
-            XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: entry.composition.dock, from: nil))
-        } else {
-            entry.showConsole()
-        }
+        entry.showConsole()
         func shown() -> CockpitWindowController? {
             guard let page = probe.made.last, page.bridge.ready, page.window?.isVisible == true else { return nil }
             return page

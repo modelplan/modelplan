@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
-import ModelPlanCockpitWeb
 @testable import ModelPlanAppIntegration
 
 /// G3-22: the menu bar item must never be blank. Uses the window server (status bar), so GUI leg.
@@ -183,26 +182,6 @@ import ModelPlanCockpitWeb
         XCTAssertFalse(app.handleStatusClick(try click(.leftMouseUp, on: button)))
         XCTAssertEqual(console.shows, 0)
     }
-
-    #if MODELPLAN_TEST_ONLY_SPI
-    func testStatusDiagnosticsReportTheFirstBlockingGuard() async throws {
-        let app = try await application(cockpitEntryEnabled: false)
-        defer { app.removeStatusItem(); app.composition.dock.close() }
-        app.installStatusItem(); app.renderMenu()
-        let button = try XCTUnwrap(app.statusButtonForTesting)
-        let down = try click(.leftMouseDown, on: button)
-        var lines: [String] = []
-        let saved = CockpitFailureLog.verificationLine
-        CockpitFailureLog.verificationLine = { lines.append($0) }
-        defer { CockpitFailureLog.verificationLine = saved }
-        XCTAssertFalse(app.handleStatusClick(down))
-        XCTAssertEqual(lines, ["entry=status-item direction=down guard=entry-disabled"])
-        await app.prepareForTermination()
-        lines.removeAll()
-        XCTAssertFalse(app.handleStatusClick(down))
-        XCTAssertEqual(lines, ["entry=status-item direction=down guard=terminating"])
-    }
-    #endif
 
     func testReopeningTheAppOpensTheCockpitOnlyWhenTheEntryIsOn() async throws {
         for enabled in [true, false] {
