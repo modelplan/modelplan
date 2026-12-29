@@ -95,17 +95,16 @@ import ModelPlanWire
         availableExpanded.toggle()
         notInstalledExpanded = availableExpanded
         render()
-        if availableExpanded {
-            scrollToAvailableTools()
-        }
+        if availableExpanded { scrollToAvailableTools() }
     }
 
     private func scrollToAvailableTools() {
         layoutSubtreeIfNeeded()
-        rowsView?.scrollToIdentifier("subscriptions.detected.heading")
-        if rowsView?.configuration.model.detected.isEmpty == true {
-            rowsView?.scrollToIdentifier("subscriptions.notInstalled.toggle")
-        }
+        guard let rowsView else { return }
+        let model = rowsView.configuration.model
+        if !model.detected.isEmpty { rowsView.scrollToIdentifier("subscriptions.detected.heading") }
+        else if !model.notInstalled.isEmpty { rowsView.scrollToIdentifier("subscriptions.notInstalled.toggle") }
+        else { rowsView.scrollToIdentifier("subscriptions.detected.empty") }
     }
     private var fixNotices: [String: SettingsText] = [:]
     private var highlightedRowID: String?

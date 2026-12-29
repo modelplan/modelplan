@@ -189,10 +189,12 @@ import AppKit
             fullWidth(footer)
         }
         if configuration.look != nil && !configuration.availableExpanded && !configuration.management.isEmpty { return }
-        if !model.detected.isEmpty {
+        if !model.detected.isEmpty || (configuration.availableExpanded && model.notInstalled.isEmpty) {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             heading(.init("Detected, not added yet", "已检测到，尚未添加"), id: "subscriptions.detected.heading")
-            note(Self.detectedNote, id: "subscriptions.detected.note")
+            if model.detected.isEmpty {
+                note(.init("No other tools have been reported yet.", "目前还没有发现其他可添加的工具。"), id: "subscriptions.detected.empty")
+            } else { note(Self.detectedNote, id: "subscriptions.detected.note") }
             for (index, row) in model.detected.enumerated() {
                 detectedRow(row)
                 if index < model.detected.count - 1 { divider() }
