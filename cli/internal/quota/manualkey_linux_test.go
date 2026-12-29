@@ -54,6 +54,14 @@ func TestLegacyKeySelectionAndDoctorNeverOpenUndecidedKeys(t *testing.T) {
 	}
 	ReaderDiagnostics(p, time.Now())
 	check("undecided")
+	_ = ReadPermitted(p, time.Now())
+	check("undecided quota report")
+	_ = ManualKeyNeedsApp(p, "opencodego")
+	check("undecided keychain status")
+	if got := TestStoredManualKey(t.Context(), nil, p.Cache, "opencodego", time.Now(), nil); got != ManualKeyNotAllowed {
+		t.Errorf("undecided stored test: %s", got)
+	}
+	check("undecided stored test")
 	p = legacyMixedKeyPaths(t)
 	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey}, nil)
 	check = watchManualKeyOpens(t, ManualKeyPath(p.Cache))
@@ -67,6 +75,37 @@ func TestLegacyKeySelectionAndDoctorNeverOpenUndecidedKeys(t *testing.T) {
 				t.Fatal("legacy file contained another provider's key")
 			}
 		}
+	}
+}
+
+func TestLegacyKeyDoctorWithZCodeLogin(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("Z_AI_API_KEY", "")
+	home, _ := os.UserHomeDir()
+	writeZCodeLogin(t, home, zcodeFixture{family: "zai", jwt: zcodeTestJWT(time.Now().Add(time.Hour))})
+	cache := t.TempDir()
+	path := ManualKeyPath(cache)
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"providers":{"opencodego":{"key":"`+fakeGoKey+`"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := watchManualKeyOpens(t, path)
+	ReaderDiagnostics(DiagnosticPaths(cache, "1.0.0"), time.Now())
+	check("doctor path construction")
+}
+
+func TestLegacyKeyWithoutPermissionDoesNotFallBackToEnvironment(t *testing.T) {
+	p := legacyMixedKeyPaths(t)
+	t.Setenv("OPENCODE_API_KEY", fakeOtherKey)
+	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "opencodego", Backend: BackendNative, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	server := &keyServer{body: goOKBody}
+	useClient(t, server.serve(t), "opencode.ai")
+	check := watchManualKeyOpens(t, ManualKeyPath(p.Cache))
+	_ = RefreshNative(t.Context(), p, time.Now())
+	check("undecided legacy refresh")
+	if len(server.seen()) != 0 {
+		t.Fatal("ambiguous legacy key allowed an environment fallback")
 	}
 }
 
