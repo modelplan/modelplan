@@ -435,6 +435,28 @@ final class TEKnobMachineTests: XCTestCase {
     XCTAssertEqual(k.poll(), [.previewEnded])
   }
 
+  func testPageArrowReturnArmsTheCurrentPreviewDeadlineOnce() {
+    let k = knob()
+    k.reconcile(preview: .xhigh)
+    XCTAssertEqual(k.shown, .xhigh)
+    XCTAssertTrue(k.previewActive)
+    advance(k, 200)
+    XCTAssertNil(k.nextDeadlineMs)
+
+    k.reconcile(preview: .high)
+    let expiry = clock.nowMs + 4000
+    XCTAssertEqual(k.shown, .high)
+    XCTAssertTrue(k.previewActive)
+    advance(k, 3999)
+    k.reconcile(preview: .high)
+    XCTAssertTrue(k.previewActive)
+    XCTAssertEqual(k.nextDeadlineMs, expiry)
+    clock.advance(1)
+    XCTAssertEqual(k.poll(), [.previewEnded])
+    XCTAssertFalse(k.previewActive)
+    XCTAssertNil(k.nextDeadlineMs)
+  }
+
   func testCurrentPreviewEchoAndRefreshKeepTheReleaseDeadline() {
     let k = knob()
     k.pointerDown(at: .zero, button: .primary, pointerId: 1)

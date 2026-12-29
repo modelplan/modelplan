@@ -53,7 +53,7 @@ test('#4136: Quota echoes the current preview through release and refresh until 
     if (tier === 'H') expect(await values.allTextContents()).toEqual(['±0%', '×1.0', '×1.0']);
   };
   const take = async (event, tier) => {
-    const raw = input({ partId: 'knob', ...event });
+    const raw = input(event.kind === 'key' ? event : { partId: 'knob', ...event });
     expect(await receive(raw)).toBe(true);
     expect((await frames()).at(-1).through).toBe(JSON.parse(raw).sequence);
     await check(tier);
@@ -68,6 +68,10 @@ test('#4136: Quota echoes the current preview through release and refresh until 
   };
 
   await check();
+  // With no control focused, the page handles both arrows and the shell sees only their frames.
+  await take({ kind: 'key', key: 'ArrowRight', code: 'ArrowRight', modifiers: [], isRepeat: false }, 'XH');
+  await take({ kind: 'key', key: 'ArrowLeft', code: 'ArrowLeft', modifiers: [], isRepeat: false }, 'H');
+  await take({ kind: 'knobPreviewExit' });
   await drag(1, 'began');
   await drag(1, 'changed', 'M');
   await drag(1, 'changed', 'H');

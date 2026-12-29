@@ -322,12 +322,16 @@ public final class TEKnobMachine {
   /// The page deliberately omits B while comparing A.
   public func reconcile(preview: TEEffortLevel?) {
     guard isIdle else { return }
-    // The release frame echoes the real tier as an explicit preview. Keep its original
-    // deadline across that echo and refreshes. An omitted preview still ends it.
-    if previewActive, previewExpiresAt != nil, preview == shown, enabled, offered.contains(shown) { return }
-    let target = preview.flatMap { enabled && offered.contains($0) ? $0 : nil } ?? real
-    previewActive = target != real
-    previewExpiresAt = nil
+    let accepted = preview.flatMap { enabled && offered.contains($0) ? $0 : nil }
+    let target = accepted ?? real
+    // A page key can return to the real tier without a local release. Arm the clock
+    // once, preserving any earlier release deadline across matching frames.
+    if previewActive, accepted == real {
+      if previewExpiresAt == nil { previewExpiresAt = clock.nowMs + k.previewKeepOnCurrentMs }
+    } else {
+      previewActive = target != real
+      previewExpiresAt = nil
+    }
     guard target != shown else { return }
     shown = target
     settleNeedle(to: k.angle(of: target))
