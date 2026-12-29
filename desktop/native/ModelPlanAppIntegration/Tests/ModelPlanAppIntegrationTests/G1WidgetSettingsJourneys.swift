@@ -737,13 +737,13 @@ private actor G1RowsClient: EngineClient {
         let app = try await open(G1DisplayEnvironment(), profile: profile)
         defer { app.composition.dock.close() }
         let dock = app.composition.dock, view = dock.dockView
-        // Master spec §7.4 / C28 (D473) replaced DOCK-3.6-18's "no native tooltip" for the ignition key only: the key's
-        // tooltip says what a press does now ("Open full panel"), the same words as its accessibility label.
+        // The closed key has the full instruction and keeps its short accessibility label.
         let ignition = dock.ignitionLabelForChecks
         let ignitionWords = [IgnitionCockpitState.closed, .dockedOpen, .detachedOpen].flatMap { [$0.text.value(.english), $0.text.value(.chinese)] }
         func inspect(_ node: NSView) {
-            if let tip = node.toolTip, tip == ignition.toolTip, ignitionWords.contains(tip), node.accessibilityLabel() == tip {
-                // The D473 ignition tooltip.
+            if let tip = node.toolTip, tip == ignition.toolTip, node.accessibilityIdentifier() == "dock.ignition" {
+                XCTAssertTrue(ignitionWords.contains(node.accessibilityLabel() ?? ""))
+                XCTAssertEqual(tip, node.accessibilityLabel() == "Open Deck" ? "Tap to open the Deck" : "点按打开完整面板")
             } else {
                 XCTAssertNil(node.toolTip, "Dock controls must not expose native hover tooltips")
             }
