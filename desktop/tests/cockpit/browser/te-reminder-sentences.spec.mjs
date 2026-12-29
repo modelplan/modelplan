@@ -41,9 +41,9 @@ function listFixture() {
   return data;
 }
 
-async function openList(page, data, locale) {
+async function openList(page, data, locale, clock = now) {
   await page.setViewportSize({ width: 580, height: 528 });
-  await page.clock.setFixedTime(now);
+  await page.clock.setFixedTime(clock);
   await page.goto('/?skin=te&pageId=' + pageId);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
@@ -164,7 +164,7 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
 
 // One published day in the publisher's zone: unmarked there; where it straddles two local days, the first is marked.
 for (const [zone, want] of [['Asia/Shanghai', 'Antigravity announced reset Nov 6'],
-  ['America/Los_Angeles', 'Antigravity announced reset ~Nov 5'], ['Pacific/Kiritimati', 'Antigravity announced reset ~Nov 6']]) {
+  ['America/Los_Angeles', 'Antigravity announced reset Nov 5'], ['Pacific/Kiritimati', 'Antigravity announced reset Nov 6']]) {
   test(`#2068: a published day reads by the local calendar in ${zone}`, async ({ browser }) => {
     const page = await browser.newPage({ timezoneId: zone });
     try {
@@ -177,6 +177,50 @@ for (const [zone, want] of [['Asia/Shanghai', 'Antigravity announced reset Nov 6
     }
   });
 }
+
+test.describe('#4122 Shanghai date announcements', () => {
+  test.use({ timezoneId: 'Asia/Shanghai' });
+  const start = '2026-12-29T16:00:00+08:00', end = '2026-12-30T16:00:00+08:00';
+  for (const [label, clock, from, through, date, until] of [
+    ['tomorrow', '2026-12-29T12:00:00+08:00', start, end, 'Dec 30'],
+    ['today', '2026-12-30T09:00:00+08:00', start, end, 'Dec 30'],
+    ['last minute', '2026-12-30T15:59:00+08:00', start, end, 'Dec 30'],
+    ['through', end, start, end, null],
+    ['past midpoint', '2026-12-30T01:00:00+08:00', '2026-12-29T00:00:00+08:00', '2026-12-30T06:00:00+08:00', 'Dec 30'],
+    ['one local day', '2026-12-29T12:00:00+08:00', '2026-12-30T08:00:00+08:00', end, 'Dec 30'],
+    ['several days', '2026-12-28T12:00:00+08:00', start, '2027-01-01T16:00:00+08:00', '~Dec 29', '2027-01-01T16:00:00+08:00'],
+  ]) {
+    test(label, async ({ page }) => {
+      const data = listFixture(), time = new Date(clock);
+      const [codex, , , antigravity] = data.projection.rows;
+      data.projection.rows = [antigravity];
+      const freshUntil = new Date(+time + 3_600_000).toISOString();
+      const observedAt = new Date(+time - 60_000).toISOString();
+      const window = { ...codex.accounts[0].windows[0], validUntil: freshUntil, resetsAt: '2027-01-03T12:00:00+08:00' };
+      Object.assign(antigravity.accounts[0], { observedAt, freshUntil, windows: [window] });
+      data.details.forecasts = [];
+      data.details.subscriptions = [];
+      const event = data.details.resetEvents[0];
+      Object.assign(event, { kind: 'direct_reset', publishedAt: observedAt,
+        expiresAt: '2027-01-04T00:00:00+08:00', schedule: { from, through, precision: 'date' } });
+      const { list } = await openList(page, data, 'en', time);
+      const calendar = await page.evaluate(async data => {
+        const { calendarModel } = await import('/src/calendar-model.js');
+        return calendarModel(data, Date.now()).items.filter(item => item.kind === 'official')
+          .map(item => [new Date(item.at).getDate(), item.allDay, item.until]);
+      }, data);
+      const mark = page.locator('.te-tape-announced');
+      expect(calendar).toEqual(date ? [[until ? 29 : 30, true, until ? Date.parse(until) : null]] : []);
+      if (date) await expect.poll(() => sentences(list)).toContain('Antigravity announced reset ' + date);
+      else await expect(list).not.toContainText('announced reset');
+      await page.locator('[data-role=te-alert]').press('Enter');
+      await expect(page.locator('[data-role=quota-tape]')).toBeAttached();
+      if (!date) return expect(mark).toHaveCount(0);
+      await expect(mark).toHaveAttribute('data-tip', until ? / · Tue · / : / · Wed · /);
+      await expect(mark).not.toHaveAttribute('data-tip', /\d:\d\d/);
+    });
+  }
+});
 
 // #2988: a name that says 额 already, or is numbered, takes no second one, and a number keeps a space before 约.
 test('#2068: the zh-CN list never doubles 额 in a window name', async ({ page }) => {

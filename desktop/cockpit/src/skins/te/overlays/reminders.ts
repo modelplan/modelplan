@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { effectiveAt } from '../../../calendar-data.js';
+import { announcedDate, effectiveAt } from '../../../calendar-data.js';
 import { cautionItems, type CautionItem } from '../../../caution.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
@@ -105,16 +105,15 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
       // that, and a time published as approximate, is marked. A date-only schedule has no time to show; it may name
       // several days (the last one counts whole), and the row shows the first, so more than one is marked too.
       const from = Date.parse(schedule.from), point = Date.parse(schedule.through) === from;
-      const dated = schedule.precision === 'date';
-      const at = point && !dated ? from : relative?.middle ?? effectiveAt(schedule)!;
-      const about = dated ? new Date(from).toDateString() !== new Date(schedule.through).toDateString() :
-        !point || schedule.precision === 'approximate';
+      const date = announcedDate(schedule, now);
+      const at = date?.at ?? (point ? from : relative?.middle ?? effectiveAt(schedule)!);
+      const about = date?.range ?? (!point || schedule.precision === 'approximate');
       if (relative) {
         const time = relativeMoment(at, { now, lang: locale });
         sentence = String(tables[locale][relative.key]).replace('{s}', subscription[lang])
           .replace('{at}', about ? words.about.replace('{time}', time) : time);
       } else {
-        const when = dated ? teEventMonthDay[locale](new Date(at)) : moment(at);
+        const when = date ? teEventMonthDay[locale](new Date(at)) : moment(at);
         sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
       }
     } else if (name && item.quota) {

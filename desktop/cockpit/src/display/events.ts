@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { effectiveAt } from '../calendar-data.js';
+import { effectiveAt, resetDate } from '../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
@@ -53,12 +53,14 @@ type EventSource = { readonly details?: Pick<WireCockpitDetails, 'resetEvents' |
 /** Resolve the publication once. The strip and its navigation must use the same instant and plan scope. */
 export function tapeInputs(data: EventSource) {
   const notices = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []).flatMap(event => {
-    const at = effectiveAt(event.schedule);
+    const date = resetDate(event);
+    const at = date?.at ?? effectiveAt(event.schedule);
     if (at === null) return [];
     const official = event.source.links?.find(link => link.type === 'official')?.url;
     return [{ at, rowId: event.rowId, plans: event.planIds, expires: Date.parse(event.expiresAt),
       confirmed: event.status === 'confirmed', credit: event.kind === 'reset_credit',
-      dateOnly: event.schedule?.precision === 'date', official, observed: event.confirmedAtBasis === 'observed',
+      dateOnly: event.schedule?.precision === 'date', dateEnd: date?.end,
+      official, observed: event.confirmedAtBasis === 'observed',
       early: event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline' }];
   });
   return { notices, peaks: data.details?.peaks ?? [] } as const;
@@ -71,15 +73,21 @@ type EventView = { readonly model: { readonly data?: EventSource; readonly tape?
 export function noticesFor(inputs: TapeInputs, row: QuotaRow, now: number, end: number) {
   const account = row.account;
   if (!account || row.consent || account.kind === 'api') return [];
-  return inputs.notices.filter(event => event.rowId === row.row.id && event.expires > now && event.at >= now &&
-    event.at <= end && (!event.plans?.length || event.plans.includes(account.plan.id)));
+  return inputs.notices.flatMap(event => {
+    if (event.rowId !== row.row.id || event.expires <= now || event.at > end ||
+        (event.plans?.length && !event.plans.includes(account.plan.id))) return [];
+    if (event.dateEnd === undefined) return event.at >= now ? [event] : [];
+    // The strip starts at now. Keep today's day-only mark at its left edge until the window closes.
+    if (event.dateEnd <= now) return [];
+    return [event.at < now ? { ...event, at: now } : event];
+  });
 }
 
 export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: number) {
   const end = now + tapeSpan('30d');
   const events: QuotaEvent[] = [];
   const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow, dateOnly?: boolean) => {
-    if (at > now && at <= end) events.push({ row, at, kind, window, dateOnly });
+    if ((at > now || at === now && dateOnly && kind === 'announced') && at <= end) events.push({ row, at, kind, window, dateOnly });
   };
   const inputs = c.model?.tape ?? tapeInputs(c.model?.data ?? {});
   // Every trusted run-out, also one past the thirty days the events stop at (a month can have 31).
