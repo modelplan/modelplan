@@ -123,6 +123,21 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: pixels.pixelsWide - 2, y: y)).alphaComponent, 0)
     }
 
+    // XCTest does not run NSApplication.run(). As in U6StatusItemFrameTests, deliver
+    // AppKit's queued activation and window events while waiting for real state.
+    private func waitForAppKit(_ what: String, file: StaticString = #filePath, line: UInt = #line,
+                               ready: () -> Bool) async throws {
+        try await g1Wait(what, file: file, line: line) {
+            // Give the deadline a chance to run even if new events keep arriving.
+            for _ in 0..<32 {
+                guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
+                                                  dequeue: true) else { break }
+                NSApp.sendEvent(event)
+            }
+            return ready()
+        }
+    }
+
     // Only post on an isolated hosted runner with existing consent and a verified destination.
     private func checkClick(_ point: NSPoint, on window: NSWindow, receiver: ClickReceiver) async throws {
         let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
@@ -139,13 +154,7 @@ import XCTest
             try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: $0, mouseCursorPosition: location, mouseButton: .left))
         }
         for event in events { event.post(tap: .cghidEventTap) }
-        try await g1Wait("WindowServer to deliver the click") {
-            while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .distantPast,
-                                              inMode: .default, dequeue: true) {
-                NSApp.sendEvent(event)
-            }
-            return receiver.clicks == before + 1
-        }
+        try await waitForAppKit("WindowServer to deliver the click") { receiver.clicks == before + 1 }
         print("Models probe: OS click received")
     }
 
@@ -154,6 +163,7 @@ import XCTest
         let savedPolicy = app.activationPolicy()
         app.setActivationPolicy(.regular)
         defer { app.setActivationPolicy(savedPolicy) }
+        app.finishLaunching()
         let screens = NSScreen.screens
         XCTAssertFalse(screens.isEmpty)
         print("Models probe: displays=\(screens.count) other-app-fullscreen=not-run lock=notification-only")
@@ -181,10 +191,16 @@ import XCTest
         host.delegate = probe
         host.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        try await g1Wait("Deck keyboard focus") { NSApp.keyWindow === host && NSApp.isActive }
+        do {
+            try await waitForAppKit("Deck keyboard focus") { NSApp.keyWindow === host && NSApp.isActive }
+        } catch {
+            print("Models probe: active=\(NSApp.isActive) hostKey=\(host.isKeyWindow) visible=\(host.isVisible) " +
+                  "activeSpace=\(host.isOnActiveSpace) regular=\(NSApp.activationPolicy() == .regular)")
+            throw error
+        }
         if fullScreen {
             host.toggleFullScreen(nil)
-            try await g1Wait("native full screen") { probe.inFullScreen && host.isOnActiveSpace }
+            try await waitForAppKit("native full screen") { probe.inFullScreen && host.isOnActiveSpace }
         }
         XCTAssertEqual(host.screen, screen)
         let models = try XCTUnwrap(deck.input.parts["key-page-models"])
@@ -198,14 +214,14 @@ import XCTest
             XCTAssertTrue(deck.input.activate(models))
             let overlay = try XCTUnwrap(probe.overlay)
             let hit = try XCTUnwrap(probe.button)
-            try await g1Wait("both panels on the active Space and drawing") {
+            try await waitForAppKit("both panels on the active Space and drawing") {
                 overlay.isOnActiveSpace && hit.isOnActiveSpace && overlay.occlusionState.contains(.visible)
                     && hit.occlusionState.contains(.visible) && probe.surface.times.count >= 2
             }
             XCTAssertEqual(overlay.frame, screen.frame)
             XCTAssertTrue(NSApp.keyWindow === host && host.firstResponder === models)
             if reason == "Escape" {
-                try await g1Wait("30 surface redraw intervals") { probe.surface.times.count >= 31 }
+                try await waitForAppKit("30 surface redraw intervals") { probe.surface.times.count >= 31 }
                 let times = probe.surface.times
                 let ms = zip(times.dropFirst(), times).map { ($0 - $1) * 1000 }.sorted()
                 print("Models probe: same-app-fullscreen=\(fullScreen) size=\(screen.frame.size) scale=\(screen.backingScaleFactor) " +
@@ -233,7 +249,7 @@ import XCTest
         print("Models probe: processKiBAfter250ms=\(try memoryKiB())")
         if fullScreen {
             host.toggleFullScreen(nil)
-            try await g1Wait("native full screen exit") { !probe.inFullScreen }
+            try await waitForAppKit("native full screen exit") { !probe.inFullScreen }
         }
     }
 }
