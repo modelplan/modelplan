@@ -284,7 +284,9 @@ struct WidgetTableRow: Decodable {
                                 let quota = window.value.en
                                 XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
                             }
-                            try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
+                            let image = try self.draw(card: host.card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
                         }
                     }))
                 }
@@ -946,6 +948,41 @@ struct WidgetTableRow: Decodable {
         }
         fill(card)
         return try XCTUnwrap(context.makeImage())
+    }
+
+    /// The content card alone, at 2x. The shadow is a separate window.
+    static func checkGlass(_ image: CGImage, dark: Bool, overlaps: Bool = false) throws {
+        let pixels = NSBitmapImageRep(cgImage: image)
+        let lastX = pixels.pixelsWide - 1, lastY = pixels.pixelsHigh - 1
+        let glass: [CGFloat] = dark ? [6, 6, 7] : [10, 10, 11]
+        let edge: [CGFloat] = overlaps ? [106, 106, 102] : glass
+
+        func check(_ x: Int, _ y: Int, _ expected: [CGFloat]) throws {
+            let message = "pixel (\(x), \(y)), dark \(dark), overlaps \(overlaps)"
+            let color = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), message)
+            XCTAssertEqual(color.alphaComponent, 1, accuracy: 1 / 255, message)
+            for (component, byte) in zip([color.redComponent, color.greenComponent, color.blueComponent], expected) {
+                XCTAssertEqual(component * 255, byte, accuracy: 1, message)
+            }
+        }
+
+        // The two outer pixels make up the one-point edge. The next pixel is glass.
+        for inset in 0...2 {
+            let expected = inset < 2 ? edge : glass
+            for x in [inset, lastX - inset] { try check(x, lastY / 2, expected) }
+            for y in [inset, lastY - inset] { try check(lastX / 2, y, expected) }
+        }
+        for x in [0, lastX] {
+            for y in [0, lastY] {
+                let dx = x == 0 ? 1 : -1, dy = y == 0 ? 1 : -1
+                let outside = try XCTUnwrap(pixels.colorAt(x: x, y: y))
+                XCTAssertEqual(outside.alphaComponent, 0, "The six-point corner is rounded")
+                // The diagonal at 2.25 pt was inside the old rim. At 3.25 pt it
+                // is inside the glass even when the Deck edge is present.
+                if !overlaps { try check(x + 4 * dx, y + 4 * dy, glass) }
+                try check(x + 6 * dx, y + 6 * dy, glass)
+            }
+        }
     }
 
     private func write(_ image: CGImage, to file: URL) throws {

@@ -683,7 +683,7 @@ import CryptoKit
     }
 
     public func setTEDeckOverlap(_ overlaps: Bool) {
-        // The aluminium rim already separates the card from the Deck on every side.
+        // Only a glass content card over the Deck gets a one-point inner edge.
         guard style.teFont != nil, style.aluminiumDark == nil, overlaps != (style.seam != nil) else { return }
         style.seam = overlaps ? NSColor(srgbRed: 106/255, green: 106/255, blue: 102/255, alpha: 1) : nil
         needsDisplay = true

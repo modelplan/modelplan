@@ -246,6 +246,19 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             dock.stepCardMove()
             XCTAssertNil(dock.cardMoveForChecks, "the card has arrived")
             taken.append(try picture(Self.states[3], dock, view))
+            // This capture stages its own harness. At 2x the pixel centred at
+            // (2.25, 2.25) in each corner must be glass even during the slide.
+            let blue: CGFloat = appearance == .night ? 7 : 11
+            for shot in taken {
+                let pixels = NSBitmapImageRep(cgImage: shot.cardImage)
+                for x in [4, pixels.pixelsWide - 5] {
+                    for y in [4, pixels.pixelsHigh - 5] {
+                        let glass = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                        XCTAssertEqual(glass.blueComponent * 255, blue, accuracy: 1, shot.state)
+                        XCTAssertEqual(glass.alphaComponent, 1, accuracy: 1 / 255, shot.state)
+                    }
+                }
+            }
             let widget = taken[0].widget
             XCTAssertEqual(taken[0].card.midX > widget.midX, place == .left, "the card is on the widget's open side")
             if place == .floating {
@@ -340,19 +353,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         pixels.size = size
         card.cacheDisplay(in: card.bounds, to: pixels)
-        let corners = try XCTUnwrap(card.cardCornersForChecks)
-        XCTAssertEqual(corners.outer, 6)
-        XCTAssertEqual(corners.inner, corners.outer - 1.5)
-        // At 2x the diagonal pixel centred at (2.25, 2.25) is inside the rim.
-        // Compare it with the adjacent glass at all four corners, including during the slide.
-        for x in [0, pixels.pixelsWide - 1] {
-            for y in [0, pixels.pixelsHigh - 1] {
-                let dx = x == 0 ? 1 : -1, dy = y == 0 ? 1 : -1
-                let rim = try XCTUnwrap(pixels.colorAt(x: x + 4 * dx, y: y + 4 * dy)?.usingColorSpace(.sRGB))
-                let glass = try XCTUnwrap(pixels.colorAt(x: x + 6 * dx, y: y + 6 * dy)?.usingColorSpace(.sRGB))
-                XCTAssertGreaterThan(rim.blueComponent, glass.blueComponent)
-            }
-        }
+        XCTAssertNil(card.cardCornersForChecks, "The moving content card has no inset metal frame")
         let context = try bitmap(size)
         context.draw(try XCTUnwrap(pixels.cgImage), in: CGRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2))
         context.scaleBy(x: 2, y: 2)

@@ -3218,7 +3218,9 @@ struct DockHelpInteraction: Equatable {
             style = DockCardStyle()
             style.width = 240; style.showsActions = false
             style.teHeadlineBaseline = preferences.size == .small ? 41 : preferences.size == .large ? 55 : 48
-            applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius)
+            let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
+            style.plateRadius = Self.teCardRadius
+            style.background = TEAluminium.finish(dark: dark).glass
             style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
             style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
             style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)
