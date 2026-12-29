@@ -121,7 +121,8 @@ print(signature.base64EncodedString())
             with self.subTest(corruption=corruption), self.assertRaises(ValueError):
                 self.appcast('2', ET.tostring(root))
 
-    def test_history_bootstrap_requires_explicit_opt_in_and_confirmed_404(self):
+    @patch('time.sleep', return_value=None)
+    def test_history_bootstrap_requires_explicit_opt_in_and_confirmed_404(self, sleep):
         output = self.root / 'history.xml'
         with patch.dict(os.environ, {'MACOS_BETA_FEED_URL': self.feed}, clear=True):
             for code, bootstrap in ((404, False), (403, True), (500, True)):
