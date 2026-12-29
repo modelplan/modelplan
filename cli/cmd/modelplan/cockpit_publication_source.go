@@ -2,45 +2,17 @@
 package main
 
 import (
-	"context"
 	"math"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
-	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/digest"
 	"github.com/modelplan/modelplan/cli/internal/providerdesc"
-	"github.com/modelplan/modelplan/cli/internal/publication"
 	"github.com/modelplan/modelplan/cli/internal/rows"
-	"github.com/modelplan/modelplan/cli/internal/store"
 )
-
-// loadCockpitPublication reads only the verified, local publication cache.
-// Unavailable and unverifiable data have the same absent result; cancellation
-// remains observable to the caller. It does not fetch or write publication data.
-func loadCockpitPublication(ctx context.Context, st *store.Store) (*digest.Digest, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if st == nil {
-		return nil, nil
-	}
-	load := publication.LoadShared // read only (WP-17)
-	if appserver.CockpitPeakCalendarEnabled(ctx) {
-		load = publication.LoadSharedWindows
-	}
-	d, _, err := load(st)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err != nil {
-		return nil, nil
-	}
-	return d, nil
-}
 
 // publishedCockpitModel copies public verdicts without calculating a rank,
 // multiplier or recommendation. Missing published values stay unknown.
