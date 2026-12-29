@@ -2,6 +2,7 @@
 // P2-22: the page as the native shell loads it (main.ts, `hardware=native`), reached only through the bridge's messages.
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, capture, commands, pageId, sessionId, shell } from '../fixture.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 const CONTEXT = [pageId, sessionId, '41', 'epoch-z'].join('/');
 
@@ -22,6 +23,49 @@ async function load(page, query) {
 }
 const commit = (partId, pointerGen) => ({ kind: 'commit', partId, pointerGen });
 const lit = message => message.frame.lamps.filter(lamp => lamp.state === 'orange').map(lamp => lamp.partId);
+
+test('#4063 the native Models lamp requests steady light throughout 3D', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(edgeClock));
+  const { send, receive, input, frames } = await load(page, '&hardware=native');
+  expect(await receive(send('display', { data: teEdgeFixture('models-five') }))).toBe(true);
+  const id = 'key-page-models-lamp';
+  const check = async expected => {
+    const { frame } = (await frames()).at(-1);
+    const valid = await page.evaluate(async frame => {
+      const { conforms } = await import('/src/schema.js');
+      const { definitions } = await import('/generated/hardware.js');
+      return conforms(frame, { $ref: '#/$defs/HardwareFrame' }, definitions);
+    }, frame);
+    expect(valid).toBe(true);
+    expect(frame).toMatchObject({ context: CONTEXT, viewRevision: 3 });
+    expect(frame.lamps.find(lamp => lamp.partId === id)).toEqual({ partId: id, ...expected });
+  };
+  let generation = 0;
+  const press = async part => {
+    const packet = input(commit(part, ++generation));
+    expect(await receive(packet)).toBe(true);
+    expect((await frames()).at(-1).through).toBe(JSON.parse(packet).sequence);
+  };
+  const flat = { state: 'orange' }, steady = { state: 'orange', breathing: false };
+  await press('key-page-models');
+  await check(flat);
+  await press('key-model-1');
+  await press('key-page-models');
+  const chart = page.locator('svg[data-view=wireframe]');
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(1);
+  await check(steady);
+  expect(lit((await frames()).at(-1))).toContain('key-model-1-lamp');
+  await chart.locator('[aria-pressed=true]').press('Enter');
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
+  await check(steady);
+  expect(lit((await frames()).at(-1)).filter(id => id.startsWith('key-model-'))).toEqual([]);
+  await press('key-page-models');
+  await check(flat);
+  await press('key-page-models');
+  await check(steady);
+  await press('key-page-quota');
+  await check({ state: 'off' });
+});
 
 test('a press before any visibility message lights its lamp once, and a clear ends its view', async ({ page }) => {
   const { send, receive, input, frames } = await load(page, '&hardware=native');

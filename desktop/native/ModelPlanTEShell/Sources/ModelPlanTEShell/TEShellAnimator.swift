@@ -170,8 +170,7 @@ public final class TEShellAnimator {
   }
 
   /// An explicit off entry keeps the lens visible. Omitted lamps belong to empty slots.
-  public func setHardwareLamps(_ lamps: [HardwareLamp], disabled: Set<String>, blank: Set<String> = [],
-                               models3D: Bool = false) {
+  public func setHardwareLamps(_ lamps: [HardwareLamp], disabled: Set<String>, blank: Set<String> = []) {
     let emptyLamps = Set(blank.map { $0 + "-lamp" })
     let visible = Set(lamps.map(\.partId)).subtracting(emptyLamps)
     var colors: [String: LampColor] = [:]
@@ -182,6 +181,8 @@ public final class TEShellAnimator {
       case .off: colors.removeValue(forKey: lamp.partId)
       }
     }
+    // Only the orange Models lamp uses an explicit steady request for both bars.
+    let models3D = lamps.contains { $0.partId == Self.modelsLamp && $0.state == .orange && $0.breathing == false }
     setLamps(colors, models3D: models3D)
     visibleLamps = visible
     disabledLampParents = disabled
