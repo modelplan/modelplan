@@ -47,16 +47,18 @@ extension StaticDockPreviewHost {
         let tape = !stale && !loading && !failed && input.dataState == .fresh ? teTapePreview.flatMap { $0 > now ? $0 : nil } : nil
         let at = tape ?? now
         var shown = tape.map { TEWidgetTimeline.preview(input, now: now, at: $0) } ?? input
+        let rowLabels = english ? (week: "Week", fiveHour: "5h", month: "Month")
+                                : (week: "周额", fiveHour: "5时额", month: "月额")
         for index in shown.windows.indices where shown.windows[index].isGeneral {
             switch shown.windows[index].period {
             case .week:
-                shown.windows[index].label = english ? "Weekly" : "周额"
+                shown.windows[index].label = rowLabels.week
                 shown.windows[index].cardOrder = 0
             case .fiveHour:
-                shown.windows[index].label = english ? "5-hour" : "5时额"
+                shown.windows[index].label = rowLabels.fiveHour
                 shown.windows[index].cardOrder = 1
             case .month:
-                shown.windows[index].label = english ? "Monthly" : "月额"
+                shown.windows[index].label = rowLabels.month
                 shown.windows[index].cardOrder = 2
             case .day: shown.windows[index].label = english ? "Daily" : "日额"
             case .other: break

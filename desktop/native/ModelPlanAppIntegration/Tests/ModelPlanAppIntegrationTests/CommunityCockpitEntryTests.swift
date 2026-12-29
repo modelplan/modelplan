@@ -452,7 +452,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 return try XCTUnwrap(dock.detachedCardForChecks)
             }
             let openedCard = try hoveredCard()
-            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Weekly" && $0.value == "20%" })
+            let weekly = try XCTUnwrap(before.rows.first { $0.label == "Week" && $0.value == "20%" })
             XCTAssertEqual(dockCardText("legend.quota", in: openedCard), "quota left 20%")
             XCTAssertTrue(dockCardText("te.basis", in: openedCard)?.contains("last ") == true)
             XCTAssertEqual(before.sourceAndAge, "")

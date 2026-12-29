@@ -855,7 +855,7 @@ actor S4RowsClient: EngineClient {
                 try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5时额"},"the short quota row must use the glossary label")
             } else {
                 try require(!visible.joined().unicodeScalars.contains{(0x3400...0x9FFF).contains(Int($0.value))},"English projection must not retain Chinese strings after language change")
-                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5-hour"},"English quota row must use the glossary label")
+                try require(cards.allSatisfy{$0.rows.first(where:{$0.kind == .quota})?.label == "5h"},"English quota row must use the glossary label")
             }
         }
         await entry.composition.stop()

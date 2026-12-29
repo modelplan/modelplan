@@ -193,13 +193,14 @@ import ModelPlanWire
 
             let several = try await launch("card-all-windows", language: language)
             let severalCard = try card(several)
-            XCTAssertEqual(severalCard.rows.filter { $0.id.hasPrefix("quota:") }.count, 3)
-            // Every window has its name, not just one of the three.
-            let fields = text(severalCard).components(separatedBy: "\n").map { plain($0) }
+            // The engine's "one" scene has three positive readings. The table's exhausted
+            // five-hour example is checked separately in testCardExamplesWithTheTableReadings.
+            let windows = severalCard.rows.filter { $0.id.hasPrefix("quota:") }
             let names = try parts("card-all-windows", language)[0]
-            let rest = try contains(text(severalCard), "card-all-windows", language)
-            check("card-all-windows", language,
-                  names.allSatisfy { fields.contains(plain($0)) } && rest)
+            XCTAssertEqual(windows.map(\.label), names)
+            let engine = try XCTUnwrap(WidgetTableRow.cardRow(several.id, in: several.surface).card)
+            XCTAssertEqual(windows.map(\.value), engine.windows.map { $0.value.en + "%" })
+            XCTAssertTrue(windows.allSatisfy { !$0.detail.isEmpty })
 
             let held = try await launch("card-reserve", language: language)
             let heldCard = try card(held)
@@ -273,8 +274,8 @@ import ModelPlanWire
                 let fields = text(content).components(separatedBy: "\n").map { plain($0) }
                 if id == "card-all-windows" {
                     let names = try parts(id, language)[0]
-                    XCTAssertTrue(names.allSatisfy { fields.contains(plain($0)) })
-                    XCTAssertEqual(content.rows.filter { $0.id.hasPrefix("quota:") }.count, 3)
+                    XCTAssertEqual(content.rows.filter { $0.id.hasPrefix("quota:") }.map(\.label), names)
+                    check(id, language, try contains(text(content), id, language), card: try render(content))
                 }
                 for alternatives in try parts(id, language) {
                     XCTAssertTrue(alternatives.contains { word in

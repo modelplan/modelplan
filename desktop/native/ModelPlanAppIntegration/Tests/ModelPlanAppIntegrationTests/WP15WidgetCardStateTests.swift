@@ -624,7 +624,7 @@ actor WP15Engine: EngineClient {
             XCTAssertTrue(five.emphasised, "the tightest row is lit"); XCTAssertEqual(five.tone, .critical)
             let week = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.weekly })
             XCTAssertEqual(week.value, "42%"); XCTAssertEqual(week.detail, en ? "in 2d 10h" : "2天10时后"); XCTAssertFalse(week.emphasised)
-            XCTAssertEqual(week.label, en ? "Weekly" : "周额")
+            XCTAssertEqual(week.label, en ? "Week" : "周额")
             XCTAssertEqual(week.secondLine, "")
             XCTAssertNil(content.rows.first { $0.id == "today" })
             XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
