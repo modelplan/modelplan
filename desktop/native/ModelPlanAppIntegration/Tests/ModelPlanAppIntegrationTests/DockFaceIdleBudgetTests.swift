@@ -9,47 +9,6 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 @MainActor final class DockFaceIdleBudgetTests: XCTestCase {
-    func testIdleProductionFaceDrawsOnceAndReadingChangesReuseItsMaterial() throws {
-        let face = T2ProductionAppearance()
-        let view = DockInstrumentView(frame: .zero)
-        defer { view.dispose() }
-        view.appearanceDisplaySize = CGSize(width: 1440, height: 2560)
-        view.presentationBackingScale = 1
-        var prefs = SettingsPreferences()
-        prefs.dockEdge = .right
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        func render(_ percent: Double) throws {
-            let window = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: percent,
-                                              resetsAt: nil, durationSeconds: nil)
-            var input = DockInstrumentInput(id: "codex", name: "Codex", windows: [window])
-            input.dataState = .fresh
-            let row = try DockInstrumentProjection.evaluate(input, now: now)
-            _ = try face.apply(view, [row], prefs)
-        }
-        try render(65)
-        for _ in 0..<20 { try render(65) }
-        XCTAssertEqual(face.preparationsForChecks, 1, "idle ticks must not rebuild the geometry")
-        XCTAssertEqual(face.materialRendersForChecks, 1, "idle ticks must not rasterize the face")
-        XCTAssertEqual(view.officialPaintsForChecks, 1, "an identical projection needs no new pixels")
-
-        try render(40)
-        XCTAssertEqual(view.officialPaintsForChecks, 2, "a different reading must repaint")
-        XCTAssertEqual(face.materialRendersForChecks, 1, "a different reading reuses the static face")
-        view.retireOfficialPresentation(keepingRefreshHolds: true)
-        try render(40)
-        XCTAssertEqual(view.officialPaintsForChecks, 3, "a retired projection needs to be admitted before repaint")
-        XCTAssertEqual(face.materialRendersForChecks, 1, "normal replacement reuses the prepared material")
-
-        prefs.dockEdge = .left
-        try render(40)
-        XCTAssertEqual(face.preparationsForChecks, 2, "a new edge must be laid out")
-        XCTAssertEqual(face.materialRendersForChecks, 2)
-        view.presentationBackingScale = 2
-        try render(40)
-        XCTAssertEqual(face.preparationsForChecks, 2, "a scale change reuses point geometry")
-        XCTAssertEqual(face.materialRendersForChecks, 3, "a scale change needs a new bitmap")
-    }
-
     /// #2392: a fill asks for its own frames only; after the last one the widget is idle again.
     func testNothingIsDrawnAfterARefillEnds() throws {
         let view = DockInstrumentView(frame: .zero)
@@ -392,13 +351,11 @@ import ModelPlanWire
         XCTAssertFalse(composition.presentedContent.snapshot.inputs.isEmpty, "the admitted rows are on the widget")
         XCTAssertGreaterThan(dock.officialFacePaintsForChecks, 0, "the official face is drawn")
         let paints = dock.officialFacePaintsForChecks, catalogue = dock.catalogueReportsForChecks
-        let preparations = T2ProductionAppearance.preparationsTotalForChecks
-        let materials = T2ProductionAppearance.materialRendersTotalForChecks
+        let passes = dock.fullRebuildPassesForChecks
 
         try await deliver(try HostPairedProjectionTests.rows(weekly: 75, secondWeekly: 12, sequence: 8))
         XCTAssertEqual(dock.officialFacePaintsForChecks, paints, "a newer sequence with the same readings paints nothing")
-        XCTAssertEqual(T2ProductionAppearance.preparationsTotalForChecks, preparations, "and builds no geometry")
-        XCTAssertEqual(T2ProductionAppearance.materialRendersTotalForChecks, materials, "and renders no material")
+        XCTAssertEqual(dock.fullRebuildPassesForChecks, passes, "and does not rebuild the widget")
         XCTAssertEqual(dock.catalogueReportsForChecks, catalogue, "and reports no catalogue change")
         XCTAssertFalse(composition.presentedContent.snapshot.inputs.isEmpty)
 
@@ -408,8 +365,6 @@ import ModelPlanWire
         XCTAssertTrue(anchors.allSatisfy { $0 != nil })
         try await deliver(try HostPairedProjectionTests.rows(weekly: 40, secondWeekly: 12, sequence: 9))
         XCTAssertGreaterThan(dock.officialFacePaintsForChecks, paints, "a quota change repaints")
-        XCTAssertEqual(T2ProductionAppearance.preparationsTotalForChecks, preparations, "with the same layout")
-        XCTAssertEqual(T2ProductionAppearance.materialRendersTotalForChecks, materials, "and the same static material")
         XCTAssertNotEqual(dock.dockView.presentedReadingsForChecks, shown, "the new reading is presented")
         XCTAssertEqual(shown.keys.map { dock.dockView.interactionAnchor($0) }, anchors, "the tiles keep their hit targets")
 

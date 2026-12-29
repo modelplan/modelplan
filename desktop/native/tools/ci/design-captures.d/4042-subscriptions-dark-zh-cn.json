@@ -1,0 +1,10 @@
+{
+  "id": "4042-subscriptions-dark-zh-cn",
+  "surfaces": [],
+  "filter": "DesignCapture4042/testDarkChinese",
+  "harnessFiles": ["desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift"],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": ["subscriptions-dark-zh-CN.png"],
+  "verifier": null
+}

@@ -5,6 +5,10 @@ description: Choose an AI coding model and reasoning effort, show what each step
 
 # ModelPlan
 
+In Codex, answer in text. Resolve the CLI first with `sh "<plugin root>/hooks/find-cli.sh"` from the installed plugin containing this skill. Use the returned absolute path for every modelplan command below. This prefers the checksum-checked release pinned in the plugin, then an installed CLI while the pin is unavailable. The prompt hook handles downloads.
+
+For a quota question, if the finder returns no CLI, say personal quota is unknown. Run `sh "<plugin root>/hooks/setup-status.sh"` and give only the single next step from the setup skill. Stop the quota lookup here. Never offer or run the standalone installer in this plugin.
+
 Answer with live ModelPlan data (modelplan.ai), never with remembered rankings or prices. This Skill needs a shell and anonymous HTTPS. No account, key or MCP server is involved, and nothing about the user leaves the machine. Read [reference.md](reference.md) for commands, fields and edge cases before the lookup you need.
 
 ## 1. Get the data
@@ -29,33 +33,6 @@ python3 '<this skill directory>/scripts/quota.py'  # delegates to the engine; un
 
 The CLI adds local quota readings when available, remembered `advise` hints, account reset credits when available, quota history, measured speed and a hash-verified publication cache. Claude Code quota comes from Claude Code's own saved login when readable (on macOS a Keychain-only login needs the user's permission first), else from the optional ModelPlan status line's snapshot. Neither is required: without a reading, Claude Code quota stays unknown while public model/effort advice and other available readings still work. The Python helper delegates to the same engine summary. If the CLI is missing, too old or unavailable, personal quota is unknown.
 
-### Own quota: ask once before installing
-
-For model or effort questions, use public data without an installation prompt. When the user asks about **their own quota** and no CLI is available, first read `~/.config/modelplan/cli-install-choice` if present and respect any earlier answer in this conversation or a plugin. With no prior answer, ask once: **“Install the ModelPlan CLI? It is checksum-checked and installs into ~/.local/bin.”** Wait for an explicit yes; asking is not permission to install.
-
-Record the answer as `accepted` or `declined` in `~/.config/modelplan/cli-install-choice` (create its parent directory if needed). After a no, never ask again, including in future sessions; continue with public data and any available engine readings, and mark unknown quota as unknown. If the choice cannot be saved, remember it in the conversation and explain that it was not persisted. A later explicit request to install is a new yes. A previous acceptance followed by an unavailable CLI is an installation problem to report, not a reason to repeat the question or retry silently.
-
-Only after a yes, run:
-
-```sh
-sh '<this skill directory>/scripts/install-cli.sh'
-```
-
-It uses this Skill's `cli-pin.json` and the same checksum-verifying fetcher as the plugins, then installs into `~/.local/bin`. It keeps an installed CLI at or above the pinned version. It does not edit PATH or shell profiles. Use the full installed path if PATH does not include it. On failure report the script's error; do not claim installation succeeded or install from another source without the user's request.
-
-Before answering a quota question, read `modelplan agent-quota --json` or `scripts/quota.py`. Use the engine's `rows` as emitted: each row has `state`, `reason` and `accounts`, each account has `valueState`, route and windows, and each window has `remainingPercent`, `current`, and reset/observation times. The account's `quotaDisplay` gives the engine verdict. Preserve account grouping. Present retained or non-current readings with their observation time, and report missing percentages as unknown. If `status` is `unavailable`, say quota is unavailable.
-
-Use each window's label, remaining percentage, reset and observation time. The engine's `quotaDisplay` gives the account and per-window availability verdict, including `normal`, `runs_out`, `used_up`, `stale`, `failed`, `consent` and `none`. A run-out time is an estimate at the recent rate. A window omitted from the summary has no displayable reading.
-
-### When one plan runs low: the user's other plans
-
-For "which plan still has quota", "Claude ran out, what now" or before a large batch on a tight plan, use the same `modelplan agent-quota --json`. Answer with:
-
-1. The current tool: what is left and when it resets.
-2. Every other account in the report: what is left, which window, its reset and its reading age. Use each account’s `quotaDisplay` availability and reading usability as provided by the engine. For retained, failed or unavailable readings, give the row reason and observation time when present. Never fill in a number.
-3. One recommendation: wait for the reset, or switch to a named plan's model and effort. Compare models only with ModelPlan's published ability and cost (lineup, ladder); when a model has no published data, say so instead of comparing from memory. Percentages of different windows (5-hour, weekly, monthly) are not the same unit: say which window each one is.
-
-List only plans the report shows; never suggest buying a plan. Nothing switches on its own: the user decides.
 ## 2. Pick the model and effort
 
 1. Work out what the task needs. Ask only for facts that change the choice.

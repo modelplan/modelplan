@@ -2,6 +2,7 @@
 export const teUsageWords = {
   en: {
     now: "Today",
+    toolWide: "all use on this Mac",
     allCount: "All {count}", allTotal: "All {count}",
     asOf: "As of {date}", since: "Since {date}", recordedSince: "Recorded since {date}",
     share: "Share ", estimate: "est.",
@@ -13,6 +14,7 @@ export const teUsageWords = {
   },
   "zh-CN": {
     now: "今",
+    toolWide: "本机全部用量",
     allCount: "全部 {count} 个", allTotal: "{count} 个订阅合计",
     asOf: "截至 {date}", since: "自 {date} 起", recordedSince: "自 {date} 起记录",
     share: "占 ", estimate: "估算",

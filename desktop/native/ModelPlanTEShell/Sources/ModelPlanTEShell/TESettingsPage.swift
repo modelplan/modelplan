@@ -72,7 +72,6 @@ public struct TESettingsGroup {
   private var labels: [NSTextField] = []
   private var controlViews: [NSView] = []
   private var lineYs: [CGFloat] = []
-  private var checkingOrigin: NSPoint?
   private var laidOutWidth: CGFloat = 0
   private var dirty = true
   /// The controls in reading order; the window frame links them into its key view loop.
@@ -154,9 +153,8 @@ public struct TESettingsGroup {
     return style
   }
 
-  private func attributed(_ text: String, size: Double, weight: Double, lineHeight: Double, color: NSColor,
-                          tracking: Double = 0) -> NSAttributedString {
-    let label = TEWindowDrawing.text(text, size: size, weight: weight, color: color, tracking: tracking)
+  private func attributed(_ text: String, size: Double, weight: Double, lineHeight: Double, color: NSColor) -> NSAttributedString {
+    let label = TEWindowDrawing.text(text, size: size, weight: weight, color: color)
     label.addAttribute(.paragraphStyle, value: paragraph(height: lineHeight), range: NSRange(location: 0, length: label.length))
     return label
   }
@@ -169,7 +167,7 @@ public struct TESettingsGroup {
   }
 
   private func makeLabel(_ text: NSAttributedString, frame: NSRect) -> NSTextField {
-    let field = TEWindowLabel(labelWithString: "")
+    let field = NSTextField(labelWithString: "")
     field.attributedStringValue = text
     field.maximumNumberOfLines = 0
     field.lineBreakMode = .byWordWrapping
@@ -190,7 +188,6 @@ public struct TESettingsGroup {
     for label in labels { label.removeFromSuperview() }
     labels = []
     lineYs = []
-    checkingOrigin = nil
     let left = CGFloat(P.padLeft)
     let width = max(0, bounds.width - P.padLeft - P.padRight)
     var y: CGFloat = 0
@@ -205,7 +202,7 @@ public struct TESettingsGroup {
           y += 1 + P.groupPadTop
         }
         let title = attributed(group.title, size: P.groupSize, weight: P.groupWeight, lineHeight: P.groupHeight,
-                               color: palette.ink2, tracking: P.groupTracking)
+                               color: palette.ink2)
         let key = group.accessory?.intrinsicContentSize ?? .zero
         let line = max(P.groupHeight, key.height)
         let titleWidth = width - (key.width > 0 ? key.width + P.rowGap : 0)
@@ -236,9 +233,9 @@ public struct TESettingsGroup {
     setNeedsDisplay(bounds)
   }
 
-  /// A system control draws its bezel around the box its content size names; the drawn ones fill the box.
+  /// Place the control by its alignment rect, allowing for the system bezel.
   private func place(_ control: NSView, in box: NSRect) {
-    control.frame = TEWindowLook.isDrawn ? box : control.frame(forAlignmentRect: box)
+    control.frame = control.frame(forAlignmentRect: box)
   }
 
   /// Places one row and returns its height.
@@ -253,21 +250,15 @@ public struct TESettingsGroup {
     let note = attributed(row.note, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
                           lineHeight: P.noteHeight, color: palette.ink2)
     let nameHeight = height(of: name, width: labelWidth)
-    typealias D = WindowDesign.Details
-    // The system look has no step squares; the note says what is being checked.
-    let prefix = row.noteStyle == .checking && TEWindowLook.isDrawn ? 3 * D.stepSize + 2 * D.stepGap + D.stepPadding : 0
-    let noteHeight = height(of: note, width: labelWidth - prefix)
+    let noteHeight = height(of: note, width: labelWidth)
     let textHeight = nameHeight + (noteHeight > 0 ? P.noteTop + noteHeight : 0)
     let rowHeight = max(compact ? WindowDesign.Details.linkRow : P.rowMinHeight, P.rowPadY * 2 + max(textHeight, controlsHeight))
     let textTop = top + (rowHeight - textHeight) / 2
     _ = makeLabel(name, frame: NSRect(x: left + indent, y: textTop, width: labelWidth, height: nameHeight))
     if noteHeight > 0 {
       let y = textTop + nameHeight + P.noteTop
-      if row.noteStyle == .checking && TEWindowLook.isDrawn {
-        checkingOrigin = NSPoint(x: left + indent, y: y + (P.noteHeight - D.stepSize) / 2)
-      }
       let lift = row.noteStyle == .path ? WindowDesign.Key.textLift : 0
-      _ = makeLabel(note, frame: NSRect(x: left + indent + prefix, y: y - lift, width: labelWidth - prefix, height: noteHeight))
+      _ = makeLabel(note, frame: NSRect(x: left + indent, y: y - lift, width: labelWidth, height: noteHeight))
     }
     var x = left + width - controlsWidth
     for (control, size) in zip(row.controls, sizes) {
@@ -284,19 +275,9 @@ public struct TESettingsGroup {
   public override func draw(_ dirtyRect: NSRect) {
     let left = CGFloat(P.padLeft)
     let width = max(0, bounds.width - P.padLeft - P.padRight)
-    if let origin = checkingOrigin {
-      typealias D = WindowDesign.Details
-      for index in 0..<3 {
-        (index < 2 ? palette.lcdInk : TEWindowPalette.rgb(D.stepOff)).setFill()
-        NSRect(x: origin.x + CGFloat(index) * (D.stepSize + D.stepGap), y: origin.y,
-               width: D.stepSize, height: D.stepSize).fill()
-      }
-    }
     for y in lineYs {
-      palette.groupLine.setFill()
+      NSColor.separatorColor.setFill()
       NSRect(x: left, y: y, width: width, height: 1).fill()
-      palette.groupLight.setFill()
-      NSRect(x: left, y: y + 1, width: width, height: 1).fill()
     }
   }
 

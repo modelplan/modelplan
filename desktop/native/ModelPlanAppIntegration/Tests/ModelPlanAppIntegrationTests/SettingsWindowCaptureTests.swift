@@ -66,8 +66,7 @@ private actor SettingsSceneEngine: EngineClient {
 /// subscriptions, and with the DeepSeek row: its open key field (#3135), its never-detected reading path and its row
 /// after Remove (#3404), and the GLM row after its last key is removed (#3975). The window has one width and
 /// grows with its page, so each picture shows the whole page at that width, also where a smaller display would scroll it.
-/// The system window of a build from source (#3274) follows, every section in English, light and dark. Every account,
-/// name and path is invented. Opt-in: the design capture
+/// Both editions use the system window. Every account, name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
     private struct NoticeScene { let name, permission: String; let on: Bool }
@@ -85,10 +84,11 @@ private actor SettingsSceneEngine: EngineClient {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], path)
     }
 
-    /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
+    /// The current or wallet scene's rows in the captured snapshot's envelope, and the notification scenes.
     private func engineScenes(wallet: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
+        let name = try WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
+        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == name }, name)
         let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
@@ -277,6 +277,8 @@ private actor SettingsSceneEngine: EngineClient {
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
+        XCTAssertEqual(window.appearance?.name, frame.finish == .black ? .darkAqua : .aqua, file)
+        XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
         // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
         try await Task.sleep(for: .milliseconds(500))
         try await prepare?(frame)
@@ -420,18 +422,6 @@ private actor SettingsSceneEngine: EngineClient {
                     file: "settings-subs-zai-removed-\(suffix)", into: folder))
                 glm.settingsHost.suspend()
             }
-        }
-        // #3274: the same window as a build from source draws it, with no reserved bundle.
-        defer { TEWindowLook.forced = nil }
-        TEWindowLook.forced = false
-        for finish in TEWindowFrame.Finish.allCases {
-            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
-            let app = try await launch(scenes, finish: finish, english: true)
-            for (pane, key) in Self.sections + [("notifications", "section-notify")] {
-                images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
-                    file: "system-\(key.dropFirst("section-".count))-\(finish.rawValue)-en-US.png", into: folder))
-            }
-            app.settingsHost.suspend()
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
         try manifest.write(to: folder.appendingPathComponent("manifest.json"))

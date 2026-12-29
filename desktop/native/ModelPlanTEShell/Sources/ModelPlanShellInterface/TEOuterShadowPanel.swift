@@ -6,23 +6,26 @@ import QuartzCore
 /// metal. The owner's panel ends at its body, so this second panel under it draws the pair. It takes no clicks and draws
 /// nothing under the body. A docked widget has no shadow.
 @MainActor public final class TEOuterShadowPanel: NSPanel {
-  public enum Cast: Equatable, Sendable {
-    /// The Deck, Glance and the hover card.
-    case window(dark: Bool)
-    /// The widget off every edge: smaller, so a smaller shadow.
-    case floatingWidget
-
-    /// CSS box shadows: x, y (down), blur, spread and the opacity of black.
-    var pair: [(x: CGFloat, y: CGFloat, blur: CGFloat, spread: CGFloat, opacity: Float)] {
-      switch self {
-      case .window(let dark): return [(0.9, 1.2, 2.5, 0, dark ? 0.48 : 0.42), (4.5, 6, 13, -2.5, dark ? 0.35 : 0.30)]
-      case .floatingWidget: return [(0.6, 0.8, 1.6, 0, 0.34), (2.4, 3.2, 7, -1.5, 0.22)]
+  public struct Cast: Equatable, Sendable {
+    public struct Layer: Equatable, Sendable {
+      let x, y, sigma: CGFloat
+      let opacity: Float
+      public init(x: CGFloat, y: CGFloat, sigma: CGFloat, opacity: Float) {
+        self.x = x; self.y = y; self.sigma = sigma; self.opacity = opacity
       }
     }
-    /// Transparent room around the body for the tail of the wide shadow.
-    public var margin: CGFloat { self == .floatingWidget ? 16 : 36 }
+    let pair: [Layer]
+    let rim: [NSColor]
+    public init(contact: Layer, ambient: Layer, rim: [NSColor] = []) {
+      precondition(rim.isEmpty || rim.count == 4)
+      pair = [contact, ambient]
+      self.rim = rim
+    }
+    /// Include the lower shadow's displacement and three standard deviations.
+    public var margin: CGFloat { ceil(pair.map { max(abs($0.x), abs($0.y)) + 3 * $0.sigma }.max() ?? 0) }
   }
 
+  public let rim = (0..<4).map { _ in CAShapeLayer() }
   public let casts = [CALayer(), CALayer()]
   /// Everything but the body: a body with clear parts never shows its own shadow through them.
   public let outsideBody = CAShapeLayer()
@@ -42,6 +45,12 @@ import QuartzCore
     composite.mask = outsideBody
     view.layer?.addSublayer(composite)
     casts.forEach { $0.shadowColor = NSColor.black.cgColor; composite.addSublayer($0) }
+    // The outside mask keeps the outer half of the stroke: one pixel at 2x.
+    for edge in rim {
+      edge.fillColor = nil
+      edge.lineWidth = 1
+      composite.addSublayer(edge)
+    }
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -130,14 +139,26 @@ import QuartzCore
     composite.frame = bounds
     outsideBody.frame = bounds
     outsideBody.path = outside
+    // In AppKit y points up. Split the contour halfway round each corner so each
+    // straight run receives the same directional gain as the corresponding Metal rim.
+    let r = min(radius, min(body.width, body.height) / 2)
+    let box = body.insetBy(dx: r, dy: r)
+    let corners = [CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY),
+                   CGPoint(x: box.maxX, y: box.minY), CGPoint(x: box.minX, y: box.minY)]
+    for (i, edge) in rim.enumerated() {
+      let angle = CGFloat(1 - i) * .pi / 2
+      let path = CGMutablePath()
+      path.addArc(center: corners[i], radius: r, startAngle: angle + .pi / 4, endAngle: angle, clockwise: true)
+      path.addArc(center: corners[(i + 1) % corners.count], radius: r, startAngle: angle, endAngle: angle - .pi / 4, clockwise: true)
+      edge.frame = bounds
+      edge.path = path
+      edge.strokeColor = cast.rim.isEmpty ? nil : cast.rim[i].cgColor
+    }
     for (layer, shadow) in zip(casts, cast.pair) {
-      let corner = max(0, radius + shadow.spread)
       layer.frame = bounds
-      layer.shadowPath = CGPath(roundedRect: body.insetBy(dx: -shadow.spread, dy: -shadow.spread),
-                                cornerWidth: corner, cornerHeight: corner, transform: nil)
+      layer.shadowPath = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
       layer.shadowOffset = CGSize(width: shadow.x, height: -shadow.y)
-      // A Gaussian's sigma is half its CSS blur.
-      layer.shadowRadius = shadow.blur / 2
+      layer.shadowRadius = shadow.sigma
       layer.shadowOpacity = shadow.opacity
     }
     CATransaction.commit()

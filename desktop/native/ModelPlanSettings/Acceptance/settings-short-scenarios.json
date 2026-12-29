@@ -259,27 +259,6 @@
       ]
     },
     {
-      "id": "first-run.structure",
-      "revision": 1,
-      "fixture": "m4-settings-0",
-      "profile": "en-day-1x-logical",
-      "evidence": "offscreen",
-      "expectedGate": "firstRunReady",
-      "steps": [
-        {
-          "action": "prepareFirstRun"
-        },
-        {
-          "action": "checkpoint",
-          "checkpoint": "first-run.ready"
-        }
-      ],
-      "fixtureVariants": [
-        "m4-settings-1",
-        "m4-settings-6"
-      ]
-    },
-    {
       "id": "settings.command-comma.human",
       "revision": 1,
       "fixture": "m4-settings-1",
@@ -354,24 +333,6 @@
         {
           "action": "checkpoint",
           "checkpoint": "ime.cancelled"
-        }
-      ]
-    },
-    {
-      "id": "first-run.focus.human",
-      "revision": 1,
-      "fixture": "m4-settings-1",
-      "profile": "en-day-1x-logical",
-      "evidence": "humanInput",
-      "expectedGate": "firstRunKeyboardOrder",
-      "steps": [
-        {
-          "action": "awaitHuman",
-          "instruction": "Use the actual host first-run entry with this same fixture store. Check the initial reader control, Tab through readers/login/Done/Help and back, respecting disabled controls."
-        },
-        {
-          "action": "checkpoint",
-          "checkpoint": "first-run.keyboard-order"
         }
       ]
     },

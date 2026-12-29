@@ -7,7 +7,67 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/consent"
 )
+
+func TestAuditStoppedToolPreserved(t *testing.T) {
+	grantLocalHistory(t)
+	cache := t.TempDir()
+	seedPerf(t, cache, t0.Add(-time.Hour))
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	writeLines(t, path, sampling1122Line(t0.Format(time.RFC3339), "kept", 100))
+	if err := observeAccounting(cache, "claude-code", []string{path}, t0); err != nil {
+		t.Fatal(err)
+	}
+	grant := consent.Grant{RequestID: "stop-claude", ExpectStoreEpoch: consent.Capture().State().StoreEpoch,
+		StopHistory: []string{consent.ScopeClaudeLocalHistory}}
+	if _, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{}); err != nil {
+		t.Fatal(err)
+	}
+	if !consent.Capture().State().HistoryStopped(consent.ScopeClaudeLocalHistory) {
+		t.Fatal("fixture did not stop and keep history")
+	}
+	rollout := filepath.Join(t.TempDir(), "rollout-a.jsonl")
+	writeLines(t, rollout, cxTurnLines(0, high, 90, req{600, 10, 2})...)
+	if err := observeAccounting(cache, "codex", []string{rollout}, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := loadAccounting(cache)
+	if len(l.Files[fileKey(path)].Records) != 1 || len(l.Files[fileKey(rollout)].Records) == 0 {
+		t.Fatal("expected new Codex usage and stopped Claude history")
+	}
+}
+
+func TestAuditAccountingRetry(t *testing.T) {
+	grantLocalHistory(t)
+	cache := t.TempDir()
+	seedPerf(t, cache, t0)
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	writeLines(t, path, sampling1122Line(t0.Format(time.RFC3339), "retry", 100))
+	unlock, ok := lock(cache, "perf.lock")
+	if !ok {
+		t.Fatal("could not hold perf lock")
+	}
+	err := ObserveClaude(cache, path, false, Ingest{}, t0)
+	unlock()
+	if err == nil {
+		t.Error("skipped observation reported success to the memo")
+	}
+	t.Cleanup(func() { importOpen = os.Open })
+	importOpen = func(string) (*os.File, error) { return nil, os.ErrPermission }
+	if err := observeAccounting(cache, "claude-code", []string{path}, t0); err == nil {
+		t.Error("failed log read reported success to the memo")
+	}
+	importOpen = os.Open
+	if err := ObserveClaude(cache, path, false, Ingest{}, t0); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := loadAccounting(cache)
+	if len(l.Files[fileKey(path)].Records) != 1 {
+		t.Fatal("retry did not record the response")
+	}
+}
 
 // Post-merge sampling 11-22 over #1146: recorded usage survives a clock correction, an empty
 // scan cannot hide eligible usage after a time-zone change, and old logs stop reparsing.

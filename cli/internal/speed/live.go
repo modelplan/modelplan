@@ -229,7 +229,7 @@ func ActiveLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.
 	if inv == nil {
 		inv = &logindex.Inventory{}
 	}
-	return recentLogsCached(inv, fence, []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}, now, now, nil, ticket)
+	return recentLogsCached(inv, fence, activityRoots(claudeHome, codexHome, ""), now, now, nil, ticket)
 }
 
 // codexIdleLogs: the quiet Codex logs offered to ObserveLive, which gives out the LiveIdleMax places. Only the log says
@@ -244,7 +244,7 @@ func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ti
 	if inv == nil {
 		inv = &logindex.Inventory{}
 	}
-	roots := []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""}, {filepath.Join(codexHome, "sessions"), "codex", codexHome != ""}}
+	roots := activityRoots(claudeHome, codexHome, "")
 	var want []logindex.Root
 	for _, root := range roots {
 		if root.enabled && filepath.IsAbs(root.dir) {
@@ -296,9 +296,15 @@ func ActivityLogs(claudeHome, codexHome, zcodeHome string, now time.Time) []Live
 	return recentLogs(&logindex.Inventory{}, consent.Fence{}, activityRoots(claudeHome, codexHome, zcodeHome), now, now)
 }
 func activityRoots(claudeHome, codexHome, zcodeHome string) []liveRoot {
-	return []liveRoot{{filepath.Join(claudeHome, "projects"), "claude-code", claudeHome != ""},
-		{filepath.Join(codexHome, "sessions"), "codex", codexHome != ""},
-		{filepath.Join(zcodeHome, "cli", "log"), "zcode", zcodeHome != ""}}
+	homes := map[string]string{toolid.Claude: claudeHome, toolid.Codex: codexHome, toolid.Zai: zcodeHome}
+	var roots []liveRoot
+	for _, signal := range activitySignals {
+		if signal.Implemented {
+			home := homes[toolid.LedgerTool(signal.Source)]
+			roots = append(roots, liveRoot{filepath.Join(home, signal.Root), signal.Source, home != ""})
+		}
+	}
+	return roots
 }
 
 // recentLogs: the newest (at most 64) logs under the enabled roots changed in the last five

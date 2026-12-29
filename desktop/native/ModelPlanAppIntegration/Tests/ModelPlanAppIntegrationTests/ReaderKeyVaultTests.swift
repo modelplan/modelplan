@@ -188,7 +188,122 @@ private actor VaultEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
+@MainActor func makeMemoryReaderKeyVault(keepsKeys: Bool) -> ReaderKeyVault {
+    ReaderKeyVault(items: MemoryItems(Journal()), keepsKeys: keepsKeys)
+}
+
 @MainActor final class ReaderKeyVaultTests: XCTestCase {
+    func testAppResetRefusesRunningLegacyAppBeforeDeletingKeysOrFiles() async throws {
+        try await checkPreservedReset(input: "reset", language: .english,
+                                      expected: .appOpen("Quit ModelPlan first."))
+    }
+
+    func testAppResetReportsCancellationInEnglishAndChineseAndPreservesKeysAndFiles() async throws {
+        for input in ["Reset", "", nil] {
+            try await checkPreservedReset(input: input, language: .english,
+                                          expected: .cancelled("Reset cancelled. Nothing changed."))
+            try await checkPreservedReset(input: input, language: .chinese,
+                                          expected: .cancelled("已取消重置。未做任何更改。"))
+        }
+    }
+
+    private func checkPreservedReset(input: String?, language: SettingsLanguage,
+                                     expected: AppResetConfirmation) async throws {
+        let items = MemoryItems(Journal(), [spare: keyA])
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let files = FileManager.default
+        let settings = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("settings".utf8).write(to: settings)
+        defer { try? files.removeItem(at: settings) }
+
+        let result = await AppResetConfirmation.run(
+            input: input, language: language, currentID: "ai.modelplan.app", processID: 10,
+            running: { id in
+                if id == "ai.modelplan.app" { return [10] }
+                if id == "org.modelplan.community.swift.scaffold" && input == "reset" { return [20] }
+                return []
+            },
+            confirmed: {
+                if await vault.resetKeys() { try? files.removeItem(at: settings) }
+            })
+        XCTAssertEqual(result, expected)
+        XCTAssertEqual(items.key(spare), keyA)
+        XCTAssertEqual(try Data(contentsOf: settings), Data("settings".utf8))
+    }
+
+    func testAppResetDeletesBothNamesWithoutReadingKeysOrNeedingRecords() async {
+        let accounts = ReaderKeyProvider.allCases.flatMap { [$0.rawValue, $0.rawValue + ".replacement"] }
+        let items = MemoryItems(Journal(), Dictionary(uniqueKeysWithValues: accounts.map { ($0, keyA) }))
+        items.block(.denied)
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let success = await vault.resetKeys()
+        XCTAssertTrue(success)
+        for account in accounts { XCTAssertNil(items.key(account)) }
+        XCTAssertTrue(items.readAccounts.isEmpty)
+        let repeated = await vault.resetKeys()
+        XCTAssertTrue(repeated)
+    }
+
+    func testAppResetSignalStopsBeforeKeyDeletionAndReportsPreviewFailure() async {
+        let journal = Journal()
+        let items = MemoryItems(journal, [spare: keyA])
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let preview = AppResetConfirmation.preview(reason: .uncaughtSignal, status: 9)
+        if case .ready = preview { _ = await vault.resetKeys() }
+        XCTAssertEqual(preview, .failed(.init("Could not preview the reset.", "无法预览重置。")))
+        XCTAssertEqual(items.key(spare), keyA)
+        XCTAssertTrue(journal.take().isEmpty)
+        XCTAssertEqual(AppResetConfirmation.preview(reason: .exit, status: 1), .reportedByHelper)
+    }
+
+    func testAppResetHandoffAllocationFailureReportsFileResetCouldNotStart() {
+        let message = AppResetConfirmation.startFileReset("modelplan") { _ in nil }
+        XCTAssertEqual(message.english, "Could not start the file reset.")
+        XCTAssertEqual(message.chinese, "无法启动文件重置。")
+    }
+
+    func testAppResetWarningNamesOnlySavedReadPermissions() {
+        guard case .ready(let warning) = AppResetConfirmation.preview(reason: .exit, status: 0) else {
+            return XCTFail("A successful preview should show the warning")
+        }
+        XCTAssertTrue(warning.english.contains("ModelPlan’s saved read permissions"))
+        XCTAssertTrue(warning.chinese.contains("ModelPlan 保存的读取权限"))
+    }
+
+    func testAppResetStopsAtFirstRefusalAndPreservesLaterKeyAndSettings() async throws {
+        let journal = Journal()
+        let first = try XCTUnwrap(ReaderKeyProvider.allCases.first?.rawValue)
+        let later = first + ".replacement"
+        let items = MemoryItems(journal, [first: keyA, later: keyB])
+        items.failDeletes()
+        let vault = ReaderKeyVault(items: items, keepsKeys: true)
+        let settings = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("settings".utf8).write(to: settings)
+        defer { try? FileManager.default.removeItem(at: settings) }
+
+        let success = await vault.resetKeys()
+        if success { try FileManager.default.removeItem(at: settings) }
+        XCTAssertFalse(success)
+        XCTAssertEqual(journal.take(), ["delete"])
+        XCTAssertEqual(items.key(first), keyA)
+        XCTAssertEqual(items.key(later), keyB)
+        XCTAssertEqual(try Data(contentsOf: settings), Data("settings".utf8))
+    }
+
+    func testAppResetReportsRefusalAndSkipsUnsignedBuilds() async {
+        let journal = Journal()
+        let items = MemoryItems(journal, [spare: keyA])
+        let unsigned = ReaderKeyVault(items: items, keepsKeys: false)
+        let skipped = await unsigned.resetKeys()
+        XCTAssertFalse(skipped)
+        XCTAssertTrue(journal.take().isEmpty)
+        items.failDeletes(ofSpare: true)
+        let signed = ReaderKeyVault(items: items, keepsKeys: true)
+        let success = await signed.resetKeys()
+        XCTAssertFalse(success)
+        XCTAssertNotNil(items.key(spare))
+    }
+
     private struct Setup { let backend: AppServerReaderKeyBackend; let engine: VaultEngine; let items: MemoryItems; let vault: ReaderKeyVault; let journal: Journal }
     /// `grant` answers the consent grant of the provider's scope; it is noted as "allow".
     private func setup(fileKey: String? = nil, item: String? = nil, inKeychain: Bool = false, keepsKeys: Bool = true,

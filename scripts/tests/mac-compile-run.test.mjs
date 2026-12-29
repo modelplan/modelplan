@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -47,7 +48,7 @@ fi`);
 });
 
 // Model the trusted runner checkout and the separate PR working directory.
-function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false } = {}) {
+function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false, olderJob = false, snapshot } = {}) {
   const pkg = "desktop/native/ModelPlanAppIntegration";
   const partition = "desktop/native/tools/ci/native-test-partition.json";
   const d = setupTests(mode, `if [ "$1" = test ]; then
@@ -71,10 +72,109 @@ fi`);
     fs.writeFileSync(file, JSON.stringify({ packages: { "app-integration": app } }));
   }
   fs.writeFileSync(path.join(d, "plan.tsv"), `${pkg}\tapp\t${mode}\t${filter}\tNone\n`);
-  return run(d, {}, path.join(scripts, "run.sh"));
+  const script = path.join(scripts, "run.sh");
+  if (!olderJob) return run(d, {}, script);
+  // Its definition lays only the scripts down and runs two phases; between them PR code writes its own list there.
+  fs.rmSync(path.join(trusted, partition));
+  const built = run(d, { PHASE: "build" }, script);
+  assert.equal(built.status, 0, built.stdout + built.stderr);
+  fs.copyFileSync(path.join(d, partition), path.join(trusted, partition));
+  return run(d, { PHASE: "test", ...(snapshot ? { MAC_COMPILE_PARTITION: snapshot } : {}) }, script);
 }
 
 const skippedCase = "Test Case '-[ModelPlanAppIntegrationTests.Suite testListed]' skipped (0.001 seconds).";
+
+const deckPasses = [
+  "testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner",
+  "testADisplayWithNoRoomOrTheDecksOwnSizeKeepsTheRestLampOnThatAxis",
+  "testADragDuringTheWayKeepsItSmooth",
+  "testAReplayOfADragDrawsAtMostSixtyTimesASecondInStepsOfTwoAndEndsExactly",
+  "testAtRestNothingIsAskedFor",
+  "testBlackNeverGoesBelowItsAngleAndTheMappingHasNoJump",
+  "testCancelChangeOfDisplayAndSwitchingTake300Milliseconds",
+  "testMovesOfLessThanAStepAreNotDrawnUntilTheRelease",
+  "testTheBendOfBlackIsSmooth",
+  "testTheLampStopsAtTheEndOfTheWayAndSoftly",
+  "testTheMappingIsTheApprovedOne",
+  "testTheOpeningPlaceIsTheRestLampOnEveryDisplay",
+].map(name => `Test Case '-[ModelPlanTEShellTests.TEDeckLightTests ${name}]' passed (0.000 seconds)`);
+
+test("#4129: the hosted test step uses the original selection and requires every Deck light outcome", t => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8");
+  const steps = parseWorkflowYaml(workflow).doc.jobs.build.steps;
+  const step = steps.find(s => s.env?.PHASE === "test");
+  const pkg = "desktop/native/ModelPlanTEShell";
+  const file = `${pkg}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
+  const d = setupTests("filter", `if [ "$1" = test ]; then
+  if [[ " $* " == *" --package-path desktop/native/Pkg "* ]]; then
+    cat <&4 > consumed 2>/dev/null || :
+    cat >> consumed
+    printf '%s' "$MAC_PR_PLAN" >> consumed
+    echo "Test Case '-[PkgTests.OtherTests testFirst]' passed (0.000 seconds)"
+  else
+    cat results
+  fi
+fi`);
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
+    { cwd: d, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  fs.mkdirSync(path.dirname(path.join(d, file)), { recursive: true });
+  const declarations = deckPasses.map(line => `  func ${line.match(/ (test\w+)\]/)[1]}() {}`);
+  declarations.push(String.raw`  func testPattern() throws { _ = try NSRegularExpression(pattern: #"P\[(\d+)\]"#) }`);
+  fs.writeFileSync(path.join(d, file), ["import Foundation", "import XCTest", "final class TEDeckLightTests: XCTestCase {", ...declarations, "}"].join("\n"));
+  git("add", file);
+  git("commit", "-qm", "tests");
+  const inputs = { sha: git("rev-parse", "HEAD"), base: `main:${base}` };
+  const row = (mode, filter) => `${pkg}\tdeck\t${mode}\t${filter}\tNone\t-`;
+  const filtered = row("filter", "ExtraTests|TEDeckLightTests");
+  const other = row("filter", "ExtraTests");
+  const check = (plan, lines, expected, intermediate = plan) => {
+    inputs.plan = plan;
+    const values = Object.fromEntries(Object.entries(step.env).map(([key, value]) =>
+      [key, inputs[value.match(/inputs\.(\w+)/)?.[1]] ?? value]));
+    if (intermediate === null) fs.rmSync(path.join(d, "mac-pr-plan.tsv"), { force: true });
+    else fs.writeFileSync(path.join(d, "mac-pr-plan.tsv"), intermediate);
+    fs.writeFileSync(path.join(d, "results"), lines.join("\n") + "\n");
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.run], {
+      cwd: d, encoding: "utf8", env: env(d, { TRUSTED: path.resolve(path.dirname(runSh), "../.."), SHA: inputs.sha, ...values }),
+    });
+    assert.equal(result.status === 0, expected, result.stdout + result.stderr || result.error?.message);
+    return result.stdout;
+  };
+  const [first, ...rest] = deckPasses;
+  const all = [...deckPasses, first, skippedCase, first.replace("testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner", "testExtra")];
+  const multi = "desktop/native/Pkg\tfirst\tfilter\tOtherTests\tNone\t-\n" + filtered;
+  assert.match(check(multi, all, true), /ModelPlanTEShell: tests \(filter\)/);
+  assert.equal(fs.readFileSync(path.join(d, "consumed"), "utf8"), "");
+  check(multi, rest, false);
+  for (const selection of [filtered, row("skip", "-")]) {
+    check(selection, all, true, null);
+    check(selection, all, true, "");
+    check(selection, all, true, other);
+    for (const lines of [[], [skippedCase], [...rest, rest[0]], [first.split(" (")[0], ...rest],
+      [first.replace("ModelPlanTEShellTests", "Other"), ...rest],
+      [first.replace("TEDeckLightTests", "Other"), ...rest], ...["failed", "skipped"].map(word => [...all, first.replace("passed", word)])]) {
+      check(selection, lines, false);
+    }
+  }
+  for (const invalid of ["", other, row("build-tests", "-"), row("filter", "-")]) check(invalid, all, false);
+  const comparison = inputs.base;
+  inputs.base = `main:${"f".repeat(40)}`;
+  check(filtered, all, false);
+  inputs.base = comparison;
+  inputs.sha = base;
+  check(filtered, all, false);
+  inputs.sha = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(d, file), fs.readFileSync(path.join(d, file), "utf8").replace("testAtRestNothingIsAskedFor", "testReplacement"));
+  check(filtered, all, false);
+  git("restore", file);
+  check(filtered, all, true);
+  assert.equal(step.name, "Tests of the touched packages (Deck light v1)");
+  for (const key of ["plan", "sha", "base"]) assert.ok(Object.values(step.env).includes("$"+"{{ inputs."+key+" }}"));
+});
 
 test("#3970: only a filter with exclusively trusted skipped IDs can pass without a pass", () => {
   const allowed = ["Suite/testListed"];
@@ -98,6 +198,20 @@ test("#3970: a test replacing the trusted partition cannot authorize its own ski
   const result = runWithSkips(log, ["Suite/testListed"], { replacePartition: true });
   assert.notEqual(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /no tests ran/);
+});
+
+test("a job definition older than run.sh runs its tests and allows no skip, also not the pull request's own", () => {
+  const passed = "Test Case '-[ModelPlanAppIntegrationTests.Suite testOrdinary]' passed (0.001 seconds).";
+  const ok = runWithSkips(passed, [], { olderJob: true });
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  for (const id of ["testListed", "testUnlisted"]) {  // the pull request's own list allows testUnlisted
+    const result = runWithSkips(skippedCase.replace("testListed", id), ["Suite/testListed"], { olderJob: true });
+    assert.notEqual(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /no tests ran/);
+  }
+  const app = { packagePath: "desktop/native/ModelPlanAppIntegration", testModule: "ModelPlanAppIntegrationTests", allowedSkips: { "Suite/testListed": {} } };
+  const present = runWithSkips(skippedCase, [], { olderJob: true, snapshot: JSON.stringify({ packages: { "app-integration": app } }) });
+  assert.equal(present.status, 0, present.stdout + present.stderr);  // a job that passes its snapshot keeps the skips
 });
 
 test("#3970: one pass plus a skip still passes", () => {

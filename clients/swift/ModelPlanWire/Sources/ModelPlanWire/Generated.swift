@@ -1570,12 +1570,14 @@ public struct RowsResetCardSource: Codable, Sendable {
 public enum RowsResetCardSourceKind: Codable, Sendable, Equatable {
     case `codexAccount`
     case `codexbar`
+    case `claudeAccount`
     case `zcodeAccount`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
         case "codex-account": self = .`codexAccount`
         case "codexbar": self = .`codexbar`
+        case "claude-account": self = .`claudeAccount`
         case "zcode-account": self = .`zcodeAccount`
         default: self = .unknown(rawValue)
         }
@@ -1584,6 +1586,7 @@ public enum RowsResetCardSourceKind: Codable, Sendable, Equatable {
         switch self {
         case .`codexAccount`: return "codex-account"
         case .`codexbar`: return "codexbar"
+        case .`claudeAccount`: return "claude-account"
         case .`zcodeAccount`: return "zcode-account"
         case .unknown(let value): return value
         }
@@ -9317,6 +9320,34 @@ public enum WireSurfaceEmphasis: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct WireSurfaceGlanceExpiry: Codable, Sendable {
+    public let `at`: WireTimestamp
+    public let `glance`: WireSurface
+    private enum CodingKeys: String, CodingKey {
+        case `at`
+        case `glance`
+    }
+    public init(`at`: WireTimestamp, `glance`: WireSurface) throws {
+        self.`at` = `at`
+        self.`glance` = `glance`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`at` = try c.decode(WireTimestamp.self, forKey: .`at`)
+        self.`glance` = try c.decode(WireSurface.self, forKey: .`glance`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`at`, forKey: .`at`)
+        try c.encode(`glance`, forKey: .`glance`)
+    }
+    private func validate() throws {
+    }
+}
+
 public struct WireSurfaceLane: Codable, Sendable {
     public let `bands`: [WireSurfaceBand]
     public let `resets`: [WireTimestamp]
@@ -9641,6 +9672,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
     case `rest`
     case `front`
     case `add`
+    case `subscriptions`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -9649,6 +9681,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
         case "rest": self = .`rest`
         case "front": self = .`front`
         case "add": self = .`add`
+        case "subscriptions": self = .`subscriptions`
         default: self = .unknown(rawValue)
         }
     }
@@ -9659,6 +9692,7 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
         case .`rest`: return "rest"
         case .`front`: return "front"
         case .`add`: return "add"
+        case .`subscriptions`: return "subscriptions"
         case .unknown(let value): return value
         }
     }
@@ -9669,17 +9703,20 @@ public enum WireSurfaceRowKind: Codable, Sendable, Equatable {
 public struct WireSurfaceSingle: Codable, Sendable {
     public let `memberId`: String
     public let `plan`: RowsText
+    public let `spokenRead`: RowsText?
     public let `windows`: [WireSurfaceWindow]
     public let `reserve`: WireSurfaceReserve?
     private enum CodingKeys: String, CodingKey {
         case `memberId`
         case `plan`
+        case `spokenRead`
         case `windows`
         case `reserve`
     }
-    public init(`memberId`: String, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil) throws {
+    public init(`memberId`: String, `plan`: RowsText, `spokenRead`: RowsText? = nil, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil) throws {
         self.`memberId` = `memberId`
         self.`plan` = `plan`
+        self.`spokenRead` = `spokenRead`
         self.`windows` = `windows`
         self.`reserve` = `reserve`
         try validate()
@@ -9688,6 +9725,8 @@ public struct WireSurfaceSingle: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`memberId` = try c.decode(String.self, forKey: .`memberId`)
         self.`plan` = try c.decode(RowsText.self, forKey: .`plan`)
+        if c.contains(.`spokenRead`), try c.decodeNil(forKey: .`spokenRead`) { throw WireDecodeError.invalidIdentity }
+        self.`spokenRead` = try c.decodeIfPresent(RowsText.self, forKey: .`spokenRead`)
         self.`windows` = try c.decode([WireSurfaceWindow].self, forKey: .`windows`)
         if c.contains(.`reserve`), try c.decodeNil(forKey: .`reserve`) { throw WireDecodeError.invalidIdentity }
         self.`reserve` = try c.decodeIfPresent(WireSurfaceReserve.self, forKey: .`reserve`)
@@ -9698,6 +9737,7 @@ public struct WireSurfaceSingle: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`memberId`, forKey: .`memberId`)
         try c.encode(`plan`, forKey: .`plan`)
+        try c.encodeIfPresent(`spokenRead`, forKey: .`spokenRead`)
         try c.encode(`windows`, forKey: .`windows`)
         try c.encodeIfPresent(`reserve`, forKey: .`reserve`)
     }
@@ -10011,17 +10051,20 @@ public struct WireSurfaces: Codable, Sendable {
     public let `glance`: WireSurface
     public let `widget`: WireSurface
     public let `nextChangeAt`: WireTimestamp?
+    public let `glanceExpiries`: [WireSurfaceGlanceExpiry]?
     public let `at`: WireTimestamp?
     private enum CodingKeys: String, CodingKey {
         case `glance`
         case `widget`
         case `nextChangeAt`
+        case `glanceExpiries`
         case `at`
     }
-    public init(`glance`: WireSurface, `widget`: WireSurface, `nextChangeAt`: WireTimestamp? = nil, `at`: WireTimestamp? = nil) throws {
+    public init(`glance`: WireSurface, `widget`: WireSurface, `nextChangeAt`: WireTimestamp? = nil, `glanceExpiries`: [WireSurfaceGlanceExpiry]? = nil, `at`: WireTimestamp? = nil) throws {
         self.`glance` = `glance`
         self.`widget` = `widget`
         self.`nextChangeAt` = `nextChangeAt`
+        self.`glanceExpiries` = `glanceExpiries`
         self.`at` = `at`
         try validate()
     }
@@ -10031,6 +10074,8 @@ public struct WireSurfaces: Codable, Sendable {
         self.`widget` = try c.decode(WireSurface.self, forKey: .`widget`)
         if c.contains(.`nextChangeAt`), try c.decodeNil(forKey: .`nextChangeAt`) { throw WireDecodeError.invalidIdentity }
         self.`nextChangeAt` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`nextChangeAt`)
+        if c.contains(.`glanceExpiries`), try c.decodeNil(forKey: .`glanceExpiries`) { throw WireDecodeError.invalidIdentity }
+        self.`glanceExpiries` = try c.decodeIfPresent([WireSurfaceGlanceExpiry].self, forKey: .`glanceExpiries`)
         if c.contains(.`at`), try c.decodeNil(forKey: .`at`) { throw WireDecodeError.invalidIdentity }
         self.`at` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`at`)
         try validate()
@@ -10041,6 +10086,7 @@ public struct WireSurfaces: Codable, Sendable {
         try c.encode(`glance`, forKey: .`glance`)
         try c.encode(`widget`, forKey: .`widget`)
         try c.encodeIfPresent(`nextChangeAt`, forKey: .`nextChangeAt`)
+        try c.encodeIfPresent(`glanceExpiries`, forKey: .`glanceExpiries`)
         try c.encodeIfPresent(`at`, forKey: .`at`)
     }
     private func validate() throws {
