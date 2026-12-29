@@ -139,9 +139,13 @@ without jobs is not evidence of anything.
   waited for. With the switch on, a nightly run without any inventory also ends as not measured. With the
   switch off, and in the merge queue, no inventory is read and the leg waits as before.
 - **Credential.** The secret `RUNNER_INVENTORY_TOKEN` (fine-grained, organization permission "Self-hosted runners: read")
-  lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
-  `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
-  requests, merge groups and other branches skip the read, so their selectors pick hosted.
+  lives in the environment `runner-inventory`, which only `main` may use.
+  A called workflow receives an environment secret only when each called workflow declares it and each caller passes it.
+  The main train's non-GUI job passes it through `nongui-pool.yml` to `runner-inventory.yml`, and
+  `runner-inventory-proof.yml` passes it directly to `runner-inventory.yml`.
+  One step reads it, and that step runs main's `scripts/ci-pool/inventory.mjs`.
+  `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use.
+  Pull requests, merge groups and other branches skip the read, so their selectors pick hosted.
 - **Lost inventory.** With the switch on, a read that failed, timed out or never started leaves a warning on the run (job
   `warn` in `runner-inventory.yml`). It fails nothing by itself: the selectors treat every owner pool as unavailable.
 - **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted. It does not

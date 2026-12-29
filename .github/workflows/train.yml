@@ -91,6 +91,8 @@ jobs:
       actions: read
       checks: read
     uses: ./.github/workflows/nongui-pool.yml
+    secrets:
+      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}
 
   native-headless:
     name: train-native-headless
