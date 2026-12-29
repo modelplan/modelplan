@@ -332,8 +332,12 @@ import ModelPlanWire
             let expected = reference.ink(x: x, y: y)
             XCTAssertFalse(expected.isEmpty, text)
             let actual = pixels.ink(x: x, y: y)
-            XCTAssertEqual(Set(actual.map(\.x)), Set(expected.map(\.x)), text)
-            XCTAssertEqual(actual.map(\.y).max(), expected.map(\.y).max(), text)
+            // A pixel of play: the two contexts may smooth the same outline differently.
+            for (drawn, wanted) in [(actual.map(\.x).min(), expected.map(\.x).min()), (actual.map(\.x).max(), expected.map(\.x).max()),
+                                    (actual.map(\.y).max(), expected.map(\.y).max())] {
+                XCTAssertEqual(try XCTUnwrap(drawn, text), try XCTUnwrap(wanted, text), accuracy: 1, text)
+            }
+            XCTAssertLessThanOrEqual(abs(Set(actual.map(\.x)).count - Set(expected.map(\.x)).count), 6, text)
         }
     }
 

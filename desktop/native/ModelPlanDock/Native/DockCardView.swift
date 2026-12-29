@@ -722,6 +722,8 @@ import CryptoKit
             paragraph.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
             let string = NSAttributedString(string: text, attributes: [
                 .font: face, .foregroundColor: colour, .paragraphStyle: paragraph,
+                // CTLineDraw reads its own colour key.
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): colour.cgColor,
                 .kern: large ? -0.14 : 0
             ])
             view.attributedStringValue = string
