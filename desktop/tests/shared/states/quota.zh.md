@@ -156,7 +156,6 @@
 - 操作：打开系统设置 ⏎ / Open System Settings
 - 不能出现：run-out warning
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: the selected page shows no grey numbers, and English writes "› Enable ModelPlan".
 
 ## 16. no-permission-keychain
 

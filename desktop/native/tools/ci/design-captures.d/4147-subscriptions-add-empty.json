@@ -2,7 +2,10 @@
   "id": "4147-subscriptions-add-empty",
   "surfaces": [],
   "filter": "DesignCapture4042/testSubscriptionsAddEmpty",
-  "harnessFiles": ["desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift"],
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift"
+  ],
   "swiftFlags": [],
   "npmBuild": false,
   "outputs": [
