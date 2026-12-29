@@ -13,8 +13,23 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 )
+
+func TestHistoryImportIncompleteListing(t *testing.T) {
+	result := speed.SourceResult{Source: "codex", Status: speed.StatusIncomplete, Reason: speed.IncompleteListing}
+	for lang, want := range map[string]string{
+		"en": "codex: Import incomplete. Could not list all session folders.\n",
+		"zh": "codex: 导入未完成. 无法列出所有会话文件夹.\n",
+	} {
+		var out bytes.Buffer
+		printImportSource(&out, common{lang: lang}, result)
+		if out.String() != want {
+			t.Errorf("%s: %q", lang, out.String())
+		}
+	}
+}
 
 func TestHistoryImportCommand(t *testing.T) {
 	consentFixtureHome(t)

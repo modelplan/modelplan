@@ -142,13 +142,29 @@ public enum HistoryImportText {
         case .failed: return failed
         case .unknown: return .init("", "")
         case .idle, .done:
-            if s.coverage.isEmpty {
+            if let source = s.sources.first(where: { $0.status == .incomplete }) {
+                switch source.reason {
+                case "listing":
+                    return .init("Import incomplete. Could not list all session folders.", "导入未完成。无法列出所有会话文件夹。")
+                case "read":
+                    return .init("Import incomplete. Some logs could not be read.", "导入未完成。部分日志无法读取。")
+                case "migration":
+                    return .init("Import incomplete. Some saved days have no matching logs.", "导入未完成。部分已保存日期缺少对应日志。")
+                default:
+                    return .init("Import incomplete.", "导入未完成。")
+                }
+            }
+            let dates = s.coverage.filter { !$0.from.isEmpty && !$0.through.isEmpty && $0.from != "0001-01-01" }
+            if dates.isEmpty {
+                if s.importedRows > 0 {
+                    return .init("Imported \(s.importedRows) daily rows.", "已导入 \(s.importedRows) 条每日记录。")
+                }
                 let skipped = s.sources.contains { $0.status == .skippedNoConsent }
                 return skipped ? .init("Skipped tools without history access. Allow them in Settings › Subscriptions.", "未授权读取历史的工具已跳过。可在 设置 › 订阅 中允许。")
                     : .init("Nothing imported yet.", "还没导入过。")
             }
             let rows = s.importedRows
-            let span = s.coverage.map(\.from).min()! + " – " + s.coverage.map(\.through).max()!
+            let span = dates.map(\.from).min()! + " – " + dates.map(\.through).max()!
             return .init("Imported \(rows) daily rows, \(span).", "已导入 \(rows) 条每日记录，\(span)。")
         }
     }

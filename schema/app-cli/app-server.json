@@ -4330,6 +4330,9 @@
     "HistoryImportSource": {
       "additionalProperties": false,
       "properties": {
+        "reason": {
+          "type": "string"
+        },
         "source": {
           "type": "string"
         },
@@ -4338,6 +4341,7 @@
             "imported",
             "skipped_no_consent",
             "nothing_found",
+            "incomplete",
             "off"
           ],
           "type": "string"

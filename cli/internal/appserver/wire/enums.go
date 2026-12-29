@@ -301,10 +301,11 @@ const (
 type HistoryImportSourceStatus string
 
 const (
-	ImportSourceImported  HistoryImportSourceStatus = "imported"
-	ImportSourceNoConsent HistoryImportSourceStatus = "skipped_no_consent"
-	ImportSourceNothing   HistoryImportSourceStatus = "nothing_found"
-	ImportSourceOff       HistoryImportSourceStatus = "off"
+	ImportSourceImported   HistoryImportSourceStatus = "imported"
+	ImportSourceNoConsent  HistoryImportSourceStatus = "skipped_no_consent"
+	ImportSourceNothing    HistoryImportSourceStatus = "nothing_found"
+	ImportSourceIncomplete HistoryImportSourceStatus = "incomplete"
+	ImportSourceOff        HistoryImportSourceStatus = "off"
 )
 
 // CockpitProjectKind is where a session's work lives (owner decision D470): a git repository (worktrees merged into

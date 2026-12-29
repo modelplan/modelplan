@@ -89,9 +89,24 @@ func historyImportCmd(stdout, stderr io.Writer, st *store.Store, c common, doImp
 		return 0
 	}
 	for _, s := range res.Sources {
-		fmt.Fprintf(stdout, "%s: %s (%d turns)\n", s.Source, s.Status, s.Turns)
+		printImportSource(stdout, c, s)
 	}
 	return 0
+}
+
+func printImportSource(stdout io.Writer, c common, s speed.SourceResult) {
+	if s.Status != speed.StatusIncomplete {
+		fmt.Fprintf(stdout, "%s: %s (%d turns)\n", s.Source, s.Status, s.Turns)
+		return
+	}
+	reason := say(c, "Some logs could not be read", "部分日志无法读取")
+	switch s.Reason {
+	case speed.IncompleteListing:
+		reason = say(c, "Could not list all session folders", "无法列出所有会话文件夹")
+	case speed.IncompleteMigration:
+		reason = say(c, "Some saved days have no matching logs", "部分已保存日期缺少对应日志")
+	}
+	fmt.Fprintf(stdout, "%s: %s. %s.\n", s.Source, say(c, "Import incomplete", "导入未完成"), reason)
 }
 
 func say(c common, en, zh string) string {
@@ -254,7 +269,7 @@ func (e importEngine) run(ctx context.Context, opts speed.ImportOptions, progres
 	}
 	out := make([]wire.HistoryImportSource, 0, len(res.Sources))
 	for _, s := range res.Sources {
-		out = append(out, wire.HistoryImportSource{Source: s.Source, Status: wire.HistoryImportSourceStatus(s.Status), Turns: s.Turns})
+		out = append(out, wire.HistoryImportSource{Source: s.Source, Status: wire.HistoryImportSourceStatus(s.Status), Reason: s.Reason, Turns: s.Turns})
 	}
 	return out, err
 }
