@@ -468,7 +468,8 @@ public enum EngineDeadlineFacts {
                     let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
                     notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
                 } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
-                    let clock = TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
+                    let clock = event.schedulePrecision == "deadline" ? wording.dayClock(date, now: context.now)
+                        : TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
                     notice.teNotice = english ? "announced reset \(clock) (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
                 }
                 reserve.append(notice)

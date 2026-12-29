@@ -161,13 +161,14 @@ import ModelPlanWire
     func testTECardBaselinesAndFallbackTextAtEverySizeAndFinish() async throws {
         for language in [SettingsLanguage.chinese, .english] {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-                for (size, baseline) in [(SettingsSize.small, CGFloat(41)), (.medium, 48), (.large, 55)] {
+                let baselines: [(SettingsSize, CGFloat, CGFloat)] = [(.small, 22.5, 41), (.medium, 25, 48), (.large, 27.5, 55)]
+                for (size, header, baseline) in baselines {
                     let (app, _) = try await launch([.tight], language: language, size: size, appearance: NSAppearance(named: appearance))
                     let host = app.composition.dock
                     try presentSyntheticHostCard(host, id: WP15Rows.Member.tight.ref)
                     let card = host.card
                     let fields = card.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
-                    let positions = ["name": baseline / 2 + 2, "te.conclusion": baseline, "te.basis": baseline + 18,
+                    let positions = ["name": header, "te.conclusion": baseline, "te.basis": baseline + 18,
                                      "legend.quota": baseline + 53, "legend.time": baseline + 53]
                     for (key, expected) in positions {
                         let label = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + key })
@@ -476,11 +477,17 @@ import ModelPlanWire
         let content = try XCTUnwrap(host.cardContent(for: id, at: base))
         let english = language == .english
         let paidCopy = english ? "Overage · resets in 1h" : "超额按量 · 1时后恢复"
+        let sessionID = "quota:" + WP15Rows.session
+        XCTAssertEqual(content.teMainRowID, sessionID)
+        let session = try XCTUnwrap(content.rows.first { $0.id == sessionID })
+        let week = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.weekly })
+        XCTAssertEqual(week.detail, english ? "in 2d 10h" : "2天10时后")
         if overage {
             XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, paidCopy)
-            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, paidCopy)
+            XCTAssertEqual(session.detail, paidCopy)
         } else {
-            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, english ? "in 2h" : "2时后")
+            XCTAssertEqual(session.detail, english ? "in 2h" : "2时后")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, english ? "Back in 2h" : "2时后恢复")
         }
         var hovered = false
         var opened = false

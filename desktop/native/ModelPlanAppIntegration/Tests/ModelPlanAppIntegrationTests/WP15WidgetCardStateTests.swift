@@ -693,6 +693,13 @@ actor WP15Engine: EngineClient {
         let reset = try card(app, .keptReset)
         XCTAssertEqual(reset.rows.first { $0.id == "quota:" + WP15Rows.session }?.value, "--")
         XCTAssertEqual(reset.rows.first { $0.id == "quota:" + WP15Rows.session }?.detail, "", "no reset text for a passed reset")
+        let view = DockCardView(frame: .zero)
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        try view.apply(reset, style: style)
+        XCTAssertFalse(view.subviews.contains { $0.accessibilityIdentifier() == "dock.card.quota.quota:" + WP15Rows.session })
+        XCTAssertFalse(view.subviews.contains { $0.accessibilityIdentifier() == "dock.card.reset.quota:" + WP15Rows.session })
     }
 
     func testTECardSaysHowManyDaysEarlyTheWeeklyQuotaRunsOut() async throws {

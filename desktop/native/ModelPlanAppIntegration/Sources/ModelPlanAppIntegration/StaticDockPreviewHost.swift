@@ -1584,7 +1584,7 @@ struct DockHelpInteraction: Equatable {
             view.retireOfficialPresentation(keepingRefreshHolds: !privacy)
         }
         sliver.noticeMarks = []
-        try? sliver.apply(image: nil, logicalSize: .zero, scale: 1, accessibilityLabel: "")
+        sliver.clearPresentation()
     }
 
     func finishCardReplacement() -> Bool {

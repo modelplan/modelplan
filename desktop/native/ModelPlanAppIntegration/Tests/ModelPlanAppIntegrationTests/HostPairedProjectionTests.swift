@@ -763,12 +763,15 @@ actor EntrySyntheticClient: EngineClient {
         try open(restricted)
         XCTAssertTrue(text("te.basis", in: dock.card)?.contains("last ") == true)
         XCTAssertNil(text("source", in: dock.card))
-        XCTAssertEqual(text("legend.quota", in: dock.card), "quota left 38%")
+        // card-all-windows: a restricted pool is a separate row, never the plan-wide limit.
+        XCTAssertNil(text("legend.quota", in: dock.card))
+        XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
         XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("Local history · 37m ago") == true)
         let editor = app.settingsHost.application.editor
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertTrue(text("te.basis", in: dock.card)?.contains("上次 ") == true)
-        XCTAssertEqual(text("legend.quota", in: dock.card), "额度剩 38%")
+        XCTAssertNil(text("legend.quota", in: dock.card))
+        XCTAssertEqual(text("row.quota:restricted-runtime.value", in: dock.card), "38%")
         XCTAssertFalse(text("row.quota:restricted-runtime.detail", in: dock.card)?.contains("本机历史 · 37分钟前") == true)
         XCTAssertNil(try XCTUnwrap(view.presentedReadingsForChecks[restricted]).outer)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
@@ -1144,7 +1147,8 @@ actor EntrySyntheticClient: EngineClient {
         func text(_ root: NSView) -> [String] {
             (root as? NSTextField).map { [$0.stringValue] } ?? root.subviews.flatMap(text)
         }
-        XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("By ") && $0.hasSuffix("17:00") }, "b8-owner-73: \"By Tomorrow 17:00\", the day in words")
+        // card-announced-reset puts the announced day and clock together on the notice row.
+        XCTAssertTrue(text(dock.card).contains("announced reset Today 17:00 (unconfirmed)"))
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
         func reserve() throws -> DockCardRow {
             try XCTUnwrap(try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "reserve" })
@@ -1183,7 +1187,7 @@ actor EntrySyntheticClient: EngineClient {
         oldAction(URL(string: "https://example.invalid/unlisted")!)
         XCTAssertEqual(opened.count, 1)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text(dock.card).contains { $0.contains("17:00") }, "The announced reset includes the clock")
+        XCTAssertTrue(text(dock.card).contains("官宣 今天 17:00 重置（待确认）"))
         XCTAssertEqual(try reserve().label, "储备"); XCTAssertEqual(try reserve().value, "2 次")
         XCTAssertTrue(text(dock.card).contains("1天6时后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))

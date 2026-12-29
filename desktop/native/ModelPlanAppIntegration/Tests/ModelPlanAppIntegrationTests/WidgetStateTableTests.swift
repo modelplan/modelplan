@@ -335,12 +335,31 @@ import ModelPlanWire
             check("card-old", language, try contains(text(oldCard), "card-old", language))
 
             let network = try await launch("card-failed-no-action-kept", language: language)
+            let networkCard = try card(network)
             check("card-failed-no-action-kept", language,
-                  try contains(text(try card(network)), "card-failed-no-action-kept", language))
+                  try contains(text(networkCard), "card-failed-no-action-kept", language))
 
             let expired = try await launch("card-failed-must-act-kept", language: language)
+            let expiredCard = try card(expired)
             check("card-failed-must-act-kept", language,
-                  try contains(text(try card(expired)), "card-failed-must-act-kept", language))
+                  try contains(text(expiredCard), "card-failed-must-act-kept", language))
+            for kept in [networkCard, expiredCard] {
+                XCTAssertTrue(kept.teDimmed, text(kept))
+                XCTAssertEqual(kept.teLegend?.quota, language == .english ? "quota left 34%" : "额度剩 34%", text(kept))
+                XCTAssertEqual(kept.teLastOK, language == .english ? "last ok 09:20" : "上次成功 09:20", text(kept))
+                let view = DockCardView(frame: .zero)
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                try view.apply(kept, style: style)
+                let fields = view.subviews.compactMap { $0 as? NSTextField }
+                let quota = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.legend.quota" })
+                XCTAssertEqual(quota.textColor, style.muted)
+                XCTAssertEqual(quota.stringValue, kept.teLegend?.quota)
+                let time = try XCTUnwrap(fields.first { $0.stringValue.hasSuffix("09:20") })
+                XCTAssertLessThanOrEqual(time.attributedStringValue.size().width, time.bounds.width - 4)
+                XCTAssertTrue(view.bounds.contains(time.frame))
+            }
 
             let gone = try await launch("card-failed-must-act-no-reading", language: language)
             let lost = try card(gone)

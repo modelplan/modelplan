@@ -613,7 +613,7 @@ import CryptoKit
         content = value
         let left: CGFloat = 14, right = style.width - left
         let headline = style.teHeadlineBaseline
-        let header = headline / 2 + 2
+        let header: CGFloat = headline == 41 ? 22.5 : headline == 55 ? 27.5 : 25
         let medium = font(10, .medium)
         let numbers: [NSFontDescriptor.FeatureKey: Int] = [
             .typeIdentifier: Int(kNumberSpacingType), .selectorIdentifier: Int(kMonospacedNumbersSelector)
@@ -691,6 +691,15 @@ import CryptoKit
             _ = field("plan", value.plan, x: x, baseline: header, width: planEnd - x, colour: style.muted)
         }
         var x = left
+        var basisBaseline = headline + 18
+        func fitReadingTime(_ text: String, face: NSFont, available: CGFloat) -> String {
+            guard let time = value.teLastOK, text.hasSuffix(" · " + time), width(text, face) > available else {
+                return text
+            }
+            _ = field("lastOK", time, x: left, baseline: basisBaseline, width: right - left, colour: style.muted)
+            basisBaseline += 18
+            return String(text.dropLast((" · " + time).count))
+        }
         if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
             let badge = sentence.hasPrefix("! ") || sentence.hasPrefix("? ")
             if badge {
@@ -699,15 +708,21 @@ import CryptoKit
                           colour: .black, align: .center, sign: true)
                 x += 15
             }
-            _ = field("te.conclusion", badge ? String(sentence.dropFirst(2)) : sentence, x: x,
+            let title = badge ? String(sentence.dropFirst(2)) : sentence
+            _ = field("te.conclusion", fitReadingTime(title, face: bold, available: right - x), x: x,
                       baseline: headline, width: right - x, large: true, colour: value.teDimmedHeadline ? style.muted : style.ink)
         }
-        var y = headline + 30
         if let basis = value.rows.first(where: { $0.id == "te.basis" })?.value {
-            let line = field("te.basis", basis, x: left, baseline: headline + 18, width: right - left,
+            let text = fitReadingTime(basis, face: small, available: right - left)
+            let line = field("te.basis", text, x: left, baseline: basisBaseline, width: right - left,
                              colour: style.muted, wraps: value.teWrapBasis)
-            if value.teWrapBasis { y = max(y, line.frame.maxY + 6) }
+            if value.teWrapBasis { basisBaseline = max(basisBaseline, line.frame.maxY - 6) }
+        } else if !value.sourceAndAge.isEmpty, !value.rows.contains(where: { $0.id == "te.conclusion" }) {
+            // A bare community card has no TE sentence. Its original account time belongs on the grey line.
+            _ = field("source", value.sourceAndAge, x: left, baseline: headline + 18, width: right - left,
+                      colour: style.muted)
         }
+        var y = basisBaseline + 12
         func drawBar(_ row: DockCardRow, main: Bool, baseline: CGFloat) {
             let rect = main ? CGRect(x: left, y: baseline, width: 212, height: 7)
                 : CGRect(x: 82, y: baseline - 6, width: 62, height: 4)
@@ -754,7 +769,7 @@ import CryptoKit
                 let amount = row.remainingFraction.map { "\(Int(($0 * 100).rounded()))%" }
                 _ = field(rowID + ".value", row.value.hasSuffix("%") ? amount ?? row.value : row.value,
                           x: 48, baseline: y, width: 34, colour: style.muted)
-                drawBar(row, main: false, baseline: y)
+                if row.remainingFraction != nil { drawBar(row, main: false, baseline: y) }
                 _ = field(rowID + ".detail", row.detail, x: 148, baseline: y, width: 78, colour: style.muted, align: .right)
             } else if row.kind == .notice {
                 if let notice = row.teNotice {

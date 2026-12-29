@@ -549,14 +549,14 @@ private actor JourneyCredentialAgent: CredentialAgent {
         // A reply with one quota per model and no plan-wide window: the card's headline speaks of the model with the
         // least share left, under the name the engine gives it (#3206).
         let perModelOnly = route.perModelOnly
-        var leastName = "", leastLeft = 0
+        var leastName = "", leastLeft = 0, leastID = ""
         if perModelOnly {
             XCTAssertTrue(shown.member.account.windows.allSatisfy { $0.modelScope != nil },
                           name + " is expected to read per-model windows only")
             let least = try XCTUnwrap(shown.member.account.windows
-                .compactMap { window in window.remainingPercent.map { (window.label.en, $0) } }
+                .compactMap { window in window.remainingPercent.map { (window.label.en, $0, window.id) } }
                 .min { $0.1 < $1.1 }, name)
-            (leastName, leastLeft) = (least.0, Int(least.1.rounded()))
+            (leastName, leastLeft, leastID) = (least.0, Int(least.1.rounded()), least.2)
         }
         if step.lastFailure == nil {
             // A current reading says that quota is available or lasts, or, when it is used faster than its window
@@ -569,9 +569,30 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertNotNil(conclusion.range(of: current, options: .regularExpression),
                             name + " must read as a current reading: " + conclusion)
         } else {
-            // The table's facts for a kept reading (card-old): the old number under its window's name, and in the
-            // header the time it was read.
-            if perModelOnly {
+            // card-old names the old value. A failed read that needs action leads with its cause
+            // (card-failed-must-act-kept), with the kept value in the grey legend or a model row.
+            XCTAssertTrue(shown.card.teDimmed, name)
+            XCTAssertTrue(shown.card.stateLabel.isEmpty, name)
+            let plan = shown.card.rows.first { $0.id == "te.basis" }?.value ?? ""
+            let observed = try XCTUnwrap(EngineResetTimestampContract.date(shown.member.account.observedAt), name)
+            let now = Date()
+            XCTAssertGreaterThanOrEqual(now.timeIntervalSince(observed), 11 * 60, name)
+            if !withheld && step.state == "failed-reading-user-must-act" {
+                XCTAssertTrue(conclusion.hasPrefix("? "), name)
+                XCTAssertFalse(plan.isEmpty, name)
+                if step.reading == .signInEnded {
+                    XCTAssertTrue(conclusion.hasPrefix("? Sign-in expired · last ok "), name)
+                }
+                if perModelOnly {
+                    let model = try XCTUnwrap(shown.card.rows.first { $0.id == "quota:" + leastID && $0.kind == .extraQuota }, name)
+                    XCTAssertEqual(model.remainingFraction.map { Int(($0 * 100).rounded()) }, leastLeft, name)
+                } else {
+                    let id = try XCTUnwrap(shown.card.teMainRowID, name)
+                    let row = try XCTUnwrap(shown.card.rows.first { $0.id == id }, name)
+                    let left = try XCTUnwrap(row.remainingFraction, name)
+                    XCTAssertEqual(shown.card.teLegend?.quota, "quota left \(Int((left * 100).rounded()))%", name)
+                }
+            } else if perModelOnly {
                 XCTAssertEqual(conclusion, "\(leastName) was \(leastLeft)%", name)
             } else {
                 let kept = shown.member.account.windows.compactMap { window -> String? in
@@ -591,11 +612,31 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 XCTAssertTrue(kept.contains(conclusion),
                               name + " must show a kept number as old: " + conclusion + " of \(kept)")
             }
-            let plan = shown.card.rows.first { $0.id == "te.basis" }?.value ?? ""
             XCTAssertFalse(plan.contains("resets in"), name + " must give no forecast on an old reading")
-            let age = plan.range(of: "read [0-9]+ min ago", options: .regularExpression).map { String(plan[$0]) } ?? ""
-            let minutes = age.split(separator: " ").compactMap { Int($0) }.first ?? 0
-            XCTAssertGreaterThanOrEqual(minutes, 11, name + " must say when the number was read: " + plan)
+            let time: String
+            if withheld {
+                let age = try XCTUnwrap(StaticDockPreviewHost.teReadingAge(observedAt: observed, now: now, english: true))
+                XCTAssertEqual(plan, age, name)
+                time = age
+            } else {
+                time = "last ok " + TEWidgetTime.lastRead(observed, now: now, chinese: false)
+                XCTAssertTrue(conclusion.hasSuffix(time) || plan.hasSuffix(time), name)
+            }
+            let view = DockCardView(frame: .zero)
+            var style = DockCardStyle()
+            style.width = 240
+            style.teFont = StaticDockPreviewHost.teWidgetFont
+            try view.apply(shown.card, style: style)
+            let fields = view.subviews.compactMap { $0 as? NSTextField }
+            if perModelOnly {
+                let number = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.row.quota:" + leastID + ".value" }, name)
+                XCTAssertEqual(number.stringValue, "\(leastLeft)%", name)
+                XCTAssertEqual(number.textColor, style.muted, name)
+            }
+            let reading = try XCTUnwrap(fields.first { $0.stringValue.contains(time) }, name)
+            XCTAssertFalse(reading.isHidden, name)
+            XCTAssertTrue(view.bounds.contains(reading.frame), name)
+            XCTAssertLessThanOrEqual(reading.attributedStringValue.size().width, reading.bounds.width - 4, name)
         }
         if step.newSignIn == true {
             XCTAssertNotEqual(shown.member.subscriptionRef, before.member.subscriptionRef, name)

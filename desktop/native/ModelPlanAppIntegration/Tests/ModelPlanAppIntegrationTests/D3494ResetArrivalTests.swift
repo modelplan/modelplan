@@ -228,7 +228,11 @@ import ModelPlanEngineStore
         let arrival = try card(app, a, first)
         let known = try XCTUnwrap(app.composition.dock.cardContent(for: a))
         XCTAssertEqual(known.rows.first { $0.id == "te.conclusion" }?.value, "Quota available")
-        XCTAssertEqual(known.rows.first { $0.id == "te.basis" }?.value, "Week: 80% left, 43% of the time left")
+        XCTAssertEqual(known.teMainRowID, "quota:week")
+        XCTAssertEqual(known.teLegend?.quota, "quota left 80%")
+        XCTAssertEqual(known.teLegend?.time, "time left 43%")
+        XCTAssertEqual(known.rows.first { $0.id == "te.basis" }?.value,
+                       TEWidgetCardWords.reset(now.addingTimeInterval(3 * 86_400), now: now, chinese: false))
         XCTAssertEqual(known.rows.first { $0.id == "quota:week" }?.value, "80%")
         XCTAssertEqual(arrival.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(arrival.detail, "This Mac now reads the new weekly period")

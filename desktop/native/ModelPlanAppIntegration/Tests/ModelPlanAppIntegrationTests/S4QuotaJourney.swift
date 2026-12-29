@@ -711,8 +711,11 @@ actor S4RowsClient: EngineClient {
         guard let input=entry.composition.presentedContent.snapshot.inputs.first,
               let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"unknown-facts member/card missing") }
         try require(card.plan.isEmpty && !card.rows.contains{$0.kind == .reserve},"unavailable plan/reserve must stay absent, not become zero or an inferred current value")
-        try require(card.rows.first(where:{$0.kind == .quota})?.value == "--","unknown quota must not become zero fuel")
-        try require(card.rows.first(where:{$0.kind == .quota})?.detail == "","unknown reset time stays blank, never invented (board-3)")
+        // card-failed-must-act-no-reading: without a reading there are no windows, bars or countdowns.
+        try require(card.rows.first?.value == "No quota reading","unknown quota must not become zero fuel")
+        try require(card.teLegend == nil && card.teMainRowID == nil,"unknown quota must have no fuel bar")
+        try require(!card.rows.contains{$0.kind == .quota || $0.kind == .extraQuota || $0.remainingFraction != nil || $0.fillFraction != nil || $0.timeLeftFraction != nil},"unknown reset time stays blank, never invented (board-3)")
+        try require(card.rows.first(where:{$0.id == "te.basis"})?.value == "Not read yet","the card must say that the reading time is missing")
         try require(card.sourceAndAge == "Not read yet","missing reading time must not use rendering time")
         await entry.composition.stop()
     }
