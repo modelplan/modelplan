@@ -924,10 +924,15 @@ test("te-params permits only the three prototype skips without TE_PROTO_DIR", as
   assert.match(missing.stdout, /skipped tests/);
 });
 
-test("a schema change accepts the Deck's Linux-only skip on macOS but refuses missing Swift on Linux", (t) => {
+test("a schema change requires passing Deck checks on both macOS and Linux", (t) => {
   const { dir, git, bin, write, preflight } = cockpitRepo(t);
   const file = "desktop/tests/cockpit/unit/deck-light.test.mjs";
-  symlinkSync(fileURLToPath(new URL("../../" + file, import.meta.url)), join(dir, file));
+  write(file, `import test from 'node:test';
+    test("scene", { skip: process.env.DECK_CHECK === "missing" }, () => {});
+    if (process.env.DECK_CHECK === "skipped") {
+      test("replay on Linux", { skip: "no Swift compiler on this Linux machine; the hosted Mac runs the class" }, () => {});
+    }
+    if (process.env.DECK_CHECK === "failing") test("shader", () => { throw new Error("mismatch"); });`);
   git("add", file);
   git("commit", "-qm", "Deck test");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
@@ -935,19 +940,28 @@ test("a schema change accepts the Deck's Linux-only skip on macOS but refuses mi
   git("add", "schema");
   git("commit", "-qm", "schema only");
   const stamp = join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok");
-  writeFileSync(join(bin, "swift"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const on = (platform) => {
+  const on = (platform, outcome) => {
     const preload = join(bin, "platform.mjs");
     writeFileSync(preload, `Object.defineProperty(process, "platform", { value: "${platform}" });`);
-    return preflight({ NODE_OPTIONS: `--import=${pathToFileURL(preload)}` });
+    return preflight({ NODE_OPTIONS: `--import=${pathToFileURL(preload)}`, DECK_CHECK: outcome });
   };
-  const mac = on("darwin");
-  assert.equal(mac.status, 0, mac.stdout + mac.stderr);
-  assert.ok(existsSync(stamp));
-  const linux = on("linux");
-  assert.notEqual(linux.status, 0);
-  assert.match(linux.stdout, /deck-light\.test\.mjs: skipped tests/);
-  assert.ok(!existsSync(stamp));
+  for (const platform of ["darwin", "linux"]) {
+    const pass = on(platform, "passing");
+    assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+    assert.ok(existsSync(stamp));
+    const skipped = on(platform, "skipped");
+    assert.notEqual(skipped.status, 0);
+    assert.match(skipped.stdout, /deck-light\.test\.mjs: skipped tests/);
+    assert.ok(!existsSync(stamp));
+    const missing = on(platform, "missing");
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stdout, /deck-light\.test\.mjs: no passing tests reported/);
+    assert.ok(!existsSync(stamp));
+    const failing = on(platform, "failing");
+    assert.notEqual(failing.status, 0);
+    assert.match(failing.stdout, /deck-light\.test\.mjs: failed/);
+    assert.ok(!existsSync(stamp));
+  }
 });
 
 test("a timed-out cockpit unit batch restores the official bundle before WebKit and withholds the stamp", (t) => {
