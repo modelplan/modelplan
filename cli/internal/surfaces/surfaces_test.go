@@ -686,6 +686,27 @@ func expiryReply() wire.Surfaces {
 	return BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
 }
 
+func TestGlanceFreshWalletExpiresWhileWaitingForAnAnswer(t *testing.T) {
+	deadline := now.Add(time.Minute)
+	p := project(sub{tool: "deepseek", balance: ptr(42.0), keepUntil: &deadline})
+	timeline := p.Rows[0].Accounts[0].QuotaDisplay
+	if len(timeline) < 2 || timeline[0].State != rows.QuotaStateNormal || timeline[1].State != rows.QuotaStateNone {
+		t.Fatalf("expected a fresh wallet to go straight to none: %+v", timeline)
+	}
+
+	reply := BuildQuery(Input{Projection: p, Now: now, Zone: time.UTC, Params: params()})
+	if got := reply.Glance.Rows[0].Value; got != same("$42.00") {
+		t.Fatalf("balance before expiry = %+v, want $42.00", got)
+	}
+	if len(reply.GlanceExpiries) == 0 || !reply.GlanceExpiries[0].At.Equal(deadline) {
+		t.Fatalf("missing Glance expiry at %s: %+v", deadline, reply.GlanceExpiries)
+	}
+	row := reply.GlanceExpiries[0].Glance.Rows[0]
+	if row.Value != same("—") || strings.Contains(fmt.Sprint(row.Spoken, row.SpokenPlain, row.Tooltip), "$42") {
+		t.Errorf("expired balance still present: %+v", row)
+	}
+}
+
 func walletExpiryInput() Input {
 	kept := wallet
 	kept.age = 23 * hour
