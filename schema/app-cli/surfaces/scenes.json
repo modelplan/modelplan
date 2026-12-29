@@ -3863,6 +3863,509 @@
     }
   },
   "hoverCards": {
+    "arrivalBoth": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "quota left 80%",
+        "zh": "额度剩 80%"
+      },
+      "legendTime": {
+        "en": "time left 100%",
+        "zh": "本周期时间剩 100%"
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 80%",
+        "zh": "Codex · 上次读数 · 80%"
+      },
+      "conclusion": {
+        "en": "Quota available",
+        "zh": "现在有额度可用"
+      },
+      "basis": {
+        "en": "resets in 4h 59m · 15:29",
+        "zh": "4时59分后恢复 · 15:29"
+      },
+      "menuLine": {
+        "en": "Codex · 80% · Reading available",
+        "zh": "Codex · 80% · 已读到用量"
+      },
+      "mainWindowId": "five",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "80%",
+              "zh": "80%"
+            },
+            "detail": {
+              "en": "in 3d",
+              "zh": "3天后"
+            }
+          },
+          "remainingFraction": 0.8,
+          "windowId": "week",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "80",
+            "zh": "80"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 3d",
+            "zh": "3天后"
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "under pace",
+            "zh": "用得比时间慢"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 10,
+            "needle": 0.4286
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        },
+        {
+          "hover": {
+            "name": {
+              "en": "5-hour",
+              "zh": "5时额"
+            },
+            "value": {
+              "en": "80%",
+              "zh": "80%"
+            },
+            "detail": {
+              "en": "in 4h 59m",
+              "zh": "4时59分后"
+            }
+          },
+          "remainingFraction": 0.8,
+          "windowId": "five",
+          "name": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "value": {
+            "en": "80",
+            "zh": "80"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 4h 59m",
+            "zh": "4时59分后"
+          },
+          "period": {
+            "en": "every 5h",
+            "zh": "每 5 小时"
+          },
+          "pace": {
+            "en": "over pace",
+            "zh": "用得比时间快"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 10,
+            "needle": 0.9967
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "arrivalFive": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "quota left 80%",
+        "zh": "额度剩 80%"
+      },
+      "legendTime": {
+        "en": "time left 100%",
+        "zh": "本周期时间剩 100%"
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 80%",
+        "zh": "Codex · 上次读数 · 80%"
+      },
+      "conclusion": {
+        "en": "Quota available",
+        "zh": "现在有额度可用"
+      },
+      "basis": {
+        "en": "resets in 4h 59m · 15:29",
+        "zh": "4时59分后恢复 · 15:29"
+      },
+      "menuLine": {
+        "en": "Codex · 80% · Reading available",
+        "zh": "Codex · 80% · 已读到用量"
+      },
+      "mainWindowId": "five",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "5-hour",
+              "zh": "5时额"
+            },
+            "value": {
+              "en": "80%",
+              "zh": "80%"
+            },
+            "detail": {
+              "en": "in 4h 59m",
+              "zh": "4时59分后"
+            }
+          },
+          "remainingFraction": 0.8,
+          "windowId": "five",
+          "name": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "value": {
+            "en": "80",
+            "zh": "80"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 4h 59m",
+            "zh": "4时59分后"
+          },
+          "period": {
+            "en": "every 5h",
+            "zh": "每 5 小时"
+          },
+          "pace": {
+            "en": "over pace",
+            "zh": "用得比时间快"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 10,
+            "needle": 0.9967
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "arrivalWeek": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "quota left 80%",
+        "zh": "额度剩 80%"
+      },
+      "legendTime": {
+        "en": "time left 43%",
+        "zh": "本周期时间剩 43%"
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 80%",
+        "zh": "Codex · 上次读数 · 80%"
+      },
+      "conclusion": {
+        "en": "Quota available",
+        "zh": "现在有额度可用"
+      },
+      "basis": {
+        "en": "resets in 3d · Fri 10:30",
+        "zh": "3天后恢复 · 五 10:30"
+      },
+      "menuLine": {
+        "en": "Codex · 80% · Reading available",
+        "zh": "Codex · 80% · 已读到用量"
+      },
+      "mainWindowId": "week",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "80%",
+              "zh": "80%"
+            },
+            "detail": {
+              "en": "in 3d",
+              "zh": "3天后"
+            }
+          },
+          "remainingFraction": 0.8,
+          "windowId": "week",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "80",
+            "zh": "80"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 3d",
+            "zh": "3天后"
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "under pace",
+            "zh": "用得比时间慢"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 10,
+            "needle": 0.4286
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "bare:cause:closed:The quota could not be read; the reason is unknown": {
       "heldNote": {
         "en": "Last known reading",
@@ -8668,8 +9171,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -9133,8 +9636,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -9380,8 +9883,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -17470,8 +17973,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -17703,8 +18206,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -17928,13 +18431,104 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [],
       "lastOk": {
         "en": "last ok 04:30",
         "zh": "上次成功 04:30"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "expiredMenu": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Engine expiry reason",
+        "zh": "引擎到期原因"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Engine expiry reason",
+        "zh": "引擎到期原因"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading",
+        "zh": "Codex · 上次读数"
+      },
+      "conclusion": {
+        "en": "No quota reading",
+        "zh": "还没有额度读数"
+      },
+      "basis": {
+        "en": "Engine expiry reason",
+        "zh": "引擎到期原因"
+      },
+      "menuLine": {
+        "en": "Codex · Engine expiry reason",
+        "zh": "Codex · 引擎到期原因"
+      },
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
       },
       "cause": {
         "en": "",
@@ -18020,8 +18614,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -18219,8 +18813,8 @@
         "zh": "$18.46 钱包余额"
       },
       "basis": {
-        "en": "Last known reading · Can't read · last 09:10",
-        "zh": "上次读数 · 读不到 · 上次 09:10"
+        "en": "Last known reading · last 09:10",
+        "zh": "上次读数 · 上次 09:10"
       },
       "menuLine": {
         "en": "DeepSeek API · $18.46 · Can't reach the service",
@@ -18323,8 +18917,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -18471,8 +19065,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -18633,8 +19227,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -20076,8 +20670,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -20224,8 +20818,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -20372,8 +20966,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -20534,8 +21128,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -20694,6 +21288,239 @@
         "zh": ""
       }
     },
+    "overage": {
+      "hoverReserve": {
+        "name": {
+          "en": "Reserve",
+          "zh": "储备"
+        },
+        "value": {
+          "en": "1",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "expires in 1d 6h",
+          "zh": "1天6时后到期"
+        }
+      },
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 0%",
+        "zh": "Codex · 上次读数 · 0%"
+      },
+      "conclusion": {
+        "en": "Overage · resets in 1h",
+        "zh": "超额按量 · 1时后恢复"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Codex · 0% · Reading available",
+        "zh": "Codex · 0% · 已读到用量"
+      },
+      "mainWindowId": "session:18000:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "Pro",
+        "zh": "Pro"
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "100%",
+              "zh": "100%"
+            },
+            "detail": {
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
+            }
+          },
+          "remainingFraction": 1,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "100",
+            "zh": "100"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 2d 10h",
+            "zh": "2天10时后"
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "under pace",
+            "zh": "用得比时间慢"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 12,
+            "needle": 0.3452
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        },
+        {
+          "hover": {
+            "name": {
+              "en": "5-hour",
+              "zh": "5时额"
+            },
+            "value": {
+              "en": "0%",
+              "zh": "0%"
+            },
+            "detail": {
+              "en": "Overage · resets in 1h",
+              "zh": "超额按量 · 1时后恢复"
+            }
+          },
+          "remainingFraction": 0,
+          "windowId": "session:18000:main:main",
+          "name": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "value": {
+            "en": "0",
+            "zh": "0"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "Overage · 1h",
+            "zh": "超额 · 1时后"
+          },
+          "period": {
+            "en": "every 5h",
+            "zh": "每 5 小时"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 0,
+            "needle": 0.2
+          },
+          "tooltip": {
+            "en": "Overage · resets in 1h",
+            "zh": "超额按量 · 1时后恢复"
+          }
+        }
+      ],
+      "reserve": {
+        "name": {
+          "en": "Spare resets",
+          "zh": "可重置"
+        },
+        "value": {
+          "en": "1×",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "exp. Dec 16",
+          "zh": "12月16日到期"
+        }
+      },
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "paidEarly": {
       "hoverReserve": {
         "name": {
@@ -20767,8 +21594,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -21218,8 +22045,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -21458,8 +22285,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -21843,6 +22670,218 @@
         "zh": ""
       }
     },
+    "previewHour": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 0%",
+        "zh": "Codex · 上次读数 · 0%"
+      },
+      "conclusion": {
+        "en": "5-hour used up, back in 1h",
+        "zh": "5时额已用完，1时后恢复"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Codex · 0% · Reading available",
+        "zh": "Codex · 0% · 已读到用量"
+      },
+      "mainWindowId": "session:18000:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "42%",
+              "zh": "42%"
+            },
+            "detail": {
+              "en": "in 2d 9h",
+              "zh": "2天9时后"
+            }
+          },
+          "remainingFraction": 0.42,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "42",
+            "zh": "42"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 2d 9h",
+            "zh": "2天9时后"
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "under pace",
+            "zh": "用得比时间慢"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 6,
+            "needle": 0.3393
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        },
+        {
+          "hover": {
+            "name": {
+              "en": "5-hour",
+              "zh": "5时额"
+            },
+            "value": {
+              "en": "used",
+              "zh": "用完"
+            },
+            "detail": {
+              "en": "in 1h",
+              "zh": "1时后"
+            }
+          },
+          "second": {
+            "kind": "usedUp",
+            "text": {
+              "en": "used up",
+              "zh": "已用完"
+            }
+          },
+          "remainingFraction": 0,
+          "windowId": "session:18000:main:main",
+          "name": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "value": {
+            "en": "Used",
+            "zh": "用完"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "back in 1h",
+            "zh": "1时后恢复"
+          },
+          "period": {
+            "en": "every 5h",
+            "zh": "每 5 小时"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "detail",
+          "bar": {
+            "lit": 0,
+            "needle": 0.2
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "previewUnknown": {
       "heldNote": {
         "en": "",
@@ -22061,6 +23100,97 @@
         "zh": ""
       }
     },
+    "privateMenu": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Engine-only reason",
+        "zh": "引擎原因"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Engine-only reason",
+        "zh": "引擎原因"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Engine-only row · Last reading",
+        "zh": "引擎行 · 上次读数"
+      },
+      "conclusion": {
+        "en": "No quota reading",
+        "zh": "还没有额度读数"
+      },
+      "basis": {
+        "en": "Engine-only reason",
+        "zh": "引擎原因"
+      },
+      "menuLine": {
+        "en": "Engine-only row · Engine-only reason",
+        "zh": "引擎行 · 引擎原因"
+      },
+      "name": {
+        "en": "Engine-only row",
+        "zh": "引擎行"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "reset-on-account": {
       "heldNote": {
         "en": "",
@@ -22120,8 +23250,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -22269,8 +23399,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -22425,8 +23555,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -22581,8 +23711,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -22750,8 +23880,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -22989,8 +24119,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -23236,8 +24366,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -23500,6 +24630,663 @@
         "zh": ""
       }
     },
+    "tableMonthly": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "quota left 60%",
+        "zh": "额度剩 60%"
+      },
+      "legendTime": {
+        "en": "time left 40%",
+        "zh": "本周期时间剩 40%"
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 60%",
+        "zh": "Codex · 上次读数 · 60%"
+      },
+      "conclusion": {
+        "en": "Monthly lasts to its reset",
+        "zh": "月额度够用到下次重置"
+      },
+      "basis": {
+        "en": "resets in 12d · Dec 27 10:30",
+        "zh": "12天后恢复 · 12/27 10:30"
+      },
+      "menuLine": {
+        "en": "Codex · 60% · Reading available",
+        "zh": "Codex · 60% · 已读到用量"
+      },
+      "mainWindowId": "monthly:2592000:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "Pro",
+        "zh": "Pro"
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Monthly",
+              "zh": "月额"
+            },
+            "value": {
+              "en": "60%",
+              "zh": "60%"
+            },
+            "detail": {
+              "en": "in 12d",
+              "zh": "12天后"
+            }
+          },
+          "remainingFraction": 0.6,
+          "windowId": "monthly:2592000:main:main",
+          "name": {
+            "en": "Month",
+            "zh": "月"
+          },
+          "value": {
+            "en": "60",
+            "zh": "60"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 12d",
+            "zh": "12天后"
+          },
+          "period": {
+            "en": "every 30d",
+            "zh": "每 30 天"
+          },
+          "pace": {
+            "en": "under pace",
+            "zh": "用得比时间慢"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 8,
+            "needle": 0.4
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "tableSeveral": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 0%",
+        "zh": "Codex · 上次读数 · 0%"
+      },
+      "conclusion": {
+        "en": "5-hour used up, back in 2h",
+        "zh": "5时额已用完，2时后恢复"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Codex · 0% · Reading available",
+        "zh": "Codex · 0% · 已读到用量"
+      },
+      "mainWindowId": "session:18000:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "Pro",
+        "zh": "Pro"
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "40%",
+              "zh": "40%"
+            },
+            "detail": {
+              "en": "in 4d 6h",
+              "zh": "4天6时后"
+            }
+          },
+          "remainingFraction": 0.4,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "40",
+            "zh": "40"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 4d 6h",
+            "zh": "4天6时后"
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "over pace",
+            "zh": "用得比时间快"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 5,
+            "needle": 0.6071
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        },
+        {
+          "hover": {
+            "name": {
+              "en": "5-hour",
+              "zh": "5时额"
+            },
+            "value": {
+              "en": "used",
+              "zh": "用完"
+            },
+            "detail": {
+              "en": "in 2h",
+              "zh": "2时后"
+            }
+          },
+          "second": {
+            "kind": "usedUp",
+            "text": {
+              "en": "used up",
+              "zh": "已用完"
+            }
+          },
+          "remainingFraction": 0,
+          "windowId": "session:18000:main:main",
+          "name": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "value": {
+            "en": "Used",
+            "zh": "用完"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "back in 2h",
+            "zh": "2时后恢复"
+          },
+          "period": {
+            "en": "every 5h",
+            "zh": "每 5 小时"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "detail",
+          "bar": {
+            "lit": 0,
+            "needle": 0.4
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        },
+        {
+          "hover": {
+            "name": {
+              "en": "Monthly",
+              "zh": "月额"
+            },
+            "value": {
+              "en": "50%",
+              "zh": "50%"
+            },
+            "detail": {
+              "en": "in 12d 1h",
+              "zh": "12天1时后"
+            }
+          },
+          "remainingFraction": 0.5,
+          "windowId": "monthly:2592000:main:main",
+          "name": {
+            "en": "Month",
+            "zh": "月"
+          },
+          "value": {
+            "en": "50",
+            "zh": "50"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 12d 1h",
+            "zh": "12天1时后"
+          },
+          "period": {
+            "en": "every 30d",
+            "zh": "每 30 天"
+          },
+          "pace": {
+            "en": "under pace",
+            "zh": "用得比时间慢"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 6,
+            "needle": 0.4014
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "tableWallet": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "This plan reports no usage percentage; only the balance is shown",
+        "zh": "该订阅不提供用量百分比，只显示余额"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "This plan reports no usage percentage; only the balance is shown",
+        "zh": "该订阅不提供用量百分比，只显示余额"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "DeepSeek API · Last reading",
+        "zh": "DeepSeek API · 上次读数"
+      },
+      "conclusion": {
+        "en": "$12.50 Wallet balance",
+        "zh": "$12.50 钱包余额"
+      },
+      "basis": {
+        "en": "Pay as you go · No reset",
+        "zh": "按量付费 · 没有重置"
+      },
+      "menuLine": {
+        "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+        "zh": "DeepSeek API · 该订阅不提供用量百分比，只显示余额"
+      },
+      "name": {
+        "en": "DeepSeek API",
+        "zh": "DeepSeek API"
+      },
+      "plan": {
+        "en": "API",
+        "zh": "API"
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "$12.50",
+        "zh": "$12.50"
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "tableWeekly": {
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "quota left 34%",
+        "zh": "额度剩 34%"
+      },
+      "legendTime": {
+        "en": "time left 61%",
+        "zh": "本周期时间剩 61%"
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · 34%",
+        "zh": "Codex · 上次读数 · 34%"
+      },
+      "conclusion": {
+        "en": "Weekly lasts to its reset",
+        "zh": "周额度够用到下次重置"
+      },
+      "basis": {
+        "en": "resets in 4d 6h · Sat 16:30",
+        "zh": "4天6时后恢复 · 六 16:30"
+      },
+      "menuLine": {
+        "en": "Codex · 34% · Reading available",
+        "zh": "Codex · 34% · 已读到用量"
+      },
+      "mainWindowId": "weekly:604800:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "Pro",
+        "zh": "Pro"
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Weekly",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "34%",
+              "zh": "34%"
+            },
+            "detail": {
+              "en": "in 4d 6h",
+              "zh": "4天6时后"
+            }
+          },
+          "remainingFraction": 0.34,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 4d 6h",
+            "zh": "4天6时后"
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "over pace",
+            "zh": "用得比时间快"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 5,
+            "needle": 0.6071
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "tight": {
       "hoverReserve": {
         "name": {
@@ -23573,8 +25360,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -24042,6 +25829,279 @@
         "zh": ""
       }
     },
+    "walletFailed": {
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "errorLastGood",
+      "reason": {
+        "en": "Can't reach the service",
+        "zh": "连不上服务"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Last good reading 1h ago · cause: Can't reach the service",
+        "zh": "上次成功读取：1 小时前 · 原因：连不上服务"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": true,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "DeepSeek API · Last reading",
+        "zh": "DeepSeek API · 上次读数"
+      },
+      "conclusion": {
+        "en": "$12.50 Wallet balance",
+        "zh": "$12.50 钱包余额"
+      },
+      "basis": {
+        "en": "Last known reading · last 09:10",
+        "zh": "上次读数 · 上次 09:10"
+      },
+      "menuLine": {
+        "en": "DeepSeek API · $12.50 · Can't reach the service",
+        "zh": "DeepSeek API · $12.50 · 连不上服务"
+      },
+      "name": {
+        "en": "DeepSeek API",
+        "zh": "DeepSeek API"
+      },
+      "plan": {
+        "en": "API",
+        "zh": "API"
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "last ok 09:10",
+        "zh": "上次成功 09:10"
+      },
+      "cause": {
+        "en": "Can't reach the service",
+        "zh": "连不上服务"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "$12.50",
+        "zh": "$12.50"
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "walletOld": {
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "stale",
+      "reason": {
+        "en": "This plan reports no usage percentage; only the balance is shown",
+        "zh": "该订阅不提供用量百分比，只显示余额"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "This plan reports no usage percentage; only the balance is shown",
+        "zh": "该订阅不提供用量百分比，只显示余额"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": true,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "DeepSeek API · Last reading",
+        "zh": "DeepSeek API · 上次读数"
+      },
+      "conclusion": {
+        "en": "$12.50 Wallet balance",
+        "zh": "$12.50 钱包余额"
+      },
+      "basis": {
+        "en": "Last known reading · read 25 min ago",
+        "zh": "上次读数 · 25 分钟前读到"
+      },
+      "menuLine": {
+        "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+        "zh": "DeepSeek API · 该订阅不提供用量百分比，只显示余额"
+      },
+      "name": {
+        "en": "DeepSeek API",
+        "zh": "DeepSeek API"
+      },
+      "plan": {
+        "en": "API",
+        "zh": "API"
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "last ok 10:05",
+        "zh": "上次成功 10:05"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "$12.50",
+        "zh": "$12.50"
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "walletTen": {
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "stale",
+      "reason": {
+        "en": "This plan reports no usage percentage; only the balance is shown",
+        "zh": "该订阅不提供用量百分比，只显示余额"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "This plan reports no usage percentage; only the balance is shown",
+        "zh": "该订阅不提供用量百分比，只显示余额"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": true,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "DeepSeek API · Last reading",
+        "zh": "DeepSeek API · 上次读数"
+      },
+      "conclusion": {
+        "en": "$12.50 Wallet balance",
+        "zh": "$12.50 钱包余额"
+      },
+      "basis": {
+        "en": "Last known reading · read 10 min ago",
+        "zh": "上次读数 · 10 分钟前读到"
+      },
+      "menuLine": {
+        "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+        "zh": "DeepSeek API · 该订阅不提供用量百分比，只显示余额"
+      },
+      "name": {
+        "en": "DeepSeek API",
+        "zh": "DeepSeek API"
+      },
+      "plan": {
+        "en": "API",
+        "zh": "API"
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "last ok 10:20",
+        "zh": "上次成功 10:20"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "$12.50",
+        "zh": "$12.50"
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "weeklyEarly": {
       "heldNote": {
         "en": "",
@@ -24101,8 +26161,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -24257,8 +26317,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {
@@ -24413,8 +26473,8 @@
         "zh": "Codex"
       },
       "plan": {
-        "en": "Pro 200",
-        "zh": "Pro 200"
+        "en": "Pro",
+        "zh": "Pro"
       },
       "windows": [
         {

@@ -109,7 +109,8 @@ import ModelPlanWire
         var row = try XCTUnwrap(base.snapshot.presentationRows["member"])
         let empty = try RowsText(en: "", zh: "")
         let menu = try RowsText(en: "Synthetic · 75% · Reading available", zh: "合成 · 75% · 已读到用量")
-        let weekly = try WireSurfaceWindow(remainingFraction: 0.75, windowId: "weekly", name: empty, value: empty,
+        let hover = try WireSurfaceHoverLine(name: empty, value: menu, detail: empty)
+        let weekly = try WireSurfaceWindow(hover: hover, remainingFraction: 0.75, windowId: "weekly", name: empty, value: empty,
             unit: empty, detail: empty, period: empty, pace: empty, paceBasis: empty, mark: .none, emphasis: .value)
         row.surfaceCard = try WireSurfaceCard(heldNote: empty, readingState: "ok", reason: empty, guidance: empty, actionLabel: empty,
             keptReason: empty, legendQuota: empty, legendTime: empty, stateLabel: empty, dimmed: false,
@@ -235,22 +236,22 @@ import ModelPlanWire
         XCTAssertEqual(result.menuStatusLines, ["refreshed"])
     }
 
-    func testUnprovedFreshReadingIsUnavailableAndHasLocalizedNextStep() throws {
+    func testUnprovedFreshReadingWithdrawsTheReasonAndStepWithTheNumber() throws {
         let base = fixture(source: .fresh)
         var input = try XCTUnwrap(base.snapshot.inputs.first)
         input.dataState = .fresh; input.windows[0].remainingPercent = 30
         let row = DockContentRow(input: input, reason: "Reading available", nextStep: "No action")
         let content = DockContent(snapshot: .init(inputs: [input], subscriptions: base.snapshot.subscriptions,
                                                   presentationRows: [input.id: row]))
-        for (language, reason, step) in [("en", "Reading unavailable", "Check Settings"),
-                                         ("zh", "读数不可用", "请检查设置")] {
+        for language in ["en", "zh"] {
             let result = try HostVerifiedWindowAdapter.apply(content, proofs: [], now: now,
                 sourceToken: 1, language: language, sourceIsCurrent: { $0 == 1 })
             let safe = try XCTUnwrap(result.snapshot.inputs.first)
             XCTAssertEqual(safe.dataState, .unavailable)
             XCTAssertNil(try DockInstrumentProjection.evaluate(safe, now: now).remainingPercent)
-            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.reason, reason)
-            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.nextStep, step)
+            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.reason, "")
+            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.nextStep, "")
+            XCTAssertNil(result.snapshot.presentationRows[input.id]?.surfaceCard)
         }
     }
 

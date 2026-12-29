@@ -13,6 +13,19 @@ import ModelPlanEngineStore
 @MainActor struct D3494Scene {
     let now: Date
 
+    /// The two account locators of this fixture are independent of the
+    /// engine's window names. Bind the corresponding finished answers.
+    func supplyCards(_ snapshot: WireRowsSnapshot, to app: EngineDockMenuApplication, picture: String) throws {
+        let card = try teHoverCard(picture)
+        let answers = try snapshot.projection.rows.flatMap { row in
+            try row.accounts.compactMap { account -> WireSurfaceRow? in
+                guard let id = account.subscriptionRef else { return nil }
+                return try teCardRow(card, id: id, tool: row.id)
+            }
+        }
+        app.composition.contentProvider.surfaceRows = { answers }
+    }
+
     func iso(_ offset: TimeInterval) -> String { ISO8601DateFormatter().string(from: now.addingTimeInterval(offset)) }
     func arrived(_ ref: String, at offset: TimeInterval) -> [String: Any] {
         ["subscriptionRef": ref, "state": "arrived", "arrivedAt": iso(offset)]
@@ -150,6 +163,8 @@ import ModelPlanEngineStore
             isolatedResetNotificationLedger: directory.appendingPathComponent("ledger.json"), activateSettings: {})
         let clock = now
         app.composition.currentDate = { clock }
+        let picture = snapshot.projection.rows.first?.accounts.first?.windows.count == 2 ? "arrivalBoth" : "arrivalWeek"
+        try scene.supplyCards(snapshot, to: app, picture: picture)
         if byKind {
             app.composition.setNotificationDelivery { [weak self] kind, episode in self?.sent.append(kind.rawValue + "|" + episode) }
         } else {
@@ -160,7 +175,8 @@ import ModelPlanEngineStore
         return app
     }
 
-    private func read(_ app: EngineDockMenuApplication, _ snapshot: WireRowsSnapshot) async throws {
+    private func read(_ app: EngineDockMenuApplication, _ snapshot: WireRowsSnapshot, picture: String = "arrivalWeek") async throws {
+        try scene.supplyCards(snapshot, to: app, picture: picture)
         let client = try XCTUnwrap(app.composition.client as? S4RowsClient)
         try await client.replaceRows(snapshot)
     }
@@ -250,7 +266,7 @@ import ModelPlanEngineStore
         XCTAssertEqual(try card(app, a, first).detail, "This Mac now reads the new weekly period")
 
         // The weekly reading expires at its reset. The session still has a number.
-        try await read(app, rows([reset], week: (0, -60), fiveHour: true))
+        try await read(app, rows([reset], week: (0, -60), fiveHour: true), picture: "arrivalFive")
         let notice = try card(app, a, first)
         let content = try XCTUnwrap(app.composition.dock.cardContent(for: a))
         XCTAssertNotNil(content.rows.first { $0.id == "quota:five" }?.remainingFraction)

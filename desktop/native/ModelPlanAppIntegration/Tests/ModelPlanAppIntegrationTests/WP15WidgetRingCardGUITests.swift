@@ -41,6 +41,23 @@ import ModelPlanWire
             makeClient: { _, target in WP15Engine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in WP15NoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in WP15NoWindowSurface() }
+        let answers = try zip(members, snapshot.projection.rows).compactMap { member, row -> WireSurfaceRow? in
+            let key: String
+            switch member {
+            case .tight: key = overage ? "overage" : "tight"
+            case .keptRecent, .keptOld, .loading: key = member.rawValue
+            case .keptReset: key = "expired"
+            case .keptNoReset: key = "noReset"
+            case .tightExpiredReserve: key = "expiredReserve"
+            case .unread: return nil
+            }
+            return try teCardRow(teHoverCard(key), id: member.ref, tool: row.id)
+        }
+        app.composition.contentProvider.surfaceRows = { answers }
+        if let main = answers.first {
+            let preview = try teCardRow(teHoverCard("previewHour"), id: main.memberId, tool: main.rowId)
+            app.composition.contentProvider.previewRows = { [preview] }
+        }
         addTeardownBlock { @MainActor in await app.stopLifecycle(); app.composition.dock.close() }
         app.composition.dock.dockView.appearance = appearance
         await app.prepare()
@@ -478,9 +495,9 @@ import ModelPlanWire
         let paidCopy = english ? "Overage · resets in 1h" : "超额按量 · 1时后恢复"
         if overage {
             XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, paidCopy)
-            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, paidCopy)
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.session }?.detail, paidCopy)
         } else {
-            XCTAssertEqual(content.rows.first { $0.kind == .quota }?.detail, english ? "in 2h" : "2时后")
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.session }?.detail, english ? "in 2h" : "2时后")
         }
         var hovered = false
         var opened = false

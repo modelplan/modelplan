@@ -96,6 +96,11 @@ private actor D41Engine: EngineClient {
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in let value = D41Engine(store: target, facts: consent, rows: snapshot); holder.engine = value; return value }, activateSettings: {})
         await app.prepare(); await app.composition.start()
+        if rowState == "failed", let row = snapshot.projection.rows.first, let id = row.accounts.first?.subscriptionRef {
+            let cause = try XCTUnwrap(CauseWords.of(row.id).first { $0.code == code })
+            let answer = try teCardRow(teHoverCard("bare:cause:" + code + ":" + cause.text.en), id: id, tool: row.id)
+            app.composition.contentProvider.surfaceRows = { [answer] }
+        }
         let controller = app.scopeConsentEntry.controller
         for _ in 0..<500 where controller.facts == nil || controller.rowsSummary == nil || (rowState == "fresh" && app.composition.accountMembers.members.isEmpty) { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNotNil(controller.facts)

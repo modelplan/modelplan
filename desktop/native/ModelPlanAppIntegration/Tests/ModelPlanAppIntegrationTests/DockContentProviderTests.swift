@@ -91,7 +91,7 @@ import ModelPlanSettings
         XCTAssertEqual(actual.snapshot.subscriptions.map(\.id), expected.subscriptions.map(\.id))
         XCTAssertEqual(actual.snapshot.readerDiagnostics, expected.readerDiagnostics)
         XCTAssertEqual(actual.snapshot.emptyDiagnostic, expected.emptyDiagnostic)
-        XCTAssertNil(actual.menuStatusLines); XCTAssertNil(actual.emptyText)
+        XCTAssertEqual(actual.menuStatusLines, []); XCTAssertNil(actual.emptyText)
     }
     func testActualHostReadsInjectedContentAndMenuThenClearsWithoutLegacyFallback() async throws {
         _ = NSApplication.shared

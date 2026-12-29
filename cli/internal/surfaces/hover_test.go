@@ -3,6 +3,7 @@ package surfaces
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 		}
 		s.plan = "pro"
 		p := project(s)
+		p.Rows[0].Accounts[0].Plan.Name = &rows.Name{EN: "Pro", ZH: "Pro"}
 		cards[name] = at(p, now).Widget.Rows[0].Card
 	}
 	pair := func(name string, short, long rows.WindowInput) {
@@ -31,6 +33,9 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	session, weekly := five(9, 2*hour), week(42, 58*hour)
 	early := runsOut(session, 40*time.Minute)
 	pair("tight", early, weekly)
+	pair("overage", full(five(0, hour)), week(100, 58*hour))
+	previewHour := project(sub{tool: "codex", windows: []rows.WindowInput{early, weekly}})
+	cards["previewHour"] = at(previewHour, now, func(q *Input) { q.Params.At = in(hour) }).Widget.Rows[0].Card
 	pair("current", session, weekly)
 	pair("spent", early, week(0, 58*hour))
 	pair("spentUnknown", early, noReset(week(0, 58*hour)))
@@ -54,7 +59,45 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	add("noReset", sub{age: 2 * hour, windows: []rows.WindowInput{noReset(five(30, hour))}})
 	add("expiredReserve", sub{windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(-hour)})
 	add("reset-on-account", sub{windows: []rows.WindowInput{week(80, 100*hour)}})
+	add("tableWeekly", sub{windows: []rows.WindowInput{judged(week(34, 102*hour))}})
+	add("tableMonthly", sub{windows: []rows.WindowInput{judged(month(60, 12*day))}})
+	add("tableSeveral", sub{windows: []rows.WindowInput{five(0, 2*hour), week(40, 102*hour), month(50, 289*hour)}})
+	for name, age := range map[string]time.Duration{"tableWallet": time.Minute, "walletTen": 10 * time.Minute, "walletOld": 25 * time.Minute, "walletFailed": 80 * time.Minute} {
+		s := sub{tool: "deepseek", age: age, balance: ptr(12.50), keepUntil: in(day)}
+		if name == "walletFailed" {
+			s.failed = "network"
+		}
+		add(name, s)
+	}
 	add("old-two-plans", sub{age: 30 * time.Minute, windows: []rows.WindowInput{week(34, 100*hour)}})
+	// The reset capture labels the two synthetic windows "week" and "five".
+	// Use those identifiers before projecting the cards.
+	for name, windows := range map[string][]rows.WindowInput{
+		"arrivalWeek": {week(80, 3*day)},
+		"arrivalBoth": {week(80, 3*day), five(80, 5*hour-time.Minute)},
+		"arrivalFive": {five(80, 5*hour-time.Minute)},
+	} {
+		p := project(plan("codex", windows...))
+		a := &p.Rows[0].Accounts[0]
+		for i := range a.Windows {
+			w := &a.Windows[i]
+			id := "week"
+			if w.Role == rows.RoleSession {
+				id = "five"
+			}
+			d := &a.QuotaDisplay[0]
+			if d.LimitingWindowID == w.ID {
+				d.LimitingWindowID = id
+			}
+			for j := range d.Windows {
+				if d.Windows[j].ID == w.ID {
+					d.Windows[j].ID = id
+				}
+			}
+			w.ID = id
+		}
+		cards[name] = at(p, now).Widget.Rows[0].Card
+	}
 	for _, w := range []rows.WindowInput{week(0, 80*time.Minute), five(0, 80*time.Minute)} {
 		add(w.Kind+"Spent", sub{windows: []rows.WindowInput{w}})
 		add(w.Kind+"Unknown", sub{windows: []rows.WindowInput{noReset(w)}})
@@ -79,6 +122,12 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}})
 	empty := &builder{in: Input{Now: now, Zone: time.UTC, Params: params()}}
 	cards["modelsNone"] = empty.card(member{name: same("Models")})
+	// The menu-withdrawal fixture gives its card a distinctive sentence
+	// so retained menu items can be checked after the clear.
+	cards["privateMenu"] = empty.card(member{name: text("引擎行", "Engine-only row"),
+		row: rows.Row{Reason: rows.Reason{Text: text("引擎原因", "Engine-only reason")}}})
+	cards["expiredMenu"] = empty.card(member{name: same("Codex"),
+		row: rows.Row{Reason: rows.Reason{Text: text("引擎到期原因", "Engine expiry reason")}}})
 	cards["loading"] = &wire.SurfaceCard{Name: same("Codex"), ReadingState: "loading", Conclusion: text("正在读取…", "Reading…"), Windows: []wire.SurfaceWindow{}}
 	for name, s := range map[string]sub{
 		"unknown":          {windows: []rows.WindowInput{early, weekly}},
@@ -149,6 +198,33 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	return cards
 }
 
+func TestTwoAccountsOfOneToolKeepTheirOwnReasonInBothLanguages(t *testing.T) {
+	p := project(
+		sub{tool: "codex", age: 2 * hour, windows: []rows.WindowInput{week(34, day)}, failed: "network"},
+		sub{tool: "codex", age: 2 * hour, windows: []rows.WindowInput{week(84, day)}, failed: "login_expired"},
+	)
+	if len(p.Rows) != 1 || len(p.Rows[0].Accounts) != 2 {
+		t.Fatal("expected one provider with two accounts")
+	}
+	s := at(p, now, func(q *Input) {
+		q.Params.Basis = wire.SurfaceBasisUsed
+		q.Params.Order = []string{*p.Rows[0].Accounts[1].SubscriptionRef, *p.Rows[0].Accounts[0].SubscriptionRef}
+	})
+	for i, tile := range s.Widget.Rows {
+		account := p.Rows[0].Accounts[1-i]
+		want := *account.LastFailure.Text
+		other := *p.Rows[0].Accounts[i].LastFailure.Text
+		glance := s.Glance.Rows[i]
+		c := tile.Card
+		if tile.MemberID != *account.SubscriptionRef || glance.MemberID != tile.MemberID ||
+			tile.Reason == nil || *tile.Reason != want || glance.Reason == nil || *glance.Reason != want ||
+			c == nil || c.Reason != want || c.Cause != want || !strings.Contains(c.MenuLine.EN, want.EN) ||
+			!strings.Contains(c.MenuLine.ZH, want.ZH) || strings.Contains(c.MenuLine.EN, other.EN) || strings.Contains(c.MenuLine.ZH, other.ZH) {
+			t.Fatalf("%s: Deck %+v, widget %+v, Glance %+v", tile.MemberID, want, tile, glance)
+		}
+	}
+}
+
 func (b *builder) membersForCause(row rows.Row) member {
 	p := project(sub{tool: "codex", windows: []rows.WindowInput{week(34, day)}, age: 2 * hour, failed: "network"})
 	b.in.Projection = p
@@ -179,6 +255,9 @@ func TestOverflowCardsKeepTheirOwnMenuAndWindow(t *testing.T) {
 }
 
 func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) {
+	// The Deck reads the row and the account's verdict. The two compact
+	// faces may draw a number instead of the sentence, but the reason and
+	// the two languages must still belong to that same account.
 	for _, tc := range []struct {
 		name  string
 		sub   sub
@@ -193,13 +272,47 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 		{"kept", sub{tool: "codex", windows: []rows.WindowInput{week(34, day)}, age: 2 * hour, failed: "network"}, rows.QuotaStateStale, wire.SurfaceTileKept},
 		{"action", sub{tool: "codex", windows: []rows.WindowInput{week(34, day)}, age: 2 * hour, failed: "login_expired"}, rows.QuotaStateFailed, wire.SurfaceTileKept},
 		{"unreadable", sub{tool: "codex", before: true, failed: "login_expired"}, rows.QuotaStateFailed, wire.SurfaceTileUnreadable},
+		{"unreadable permission", sub{tool: "codex", before: true, failed: "file_unreadable"}, rows.QuotaStateFailed, wire.SurfaceTileUnreadable},
+		{"keychain", sub{tool: "claude", before: true, failed: "keychain_denied"}, rows.QuotaStateFailed, wire.SurfaceTileUnreadable},
+		{"no reset", plan("codex", noReset(week(0, day))), rows.QuotaStateUsedUp, wire.SurfaceTileUsedUp},
+		{"daily", plan("codex", window("daily", day, 60, hour)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"monthly", plan("cursor", month(30, 3*day)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"weekly and session", codexOut, rows.QuotaStateUsedUp, wire.SurfaceTileUsedUp},
+		{"model only", plan("antigravity", model("Flash", 80), model("Pro", 20)), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"model spent", plan("antigravity", model("Flash", 80), model("Pro", 0)), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"MCP only", plan("zai", mcp(0, 3*day)), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"MCP beside quota", plan("zai", mcp(0, 3*day), week(60, day)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"wallet", wallet, rows.QuotaStateNormal, wire.SurfaceTileAmount},
+		{"empty wallet", sub{tool: "deepseek", balance: ptr(0.0)}, rows.QuotaStateUsedUp, wire.SurfaceTileAmount},
+		{"old wallet", sub{tool: "deepseek", age: 2 * hour, balance: ptr(18.46), keepUntil: in(day)}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"kept wallet", sub{tool: "deepseek", age: 2 * hour, balance: ptr(18.46), keepUntil: in(day), failed: "network"}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"expired window", sub{tool: "codex", age: 6 * hour, windows: []rows.WindowInput{five(30, -hour)}}, rows.QuotaStateNone, wire.SurfaceTileNothing},
+		{"expired wallet", sub{tool: "deepseek", age: 2 * hour, balance: ptr(18.46), keepUntil: in(-hour)}, rows.QuotaStateNone, wire.SurfaceTileNothing},
+		{"pay as you go", sub{tool: "deepseek", key: true}, rows.QuotaStateNone, wire.SurfaceTileNothing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := project(tc.sub)
-			account := p.Rows[0].Accounts[0]
-			deck := account.QuotaDisplay[0]
 			s := at(p, now)
-			tile, glance := s.Widget.Rows[0], s.Glance.Rows[0]
+			row := p.Rows[0]
+			if tc.name == "pay as you go" {
+				// This existing scene has today's spend beside another
+				// account of the same provider that has a wallet.
+				scene := sceneNamed(t, "spent_today")
+				s = scene.Surfaces
+				row = scene.Projection.Rows[slices.IndexFunc(scene.Projection.Rows, func(r rows.Row) bool {
+					return r.ID == tc.sub.tool
+				})]
+			}
+			account := row.Accounts[0]
+			deck := account.QuotaDisplay[0]
+			find := func(form string, list []wire.SurfaceRow) wire.SurfaceRow {
+				i := slices.IndexFunc(list, func(r wire.SurfaceRow) bool { return r.MemberID == *account.SubscriptionRef })
+				if i < 0 {
+					t.Fatalf("%s: missing %s", form, *account.SubscriptionRef)
+				}
+				return list[i]
+			}
+			tile, glance := find("widget", s.Widget.Rows), find("Glance", s.Glance.Rows)
 			c := tile.Card
 			if deck.State != tc.state || tile.Tile != tc.tile || c == nil || tile.MemberID != glance.MemberID || tile.MemberID != *account.SubscriptionRef {
 				t.Fatalf("Deck %+v, widget %+v, Glance %+v", deck, tile, glance)
@@ -208,20 +321,70 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 			if tc.tile == wire.SurfaceTilePaidUse {
 				main = deck.Cells[1].WindowID
 			}
+			if deck.Headline != nil {
+				main = deck.Headline.WindowID
+			}
+			if tc.name == "MCP only" {
+				main = ""
+			}
 			if c.MainWindowID != main || c.Conclusion.EN == "" || c.Conclusion.ZH == "" {
 				t.Fatalf("card %+v, Deck %+v", c, deck)
 			}
-			reason := p.Rows[0].Reason.Text
+			reason := row.Reason.Text
 			if tc.sub.failed != "" {
 				reason = *account.LastFailure.Text
 				if c.Cause != reason || tile.Speech.NextStep != c.NextStep || glance.Tooltip == nil ||
 					!strings.Contains(glance.Tooltip.EN, reason.EN) || !strings.Contains(glance.Tooltip.ZH, reason.ZH) ||
-					!strings.Contains(c.Conclusion.EN+c.Basis.EN, reason.EN) || !strings.Contains(c.Conclusion.ZH+c.Basis.ZH, reason.ZH) {
+					(c.Balance == (rows.Text{}) && (!strings.Contains(c.Conclusion.EN+c.Basis.EN, reason.EN) || !strings.Contains(c.Conclusion.ZH+c.Basis.ZH, reason.ZH))) {
 					t.Fatalf("failure %+v, card %+v, tooltip %+v", reason, c, glance.Tooltip)
 				}
 			}
+			if tile.Reason == nil || glance.Reason == nil || *tile.Reason != reason || *glance.Reason != reason || c.Reason != reason {
+				t.Fatalf("Deck %+v, widget %+v, Glance %+v, hover %+v", reason, tile.Reason, glance.Reason, c.Reason)
+			}
 			if !strings.Contains(c.MenuLine.EN, reason.EN) || !strings.Contains(c.MenuLine.ZH, reason.ZH) {
 				t.Fatalf("menu %+v, reason %+v", c.MenuLine, reason)
+			}
+		})
+	}
+	// A missing subscription has no menu or card. The first-run Glance can
+	// still explain the consent request, but it has no account to open.
+	for _, tc := range []struct {
+		name    string
+		deck    rows.QuotaState
+		tile    wire.SurfaceTile
+		glance  wire.SurfaceState
+		waiting bool
+	}{
+		{"waiting", rows.QuotaStateConsent, wire.SurfaceTileAdd, wire.SurfaceConsent, true},
+		{"loading", rows.QuotaStateNone, wire.SurfaceTileReading, wire.SurfaceLoading, false},
+		{"nothing_to_show", rows.QuotaStateNone, wire.SurfaceTileAdd, wire.SurfaceEmpty, false},
+		{"all_hidden", rows.QuotaStateNormal, wire.SurfaceTileAdd, wire.SurfaceEmpty, false},
+		{"empty", "", wire.SurfaceTileAdd, wire.SurfaceEmpty, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scene := sceneNamed(t, tc.name)
+			s := scene.Surfaces
+			if s.Glance.State != tc.glance || len(s.Widget.Rows) != 1 || s.Widget.Rows[0].Tile != tc.tile ||
+				s.Widget.Rows[0].Card != nil || len(s.Widget.RestRows) != 0 {
+				t.Fatalf("widget %+v, Glance %+v", s.Widget, s.Glance)
+			}
+			for _, row := range scene.Projection.Rows {
+				timeline := row.QuotaDisplay
+				if len(row.Accounts) != 0 {
+					timeline = row.Accounts[0].QuotaDisplay
+				}
+				if len(timeline) == 0 || timeline[0].State != tc.deck {
+					t.Fatalf("%s: Deck %+v", row.ID, timeline)
+				}
+				i := slices.IndexFunc(s.Glance.Rows, func(r wire.SurfaceRow) bool { return r.RowID == row.ID })
+				if tc.waiting {
+					if i < 0 || s.Glance.Rows[i].Reason == nil || *s.Glance.Rows[i].Reason != row.Reason.Text {
+						t.Fatalf("%s: Deck %+v, Glance %+v", row.ID, row.Reason, s.Glance.Rows)
+					}
+				} else if i >= 0 {
+					t.Fatalf("%s: unexpected Glance row", row.ID)
+				}
 			}
 		})
 	}

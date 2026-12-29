@@ -154,8 +154,8 @@ enum HostVerifiedWindowError: Error, Equatable {
                 !$0.isUnstable && ($0.source == .fresh || $0.source == .stale)
             } ?? false
             let unproved = input.dataState == .unavailable && subscriptions[input.id]?.source == .fresh
-            let reason = unproved ? (language == "en" ? "Reading unavailable" : "读数不可用") : row.reason
-            let nextStep = unproved ? (language == "en" ? "Check Settings" : "请检查设置") : row.nextStep
+            let reason = unproved ? "" : row.reason
+            let nextStep = unproved ? "" : row.nextStep
             rows[input.id] = .init(input: input, reason: reason, nextStep: nextStep,
                 originalObservedAt: admitted ? row.originalObservedAt : nil,
                 plan: admitted ? row.plan : "", sourceName: admitted ? row.sourceName : "",
@@ -175,9 +175,10 @@ enum HostVerifiedWindowError: Error, Equatable {
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
             // A finished line is indivisible. Reject the whole card if any value in it has
             // lost its proof. Matching the member alone would allow a previous account's text.
-            if let card = row.surfaceCard, !unproved, (admitted || card.windows.isEmpty && card.balance.en.isEmpty),
+            if let card = row.surfaceCard, !unproved,
+               (admitted || card.windows.isEmpty && card.balance.en.isEmpty && card.balance.zh.isEmpty),
                card.windows.allSatisfy({ window in
-                   guard let id = window.windowId, shownIDs.contains(id),
+                   guard let id = window.windowId, window.hover != nil, shownIDs.contains(id),
                          let value = input.windows.first(where: { $0.id == id })?.remainingPercent else { return false }
                    return window.remainingFraction == value / 100
                }), card.mainWindowId.map({ shownIDs.contains($0) }) ?? true {

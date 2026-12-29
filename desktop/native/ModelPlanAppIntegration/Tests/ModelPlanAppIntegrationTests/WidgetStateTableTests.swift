@@ -266,9 +266,9 @@ import ModelPlanWire
                 .init(.month, left: 50, resetIn: 1_040_400),
             ])
             let wallet = Sub(name: "Wallet", windows: [], balance: 12.5)
-            for (id, sub) in [("card-current", weekly), ("card-monthly-only", monthly),
-                              ("card-all-windows", several), ("card-prepaid", wallet)] {
-                let scene = try await launch([sub], language: language)
+            for (id, sub, key) in [("card-current", weekly, "tableWeekly"), ("card-monthly-only", monthly, "tableMonthly"),
+                                   ("card-all-windows", several, "tableSeveral"), ("card-prepaid", wallet, "tableWallet")] {
+                let scene = try await launch([sub], language: language, card: key)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 let fields = text(content).components(separatedBy: "\n").map { plain($0) }
                 if id == "card-all-windows" {
@@ -302,8 +302,8 @@ import ModelPlanWire
                 (Sub(name: "Wallet", windows: [], state: "failed", value: "retained", age: 4_800,
                      failure: "network", balance: 12.5), english ? "last 09:20" : "上次 09:20")
             ]
-            for (sub, age) in cases {
-                let scene = try await launch([sub], language: language)
+            for ((sub, age), key) in zip(cases, ["walletTen", "walletOld", "walletFailed"]) {
+                let scene = try await launch([sub], language: language, card: key)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 let heading = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
                 XCTAssertTrue(heading.value.contains("12.50"))
@@ -682,9 +682,11 @@ import ModelPlanWire
     }
 
     /// The table examples and wallet regression vary the readings independently of the shared engine scenes.
-    private func launch(_ subs: [Sub], language: SettingsLanguage) async throws -> Scene {
+    private func launch(_ subs: [Sub], language: SettingsLanguage, card: String) async throws -> Scene {
         let rows = try snapshot(subs)
-        return try await launch("example", rows: rows, finished: nil, language: language, autoHide: false)
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let answer = try teCardRow(teHoverCard(card), id: ref(0), tool: row.id)
+        return try await launch("example", rows: rows, finished: nil, language: language, autoHide: false, supplied: answer)
     }
 
     /// Deliver the projection and the surface together, with the clock shifted to the test instant.
@@ -695,7 +697,7 @@ import ModelPlanWire
     }
 
     private func launch(_ id: String, rows: WireRowsSnapshot, finished: WireSurfaces?,
-                        language: SettingsLanguage, autoHide: Bool) async throws -> Scene {
+                        language: SettingsLanguage, autoHide: Bool, supplied: WireSurfaceRow? = nil) async throws -> Scene {
         let shown = finished?.widget.rows.filter { $0.kind == .subscription }.map(\.memberId) ?? []
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("state-table-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -715,6 +717,7 @@ import ModelPlanWire
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
         addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
         if finished != nil { app.composition.dock.teStatedRowsForChecks = nil }
+        if let supplied { app.composition.contentProvider.surfaceRows = { [supplied] } }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock
         if let finished {

@@ -47,6 +47,15 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		w = m.blocker
 	} else if m.risk() {
 		w = m.forecast
+	} else if w != nil && !m.old() {
+		// A paid window has no hard stop. The card still names its
+		// overage when no other limit will stop the subscription first.
+		for _, candidate := range m.plan() {
+			if candidate.Full && *candidate.RemainingPercent <= 0 {
+				w = candidate
+				break
+			}
+		}
 	}
 	if w != nil {
 		c.MainWindowID = w.ID
@@ -69,7 +78,11 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	if c.Cause != (rows.Text{}) && c.Balance != (rows.Text{}) && failure(m).Code == rows.CodeNetwork {
 		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
-		c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m))
+		age := b.hoverAge(m)
+		if at := m.readTime(); at != nil && b.in.Now.Sub(*at) >= time.Hour {
+			age = wordf("上次 %s", "last %s", b.clock(*at))
+		}
+		c.Basis = joined(" · ", c.HeldNote, age)
 		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause)
 		return
 	}
@@ -156,7 +169,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		gap := rows.EarlyGap(w.ResetsAt.Sub(*m.runsOutAt))
 		c.Conclusion = wordf("! %s预计早用完约 %s", "! %s out ~%s early", hoverName(m, w), gap)
 		c.Basis = wordf("%s后恢复", "Back in %s", b.hoverDuration(w.ResetsAt))
-	case m.overage():
+	case w.Full && *w.RemainingPercent <= 0:
 		c.Conclusion = text("超额按量", "Overage")
 		if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
 			c.Conclusion = wordf("超额按量 · %s后恢复", "Overage · resets in %s", b.hoverDuration(w.ResetsAt))

@@ -2924,6 +2924,8 @@ struct DockHelpInteraction: Equatable {
         let enterLabel = (cardUsesSettings(id) ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction).value(language)
         let dismissLabel = EngineRowsText.contextClose.value(language)
         guard let row = model?.presentationRows[id] else {
+            // An engine-backed tile has no hover content until its own answer arrives.
+            guard !usesTEWidget else { return nil }
             // No presentation row (a bare preview input): the earlier neutral card.
             return try DockCardProjection.content(input: projected, revision: application?.snapshot.revision ?? 0,
                 sourceAndAge: CommunityDockObservation.cardHeaderText(input: projected, snapshot: snapshot, model: model, now: now, language: language),
