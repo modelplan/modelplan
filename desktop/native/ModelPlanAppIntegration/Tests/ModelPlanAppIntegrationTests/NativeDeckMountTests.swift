@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 @testable import ModelPlanCockpitWeb
+import ModelPlanEngineClient
 import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
@@ -80,18 +81,64 @@ import ModelPlanShellInterface
 
 extension NativeDeckMountTests {
     #if MODELPLAN_TEST_ONLY_SPI
-    func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
-        _ = NSApplication.shared
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private func deckBundle(at root: URL) throws -> VerifiedCockpitBundle {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
         let html = Data("<!doctype html><title>deck</title>".utf8)
         try html.write(to: root.appendingPathComponent("index.html"))
         let manifest = try JSONSerialization.data(withJSONObject: [
             "schemaVersion": 1, "edition": "official", "interfaceOnly": true,
             "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
         try manifest.write(to: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+        return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
+    }
+
+    func testColdOpenDrawsSavedDeckFinishOnFirstFrame() async throws {
+        let app = NSApplication.shared
+        let previous = app.appearance
+        defer { app.appearance = previous }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try deckBundle(at: root)
+        let cases: [(CockpitAppearance.Skin, NSAppearance.Name, String)] = [
+            (.teSilver, .darkAqua, "silver"), (.teBlack, .aqua, "black"),
+            (.teSystem, .aqua, "silver"), (.teSystem, .darkAqua, "black")
+        ]
+        for (skin, system, expected) in cases {
+            app.appearance = try XCTUnwrap(NSAppearance(named: system))
+            XCTAssertEqual(app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), system)
+            let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+            let owner = CockpitConsoleOwner(bundle: root, settingsStore: store)
+            // adoptAppearance pins the incoming theme to night even when the saved skin is silver.
+            owner.appearance = .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: skin)
+            let coordinator = EngineCockpitCoordinator { context in
+                let page = owner.makePage(context: context, verified: bundle)
+                page.verificationIgnoreDesktopOcclusion = true
+                return page
+            }
+            let client = RouteClient()
+            defer { withExtendedLifetime(client) { coordinator.close() } }
+            coordinator.bind(client: client)
+            let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
+                                                 floor: .init(storeEpoch: "test", generation: 1), revision: 1)
+            await coordinator.consume(.context(delivery))
+            XCTAssertFalse(coordinator.prewarmEnabled)
+            XCTAssertNil(owner.currentPage)
+            coordinator.open()
+            let window = try XCTUnwrap(owner.currentPage?.window)
+            let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+            // Stay in the open turn, before a page reply can correct a wrongly mounted scene.
+            XCTAssertEqual(deck.metal.scene.theme, expected, "\(skin) under \(system)")
+            if deck.metal.drawCount == 0 { deck.metal.draw() }
+            XCTAssertGreaterThan(deck.metal.drawCount, 0)
+            XCTAssertEqual(deck.metal.scene.theme, expected)
+        }
+    }
+
+    func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try deckBundle(at: root)
         let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full, reduceMotion: false, skin: .teSilver)
         let page = CockpitWindowController(bundle: bundle,
             context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
