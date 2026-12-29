@@ -135,7 +135,8 @@ import ModelPlanInstruments
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
             let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: [locale])
-            _ = try await store.update { $0.showDock = true; $0.dockEdge = .left }
+            // The app shows the Quota Bar only after the first run, and the Help map is admitted only then.
+            _ = try await store.update { $0.showDock = true; $0.dockEdge = .left; $0.onboarding.next(in: .task65) }
             let app = EngineRowsEntry.make(
                 configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
                     applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),

@@ -6,8 +6,8 @@ import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
 @MainActor private final class PlacementConsole: EngineRowsConsoleSurface {
-    var showing = false, detached = false
-    var isVisibleToUser: Bool { showing && ownedWindow?.isMiniaturized != true }
+    var showing = false, detached = false, minimized = false
+    var isVisibleToUser: Bool { showing && !minimized }
     var closeRequests = 0
     var centered: [CGRect?] = [], broughtBack = 0
     var ownedWindow: NSWindow?
@@ -102,18 +102,13 @@ import ModelPlanSettings
             XCTAssertNil(app.applicationDockMenu(application))
             app.showConsole()
             let deck = try XCTUnwrap(console)
-            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 240),
-                                  styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            defer { window.close() }
-            deck.ownedWindow = window
             deck.detached = true
             for attempt in 1...2 {
                 if attempt == 2 {
                     app.showConsole()
-                    window.orderFront(nil)
-                    window.miniaturize(nil)
-                    XCTAssertTrue(window.isMiniaturized)
+                    // Stated by the console: AppKit minimises with an animation a test process may never finish.
+                    deck.minimized = true
+                    XCTAssertTrue(deck.isShowing)
                     XCTAssertFalse(deck.isVisibleToUser)
                 }
                 let menu = try XCTUnwrap(app.applicationDockMenu(application))
