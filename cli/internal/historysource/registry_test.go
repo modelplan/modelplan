@@ -14,6 +14,17 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
+func TestLegacyParserIdentities(t *testing.T) {
+	for parser, want := range map[string]string{
+		"codex-rollout/1": "codex", "claude-transcript/1": "claude-code", "zcode-db/1": "zcode",
+		"": "", "zcode-db/2": "", "native:zai": "", "opencode": "",
+	} {
+		if got := historysource.LegacySource(parser); got != want {
+			t.Errorf("legacy parser %q resolved to %q, want %q", parser, got, want)
+		}
+	}
+}
+
 func TestHistorySourceRegistryCoverage(t *testing.T) {
 	body, err := os.ReadFile("../quota/testdata/history-sources.registry.json")
 	if err != nil {

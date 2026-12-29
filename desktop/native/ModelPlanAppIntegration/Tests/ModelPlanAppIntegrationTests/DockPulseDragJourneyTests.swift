@@ -610,7 +610,7 @@ import ModelPlanShell
         XCTAssertTrue(panel.contentView?.menu === menu, "a translated panel keeps its existing live menu")
     }
 
-    /// D907: a detached widget, carried or resting, has the small shadow pair in a panel that takes no clicks;
+    /// D907: a detached widget, carried or resting, has the shared shadow pair in a panel that takes no clicks;
     /// a docked one has none. Fails before: the floating widget had no shadow.
     func testOnlyADetachedWidgetCastsAShadowAndTheShadowTakesNoClicks() async throws {
         _ = NSApplication.shared
@@ -618,6 +618,7 @@ import ModelPlanShell
         topology.active = [topology.a]
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await store.update { $0.te.appearance = .night }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "detached-shadow", allowedEnvironment: [:]), settingsStore: store,
             createsNativePanels: true, dockEnvironment: topology.read,
@@ -662,13 +663,13 @@ import ModelPlanShell
         let painted = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         XCTAssertEqual(panel.frame.width, painted.width, accuracy: 1, "the widget's own panel stays the body")
         XCTAssertEqual(panel.frame.height, painted.height, accuracy: 1)
-        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -16, dy: -16))
+        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -47, dy: -47))
         let casts = shadow.casts
-        XCTAssertEqual(casts.map(\.shadowOpacity), [0.34, 0.22])
-        XCTAssertEqual(casts.map(\.shadowRadius), [0.8, 3.5])
-        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.6, height: -0.8), CGSize(width: 2.4, height: -3.2)])
-        let body = CGRect(x: 16, y: 16, width: panel.frame.width, height: panel.frame.height)
-        XCTAssertEqual(casts.last?.shadowPath?.boundingBoxOfPath, body.insetBy(dx: 1.5, dy: 1.5))
+        XCTAssertEqual(casts.map(\.shadowOpacity), [0.38, 0.50])
+        XCTAssertEqual(casts.map(\.shadowRadius), [2.5, 13])
+        XCTAssertEqual(casts.map(\.shadowOffset), [CGSize(width: 0.47, height: -1.01), CGSize(width: 3.67, height: -7.92)])
+        let body = CGRect(x: 47, y: 47, width: panel.frame.width, height: panel.frame.height)
+        XCTAssertEqual(casts.last?.shadowPath?.boundingBoxOfPath, body)
         let outside = try XCTUnwrap(shadow.outsideBody.path)
         XCTAssertFalse(outside.contains(CGPoint(x: body.midX, y: body.midY), using: .evenOdd), "nothing under the body")
         XCTAssertTrue(outside.contains(CGPoint(x: body.midX, y: body.minY - 4), using: .evenOdd))

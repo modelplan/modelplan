@@ -456,7 +456,9 @@ func revision(in Input) string {
 		}
 	}
 	if in.Pace != nil {
-		v.Pace, v.PaceOK = &in.Pace.Ledger, in.Pace.OK
+		ledger := in.Pace.Ledger
+		ledger.Days = nil
+		v.Pace, v.PaceOK = &ledger, in.Pace.OK
 	}
 	if in.Digest != nil {
 		v.Publication = in.State.PublicationID
@@ -661,7 +663,7 @@ func starRankings(s *Snapshot, d *digest.Digest, labels bool) {
 // speedOf: the speed mode the harness reports (Claude Code fast mode, Codex service tier).
 func speedOf(h *quota.Harness) string {
 	switch {
-	case h.FastMode != nil && *h.FastMode:
+	case h.IsFast():
 		return "fast"
 	case h.ServiceTier != "" && h.ServiceTier != "default" && h.ServiceTier != "auto":
 		return h.ServiceTier

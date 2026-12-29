@@ -8,6 +8,7 @@ linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
 const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/quota.js');
+const { compare } = await import(src + 'skins/te/overlays/comparison.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
 const { allowsAction } = await import(src + 'skins/te/input.js');
@@ -243,6 +244,49 @@ test('D391 an unbound total counts only when every source without a subscription
   assert.deepEqual(open.levels, ['high']);
 });
 
+test('#3980 All counts admitted unbound use once and labels a recorded level separately from the recommendation', () => {
+  const { feed, rows, window, read } = offeredFeed();
+  const lastObservedAt = '2026-11-04T12:20:00Z';
+  const a = { model: 'own', tokens: 60, effort: 'high', lastObservedAt };
+  const b = { model: 'other', tokens: 100, lastObservedAt };
+  window.subscriptionProjects[0].models = [a, b];
+  window.unboundModels = [{ ...a, tokens: 90 }];
+  window.bindings = [{ source: 'codex', subscriptionRef: null }];
+  feed.details.publication = { publicationId: 'p', models: [] };
+  const all = { scope: 'all', models: [{ model: 'own', tokens: 150 }, { ...b }] };
+  feed.details.effortComparisons = { publicationId: 'p', ladders: [],
+    fallbackLadders: [{ model: 'own', current: '', baseline: { effort: 'medium' },
+      efforts: ['medium', 'high'], targets: [{ effort: 'medium', costRatio: 1 }] }],
+    recent30d: [all, { scope: first, models: [{ model: 'own', tokens: 60 }, b] }] };
+  const order = () => modelKeys(feed, rows, '30d', now, true, true, true).map(key => key.model.id);
+  const { key, levels } = read();
+  const marker = key => compare({ appearance: { locale: 'en' }, text: name => name }, key)
+    .match(/data-now-left="\d+">([^<]*)/)?.[1];
+  assert.deepEqual({ order: order(), levels, current: key.current, base: key.base,
+    marker: marker(key) },
+    { order: ['own', 'other'], levels: ['high'], current: null, base: 'medium', marker: 'Recommended ' });
+  feed.details.sessions = [{ ...session('own', first, 'high', lastObservedAt), state: 'running' }];
+  assert.equal(marker(read().key), 'Recommended ', 'a session alone cannot label the baseline current');
+  const comparisons = feed.details.effortComparisons;
+  comparisons.recent30d[1].models[0].current = { effort: 'high', observedAt: lastObservedAt };
+  comparisons.ladders.push({ model: 'own', current: 'high', efforts: ['medium', 'high'],
+    targets: [{ effort: 'high', costRatio: 1 }] });
+  assert.equal(read().key.base, 'high');
+  assert.equal(marker(read().key), 'now H');
+  // Bracket the total on both sides to catch counting either share twice.
+  for (const tokens of [149, 151]) {
+    b.tokens = tokens;
+    assert.equal(order()[0], tokens < 150 ? 'own' : 'other');
+  }
+  b.tokens = 100;
+  window.bindings.push({ source: 'zcode', subscriptionRef: null });
+  assert.deepEqual(order(), ['other', 'own'], 'a withheld total contributes nothing');
+  window.bindings.pop();
+  feed.projection.rows[1].surfaces = ['dock'];
+  rows.push(row(second));
+  assert.deepEqual(order(), ['own', 'other'], 'the engine All already includes the 90 tokens');
+});
+
 test('D391 off the Dock a key marks the newest level among its own entry and admitted sessions', () => {
   const { feed, read } = offeredFeed();
   const entry = { model: 'own', tokens: 100, current: { effort: 'low', observedAt: '2026-11-04T09:00:00Z' } };
@@ -447,7 +491,7 @@ const mixed = () => {
     account: { subscriptionRef: ref, plan: { id: 'plus' } } }));
   return { data, rows };
 };
-const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false } = {}) => {
+const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false, threeD = false } = {}) => {
   // Names are measured on a canvas; without one the chart estimates their width.
   globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
   const { data, rows } = from;
@@ -455,10 +499,49 @@ const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = fal
   const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: showAll,
     detected: [], modelComparison: comparing, chartModels, models: chartModels.filter(entry => !entry.unused),
     appearance: { locale }, text: id => id };
-  const page = createModelsPage().render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
+  const modelsPage = createModelsPage();
+  if (threeD) modelsPage.onReselect();
+  const page = modelsPage.render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
     modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
   return { ...page, header: page.header('') };
 };
+
+test('#4059 All includes an unread subscription even when its only model loses every comparison', () => {
+  const from = mixed();
+  const { details } = from.data;
+  details.subscriptions[0].reportedModels.push('ClaudeBetter', 'ClaudeCheaper');
+  details.subscriptions[1].reportedModels = ['Other'];
+  details.publication.models.push(offeredModel('Other', 5, 20));
+  const flat = rendered('', { from });
+  assert.equal(marks(flat.top).Other, 'unknown-model');
+  assert.doesNotMatch(flat.top, /Other · Unused/);
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-model-id="Other"/);
+});
+
+test('#4059 3D draws the flat catalogue without a lit key and keeps the history notice', () => {
+  const from = mixed();
+  delete from.data.history;
+  from.data.details.recentSessions = [];
+  const flat = rendered('', { from });
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-view="wireframe"/);
+  assert.match(solid.header, /no local history/);
+  assert.deepEqual([...solid.top.matchAll(/data-model-id="([^"]+)"/g)].map(m => m[1]).sort(), Object.keys(marks(flat.top)).sort());
+  assert.doesNotMatch(solid.top, /Unused/);
+});
+
+test('#4059 3D shows the published levels when history was read and nothing ran', () => {
+  const from = mixed();
+  from.data.details.recentSessions = [];
+  from.data.history.subscriptions.push({ subscriptionRef: second });
+  from.data.history.providerHistory = [];
+  const flat = rendered('', { from });
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-view="wireframe"/);
+  assert.deepEqual([...solid.top.matchAll(/data-model-id="([^"]+)"/g)].map(m => m[1]).sort(), Object.keys(marks(flat.top)).sort());
+  assert.match(solid.top, /Ability ↑ 40 · Cost → ×2\.0 · Speed ↗ 2\.0 tasks\/min/);
+});
 
 test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
   assert.doesNotMatch(rendered('').header, /not used/);

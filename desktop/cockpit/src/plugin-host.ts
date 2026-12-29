@@ -25,6 +25,7 @@
 // data the page rendered, through its own `accept`, unless the host pushes readings for it. A running plugin with
 // `nextDeadline` names its next redraw; the view reports the earliest to the host, whose `tick` redraws it.
 import type {WireCockpitData,WireRow} from '../generated/wire.js';
+import {pluginInputs} from './display/plugin-inputs.js';
 import {PLUGIN_TOKENS,PluginRegistry,screenShortText,type CockpitPlugin,type PluginCell,type PluginContext,type PluginDrawContext,type PluginLocale,type PluginWords} from './plugin-registry.js';
 import {builtinPlugins} from './plugin-builtins.js';
 import {pluginLayout,type LayoutPage,type PluginLayout} from './plugin-layout.js';
@@ -214,8 +215,8 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
   /** Shapes a running plugin's reading from the rendered display data (unless the host feeds it). */
   function derive(id:string):boolean {
     const plugin=registry.get(id);
-    if(!plugin?.derive||!shown||hostFed.has(id)||!running.has(id))return false;
-    const data=shown;let raw:unknown,ok=false;guard(()=>{raw=plugin.derive!(data,now);ok=true;},undefined);
+    if(plugin?.inputKind!=='calendar'||!plugin.derive||!shown||hostFed.has(id)||!running.has(id))return false;
+    const data=shown;let raw:unknown,ok=false;guard(()=>{raw=plugin.derive!(pluginInputs(data,now).calendar,now);ok=true;},undefined);
     return ok&&take(plugin,raw);
   }
   // Sample S4 (#1104 PLG-A2): an open big screen is a surface of its own. With six subscription columns an unpinned
@@ -396,7 +397,7 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
     // Privacy barrier (clear, new view revision, waiting/empty; macrevc-844-2, macrev2-1104-2): readings, per-plugin draw
     // memory and host takeover go with the old view, so a cleared reading never comes back and the next display is shaped
     // afresh. A running plugin is sampled again by the host.
-    clearPlacement(){forget();pending=null;placed.clear();columns.clear();readings.clear();memos.clear();hostFed.clear();closeMenu();closeScreen();reconcile();},
+    clearPlacement(){forget();shown=null;pending=null;placed.clear();columns.clear();readings.clear();memos.clear();hostFed.clear();closeMenu();closeScreen();reconcile();},
     hold(){
       // Called again while the engine rebuilds (focus already dropped): an earlier hold stays until it is used, focus
       // moves elsewhere (focusin) or the plugin is no longer placed.

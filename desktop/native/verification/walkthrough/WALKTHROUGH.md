@@ -86,7 +86,7 @@ and the walk checks its localized Alerts label and that the window has the size 
 walkthrough's own checkout; the Swift tests of that file hold the approved numbers. The Widget top key opens
 the Deck for the guide, subscription selection, Today/7 days/30 days, Usage, Where, Models and Alerts. The walk drags the
 Deck away from the menu bar and back to its original frame and checks Command-A against both accessibility
-selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings. Select Subscriptions, then Manage Subscriptions for a separate window shot.
+selection and the previous Deck crop. The dogfood profiles also scroll the effort knob to an actual preview. Command-comma opens Settings. Select Subscriptions and press Add to capture the available tools in Settings. Press Add again to collapse the list, then Command-W to close Settings.
 
 The synthetic leg ends with `cockpit-widget-raise` (#2097). It drags the Deck off the menu bar, starts a second
 application (`walkthrough_input cover`) and clicks its window, which lies over part of the Deck. The step first requires that
@@ -201,8 +201,8 @@ The synthetic leg also captures a third tile and the exhausted tile. The 13-inch
 ### Keychain leg (#2587)
 
 `keychain.json` is `synthetic.json` plus a Claude Code settings file with no credential file, so on macOS Claude Code's
-sign-in can only be in the Keychain. On its first-run row the `keychain-later` step presses Later: the reader is allowed,
-stays without Keychain access, and nothing reads the Keychain. `walk.readable` lists the readings of the readable
+sign-in can only be in the Keychain. Its first-run row waits for its own consent (`keychain-waits`) and the walk allows
+nothing there, so nothing reads the Keychain. `walk.readable` lists the readings of the readable
 subscriptions. The `readable-tiles` check (after the walk) and `restart-readings` (after quit and relaunch) require a
 widget tile for each, so the unreadable reader may not hide them. A tile without a value says its percentage in its
 label, and an empty window as "used up".

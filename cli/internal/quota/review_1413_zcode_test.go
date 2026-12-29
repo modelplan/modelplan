@@ -254,7 +254,8 @@ func review1413OnlyOwnAccount(t *testing.T, cache, step string, at time.Time) {
 	p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
 	g, ok := p.ReaderAccessGrant("zai")
 	st := loadZaiConfigState(cache)
-	if !ok || st.Good == nil || !zcodeLastResolvedIsGood(cache, g.Generation, st.GoodGeneration) {
+	home, _ := os.UserHomeDir()
+	if !ok || st.Good == nil || !zcodeLastResolvedIsGood(cache, ZCodeLoginDir(home), g.Generation, st.GoodGeneration) {
 		t.Fatalf("%s: windows shown that are not the last resolved account's reading: %+v", step, s)
 	}
 }

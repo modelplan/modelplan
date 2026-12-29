@@ -866,6 +866,33 @@ test('D26: hiding or losing Deck focus releases the comparison before another ha
   }
 });
 
+test('#3663: native frames locate an unmarked current and preview on the model ladder', async ({ page }) => {
+  const { data } = fixture('knob');
+  const model = data.details.publication.models[0];
+  model.efforts = model.efforts.map(level => level.effort === 'max' ? { ...level, effort: 'extra', label: 'extra' } : level);
+  for (const session of data.details.recentSessions) session.effort = 'extra';
+  const { input } = await open(page, { native: true, data: withEffortComparisons(data) });
+  const drag = (phase, tier, ladderIndex) => input({ kind: 'knobDrag', partId: 'knob', pointerGen: 1, mode: 'capCentre', phase,
+    ...(tier ? { tier } : {}), ...(ladderIndex === undefined ? {} : { ladderIndex }) });
+  const frame = await lastFrame(page);
+  expect(frame.recommendedTier).toBe('H');
+  expect(frame.knobLadder).toEqual({ currentIndex: 4, stops: [
+    { tier: 'L', angle: -120 }, { tier: 'M', angle: -60 }, { tier: 'H', angle: 0 },
+    { tier: 'XH', angle: 60 }, { label: 'EXTR', angle: 120 },
+  ] });
+  await drag('began');
+  await drag('changed', 'XH');
+  expect((await lastFrame(page)).previewTier).toBe('XH');
+  await drag('changed', 'UNMARKED', 4);
+  await drag('ended');
+  expect(await lastFrame(page)).toEqual(frame);
+
+  for (const session of data.details.recentSessions) session.effort = 'high';
+  const deck = await open(page, { native: true, data: withEffortComparisons(data) });
+  await deck.input({ kind: 'knobStep', partId: 'knob', tier: 'UNMARKED', ladderIndex: 4 });
+  expect((await lastFrame(page)).knobLadder).toMatchObject({ currentIndex: 2, previewIndex: 4 });
+});
+
 test('a tier the model does not publish is named and refused', async ({ page }) => {
   const { data } = fixture('knob');
   const model = data.details.publication.models[0];
@@ -945,21 +972,17 @@ test('the native page draws its two glasses exactly as the web body does, and no
 test('focus leaves the glass at either end and comes back to the key that opened the tour', async ({ page }) => {
   const { receive, input, keyEvent } = await open(page, { native: true });
   const directive = () => page.evaluate(() => window.frames.at(-1).frame.focus);
-  // Arrow keys walk the subscription keys: the shell owns that focus.
+  // Arrow keys move into the glass and then between its rows.
   await input({ kind: 'focusChanged', partId: 'key-sub-1' });
   await input(keyEvent('ArrowDown'));
-  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'key-sub-2' });
+  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
   await input(keyEvent('ArrowDown'));
-  expect(await directive()).toEqual({ kind: 'focusRequest', partId: 'key-sub-3' });
-  await input({ kind: 'focusChanged', partId: 'key-sub-3' });
+  await expect(page.locator('[data-lcd-key="1"]')).toBeFocused();
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
   expect(await directive()).toBeUndefined();
 
   await input({ kind: 'focusChanged', partId: 'lcd-main' });
-  const stops = await page.evaluate(() => [...document.querySelectorAll('.te-screen button:not(:disabled), .te-screen [tabindex="0"]')].length);
-  for (let step = 0; step < stops; step++) {
-    await page.keyboard.press('Tab');
-    expect(await page.evaluate(() => document.querySelector('.te-screen').contains(document.activeElement))).toBe(true);
-  }
+  await expect(page.locator('.te-screen [tabindex="0"]')).toHaveCount(0);
   await page.keyboard.press('Tab');
   expect(await directive()).toEqual({ kind: 'focusExit', partId: 'lcd-main', direction: 'next' });
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
@@ -1031,17 +1054,19 @@ async function asksFocus(page, act, partId) {
   expect(last.input).toBeUndefined();
 }
 
-test('a key pressed inside the glass moves focus to the hull at once', async ({ page }) => {
+test('a key pressed inside the glass moves focus between rows at once', async ({ page }) => {
   // The web view is first responder, so its keys arrive as DOM events and no input is being answered.
   const { input } = await open(page, { native: true });
   const before = await frameCount(page);
-  await asksFocus(page, () => page.keyboard.press('ArrowDown'), 'key-sub-1');
+  await asksFocus(page, () => page.keyboard.press('ArrowDown'), 'lcd-main');
+  await expect(page.locator('[data-lcd-key="0"]')).toBeFocused();
   expect(await frameCount(page)).toBe(before + 1);
   // The same key as an input is still answered by one frame, which carries the request.
-  await input({ kind: 'focusChanged', partId: 'key-sub-1' });
+  await input({ kind: 'focusChanged', partId: 'lcd-main' });
   expect(await input({ kind: 'key', key: 'ArrowDown', code: 'ArrowDown', modifiers: [], isRepeat: false })).toBe(true);
   expect(await frameCount(page)).toBe(before + 3);
-  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'key-sub-2' });
+  expect((await lastFrame(page)).focus).toEqual({ kind: 'focusRequest', partId: 'lcd-main' });
+  await expect(page.locator('[data-lcd-key="1"]')).toBeFocused();
 });
 
 test('a click inside the glass that moves focus tells the shell at once', async ({ page }) => {

@@ -4,7 +4,7 @@
 # then where install.sh puts it), the plugin's previous copy (~/.cache/modelplan-cli/modelplan,
 # while an update's copy downloads) or Homebrew's (hosts may run hooks with a short PATH). Only
 # executable files count; the first one at least the pinned version wins, else the first one
-# found. The dashboard's findCli (codex/quota.mjs) uses the same order and rules. Shared,
+# found. Shared,
 # identical, by the Claude Code and Codex plugins.
 pin="$(dirname "$0")/../cli-pin.json"
 min=${1:-$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$pin" 2>/dev/null | head -1)}

@@ -19,11 +19,9 @@ The fixture adapter creates one temporary `SettingsStore` shared by the editor a
 | `settings.search` | English/Chinese query and cleared-query membership | Programmatic field/delegate wiring; not typed keyboard proof |
 | `settings.popups` | Local theme/motion/size commits and current popup state | Safe popup selections; not native-menu tracking proof |
 | `settings.alias-cancel` | Draft cancelled without a preference revision/alias change | Native field-editor command path with synthetic text; not real IME |
-| `first-run.structure` | Ready one-page controls, default choices and initial key-chain metadata | Separate bound 0/1/6 fixture variants; no presentation/completion effect |
 | `settings.command-comma.human` | Actual reserved shortcut opens owned Settings/search focus | M0 host plus real keyboard input; calling a target is insufficient |
 | `settings.popup-escape.human` | Actual popup/menu tracking, Escape, unchanged choice and focus return | Real keyboard/pointer plus caller-owned menu/input observation |
 | `settings.ime-cancel.human` | Actual marked input then IME/edit cancellation without save | Already configured Chinese IME and human input; locale/model/setMarkedText are insufficient |
-| `first-run.focus.human` | Actual initial focus and Tab traversal, including disabled controls | Real host first-run route and keyboard |
 | `settings.voiceover.human` | Actual speech/focus/value behavior | Owner-configured VoiceOver and human observations; no OS-feature enablement |
 
 ## Read checkpoints from the same controllers
@@ -36,7 +34,6 @@ let scene = catalog.scenarios[0]
 try catalog.validateRuntimeBindings(bindings, for: scene.id)
 let identity = try catalog.inputIdentity(bindings, for: scene.id)
 let observation = await settingsController.acceptanceCheckpoint()
-// The first-run controller exposes the same read-only method.
 ```
 
 The SPI observes the retained UI and its existing store. It does not reload, save, show, activate, focus, capture or synthesize events. A store read that crosses an editor revision change, or disagrees with the UI revision, returns `consistentRevision == false`. The caller should use its own save barrier and acquire a fresh checkpoint.

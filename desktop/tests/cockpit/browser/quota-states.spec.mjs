@@ -4,8 +4,10 @@
 // (test.fail) naming the pull request that changes the code. No pictures. Fixed clock, synthetic subscriptions only.
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, openSubscriptions, panelTool, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
+import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -113,6 +115,26 @@ const runOut = { codex: { week: FRI_1530 } };
 /** Both windows used up: the five hours return in two hours, the week on Thursday. */
 const usedUp = () => sub('codex', { windows: [win('five', { left: 0, reset: HOURS_2 }), win('week', { left: 0, reset: THU_1242 })] });
 const wallet = { api: true, windows: [], credits: { balance: 12.5, currency: 'CNY' } };
+
+// The note fills its column. Measure the text itself for the gap to the next column.
+function textBounds(node) {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  return range.getBoundingClientRect().toJSON();
+}
+
+async function checkSpendAlignment(row, locale) {
+  const [, billing, reset] = words('prepaid-balance', locale);
+  const note = row.locator('.te-home-usage-value small');
+  await expect(note).toHaveText(reset);
+  await expect(note).toHaveAttribute('title', billing + ' · ' + reset);
+  const amount = row.locator('.te-home-usage-value b');
+  const model = row.locator('.te-home-usage-detail .te-home-line-one');
+  const detail = row.locator('.te-home-usage-detail .te-home-line-two');
+  expect((await note.boundingBox()).x).toBe((await amount.boundingBox()).x);
+  expect((await detail.boundingBox()).x).toBe((await model.boundingBox()).x);
+  expect(await detail.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+}
 const zcode = () => sub('zai', { ref: '0000000000000039' });
 /** The nearest reset belongs to the last of six, so the line under the first page is about the second. */
 const six = () => scene(['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity']
@@ -200,8 +222,11 @@ const STATES = {
       // #2501: the table's "today and 7-day usage" are two rows; each opens Usage.
       for (const range of ['today', '7d']) {
         await d.open(one());
-        await d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] button`).click();
+        const row = d.page.locator(`[data-role=quota-home-single-usage][data-range="${range}"]`);
+        await expect(row.locator('.te-lead-mark')).toBeVisible();
+        await row.click();
         await expect(d.page.locator(TITLE)).toContainText(usageWord(d.locale));
+        await expect(d.page.locator('[data-role=te-range-key][aria-pressed=true]')).toHaveAttribute('data-act', range);
       }
     }),
   ],
@@ -645,6 +670,39 @@ const STATES = {
       await d.open(opened(sub('gemini', wallet), { history: true }));
       expect(await d.glass()).not.toMatch(/\$\d/);
     }, both(CHANGE)),
+    check('both spend notes fit beside their Usage links', async d => {
+      await d.page.setViewportSize({ width: 580, height: 528 });
+      await d.open(opened(sub('gemini', wallet), { history: true }));
+      await d.says(words('prepaid-balance', d.locale)[1]);
+      const rows = '[data-role=quota-home-single-usage]';
+      await d.count(rows, 2);
+      for (const row of await d.page.locator(rows).all()) {
+        const note = row.locator('.te-home-usage-value small');
+        await checkSpendAlignment(row, d.locale);
+        const link = row.locator('button[data-act=page1]');
+        await expect(link).toBeVisible();
+        const bounds = await note.evaluate(textBounds);
+        expect(await note.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(bounds.right).toBeLessThan((await link.boundingBox()).x);
+      }
+    }),
+    check('the spend notes leave room for the share and Usage link', async d => {
+      await d.page.setViewportSize({ width: 580, height: 528 });
+      await d.open(scene([sub('gemini', wallet), sub('codex'), sub('claude')], { scope: 'gemini', history: true }));
+      const rows = '[data-role=quota-home-single-usage]';
+      await d.count(rows, 2);
+      for (const row of await d.page.locator(rows).all()) {
+        const detail = row.locator('.te-home-usage-detail small').filter({ has: d.page.locator('button[data-act=page1]') });
+        await expect(detail).toContainText('%');
+        await checkSpendAlignment(row, d.locale);
+        const note = row.locator('.te-home-usage-value small');
+        const label = row.locator('.te-home-window-label small');
+        const labelEnd = (await label.evaluate(textBounds)).right;
+        const bounds = await note.evaluate(textBounds);
+        expect(bounds.x).toBeGreaterThan(labelEnd);
+        expect(bounds.x + bounds.width).toBeLessThan((await detail.boundingBox()).x);
+      }
+    }),
   ],
   'monthly-only': [
     check('the month column alone, over 30 days', async d => {
@@ -694,7 +752,7 @@ const STATES = {
         await expect(legend).toBeVisible();
         await expect(legend).toHaveText(pattern(included));
       }
-    }, full ? both('#3857') : {},
+    },
   )),
   'announced-reset': [
     check('the line with the time', async d => {
@@ -795,7 +853,7 @@ const STATES = {
       const name = d.page.locator(NAMES).first();
       expect(await name.evaluate(e => getComputedStyle(e).textOverflow)).toBe('ellipsis');
       expect(await name.evaluate(e => e.scrollWidth > e.clientWidth)).toBe(true);
-      expect(await d.page.locator(RESETS).evaluateAll(all => all.filter(e => e.scrollWidth > e.clientWidth).length)).toBe(0);
+      expect(await cutLines(d.page.locator(RESETS))).toEqual([]);
       await d.openRow(LONG_NAME);
     }),
   ],
@@ -864,7 +922,7 @@ const EXAMPLES = [
   ['a read that failed at 08:05', 'en', () => scene([sub('codex', { observed: '2026-12-23T08:05:00Z', failure: 'network' })]),
     ["Can't read · 08:05", '75%']],
   ['a read that last worked yesterday', 'zh-CN', () => scene([sub('codex', { observed: '2026-12-22T23:10:00Z', failure: 'network' })]),
-    ['读不到 · 昨天']],
+    ['读不到 · 上次成功 昨天']],
   ['a wallet holding 8 yuan', 'zh-CN', () => scene([sub('gemini', { api: true, windows: [], credits: { balance: 8, currency: 'CNY' } })]),
     ['¥8.00', '钱包余额', '按量付费']],
   ['an exhausted window that is billed, 30 minutes to go', 'zh-CN',
@@ -899,7 +957,10 @@ for (const locale of LOCALES) test(`rule: an old number has its date (${locale})
   const d = deck(page, locale);
   for (const [observed, date] of [[SEEN_0920, /09:20/], ['2026-12-22T23:10:00Z', /yesterday|yday|昨天/i], [SEEN_1218, /12\/18/]]) {
     await d.open(scene([sub('codex', { observed }), sub('claude', { observed, failure: 'network' })]));
-    for (const status of await d.texts(STATUS)) expect(status).toMatch(date);
+    for (const status of await page.locator(STATUS).all()) {
+      await expect(status).toHaveAttribute('title', date);
+      await expect(status).toHaveText(date);
+    }
     await d.open(opened(sub('codex', { observed, failure: 'network' })));
     for (const line of await d.texts(`${LINE} small`)) expect(line).toMatch(date);
   }
@@ -989,18 +1050,65 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
   await expect(page.locator(NAMES)).toHaveCount(total - names.length);
   expect(new Set([...names, ...await d.texts(NAMES)]).size).toBe(total);
 
-  // Three subscriptions, two with local usage: the third says it has none, and the share is of the two.
-  await d.open(scene([sub('codex'), sub('claude'), sub('kimi')], { history: true }));
-  const usage = await d.texts(`${ROWS} [data-role=quota-home-usage]`);
-  const tokens = usage.map(text => text.match(/^([\d.]+) ?M tokens/)?.[1]).filter(Boolean).map(Number);
-  expect(tokens).toHaveLength(2);
-  expect(usage[2]).toContain('No record');
-  await d.openRow();
-  // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
-  // #3192: the sentence names no count; the number is still the share of the two with a reading.
-  const [, share] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of all subscriptions/);
-  expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
+  // Three subscriptions, two with measured usage and one with no record.
+  for (const locale of LOCALES) {
+    const localized = deck(page, locale);
+    await localized.open(scene([sub('codex'), sub('claude'), sub('kimi')], { history: true }));
+    const usage = await localized.texts(`${ROWS} [data-role=quota-home-usage]`);
+    const amount = locale === 'en' ? /^([\d.]+) ?M tokens/ : /^([\d.]+) ?M/;
+    const tokens = usage.map(text => text.match(amount)?.[1]).filter(Boolean).map(Number);
+    expect(tokens).toHaveLength(2);
+    expect(usage[2]).toContain(locale === 'en' ? 'No record' : '没有记录');
+    await localized.openRow();
+    // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
+    const detail = (await localized.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ');
+    const wording = locale === 'en' ? /(\d+)% of measured usage/ : /占已统计用量的 (\d+)%/;
+    expect(detail).toMatch(wording);
+    const [, share] = detail.match(wording);
+    expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
+  }
 });
+
+// #3775: use the same three scenes and finishes as the native Deck captures.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (const locale of LOCALES) {
+  for (const scenario of ['share-no-record', 'share-local-count', 'share-unassigned'])
+  test(`Deck share fits beside Usage (${scenario}, ${finish}, ${locale})`, async ({ page }) => {
+    const data = teEdgeFixture(scenario);
+    const d = deck(page, locale);
+    await d.open({ data, now: edgeClock, theme, range: '7d', scope: 'all', hiddenMembers: [] });
+    await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+    await d.openRow();
+    await page.evaluate(() => document.fonts.ready);
+    for (const range of ['today', '7d']) {
+      const detail = page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] .te-home-usage-detail`);
+      const model = detail.locator('.te-home-line-one');
+      const line = detail.locator('.te-home-line-two');
+      await expect(detail).toBeInViewport({ ratio: 1 });
+      await expect(model).toContainText(locale === 'en' ? 'Top model' : '主力');
+      await expect(line).toContainText(locale === 'en' ? '50% of measured usage' : '占已统计用量的 50%');
+      await expect(line.locator('button')).toHaveText(locale === 'en' ? 'See Usage' : '看「用量」页');
+      const layout = await line.evaluate(node => {
+        const text = document.createRange();
+        text.selectNodeContents(node.firstChild);
+        const share = text.getBoundingClientRect();
+        const link = node.querySelector('button').getBoundingClientRect();
+        const above = node.previousElementSibling.getBoundingClientRect();
+        const cell = node.getBoundingClientRect();
+        const list = node.closest('[data-role=quota-home-window-scroll]').getBoundingClientRect();
+        return {
+          boxes: { share, link, above, cell, list },
+          visible: above.top >= list.top && cell.bottom <= list.bottom,
+          fits: node.scrollWidth <= node.clientWidth && share.left >= cell.left && link.right <= cell.right,
+          // WebKit rounds inline text and button edges independently to fractions of a pixel.
+          oneLine: text.getClientRects().length === 1 && Math.round(share.right) <= Math.round(link.left) &&
+            share.top < link.bottom && link.top < share.bottom,
+          clear: above.bottom <= Math.min(share.top, link.top),
+        };
+      });
+      expect(layout, range + ' ' + JSON.stringify(layout.boxes)).toMatchObject({ visible: true, fits: true, oneLine: true, clear: true });
+    }
+  });
+}
 
 /* ---------- transitions ---------- */
 
@@ -1045,8 +1153,11 @@ for (const locale of LOCALES) test(`transition: a read fails and returns (${loca
     await d.open(make(sub('codex')));
     const before = await facts(page);
     await d.receive('display', { data: make(sub('codex', { failure: 'network' })).data });
-    await d.says('10:39');
+    const status = page.locator(`${STATUS}, .te-home-plan`);
+    await expect(status).toHaveAttribute('title', /10:39/);
+    await expect(status).toContainText('10:39');
     await d.receive('display', { data: make(sub('codex')).data });
+    await expect(status).not.toHaveAttribute('title', /10:39/);
     await expect.poll(() => facts(page)).toEqual(before);
     await d.count('.te-badge, .stale', 0);
   }
@@ -1077,10 +1188,13 @@ for (const locale of LOCALES) test(`transition: midnight (${locale})`, async ({ 
   const now = '2026-12-23T23:59:00Z', night = [win('five', { reset: '2026-12-24T01:00:00Z' }), win('week')];
   await d.open(scene([sub('codex', { observed: '2026-12-23T23:55:00Z', windows: night }),
     sub('claude', { observed: '2026-12-23T23:10:00Z', failure: 'network', windows: night })], { now }));
-  await d.says('23:10', STATUS);
+  const failed = page.locator(STATUS).last();
+  await expect(failed).toHaveAttribute('title', /23:10/);
+  await expect(failed).toContainText('23:10');
   await moveTo(d, '2026-12-24T00:12:00Z');
   // The reading from before midnight is now yesterday's and says so.
-  await expect.poll(async () => (await d.texts(STATUS)).join(' ')).toMatch(/yesterday|yday|昨天/i);
+  await expect(failed).toHaveAttribute('title', /yesterday|昨天/i);
+  await expect(failed).toHaveText(/yesterday|yday|昨天/i);
   expect((await d.texts(STATUS)).join(' ')).not.toContain('23:10');
   expect(await d.texts(VALUES)).toEqual(['75%', '75%', '75%', '75%']);
 });

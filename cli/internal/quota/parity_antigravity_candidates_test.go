@@ -26,7 +26,7 @@ func TestAntigravityTriesEveryCandidateAndSkipsARefusal(t *testing.T) {
 		refused.Store(0)
 		answered.Store(0)
 		got := fetchAntigravityCandidates(context.Background(), nil, order, now, false)
-		if got.Status != "ok" || len(got.Windows) != 2 || refused.Load() != 1 || answered.Load() != 1 {
+		if got.Status != "ok" || len(got.Windows) != 2 || refused.Load() != 1 || answered.Load() != 2 {
 			t.Fatalf("%+v refused=%d answered=%d", got, refused.Load(), answered.Load())
 		}
 	}
@@ -44,7 +44,7 @@ func TestAntigravityLegacyCandidateWithUnownedPeerGetsNoToken(t *testing.T) {
 	b.PID = 102
 	antigravitySocketOwner = func(_ context.Context, s AntigravityServer, _ int) bool { return s.PID == 102 }
 	got := fetchAntigravityCandidates(context.Background(), nil, []AntigravityServer{a, b}, now, false)
-	if got.Status != "ok" || unowned.Load() != 0 || owned.Load() != 1 {
+	if got.Status != "ok" || unowned.Load() != 0 || owned.Load() != 2 {
 		t.Fatalf("%+v unowned=%d owned=%d", got, unowned.Load(), owned.Load())
 	}
 }

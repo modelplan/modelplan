@@ -160,7 +160,8 @@ func (s *RefreshScheduler) withHiddenAccounts(ctx context.Context, paths quota.P
 	})
 }
 
-func (s *RefreshScheduler) hiddenMember(id string) bool {
+// HiddenMember checks the current session's do-not-read list for a snapshot.
+func (s *RefreshScheduler) HiddenMember(id string) bool {
 	excluded, _ := s.exclusions()
 	return excluded[id]
 }

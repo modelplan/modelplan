@@ -7,7 +7,7 @@
 //   build or a test (#3032: resources and fixtures too, not only sources; documents never);
 // - its package is the nearest ancestor directory with a Package.swift;
 // - the classes are every `class X: ... XCTestCase` declared in that package (not in a sub-package), attributes
-//   such as @MainActor allowed, minus NEVER_RUN;
+//   such as @MainActor allowed, minus NEVER_RUN and files bracketed by #if and #endif;
 // - a class list longer than FILTER_MAX runs the whole package minus NEVER_RUN; a package without XCTest classes
 //   only builds its tests.
 // - ModelPlanAppIntegration is the exception (it is ~540 window/GUI-style cases, over the compile Mac's time limit):
@@ -57,7 +57,7 @@ export function testClasses(source) {
 
 // Track the owner at each opening brace. A nested type or method body ends at its own
 // closing brace, so the next method belongs to the enclosing class again.
-function testCases(source) {
+export function testCases(source) {
   // Ignore braces in comments and strings. Leave unsupported syntax in the filter
   // when it could change which declarations the scanner sees.
   if (source.includes('"""') || source.includes('#"')) return null;
@@ -106,6 +106,15 @@ function optInClasses(classes, sources, skips) {
   return [...candidates].filter((c) => seen.has(c));
 }
 
+// The PR build leaves out files bracketed by a build guard. Only the two
+// boundary lines matter, regardless of the directives between them.
+function flaggedFile(source) {
+  const lines = source.replace(/\/\*[\s\S]*?\*\//g, "").split("\n")
+    .map((line) => line.trim()).filter((line) => line && !line.startsWith("//"));
+  return lines[0]?.startsWith("#if ") && lines.at(-1) === "#endif"
+    && !/^#if (?:DEBUG|canImport\((?:Darwin|AppKit)\)|os\(macOS\))$/.test(lines[0]);
+}
+
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
 export function plan(changed, files, read, rocket = {}, affected = isInput,
   // The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
@@ -137,6 +146,7 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
     for (const f of selected) {
       sources.set(f, read(f));
+      if (flaggedFile(sources.get(f))) continue;
       for (const c of testClasses(sources.get(f))) {
         if (!NEVER_RUN.includes(c) && !(limited && frozenClasses.includes(c))) classes.add(c);
       }

@@ -2,14 +2,18 @@
 
 Thanks for helping. [简体中文](#参与贡献)
 
-## Report a data problem
+## Report a problem or suggest an idea
+
+Choose one of the [three public issue forms](https://github.com/modelplan/modelplan/issues/new/choose).
+
+## Wrong data / 数据不对
 
 Prices, quotas, efforts, plan rules and news come from ModelPlan's publication. Its reviewed data is mirrored in [`data/`](data/) (one pull request per change, so the history shows what changed and when), but it is edited upstream: a pull request that edits `data/` cannot be merged, and the next sync would overwrite it. If something is wrong, [open a data problem](https://github.com/modelplan/modelplan/issues/new?template=data-problem.yml) with the page or command, what you saw, what it should be, and a source (an official page is best). The **Report** links on [modelplan.ai](https://modelplan.ai) fill in the page and the item for you.
 
 ## Bugs and ideas
 
-- **Bug:** use the bug template with the client (Skill, CLI, Claude Code plugin, Codex plugin), its version (`modelplan version`, plugin version) and steps to reproduce.
-- **Idea:** describe the decision you were trying to make. ModelPlan's job is to help choose a model, an effort and a plan; ideas that serve that decision fit best.
+- **Something is wrong / 出错了** — Choose the affected area and describe what happened. Include the version and steps to reproduce if available.
+- **Idea / 想法** — Describe the decision you were trying to make about a model, effort or plan and what would help.
 
 ## Pull requests
 
@@ -18,7 +22,7 @@ The clients live here:
 | Directory | Stack | Check locally |
 | --- | --- | --- |
 | `cli/` | Go 1.24 | `cd cli && go vet ./... && go test ./...` |
-| `codex/` | Node.js 22+ (CI runs 22 and 24) | `cd codex && npm ci --ignore-scripts && npm test && npm run build` (commit the rebuilt `server.bundle.mjs`) |
+| `codex/` | POSIX shell, Node.js for tests only | `node --test codex/tests/*.test.mjs` |
 | `skills/model-plan/` | Markdown, Python 3.12 evals | `python -m unittest discover -s skills/model-plan/evals -p 'test_*.py'`; then `node scripts/package-skill.mjs` copies the Skill into both plugins (`--check` in CI) |
 | `claude-code/` | plugin manifest, commands, hooks | edit the Skill in `skills/model-plan/`, not the plugin copy |
 
@@ -75,9 +79,13 @@ By contributing you agree that your contribution is licensed under the [MIT Lice
 
 ## 参与贡献
 
-**数据问题**：价格、额度、档位、套餐规则和新闻都来自 ModelPlan 的公开发布。审核过的数据镜像在 [`data/`](data/)（每次变化一个 PR，历史里能看到改了什么、何时改的），但编辑在上游进行：直接修改 `data/` 的 PR 无法合并，下次同步也会覆盖。发现错误请[报告数据问题](https://github.com/modelplan/modelplan/issues/new?template=data-problem.yml)，写明页面或命令、看到的内容、应该是什么，并附来源（官方页面最好）。modelplan.ai 上的「报错」链接会自动填好页面和条目。
+请从[三个公开问题表单](https://github.com/modelplan/modelplan/issues/new/choose)中选择一个。
 
-**Bug 与想法**：bug 请注明客户端（Skill、命令行、Claude Code 插件、Codex 插件）、版本和复现步骤；想法请说明你当时想做什么决定：用哪个模型、开哪一档、买哪个套餐。
+**Wrong data / 数据不对**：价格、额度、档位、套餐规则和新闻都来自 ModelPlan 的公开发布。审核过的数据镜像在 [`data/`](data/)（每次变化一个 PR，历史里能看到改了什么、何时改的），但编辑在上游进行：直接修改 `data/` 的 PR 无法合并，下次同步也会覆盖。发现错误请[报告数据问题](https://github.com/modelplan/modelplan/issues/new?template=data-problem.yml)，写明页面或命令、看到的内容、应该是什么，并附来源（官方页面最好）。modelplan.ai 上的「报错」链接会自动填好页面和条目。
+
+**Something is wrong / 出错了**：请选择出错位置，描述发生了什么，尽量注明版本和复现步骤。
+
+**Idea / 想法**：请说明你当时想决定用哪个模型、开哪一档或买哪个套餐，以及什么能帮你做决定。
 
 **额度读取适配器**：在 `cli/internal/quota/` 的工具模块实现检测、授权范围、读取、窗口解析和固定错误码，并把路径登记到 `routes.registry.json`。读取受保护数据前检查当前授权。使用 D692 的展示裁决处理失败、重置和切换账号。本机黑匣子可记录路径、阶段、原因码、响应结构和窗口数。为真实刷新入口到卡片添加合成回放，覆盖已有读数后刷新失败。用固定版本的参考应用核对，并在 PR 中说明差异。[读取器接入标准](docs/readers/integration-standard.md) · [黑匣子](docs/readers/blackbox.md)
 

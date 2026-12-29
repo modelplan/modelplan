@@ -23,7 +23,6 @@ public enum CommunityLoginHandling: Equatable, Sendable {
         let enabled: Bool, origin: PulseLoginOrigin
         switch request.intent {
         case .action(.setLoginEnabled(let value)): enabled = value; origin = .explicitUserChoice
-        case .firstRunCompleted(_, .setLoginEnabled(let value)?): enabled = value; origin = .firstRunCompletion
         default: return .unhandled
         }
         guard request.revision == current.revision,

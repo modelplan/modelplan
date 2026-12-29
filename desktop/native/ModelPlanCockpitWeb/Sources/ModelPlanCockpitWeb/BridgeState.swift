@@ -127,6 +127,8 @@ public struct CockpitShellState: Equatable, Sendable {
   public let scope: String
   /// Explicit app selection, including a repeated selection of the same member on a TE page.
   public let scopeRevision: Int?
+  /// The first subscription omitted by Glance, for this explicit All selection.
+  public let glanceOffset: Int?
   /// CKP-SHELL-50: the app's range, sent with the shell so the page has it before its first render.
   public let range: CockpitRange
   /// A native member read is in flight; the Overview refresh waits for it.
@@ -137,9 +139,12 @@ public struct CockpitShellState: Equatable, Sendable {
   public let updateAvailable: Bool
   public let readersOffText: [String: String]?
   public let attached: Bool, forcedClosed: Bool
-  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial, refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil, readersOffText: [String: String]? = nil) {
+  public init(closed: Bool, attached: Bool, forcedClosed: Bool, tier: Tier, scope: String = "all", range: CockpitRange = .initial,
+              refreshing: Bool = false, busy: Bool = false, updateAvailable: Bool = false, scopeRevision: Int? = nil,
+              glanceOffset: Int? = nil, readersOffText: [String: String]? = nil) {
     self.tier = tier; self.scope = scope; self.range = range; self.refreshing = refreshing; self.busy = busy; self.updateAvailable = updateAvailable
     self.scopeRevision = scopeRevision
+    self.glanceOffset = glanceOffset
     self.readersOffText = readersOffText
     self.profile = closed || forcedClosed ? .closed : .open
     self.attached = attached; self.forcedClosed = forcedClosed
@@ -148,6 +153,7 @@ public struct CockpitShellState: Equatable, Sendable {
     var out: [String: Any] = ["profile": profile.rawValue, "attached": attached, "forcedClosed": forcedClosed, "tier": tier.rawValue, "scope": scope, "range": range.rawValue, "refreshing": refreshing, "busy": busy]
     if updateAvailable { out["updateAvailable"] = true }
     if let scopeRevision { out["scopeRevision"] = scopeRevision }
+    if let glanceOffset { out["glanceOffset"] = glanceOffset }
     if let readersOffText { out["readersOffText"] = readersOffText }
     return out
   }
@@ -172,10 +178,8 @@ public struct TEUpdateAlert: Equatable, Sendable {
 public enum CockpitIntent: Equatable, Sendable {
   case historyConsent(String)
   case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
-  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack, openField
+  case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack
   case openHistory(String)
-  /// D63: open the enlarged field focused on the rocket with this published display name (resolved by the host).
-  case openFieldAt(String)
   case scopeSelect(String)
   /// CKP-SHELL-50: the page asks the app for this range (big-screen key or T). The app decides and echoes it in the shell.
   case rangeSelect(CockpitRange)
@@ -306,12 +310,17 @@ enum FlatReply {
       while i < a.count, a[i] == 45 || a[i] == 43 || a[i] == 46 || a[i] == 69 || a[i] == 101 || (48...57).contains(a[i]) { i += 1 }
       guard i > start, i - start <= 32 else { throw CockpitBridgeError.invalidMessage }
     }
-    func nested(_ depth: Int) throws {
-      guard depth <= nestedDepth, i - nestedStart <= nestedBytes else { throw CockpitBridgeError.limit }
+    func nested(_ depth: Int, frame: Bool = false) throws {
+      guard i - nestedStart <= nestedBytes else { throw CockpitBridgeError.limit }
       white()
       guard i < a.count else { throw CockpitBridgeError.invalidMessage }
+      let container = a[i] == 123 || a[i] == 91
+      // frame → knobLadder → stops → stop uses all four containers. Its angle and tier or label are scalars.
+      guard depth <= nestedDepth || (frame && depth == nestedDepth + 1 && !container) else {
+        throw CockpitBridgeError.limit
+      }
       if a[i] == 34 { _ = try string(); return }
-      guard a[i] == 123 || a[i] == 91 else { try scalar(); return }
+      guard container else { try scalar(); return }
       let object = a[i] == 123, close: UInt8 = object ? 125 : 93
       i += 1; white()
       if i < a.count, a[i] == close { i += 1; return }
@@ -327,7 +336,7 @@ enum FlatReply {
           guard i < a.count, a[i] == 58 else { throw CockpitBridgeError.invalidMessage }
           i += 1
         }
-        try nested(depth + 1)
+        try nested(depth + 1, frame: frame)
         white()
         guard i < a.count else { throw CockpitBridgeError.invalidMessage }
         let end = a[i]; i += 1
@@ -355,7 +364,7 @@ enum FlatReply {
         // `frame` (P2-22, `hardwareFrame`): a te-hardware v1 frame; acceptHardwareFrame checks its exact shape.
         let start = i
         nestedStart = i
-        try nested(1)
+        try nested(1, frame: key == "frame")
         guard i - start <= nestedBytes else { throw CockpitBridgeError.limit }
       } else if key == "events", i < a.count, a[i] == 91 {
         // D466 `newsLook {events:[{id,status[,atUnixMs]}]}`: one array of small objects; `accept` checks the exact shape.
@@ -578,19 +587,6 @@ public final class CockpitBridgeState {
     guard ready, !blocked || clearedAwaitingFloor, !disposed, supportsAppearance else { throw CockpitBridgeError.unavailable }
     guard CockpitMemberScopes.isValidKey(shell.scope), scopeMembers.isEmpty || scopeMembers.contains(shell.scope) else { throw CockpitBridgeError.invalidMessage }
     return try envelope("shell", extra: shell.fields)
-  }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection, a public model id (the page's identity bound: 1-128
-  /// characters, no control characters) or nil when it was cleared there. No receipt: the page only shows it.
-  public func setSelection(_ model: String?) throws -> String {
-    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
-    guard model.map(Self.isPublicModelID) ?? true else { throw CockpitBridgeError.invalidMessage }
-    return try envelope("select", extra: ["model": model.map { $0 as Any } ?? NSNull()])
-  }
-  /// Owner 11-19 (#1062): the enlarged field closed (any close path); the page ignores the porthole click that bounces
-  /// off it. No receipt.
-  public func fieldClosed() throws -> String {
-    guard ready, !blocked, supportsAppearance else { throw CockpitBridgeError.unavailable }
-    return try envelope("fieldClosed")
   }
   static func isPublicModelID(_ id: String) -> Bool {
     !id.isEmpty && id.utf16.count <= 128 && !id.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
@@ -988,9 +984,8 @@ public final class CockpitBridgeState {
       if let earlyDisplay, sequence <= earlyDisplay.sequence { throw CockpitBridgeError.invalidMessage }
       let action = m["action"] as? String
       let history = action == "openHistory", scope = action == "scopeSelect" || action == "rangeSelect" || action == "refreshMember" || action == "openSettingsRow" || action == "historyConsent" || action == "deckTape" || action == "teAcknowledgeUpdate", website = action == "openWebsite", ack = action == "cautionAck" || action == "unreadAck" || action == "pinnedModels"
-      let focusedField = action == "openField" && m["key"] != nil
       let running = action == "pluginsRunning", pluginEdit = action == "pluginsEdit", pluginClose = action == "pluginClose", newsLook = action == "newsLook"
-      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope || focusedField ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
+      let extra:Set<String> = action == "deckConsent" ? ["action","key","sources"] : history ? ["action","tool"] : scope ? ["action","key"] : website ? ["action","page","value"] : ack || running ? ["action","ids"] : pluginEdit ? ["action","plugins"] : pluginClose ? ["action","id"] : newsLook ? ["action","events"] : ["action"]
       // A page can stop its plugins or restore the widget's live readings when it loses focus.
       let resetsTape = action == "deckTape" && m["key"] as? String == "now"
       // F05: a blocked page's dismissal is taken without the visibility it was last sent (none is sent during a clear);
@@ -1104,12 +1099,6 @@ public final class CockpitBridgeState {
       case "close": intent = .close
       case "detach": intent = .detach
       case "putBack": intent = .putBack
-      case "openField":
-        if focusedField {
-          guard let key = m["key"] as? String, (1...64).contains(key.count),
-            !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CockpitBridgeError.invalidMessage }
-          intent = .openFieldAt(key)
-        } else { intent = .openField }
       case "openHistory":
         guard let tool = m["tool"] as? String, historyTools.contains(tool),
           earlyDisplay.map({ pending[$0.requestID]?.tools.contains(tool) == true }) ?? true else {

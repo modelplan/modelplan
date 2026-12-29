@@ -104,15 +104,25 @@ func TestGeminiProjectSwitchNeverSplicesOldScope(t *testing.T) {
 					}
 					previous, _ := loadReaderState(p.Cache, "gemini")
 					oldRef := previous.Entries[0].Account.Subscription.Ref
+					var original Report
+					applyManaged(&original, p, "gemini", geminiNow)
+					if len(original.Accounts) != 1 || len(original.Accounts[0].Windows) == 0 {
+						t.Fatal("missing project A quota")
+					}
+					t.Setenv(selector, b)
 					if restart {
 						clearGeminiTransientProjects()
 					}
-					t.Setenv(selector, b)
 					if err := RefreshNative(context.Background(), p, geminiNow.Add(time.Minute)); err != nil {
 						t.Fatal(err)
 					}
 					if len(requests) != 2 {
 						t.Fatal("scope change bypassed floor")
+					}
+					var shown Report
+					applyManaged(&shown, p, "gemini", geminiNow.Add(time.Minute))
+					if len(shown.Accounts) != 0 {
+						t.Error("showed project A quota after switching to B")
 					}
 					if err := RefreshNative(context.Background(), p, geminiNow.Add(5*time.Minute)); err != nil {
 						t.Fatal(err)

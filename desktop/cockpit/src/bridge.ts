@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {withinIdBound} from './caution-ack.js';
-import { definitions, type WireCockpitData, type WireText } from '../generated/wire.js';
+import { definitions, displayMessages, type WireCockpitData, type WireText } from '../generated/wire.js';
 import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareInput } from '../generated/hardware.js';
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
@@ -20,16 +20,14 @@ export type LiveAppearance = Appearance;
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
-export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions';
+export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly glanceOffset?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
   ({readonly type:'appearance'; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} & LiveAppearance) |
   ({readonly type:'shell'} & ShellState) |
   {readonly type:'ignition'; readonly on:boolean} |
-  {readonly type:'select'; readonly model:string|null} |
-  {readonly type:'fieldClosed'} |
   {readonly type:'endFailedPreview'; readonly atUnixMs:string} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (a surface outside the Deck handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
@@ -68,10 +66,6 @@ export interface CockpitView {
   skin?(value:Skin):void;
   /** CKP-SHELL-33 (D178/D186): the host lights every base bell with the amber nozzle glow during a rack put-back or key detach. */
   ignite?(on:boolean):void;
-  /** WP-22 (macrevb-1062-3): the enlarged field's selection, a public model id or null when it was cleared there. */
-  selectModel?(id:string|null):void;
-  /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
-  fieldClosed?():void;
   endFailedPreview?(at:number):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
@@ -100,6 +94,8 @@ export interface CockpitView {
   /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
   /** `reading`: a delivered list that is not idle means a tool reads. The host writes `idle` only when it is true. */
   detected?(tools:readonly DetectedTool[],idle?:boolean,reading?:boolean):void;
+  /** Only bundled presentations implemented by the active skin. Absent means none. */
+  readonly pluginScreens?:readonly string[];
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -112,6 +108,17 @@ const uint=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9][0-9]{0,19})$
 const timestamp=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)&&v.length<=16&&BigInt(v)<=8640000000000000n;
 const same=(a:Context,b:Context)=>a.sessionId===b.sessionId&&a.storeEpoch===b.storeEpoch&&a.generation===b.generation&&a.viewRevision===b.viewRevision;
 let why='none';
+// A newer engine may name a summary outside this catalog. Check the envelope and
+// arguments before omitting that optional hint, then validate the entire display.
+function compatibleDisplay(value:unknown):unknown {
+  if(!record(value)||!record(value.summaryMessage)) return value;
+  const {summaryMessage,...display}=value;
+  const {key}=summaryMessage;
+  if(typeof key!=='string'||!key||Object.hasOwn(displayMessages,key)) return value;
+  const schema=definitions.DisplayMessage;
+  const newer={...schema,properties:{...schema.properties,key:{type:'string'}}};
+  return conforms(summaryMessage,newer,definitions) ? display : value;
+}
 function validData(value:unknown):value is WireCockpitData {
   const bad=(code:string):false=>{why=code;return false;};
   if(!conforms(value,{$ref:'#/$defs/CockpitData'},definitions)) return bad('data.schema');
@@ -153,7 +160,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   // The hidden list also names a tool by its id: the Subscriptions window's Hide for an entry with no member key.
   const validHidden=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&(validScope(k)||typeof k==='string'&&/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(k)))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
-  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','readersOffText'];
+  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','glanceOffset','readersOffText'];
   const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
     (v.range===undefined || isCockpitRange(v.range)) &&
     (v.refreshing===undefined || typeof v.refreshing==='boolean') &&
@@ -162,6 +169,8 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
       [v.readersOffText.en,v.readersOffText.zh].every(text=>typeof text==='string' && text.length>0 && text.length<=256))) &&
     (v.updateAvailable===undefined || typeof v.updateAvailable==='boolean') &&
     (v.scopeRevision===undefined || (typeof v.scopeRevision==='number' && Number.isSafeInteger(v.scopeRevision) && v.scopeRevision>0)) &&
+    (v.glanceOffset===undefined || (v.scope==='all' && v.scopeRevision!==undefined && typeof v.glanceOffset==='number' &&
+      Number.isSafeInteger(v.glanceOffset) && v.glanceOffset>=0)) &&
     (v.profile==='open' || v.profile==='closed') && typeof v.attached==='boolean' &&
     typeof v.forcedClosed==='boolean' && v.tier==='tall' && validScope(v.scope);
   switch(m.type) {
@@ -170,10 +179,16 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'endFailedPreview': if(!keys(['atUnixMs'])||!timestamp(m.atUnixMs)) return no('endFailedPreview.fields'); break;
-    case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
     case 'consentReview': if(!keys(['tool'])||!identity(m.tool)) return no('consentReview.fields'); break;
     case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
-    case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
+    case 'display': {
+      if(!keys(['data']))return no('display.keys');
+      if(quarantined?.(m.data))return no('display.quarantined');
+      const data=compatibleDisplay(m.data);
+      if(!validData(data)){refused?.(m.data);return null;}
+      m.data=data;
+      break;
+    }
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
     case 'hardware': if(!keys(['visible','occluded','key','input'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')||!conforms(m.input,{$ref:'#/$defs/HardwareInput'},hardwareDefinitions)) return no('hardware.fields'); break;
     case 'tick': if(!keys(['nowUnixMs','reason'])||!timestamp(m.nowUnixMs)||!['deadline','show','wake','unlock','clockChange'].includes(m.reason as string)) return no('tick.fields'); break;
@@ -316,7 +331,9 @@ export class CockpitBridge {
         this.hiddenMembers=new Set(m.hiddenMembers??[]);this.scopeMembers=new Set([...this.allScopeMembers].filter(id=>!this.hiddenMembers.has(id)));
         this.sequence=BigInt(m.sequence);this.reportDeadline(m.requestId);return true;
       case 'shell': {
-        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
+        const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),
+          ...(m.glanceOffset!==undefined?{glanceOffset:m.glanceOffset}:{}),
+          ...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
         try {this.view.shell(shell);} catch {return this.no('shell.view');}
         this.shellState=shell;this.sequence=BigInt(m.sequence);return true;
       }
@@ -326,16 +343,9 @@ export class CockpitBridge {
       case 'endFailedPreview':
         try {this.view.endFailedPreview?.(Number(m.atUnixMs));} catch {return this.no('endFailedPreview.view');}
         this.sequence=BigInt(m.sequence);return true;
-      case 'fieldClosed':
-        try {this.view.fieldClosed?.();} catch {return this.no('fieldClosed.view');}
-        this.sequence=BigInt(m.sequence);return true;
       case 'consentReview':
         // #1756: presentation only; a page without the disclosure (or a tool not pending) ignores it.
         try {this.view.consentReview?.(m.tool);} catch {return this.no('consentReview.view');}
-        this.sequence=BigInt(m.sequence);return true;
-      case 'select':
-        // A selection is presentation only: a view that cannot apply it is refused, never an unload.
-        try {this.view.selectModel?.(m.model);} catch {return this.no('select.view');}
         this.sequence=BigInt(m.sequence);return true;
       case 'display':
         if(!this.domReady) return this.no('display.notReady');
@@ -377,7 +387,8 @@ export class CockpitBridge {
         this.sequence=BigInt(m.sequence);return true;
       case 'pluginScreen':
         // Only for a host that negotiated plugins; presentation only, so a screen the page cannot open is refused, never an unload.
-        if(!this.pluginsNegotiated||!this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
+        if(!this.pluginsNegotiated||!this.view.pluginScreens?.includes(m.id)||
+          !this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
         this.sequence=BigInt(m.sequence);return true;
       case 'news':
         // D466: a host that sends the shared news clock also takes the page's first looks (newsLook).
@@ -437,7 +448,7 @@ export class CockpitBridge {
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
+    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
     if (action === 'teAcknowledgeUpdate') {
       if (!tool || !uuid(tool)) return false;
       this.emit('action', this.requestId(), { action, key: tool });
@@ -480,12 +491,6 @@ export class CockpitBridge {
     }
     if(action==='scopeSelect') {
       if(!this.hasDisplay||!tool||tool!=='all'&&!this.scopeMembers.has(tool))return false;
-      this.emit('action',this.requestId(),{action,key:tool});return true;
-    }
-    // D63: a click on a still rocket opens the field focused on it, by the published display name the still and the
-    // publication share. Native resolves the name against the published models and ignores anything else.
-    if(action==='openField'&&tool!==undefined) {
-      if(typeof tool!=='string'||!tool.trim()||tool.length>64)return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
     }
     if(action==='openWebsite') {
