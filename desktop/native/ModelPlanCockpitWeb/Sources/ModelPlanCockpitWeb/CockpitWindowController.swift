@@ -327,7 +327,18 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     self.anchor = anchor
     self.statusScreen = statusScreen
     self.openPoint = openPoint
-    self.appearance = appearance
+    // build() mounts the native Deck before layout or the first appearance update.
+    let theme = Self.displayTheme(appearance, bundle: bundle)
+    self.appearance = theme == appearance.theme ? appearance : CockpitAppearance(
+      theme: theme, locale: appearance.locale, profile: appearance.profile,
+      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency,
+      shutterClosed: appearance.shutterClosed, detached: appearance.detached,
+      redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow,
+      showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent,
+      showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder,
+      hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast,
+      teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff,
+      teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp)
     self.bridge = CockpitBridgeState(context: context)
     super.init(window: nil)
   }
