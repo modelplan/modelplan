@@ -124,7 +124,8 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
     label.classList.toggle('current', index === detent);
     label.classList.toggle('observed', detents[index][2] === key?.current);
-    label.classList.toggle('recommended', !!key?.model.efforts.length && detents[index][2] === key.model.recommended);
+    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended &&
+      key.model.efforts.some(level => level.effort === key.model.recommended && level.ability !== null));
   });
   face.querySelectorAll<HTMLElement>('.te-dial-lamp').forEach(lamp => {
     lamp.classList.toggle('observed', detents.some(([label, , tier]) => label === lamp.dataset.level && tier === key?.current));

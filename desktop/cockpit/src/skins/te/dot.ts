@@ -24,7 +24,7 @@ export const effortMark = (effort?: string | null) => !effort ? '—' :
 
 export function dotMatrix(entry: ModelKey | undefined, effort: string | null, preview: boolean, caption: string, baseCaption: string, marker = '') {
   const levels = entry?.model.efforts ?? [];
-  const star = levels.find(level => level.effort === entry?.model.recommended)?.effort;
+  const star = levels.find(level => level.effort === entry?.model.recommended && level.ability !== null)?.effort;
   const mark = effortMark(effort), recommended = effort !== null && effort === star;
   const count = levels.findIndex(level => level.effort === effort) + 1;
   const current = levels.findIndex(level => level.effort === entry?.current);

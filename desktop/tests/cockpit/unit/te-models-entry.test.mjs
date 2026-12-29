@@ -11,7 +11,7 @@ const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/q
 const { compare } = await import(src + 'skins/te/overlays/comparison.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
-const { allowsAction } = await import(src + 'skins/te/input.js');
+const { act, allowsAction } = await import(src + 'skins/te/input.js');
 
 const now = Date.parse('2026-11-04T12:30:00Z');
 const [first, second] = ['00000000000000b0', '00000000000000b1'];
@@ -526,7 +526,15 @@ test('#4062 both chart views name used models without a point and link only the 
       assert.match(header, /Astra 6\.2/);
       assert.match(header, /Sol 6\.1/);
       assert.ok(lower.includes(message), lower);
-      assert.match(lower, /data-act="chart-model:0"[^>]*>Astra 6\.3/);
+      const link = lower.match(/data-act="(chart-model:\d+)"[^>]*>Astra 6\.3/);
+      assert.ok(link);
+      const chartModels = modelKeys(from.data, from.rows, '30d', now, true, true, true, false, true);
+      const glass = { cloneNode: () => ({}) };
+      const c = { active: true, root: { hasAttribute: () => false }, screenPage: 3, rows: from.rows,
+        pages: { models: { wireframe: threeD } }, chartModels, modelID: 'old', top: glass, lower: glass, refresh() {} };
+      act(c, link[1]);
+      assert.equal(c.pickedModelID, 'CodexUsed');
+      assert.equal(c.modelID, 'CodexUsed');
       assert.doesNotMatch(lower, /comparison-value|te-answer|te-verdict|★/);
       assert.doesNotMatch(top, /data-model-id="(old|other)"/);
       assert.doesNotMatch(rendered('', { from, locale, threeD, lit: 'other' }).lower, /Astra 6\.3/);

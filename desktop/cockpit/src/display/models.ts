@@ -169,7 +169,7 @@ export function publishedModelLookup(details: WireCockpitData['details']) {
   return new Map(publication.map(model => {
     const efforts = model.efforts ?? [];
     // A stale recommendation must never reach the keys, dial, native frame or small display.
-    if (!efforts.some(level => level.ability != null) && model.recommended)
+    if (efforts.every(level => level.ability === null) && model.recommended)
       return [model.id, { ...model, efforts, recommended: '' }];
     return [model.id, model.efforts == null ? { ...model, efforts } : model];
   }));
