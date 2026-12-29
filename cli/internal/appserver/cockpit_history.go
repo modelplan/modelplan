@@ -18,6 +18,16 @@ func CockpitHistoryEnabled(ctx context.Context) bool {
 	return enabled
 }
 
+// CapabilityCockpitDisplayCoverageV1 extends local history with revision and omitted ranking counts.
+const CapabilityCockpitDisplayCoverageV1 = "cockpitDisplayCoverageV1"
+
+type cockpitDisplayCoverageContextKey struct{}
+
+func CockpitDisplayCoverageEnabled(ctx context.Context) bool {
+	enabled, _ := ctx.Value(cockpitDisplayCoverageContextKey{}).(bool)
+	return CockpitHistoryEnabled(ctx) && enabled
+}
+
 // CapabilityCockpitLocalCountsV1 opts into the independent local count projection.
 const CapabilityCockpitLocalCountsV1 = "cockpitLocalCountsV1"
 

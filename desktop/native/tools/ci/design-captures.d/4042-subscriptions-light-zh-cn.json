@@ -2,7 +2,10 @@
   "id": "4042-subscriptions-light-zh-cn",
   "surfaces": [],
   "filter": "DesignCapture4042/testLightChinese",
-  "harnessFiles": ["desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift"],
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift"
+  ],
   "swiftFlags": [],
   "npmBuild": false,
   "outputs": ["subscriptions-light-zh-CN.png"],
