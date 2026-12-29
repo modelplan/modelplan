@@ -428,7 +428,7 @@ extension CommunityCockpitEntryTests {
             XCTAssertNil(close.target)
             window.makeKeyAndOrderFront(nil)
             let deck = try XCTUnwrap(page.deck as? NativeDeckMount)
-            func press(_ key: String, code: UInt16) throws {
+            @MainActor func press(_ key: String, code: UInt16) throws {
                 let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                     timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key,
                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
