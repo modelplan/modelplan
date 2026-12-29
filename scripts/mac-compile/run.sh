@@ -34,7 +34,21 @@ fi
 readonly MAC_COMPILE_PARTITION
 . "$script_dir/seedlib.sh"
 wipe "$LOGS"; mkdir -p "$LOGS" || exit 1
-shared=$(cut -f2 "$PLAN" | sort | uniq -d)
+deck_package=
+if [ "$PHASE" = test ] && [ -n "${MAC_PR_BASE+x}${MAC_PR_PLAN+x}" ]; then
+  # The build's TSV is writable by PR code. Use the fresh Actions input for
+  # both the proof and the rows actually executed.
+  shared=$(cut -f2 <<<"$MAC_PR_PLAN" | sort | uniq -d)
+  exec 4<<<"$MAC_PR_PLAN" || exit 1
+  deck_package=$(node --input-type=module - "$script_dir/pr.mjs" "$SHA" <<'JS'
+    const { hostedDeckPackage } = await import(process.argv[2]);
+    process.stdout.write(hostedDeckPackage(process.env.MAC_PR_BASE, process.argv[3], process.env.MAC_PR_PLAN));
+JS
+  ) || exit 1
+else
+  shared=$(cut -f2 "$PLAN" | sort | uniq -d)
+  exec 4<"$PLAN" || exit 1
+fi
 seed_lock || exit 1
 
 allowed_skips() {
@@ -119,6 +133,13 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
     grep -E "$results" "$tlog"
     grep -vE "$results" "$tlog" | tail -60
     echo "::endgroup::"
+    if [ "$dir" = "$deck_package" ]; then
+      node --input-type=module - "$script_dir/pr.mjs" "$tlog" <<'JS' || trc=1
+        import { readFileSync } from "node:fs";
+        const { checkDeckResults } = await import(process.argv[2]);
+        checkDeckResults(readFileSync(process.argv[3], "utf8"));
+JS
+    fi
     if [ "$mode" = build-tests ]; then
       test="build-tests $([ "$trc" = 0 ] && echo ok || echo fail)"
     else
@@ -147,7 +168,8 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
   built_in="build $build ${build_secs}s; "; [ "$PHASE" != test ] || built_in=
   rows="$rows- \`$dir\`${fl[*]:+ ($flags)}: ${built_in}test $test; row $(( $(date +%s) - row_start ))s$cold"$'\n'
   errors="$errors$(cat "$blog" "$tlog" | grep -E '^[^ :]+:[0-9]+:[0-9]+: error:' | sed "s#^$PWD/##")"$'\n'
-done <"$PLAN"
+done <&4
+exec 4<&-
 
 {
   echo "$([ "$PHASE" = test ] && echo TESTS || echo COMPILE) $([ "$ok" = 1 ] && echo ok || echo fail) @ ${SHA:0:8}"

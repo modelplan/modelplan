@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -82,6 +83,82 @@ fi`);
 }
 
 const skippedCase = "Test Case '-[ModelPlanAppIntegrationTests.Suite testListed]' skipped (0.001 seconds).";
+
+const deckPasses = [
+  "testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner",
+  "testADisplayWithNoRoomOrTheDecksOwnSizeKeepsTheRestLampOnThatAxis",
+  "testADragDuringTheWayKeepsItSmooth",
+  "testAReplayOfADragDrawsAtMostSixtyTimesASecondInStepsOfTwoAndEndsExactly",
+  "testAtRestNothingIsAskedFor",
+  "testBlackNeverGoesBelowItsAngleAndTheMappingHasNoJump",
+  "testCancelChangeOfDisplayAndSwitchingTake300Milliseconds",
+  "testMovesOfLessThanAStepAreNotDrawnUntilTheRelease",
+  "testTheBendOfBlackIsSmooth",
+  "testTheLampStopsAtTheEndOfTheWayAndSoftly",
+  "testTheMappingIsTheApprovedOne",
+  "testTheOpeningPlaceIsTheRestLampOnEveryDisplay",
+].map(name => `Test Case '-[ModelPlanTEShellTests.TEDeckLightTests ${name}]' passed (0.000 seconds)`);
+
+test("#4129: the hosted test step uses the original selection and requires every Deck light outcome", t => {
+  const workflow = fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8");
+  const steps = parseWorkflowYaml(workflow).doc.jobs.build.steps;
+  const step = steps.find(s => s.env?.PHASE === "test");
+  const pkg = "desktop/native/ModelPlanTEShell";
+  const file = `${pkg}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
+  const d = setupTests("filter", 'if [ "$1" = test ]; then cat results; fi');
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
+    { cwd: d, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("commit", "--allow-empty", "-qm", "base");
+  const base = git("rev-parse", "HEAD");
+  fs.mkdirSync(path.dirname(path.join(d, file)), { recursive: true });
+  fs.copyFileSync(new URL(`../../${file}`, import.meta.url), path.join(d, file));
+  git("add", file);
+  git("commit", "-qm", "tests");
+  const inputs = { sha: git("rev-parse", "HEAD"), base: `main:${base}` };
+  const row = (mode, filter) => `${pkg}\tdeck\t${mode}\t${filter}\tNone\t-`;
+  const filtered = row("filter", "ExtraTests|TEDeckLightTests");
+  const other = row("filter", "ExtraTests");
+  const check = (plan, lines, expected, intermediate = plan) => {
+    inputs.plan = plan;
+    const values = Object.fromEntries(Object.entries(step.env).map(([key, value]) =>
+      [key, inputs[value.match(/inputs\.(\w+)/)?.[1]] ?? value]));
+    if (intermediate === null) fs.rmSync(path.join(d, "mac-pr-plan.tsv"), { force: true });
+    else fs.writeFileSync(path.join(d, "mac-pr-plan.tsv"), intermediate);
+    fs.writeFileSync(path.join(d, "results"), lines.join("\n") + "\n");
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.run], {
+      cwd: d, encoding: "utf8", env: env(d, { TRUSTED: path.resolve(path.dirname(runSh), "../.."), SHA: inputs.sha, ...values }),
+    });
+    assert.equal(result.status === 0, expected, result.stdout + result.stderr || result.error?.message);
+  };
+  const [first, ...rest] = deckPasses;
+  const all = [...deckPasses, first, skippedCase, first.replace("testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner", "testExtra")];
+  for (const selection of [filtered, row("skip", "-")]) {
+    check(selection, all, true, null);
+    check(selection, all, true, "");
+    check(selection, all, true, other);
+    for (const lines of [[], [skippedCase], [...rest, rest[0]], [first.split(" (")[0], ...rest],
+      [first.replace("ModelPlanTEShellTests", "Other"), ...rest],
+      [first.replace("TEDeckLightTests", "Other"), ...rest], ...["failed", "skipped"].map(word => [...all, first.replace("passed", word)])]) {
+      check(selection, lines, false);
+    }
+  }
+  for (const invalid of ["", other, row("build-tests", "-"), row("filter", "-")]) check(invalid, all, false);
+  const comparison = inputs.base;
+  inputs.base = `main:${"f".repeat(40)}`;
+  check(filtered, all, false);
+  inputs.base = comparison;
+  inputs.sha = base;
+  check(filtered, all, false);
+  inputs.sha = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(d, file), fs.readFileSync(path.join(d, file), "utf8").replace("testAtRestNothingIsAskedFor", "testReplacement"));
+  check(filtered, all, false);
+  git("restore", file);
+  check(filtered, all, true);
+  assert.equal(step.name, "Tests of the touched packages (Deck light v1)");
+  for (const key of ["plan", "sha", "base"]) assert.ok(Object.values(step.env).includes("$"+"{{ inputs."+key+" }}"));
+});
 
 test("#3970: only a filter with exclusively trusted skipped IDs can pass without a pass", () => {
   const allowed = ["Suite/testListed"];

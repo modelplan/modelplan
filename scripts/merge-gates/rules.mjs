@@ -281,6 +281,28 @@ export function macBuildMatchesBase(job, base) {
   return /^(main|parent):[0-9a-f]{40}$/.test(base) && records.length === 1 && records[0].conclusion === "success"
     && records[0].name === `Mac comparison base ${base}`;
 }
+
+export const DECK_LIGHT_TESTS = "desktop/native/ModelPlanTEShell/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift";
+export const deckLightChanged = paths => paths.includes(DECK_LIGHT_TESTS)
+  || paths.includes("desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEDeckLight.swift");
+
+// The compile status can precede the tests or come from the owner pool. Only the
+// hosted job's own steps can attest to this selection, including on a rerun.
+export function deckLightProof({ run, job }, { repo, number, head, base }) {
+  if (!run || !job || !macPrRunsOf([run], { repo, number, head }).length
+      || !["pull_request", "workflow_dispatch"].includes(run.event)
+      || job.name !== "mac / build" || job.status !== "completed" || job.conclusion !== "success"
+      || job.run_id !== run.id || !Number.isInteger(run.run_attempt)
+      || !Number.isInteger(job.run_attempt) || job.run_attempt < 1 || job.run_attempt > run.run_attempt
+      || !macBuildMatchesBase(job, base)) return false;
+  const merge = job.steps.filter(step => step.name?.startsWith("Merge head "));
+  if (merge.length !== 1 || !/^Merge head [0-9a-f]{40} into base [0-9a-f]{40}$/.test(merge[0].name)
+      || !merge[0].name.startsWith(`Merge head ${head} into base `)) return false;
+  return [MAC_HEAD_CHECK_STEP, `Mac comparison base ${base}`, merge[0].name, "Build", "Tests of the touched packages (Deck light v1)"].every(name => {
+    const steps = job.steps.filter(step => step.name === name);
+    return steps.length === 1 && steps[0].conclusion === "success" && steps[0].status === "completed";
+  });
+}
 // The "mac pr" runs of this pull request at this head, newest first. The run title names both.
 export function macPrRunsOf(runs, { number, head, repo }) {
   return runs.filter((r) => String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && r.head_sha === head && r.head_repository?.full_name === repo
@@ -1725,6 +1747,9 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (built && built.status !== "completed") return res(PENDING, say("waiting for the mac build and tests at this head"), { ...extra, checksInProgress: true });
   if (mac && built && !macBuildMatchesBase(built, macComparison(pr, macBase)))
     return res(PENDING, say("waiting for a mac pr build against the current comparison base; re-run mac pr"), extra);
+  if (mac && deckLightChanged(paths) && !deckLightProof(macBuild ?? {}, {
+    repo: pr.base.repo.full_name, number: pr.number, head, base: macComparison(pr, macBase),
+  })) return res(PENDING, say("waiting for hosted Deck light tests at this head and comparison; re-run mac pr"), extra);
   // A success posted by a "mac pr" run is its early one: without that run's build-and-test job it proves nothing yet.
   const early = (s) => s.context === COMPILE_CONTEXT && (s.macPr || runs.some((r) =>
     String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && String(s.target_url ?? "").endsWith(`/actions/runs/${r.id}`)));

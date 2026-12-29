@@ -34,6 +34,43 @@ const approval = (body, over = {}) => ({ user: APP, state: "APPROVED", commit_id
 const translated = approval(`CODEX-TRANSLATOR: ${"f".repeat(64)}\n\nCodex connector completed its review.`);
 const PROOF = /needs the reviewer App's approval of this head/;
 
+test("#4129: only the hosted package tests for this head and comparison can be reused or admitted", async () => {
+  const source = "desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEDeckLight.swift";
+  const tests = "desktop/native/ModelPlanTEShell/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift";
+  const step = { name: "Tests of the touched packages (Deck light v1)", conclusion: "success" };
+  const hosted = (over = {}) => {
+    const job = build("success", { steps: [step], ...over });
+    job.steps.splice(2, 0, { name: `Merge head ${H} into base ${OLD}`, conclusion: "success" });
+    return { ...job, run_id: 10, steps: job.steps.map(s => ({ status: "completed", ...s })) };
+  };
+  const good = hosted();
+  const check = async (run, job, expected) => {
+    const gh = { get: async () => ({ workflow_runs: [run] }), all: async () => [job] };
+    const reused = await doneBy(gh, REPO, 7, H, "99", false, mainBase, false, [source]);
+    assert.equal(reused, expected ? 10 : null);
+    for (const listed of [[{ filename: source }], [{ filename: tests, status: "removed" }],
+      [{ filename: "other.swift", previous_filename: tests, status: "renamed" }]]) {
+      for (const statuses of [[status(10)], [status(99)]]) {
+        const result = evaluate({ listed, statuses, macBuild: { run, job } });
+        assert.equal(result.state === R.SUCCESS, expected, result.why);
+      }
+    }
+  };
+  await check(macRun(10), good, true);
+  await check(macRun(10, { event: "workflow_dispatch" }), good, true);
+  await check(macRun(10, { head_sha: OLD }), good, false);
+  await check(macRun(10, { event: "push" }), good, false);
+  await check(macRun(10), { ...good, steps: good.steps.map(s => ({ ...s, name: s.name.replace(H, OLD) })) }, false);
+  await check(macRun(10), { ...good, steps: [...good.steps, good.steps[1]] }, false);
+  for (const job of [hosted({ steps: [] }), hosted({ base: `parent:${OLD}` }),
+    hosted({ steps: [step, step] }), hosted({ steps: [{ ...step, conclusion: "skipped" }] }),
+    hosted({ steps: [{ ...step, conclusion: "failure" }] }), hosted({ steps: [{ ...step, status: "in_progress" }] }),
+    hosted({ run_attempt: 2 }), { ...good, run_id: 9 }, { ...good, steps: good.steps.filter(s => s.name !== "Build") }]) {
+    await check(macRun(10), job, false);
+  }
+  assert.notEqual(evaluate({ files: [source], runs: [ci], statuses: [status(99)], macBuild: null }).state, R.SUCCESS);
+});
+
 test("point 1: a pull request that turns the verdict step into success stays blocked until the reviewer App approves that head", () => {
   // The job file is the pull request's own, so a forged success status and a green run are what such a head would show.
   for (const file of [".github/workflows/mac-compile-pr-job.yml", ".github/workflows/mac-compile-pr.yml", "scripts/mac-compile/run.sh", "scripts/design-captures-plan.mjs"]) {
