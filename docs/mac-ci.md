@@ -365,7 +365,8 @@ starts it, and no hosted pass replaces it.
 
 For `native-headless`, only the first train attempt can select the owner Mac. A retry uses hosted macOS even when
 the selector ran again. `retryTrainAcquisition` in `scripts/merge-gates/hosted-retry.mjs` handles the admission refusal.
-After ten minutes in the owner queue, the sweep cancels the first train attempt and retries unfinished jobs on the same run, keeping passes.
+After ten minutes in the owner queue, the sweep cancels the first attempt and retries only `native-headless` on the same run
+if every other job has finished with success, skipped or neutral.
 If the owner Mac disappears without a failed step, the train counts the leg as not run and retries it once on hosted macOS before publication.
 The pinned workflow checks Xcode 26.6 build 17F113 before building. Free memory, free disk and toolchain admission before checkout
 require the trusted runner hook to refuse the job at `Set up runner` for the existing refusal path to apply.
@@ -417,7 +418,8 @@ For a macOS release, record the exact candidate SHA and its own current passing 
 commit may lie behind main's head, so landing does not pause for it. A newer `green` alone does not establish proof for the candidate.
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
-on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
+on the same commit. Losing the owner Mac uses that one ordinary retry. If a test fails on the hosted retry, the train
+is red like any other second failure. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
 both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
 then attributed over the first-parent range from `green`: only when GitHub records every commit in it as a pull
 request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything

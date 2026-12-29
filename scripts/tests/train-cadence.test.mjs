@@ -394,7 +394,13 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   const active = run(A, "in_progress");
   const job = { id: 91, name: "train-native-headless / native-headless (macos-latest)", run_id: active.id,
     run_attempt: 1, head_sha: A, labels: ["self-hosted", "modelplan-mac-nongui"], status: "queued" };
-  const sweep = async (minutes, over = {}, { fresh = active, extra = [], started = false, next = 1 } = {}) => {
+  const shared = { ...job, id: 92, name: "hosted-mac-checks-v2", labels: ["macos-15"], runner_name: "GitHub Actions 1" };
+  const finished = [
+    { ...shared, status: "completed", conclusion: "success" },
+    { ...shared, id: 93, name: "fallback", status: "completed", conclusion: "skipped" },
+    { ...shared, id: 94, name: "report", status: "completed", conclusion: "neutral" },
+  ];
+  const sweep = async (minutes, over = {}, { fresh = active, extra = finished, started = false, next = 1 } = {}) => {
     const posts = [];
     let reads = 0;
     const waiting = { ...job, created_at: new Date(now - minutes * 60_000).toISOString(), ...over };
@@ -410,6 +416,10 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   assert.deepEqual(await sweep(9), []);
   assert.deepEqual(await sweep(10), ["/actions/runs/1/cancel", "/actions/runs/1/rerun-failed-jobs"]);
   assert.deepEqual(await sweep(11), ["/actions/runs/1/cancel", "/actions/runs/1/rerun-failed-jobs"]);
+  assert.deepEqual(await sweep(30, {}, { extra: [{ ...shared, status: "in_progress", started_at: new Date(now - 30 * 60_000).toISOString() }] }), []);
+  assert.deepEqual(await sweep(11, {}, { extra: [{ ...shared, status: "queued" }] }), []);
+  assert.deepEqual(await sweep(11, {}, { extra: [{ ...shared, status: "completed", conclusion: "failure",
+    steps: [{ name: "Tests", conclusion: "failure" }] }] }), []);
   assert.deepEqual(await sweep(11, { status: "in_progress", runner_name: "owner" }), []);
   assert.deepEqual(await sweep(11, { labels: ["macos-latest"] }), []);
   assert.deepEqual(await sweep(11, {}, { fresh: { ...active, run_attempt: 2 } }), []);

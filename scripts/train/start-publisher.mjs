@@ -6,6 +6,7 @@
 // harmless. This judges nothing and publishes nothing.
 //   node scripts/train/start-publisher.mjs [--dry-run]   GITHUB_TOKEN (actions: write), GITHUB_REPOSITORY
 import { client } from "../merge-gates/github.mjs";
+import { retryJobs } from "../merge-gates/hosted-retry.mjs";
 import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
 import { awaitTrain } from "./await-train.mjs";
 import { matchesRequestedSha, POLICY, TRAIN_OK_WORKFLOW } from "./train.mjs";
@@ -31,8 +32,7 @@ export function publishersOf(train, publishers) {
     && (r.display_title === title || Date.parse(r.run_started_at ?? r.created_at) >= Date.parse(train.updated_at)));
 }
 
-// #4149: only the first attempt can select the owner Mac. GitHub cancels a whole run,
-// so check the exact attempt and its jobs again before giving up the queued leg.
+// #4149: cancel only when the queued headless leg is the sole job a rerun would repeat.
 async function releaseQueuedHeadless(gh, run, now, dryRun) {
   const path = "/actions/runs/" + run.id;
   const headless = POLICY.legs.find((leg) => leg.key === "native-headless").job;
@@ -40,11 +40,10 @@ async function releaseQueuedHeadless(gh, run, now, dryRun) {
     r.head_sha === run.head_sha && r.run_attempt === 1;
   const queued = async () => {
     const jobs = await gh.runJobs(run, 1000, { confirmAttempt: true });
-    if (jobs.some((j) => j.run_id !== run.id || j.head_sha !== run.head_sha || j.run_attempt !== 1 ||
-        (j.status === "in_progress" && j.labels?.includes("self-hosted")))) return null;
-    const candidates = jobs.filter((j) => j.name === headless);
-    const job = candidates[0];
-    if (candidates.length !== 1 || job.status !== "queued" || job.runner_id || job.runner_name ||
+    if (jobs.some((j) => j.run_id !== run.id || j.head_sha !== run.head_sha || j.run_attempt !== 1)) return null;
+    const gaps = retryJobs(jobs);
+    const job = gaps[0];
+    if (gaps.length !== 1 || job.name !== headless || job.status !== "queued" || job.runner_id || job.runner_name ||
         !job.labels?.includes("self-hosted") || !job.labels.includes("modelplan-mac-nongui") ||
         job.labels.includes("modelplan-mac-gui") || !(now() - Date.parse(job.created_at) >= 10 * 60_000)) return null;
     return job.id;

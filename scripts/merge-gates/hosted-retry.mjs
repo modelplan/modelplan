@@ -12,7 +12,7 @@ export const HOSTED_BUDGET_MS = 4 * 60 * 60 * 1000;
 export const PUBLISHER_JOB = "start-train-ok";
 export const withoutPublisherJob = (jobs) => (jobs ?? []).filter((job) => job.name !== PUBLISHER_JOB);
 const OK = new Set(["success", "skipped", "neutral"]);
-const retryJobs = (jobs) => jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
+export const retryJobs = (jobs) => jobs.filter((job) => job.status !== "completed" || !OK.has(job.conclusion));
 // Its failure alone still makes GitHub conclude the train a failure.
 export const onlyPublisherJobFailed = (jobs) => {
   const bad = retryJobs(jobs ?? []);

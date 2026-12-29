@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
-import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
+import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, retryJobs, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
 
@@ -79,7 +79,7 @@ function headlessLoss(job) {
 // when GitHub recorded the runner disconnecting or shutting down.
 export async function interruptedHeadless(gh, run, jobs) {
   if (run.run_attempt !== 1) return null;
-  const gaps = withoutPublisherJob(jobs).filter((j) => j.status !== "completed" || !OK.has(j.conclusion));
+  const gaps = retryJobs(withoutPublisherJob(jobs));
   if (gaps.length !== 1 || !headlessLoss(gaps[0])) return null;
   const job = gaps[0];
   if (run.conclusion !== "cancelled") return job;
