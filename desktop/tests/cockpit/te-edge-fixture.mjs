@@ -228,18 +228,18 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (scenario === 'date-reset-today' || scenario === 'date-reset-tomorrow') {
+  if (['date-reset-today', 'date-reset-tomorrow', 'date-reset-today-quiet', 'date-reset-today-30d'].includes(scenario)) {
     // #4142: 10:00 local. The announced day runs from 16:00 to 16:00 across local midnight.
-    const start = scenario === 'date-reset-today' ? -18 * 60 : 6 * 60;
+    const quiet = scenario === 'date-reset-today-quiet';
+    const start = scenario === 'date-reset-tomorrow' ? 6 * 60 : -18 * 60;
     const reset = {
       ...resetEvent('announced', at(start)), publishedAt: at(-5), expiresAt: at(3 * 1440),
       schedule: { precision: 'date', from: at(start), through: at(start + 1440) },
     };
-    const plans = [
-      sub('codex', { observed: at(-2), windows: [win('week', { left: 40, reset: at(3 * 1440) })] }),
-      sub('claude', { observed: at(-2), windows: [win('week', { left: 0, reset: at(2 * 1440) })] }),
-    ];
-    const quota = scene(plans, { now: clock, resetEvents: [reset], forecasts: { codex: { week: at(360) } } }).data;
+    const plans = [sub('codex', { observed: at(-2), windows: [win('week', { left: 40, reset: at(3 * 1440) })] })];
+    if (!quiet) plans.push(sub('claude', { observed: at(-2), windows: [win('week', { left: 0, reset: at(2 * 1440) })] }));
+    const forecasts = quiet ? {} : { codex: { week: at(360) } };
+    const quota = scene(plans, { now: clock, resetEvents: [reset], forecasts }).data;
     data.projection.rows = quota.projection.rows;
     data.subscriptions = quota.subscriptions;
     data.details.forecasts = quota.details.forecasts;

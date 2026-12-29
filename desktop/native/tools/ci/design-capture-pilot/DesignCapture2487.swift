@@ -110,7 +110,7 @@ extension G1SettingsJourneys {
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
                 if area == "date-reset" {
-                    for variant in ["date-reset-today", "date-reset-tomorrow"] {
+                    for variant in ["date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "month-strip" {
@@ -595,14 +595,13 @@ extension G1SettingsJourneys {
             page.verificationApplicationActive = { true }
             #if MODELPLAN_TEST_ONLY_SPI
             if dateReset {
-                // Use the same fixed clock for the host's ticks and the page's first display.
+                // The Deck allows one navigation. Install the clock before the first document loads.
                 let milliseconds = UInt64(now.timeIntervalSince1970 * 1000)
                 page.verificationNoWindowClock = { milliseconds }
-                page.prewarm()
-                let web = try XCTUnwrap(page.verificationWebView)
-                web.configuration.userContentController.addUserScript(WKUserScript(
-                    source: "Date.now = () => \(milliseconds)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-                web.load(URLRequest(url: page.pageURL))
+                page.configureVerification = { configuration in
+                    configuration.userContentController.addUserScript(WKUserScript(
+                        source: "Date.now = () => \(milliseconds)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                }
             }
             #endif
             return page
@@ -611,7 +610,7 @@ extension G1SettingsJourneys {
         coordinator.updateAppearance(owner.appearance)
         if dateReset {
             coordinator.rangeState = CockpitRangeState()
-            coordinator.rangeState?.select(.sevenDays)
+            coordinator.rangeState?.select(area == "date-reset-today-30d" ? .thirtyDays : .sevenDays)
         } else if area.hasPrefix("30d-") {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.thirtyDays)
@@ -667,29 +666,40 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
-        case "date-reset-today", "date-reset-tomorrow":
-            let today = area == "date-reset-today"
+        case "date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d":
+            let quiet = area == "date-reset-today-quiet"
+            let monthly = area == "date-reset-today-30d"
+            let range = monthly ? "30d" : "7d"
+            try await waitDOM("window.modelPlanCockpit?.state() === 'ready' && Date.now() === \(UInt64(now.timeIntervalSince1970 * 1000))")
+            try await g1Wait("date reset range lever at \(range)") { mount.lastFrame?.sliderPosition == (monthly ? 2 : 1) }
             try await waitDOM("""
                 (() => {
-                  const tape = document.querySelector('[data-role=quota-tape][data-range="7d"]');
+                  const tape = document.querySelector('[data-role=quota-tape][data-range="\(range)"]');
                   const mark = tape?.querySelector('.te-tape-announced');
-                  if (!mark || !tape.querySelector('.te-tape-empty-rail') ||
-                      !document.querySelector('[data-role=te-all][aria-pressed=true]') ||
-                      !document.querySelector('[data-role=deck-run-out]')?.textContent.includes('16:00')) return false;
+                  if (!mark || !document.querySelector('[data-role=te-all][aria-pressed=true]')) return false;
                   const lane = mark.closest('.te-tape-lane');
+                  const label = lane.querySelector('span');
+                  const heading = document.querySelector('.te-quota-conclusion');
+                  if (\(quiet)) {
+                    const announced = heading?.querySelector('[data-announced]');
+                    const expected = '\(locale == "en-US" ? "announced reset Wed (unconfirmed)" : "官方公告 周三 重置（待确认）")';
+                    if (announced?.textContent !== expected || !heading.textContent.includes(label.textContent.trim()) ||
+                        heading.scrollWidth > heading.clientWidth || !tape.querySelector('.te-tape-reset')) return false;
+                  } else if (!heading?.querySelector('[data-role=deck-run-out]')?.textContent.includes('16:00')) return false;
+                  if (\(monthly) && !mark.querySelector('svg path')) return false;
+                  if (!\(quiet) && !\(monthly) && !tape.querySelector('.te-tape-empty-rail')) return false;
                   const box = mark.getBoundingClientRect(), bounds = lane.getBoundingClientRect();
-                  const label = lane.querySelector('span').getBoundingClientRect();
                   const line = tape.querySelector('.te-tape-now').getBoundingClientRect();
                   const day = new Date(Number(mark.dataset.tapeEvent));
-                  return day.getDate() === \(today ? 30 : 31) &&
-                    box.left >= Math.max(line.right, label.right) && box.right <= bounds.right &&
+                  return day.getDate() === \(area == "date-reset-tomorrow" ? 31 : 30) &&
+                    box.left >= Math.max(line.right, label.getBoundingClientRect().right) && box.right <= bounds.right &&
                     box.top >= bounds.top && box.bottom <= bounds.bottom &&
                     document.querySelector('[data-act=tape-previous]')?.disabled === true &&
                     document.querySelector('[data-act=tape-next]')?.disabled === false;
                 })()
                 """)
             images.append(try await image("deck-" + area))
-            if today {
+            if area == "date-reset-today" {
                 try await press("key-alert")
                 let date = locale == "en-US" ? "~Dec 30" : "约 12月30日"
                 try await waitDOM("document.querySelector('[data-role=te-reminder-list]')?.textContent.includes('\(date)')")

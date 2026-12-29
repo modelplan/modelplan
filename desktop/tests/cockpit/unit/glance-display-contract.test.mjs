@@ -64,6 +64,27 @@ test('#4142 the capture fixtures keep both lanes and the exact day marker on the
   }
 });
 
+test('#4142 quiet today leads before an ordinary reset, and the month strip uses the same open window', () => {
+  const clock = new Date(2026, 11, 30, 10);
+  const fixture = variant => teEdgeFixture('date-reset-' + variant, clock.toISOString());
+  const quiet = fixture('today-quiet');
+  const rows = quotaRows(quiet, +clock);
+  const { ordered } = quotaEvents({ model: { data: quiet } }, rows, +clock);
+  assert.deepEqual(ordered.map(event => event.kind), ['announced', 'reset']);
+  assert.equal(ordered[0].at, +clock);
+  assert.equal(ordered[0].dateOnly, true);
+  assert.ok(ordered[1].at > +clock);
+  const result = tapeConclusion(ordered, rows, undefined, +clock, 0);
+  assert.equal(result.event, ordered[0]);
+  assert.equal(result.next, ordered[1]);
+  const month = fixture('today-30d');
+  assert.deepEqual(month, fixture('today'));
+  const html = tapeHTML(month, quotaRows(month, +clock), undefined, +clock, '30d', 'en', label => label.en);
+  assert.match(html, /class="te-tape-announced"[^>]*data-tape-left="8px"[^>]*data-tape-event="\d+"><svg width="12" height="12"/);
+  assert.match(html, /class="te-tape-unavailable"/);
+  assert.match(html, /class="te-tape-reset"/);
+});
+
 test('the monthly strip projects the announced deadline over both windows and retains their readings', () => {
   const clock = Date.parse(edgeClock);
   const day = 86_400_000;
