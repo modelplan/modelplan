@@ -24,9 +24,10 @@ export const HOSTED_MISS_MS = 60 * 60_000;
 const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const hostedMac = (j) => (j.labels ?? []).some((l) => /^macos-/i.test(l)) && !(j.labels ?? []).some((l) => /^self-hosted$/i.test(l));
 
-// Non-GUI work runs on GitHub-hosted Macs first. Why they are short right now, or null: every hosted slot is running a job, or
-// GitHub reported in the last hour that a job of an active run never got one. annotated(id): the job's annotation messages.
+// Count the entire hosted queue, including siblings of the selecting job. Only queued jobs are waiting for a runner.
 export async function hostedShortage({ jobs, now = Date.now(), annotated }) {
+  const waiting = jobs.filter((j) => j.status === "queued" && hostedMac(j) && now - Date.parse(j.created_at ?? j.started_at) >= 3 * 60_000).length;
+  if (waiting) return `${waiting} hosted Mac job${waiting === 1 ? "" : "s"} waiting at least 3 minutes`;
   const running = jobs.filter((j) => j.status === "in_progress" && hostedMac(j)).length;
   if (running >= HOSTED_MAC_LIMIT) return `all ${HOSTED_MAC_LIMIT} hosted Mac slots are in use`;
   const missed = jobs.filter((j) => hostedMac(j) && j.status === "completed" && ["cancelled", "failure"].includes(j.conclusion) && !j.runner_name && !(j.steps ?? []).length
@@ -72,7 +73,7 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
   if (unavailable) return { pool: "hosted", down: true, reason: unavailable };
   // A per-runner seed renewal stops for owner PR work (seed-renew.mjs), so queued or running it takes no capacity:
   // counting it would send the PR to hosted, and no owner compile would then exist for the seed to yield to.
-  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) &&
+  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && (label === NONGUI_LABEL || String(j.run_id) !== String(ownRunId)) &&
     !(j.labels ?? []).some((l) => l.startsWith("modelplan-compile-slot-")));
   const reserveWaiting = label === COMPILE_LABEL || label === NONGUI_LABEL;
   // Compile and non-GUI jobs reserve capacity while waiting for a runner.
@@ -222,7 +223,9 @@ export async function main(env) {
     (!nightly && env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
   let result;
   try {
-    if (nightly) result = { pool: "hosted", reason: "nightly hosted GUI classes only" };
+    if (label === NONGUI_LABEL && (env.GITHUB_REF !== "refs/heads/main" || !["push", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME))) {
+      result = { pool: "hosted", reason: "non-GUI owner work requires a push or dispatch on main" };
+    } else if (nightly) result = { pool: "hosted", reason: "nightly hosted GUI classes only" };
     else if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else if (label === NONGUI_LABEL && env.OWNER_NONGUI_RUNNER_MODE !== undefined &&

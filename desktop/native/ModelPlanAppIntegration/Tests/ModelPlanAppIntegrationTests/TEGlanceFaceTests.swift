@@ -479,6 +479,7 @@ import XCTest
         let refs = try Self.references()
         let pictured = Set(Self.picturesByRow.values).union(["top-key-full-panel", "top-key-alerts"])
         let withoutPicture: Set<String> = [
+            "glance-counted-used",
             "rows-2-4", "lanes-rest", "second-column-mixed", "monthly-mcp", "old", "failed-reading-no-action",
             "failed-reading-earlier-day", "failed-without-last-reading", "failed-no-information-no-action",
             "some-unreadable-rest-last", "one-readable-rest-last",
@@ -524,6 +525,33 @@ import XCTest
             guard surface.single == nil else { continue }
             XCTAssertEqual(face.elements.filter { !$0.target.isKey }.map(\.spoken),
                            surface.rows.map(\.spoken.en) + [surface.subject?.spoken.en].compactMap { $0 }, scene.name)
+        }
+    }
+
+    func testCountedUsedHeaderLabel() throws {
+        struct Row: Decodable {
+            let id: String
+            let en: String
+            let zh: String
+            let code_differs: String?
+        }
+        let table = try JSONDecoder().decode([Row].self, from: Self.read("desktop/tests/shared/states/glance.json"))
+        let row = try XCTUnwrap(table.first { $0.id == "glance-counted-used" })
+        let (surface, now) = try Self.shows(row.id)
+        XCTAssertEqual(surface.rows.count, 4)
+        for chinese in [false, true] {
+            let label = chinese ? row.zh : row.en
+            for dark in [false, true] {
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: row.id)
+                let labels = drawn.lines.filter { $0.text == label }
+                if let mark = row.code_differs, mark.hasSuffix("[differs: native]") {
+                    XCTExpectFailure(mark) {
+                        XCTAssertEqual(labels.count, 1, label)
+                    }
+                } else {
+                    XCTAssertEqual(labels.count, 1, label)
+                }
+            }
         }
     }
 

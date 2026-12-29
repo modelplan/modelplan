@@ -356,6 +356,34 @@ test('web body: a knob drag ends when the subscription changes, though the model
   expect(await shown()).toBe(await observed());
 });
 
+test('after Settings leaves another app active, a visible Deck still takes Close', async ({ page }) => {
+  const { receive, keyEvent } = await open(page, { native: true, name: 'multi-page', throughBridge: true });
+  const { context, viewRevision } = await lastFrame(page);
+  const hardware = (event, key) => receive('hardware', {
+    visible: true, occluded: false, key, input: { context, viewRevision, event },
+  });
+  const commit = (partId, pointerGen) => ({ kind: 'commit', partId, pointerGen });
+  expect(await receive('appearance', { ...appearance, teTour: true })).toBe(true);
+  expect(await hardware(keyEvent('Escape'), true)).toBe(true);
+  expect((await lastFrame(page)).tour).toBeUndefined();
+  for (const [index, part] of ['key-page-usage', 'key-range-30d', 'key-alert', 'key-alert'].entries()) {
+    expect(await hardware(commit(part, index + 1), true)).toBe(true);
+  }
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  expect(await hardware({ kind: 'focusChanged', partId: 'key-close' }, false)).toBe(true);
+  const closes = () => page.evaluate(() => window.sent.filter(message => message.action === 'close').length);
+  expect(await closes()).toBe(0);
+  expect(await hardware(commit('key-close', 5), false)).toBe(true);
+  expect(await closes()).toBe(1);
+  expect(await hardware(commit('key-close', 5), false)).toBe('hardware.refused');
+  expect(await hardware(keyEvent('w', ['meta']), false)).toBe(true);
+  expect(await closes()).toBe(2);
+  expect(await receive('hardware', { visible: false, occluded: true, key: false,
+    input: { context, viewRevision, event: commit('key-close', 6) } })).toBe('hardware.closeRefused');
+  expect(await hardware(commit('key-close', 6), true)).toBe('hardware.refused');
+  expect(await closes()).toBe(2);
+});
+
 test('a replayed sequence neither presses twice nor changes the state', async ({ page }) => {
   const { send, keyEvent } = await open(page, { native: true, name: 'multi-page', throughBridge: true });
   const { context, viewRevision } = await lastFrame(page);

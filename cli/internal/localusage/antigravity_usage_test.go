@@ -548,6 +548,15 @@ func TestAntigravityStepsBesideGenerations(t *testing.T) {
 			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
 			steps: map[int64][]byte{7: agStepBlob("", &answer, agBase())},
 		}, 100},
+		// The unkeyed step mirrors the listed answer. A different message ID
+		// proves a second call even at the same instant with identical counters.
+		{"listed mirror beside another message", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, message: "a"}, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7: agStepBlob("", &answer, agBase()),
+				8: agStepBlob("", &agFix{input: 100, message: "b"}, agBase()),
+			},
+		}, 200},
 		{"different listed step with distinct calls", agDB{
 			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, []uint64{9})},
 			steps: map[int64][]byte{
@@ -639,7 +648,6 @@ func TestAntigravityCounterMatchKeepsLegacyStepModel(t *testing.T) {
 	}
 }
 
-// A typed database merges an undated response mirror too: one call, both counter maxima.
 func TestAntigravityMessageMirrorKeepsCounterMaxima(t *testing.T) {
 	a := agAccess(t)
 	for _, ts := range []uint64{agBase(), 0} {
@@ -665,6 +673,7 @@ func TestAntigravityMessageMirrorKeepsCounterMaxima(t *testing.T) {
 	}
 }
 
+// A typed database merges an undated response mirror too: one call, both counter maxima.
 func TestAntigravityUndatedResponseMirrorKeepsTheLargerCounters(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "larger.db")

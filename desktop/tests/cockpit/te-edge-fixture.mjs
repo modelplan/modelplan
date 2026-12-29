@@ -228,7 +228,25 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
+  if (['date-reset-today', 'date-reset-tomorrow', 'date-reset-today-quiet', 'date-reset-today-30d'].includes(scenario)) {
+    // #4142: 10:00 local. The announced day runs from 16:00 to 16:00 across local midnight.
+    const quiet = scenario === 'date-reset-today-quiet';
+    const start = scenario === 'date-reset-tomorrow' ? 6 * 60 : -18 * 60;
+    const reset = {
+      ...resetEvent('announced', at(start)), publishedAt: at(-5), expiresAt: at(3 * 1440),
+      schedule: { precision: 'date', from: at(start), through: at(start + 1440) },
+    };
+    const plans = [sub('codex', { observed: at(-2), windows: [win('week', { left: 40, reset: at(3 * 1440) })] })];
+    if (!quiet) plans.push(sub('claude', { observed: at(-2), windows: [win('week', { left: 0, reset: at(2 * 1440) })] }));
+    const forecasts = quiet ? {} : { codex: { week: at(360) } };
+    const quota = scene(plans, { now: clock, resetEvents: [reset], forecasts }).data;
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.forecasts = quota.details.forecasts;
+    data.details.resetEvents = quota.details.resetEvents;
+    data.details.subscriptions = [];
+    withoutLedger(data);
+  } else if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
     // The wire reports 300 of 300 requests used as zero remaining, with full indicating paid extra use.
     const paid = scenario !== '30d-overage-off';
     const announced = scenario === '30d-announced-monthly';
@@ -489,7 +507,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.effortComparisons = { publicationId: data.details.publication.publicationId,
       today: scopes, recent7d: scopes, recent30d: scopes, ladders: [], fallbackLadders: catalog.map(fallbackLadder),
       truncated: false };
-  } else if (scenario === 'models-mixed') {
+  } else if (scenario === 'models-mixed' || scenario === 'models-two-accounts') {
     // #3270: one tool's local history is read and the other's waits for permission. Each tool reports its own models.
     const [read, waiting] = data.projection.rows;
     data.projection.rows = [read, waiting];
@@ -518,6 +536,20 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (300 + index).toString(16).padStart(16, '0'), subscriptionRef: readRef, source: read.id,
       model: entry.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10 - index), totalTokens: (2 - index) * 1000,
     }));
+    if (scenario === 'models-two-accounts') {
+      // Keep the same comparison, but give the second account of the read tool its own model and no history.
+      const other = { ...structuredClone(read.accounts[0]), subscriptionRef: waitingRef, accountLocator: 'fedcba9876543210' };
+      read.accounts.push(other);
+      data.projection.rows = [read];
+      data.subscriptions[1].accounts = [{ tool: read.id, account: structuredClone(other) }];
+      data.history.providerHistory = [{ tool: read.id, availability: 'ok' }];
+      data.history.subscriptions[0].sources[0].bindingBasis = 'session-binding';
+      const [used, , , idle, unknown] = catalog;
+      data.details.publication.models = data.details.publishedModels = [used, idle, unknown];
+      data.details.subscriptions[0].reportedModels = [used.id, idle.id];
+      data.details.subscriptions[1].reportedModels = [unknown.id];
+      data.details.recentSessions = data.details.recentSessions.slice(0, 1);
+    }
     withEffortComparisons(data);
   } else if (scenario === 'deck-waiting') {
     // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).

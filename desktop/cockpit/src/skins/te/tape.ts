@@ -330,8 +330,10 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       const below = view.strip && monthlyWindow?.wire.role === 'monthly' && monthBands?.includedStarts.includes(at);
       const note: TapeNote = { label: name, source, url: official };
+      // Leave the now line and lane label clear of the rotated diamond without moving the event in time.
+      const left = dateOnly && !confirmed && at === now ? '8px' : x(at);
       return `<button type="button" class="te-tape-announced" data-confirmed="${confirmed}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(JSON.stringify(note))}"
-        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}"${below ? ' data-below' : ''}>${diamond}</button>`;
+        aria-label="${escapeHTML(detail)}" data-tape-left="${left}" data-tape-event="${at}"${below ? ' data-below' : ''}>${diamond}</button>`;
     }).join('') : '';
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';
