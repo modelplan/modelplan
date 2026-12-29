@@ -94,6 +94,13 @@ func TestEngineKeepsRestrictionsAndReaderKeys(t *testing.T) {
 	}
 }
 
+func TestZCodeDataBaseDirReachesTheChild(t *testing.T) {
+	got := appserver.ChildEnvironment([]string{"ZCODE_DATA_BASE_DIR=/synthetic/zcode", "UNRELATED_SECRET=x"})
+	if !reflect.DeepEqual(got, []string{"ZCODE_DATA_BASE_DIR=/synthetic/zcode"}) {
+		t.Fatalf("child environment: %v", got)
+	}
+}
+
 func TestMixedUseEngineSwitchesOnlyDisable(t *testing.T) {
 	input := []string{"MODELPLAN_CODEXBAR=OFF", "MODELPLAN_EFFORT_SUGGESTION=off", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1"}
 	if got := appserver.ChildEnvironment(input); !reflect.DeepEqual(got, input) {
