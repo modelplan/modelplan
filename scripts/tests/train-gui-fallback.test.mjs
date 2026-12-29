@@ -12,7 +12,7 @@ import { decide, main as selectPool } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, REPORT_LABEL, runOwnerEvidence, tellReports } from "../train/owner-evidence.mjs";
 import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
-import { runRed } from "../train/red.mjs";
+import { plan as redPlan, runRed } from "../train/red.mjs";
 import { SHARED_MAC_LEGS, sharedMacJobs } from "../train/shared-mac.mjs";
 import { WINDOW_MS } from "../train/cadence.mjs";
 import { reservationPlan, reserveCandidate } from "../train/requeue.mjs";
@@ -925,6 +925,47 @@ test("#2751: a refused headless leg is retried as well", async () => {
   assert.deepEqual(await retryAfter(t), ["all"]);
   const leg = POLICY.legs.find((l) => l.key === "native-headless"), hosted = { ...t.jobs[0].find((j) => j.name === leg.job), ...HOSTED, labels: ["macos-latest"], id: id++, run_attempt: 2, conclusion: "success" };
   assert.equal(judge({ ...t.run, run_attempt: 2 }, [hosted], t.jobs[0]).state, "pass", "this leg accepts a hosted Mac as full proof, as without a refusal");
+});
+
+test("#4149: a lost headless runner gets one hosted retry before publication", async () => {
+  const key = "native-headless";
+  const input = parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs[key].with.fallback_attempt;
+  const selection = new Function("github", "needs", "return " + input.slice(3, -2).replaceAll("needs.nongui-pool", 'needs["nongui-pool"]'));
+  const route = (run_attempt) => selection({ run_attempt }, {
+    "nongui-pool": { result: "success", outputs: { pool: "owner", attempt: String(run_attempt) } },
+  });
+  assert.equal(route(1), "1");
+  assert.equal(route(2), "", "even a refreshed selection cannot send the retry to the owner");
+  const lost = firstAttempt({ [key]: { conclusion: "cancelled", steps: steps([["Set up runner", "success"], ["Run actions/checkout@v4", "skipped"]]) } });
+  const plan = (train) => redPlan({ green: G, records: [{ sha: A, train }], open: [] });
+  const first = judge(lost.run, lost.jobs[0]);
+  for (const conclusion of ["failure", "cancelled"]) {
+    const interrupted = firstAttempt({ [key]: { conclusion, steps: steps([["Tests", "cancelled"]]) } });
+    assert.equal(judge(interrupted.run, interrupted.jobs[0]).failed[0].cls, "infrastructure");
+    const gh = github({ trains: [interrupted.run], jobs: { [interrupted.run.id]: interrupted.jobs[0] } });
+    await publish({ gh, app: null, git: line(A, G), now: NOW });
+    assert.equal(gh.writes.find(([, body]) => body.name === "train-ok")[1].conclusion, "neutral");
+    assert.deepEqual(await retryAfter(interrupted), ["all"], conclusion);
+    assert.deepEqual(await retryAfter({ run: interrupted.run, jobs: [interrupted.jobs[0], jobsOf({ ...interrupted.run, run_attempt: 2 }, "owner", {
+      [key]: { ...HOSTED, labels: ["macos-latest"], conclusion: "failure", steps: [] },
+    })] }), [], "acquisition recovery ends here, leaving the ordinary retry to runRed");
+  }
+  assert.equal(plan(first).rerun, lost.run.id);
+  const second = { ...lost.run, run_attempt: 2, conclusion: "success" };
+  const hosted = { ...HOSTED, labels: ["macos-latest"] };
+  const retried = jobsOf(second, "owner", { [key]: hosted }).filter((j) => j.name === POLICY.legs.find((l) => l.key === key).job);
+  const verdict = judge(second, retried, lost.jobs[0]);
+  assert.equal(verdict.state, "pass");
+  assert.equal(plan(verdict).rerun, null);
+  const failed = judge({ ...second, conclusion: "failure" }, [{ ...retried[0], ...TESTED }], lost.jobs[0]);
+  assert.equal(failed.state, "fail");
+  assert.equal(failed.failed[0].cls, "product");
+  const tested = firstAttempt({ [key]: TESTED });
+  assert.equal(judge(tested.run, tested.jobs[0]).failed[0].cls, "product");
+  assert.deepEqual(await retryAfter(tested), []);
+  const cancelled = firstAttempt({ [key]: { ...TESTED, conclusion: "cancelled" } });
+  assert.equal(judge(cancelled.run, cancelled.jobs[0]).failed[0].cls, "product");
+  assert.deepEqual(await retryAfter(cancelled), []);
 });
 
 test("#3646: a failed owner step survives interruption and a proven hosted retry until an owner pass", () => {
