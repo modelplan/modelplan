@@ -68,7 +68,7 @@ export function runnerOk(job, kind) {
 export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name === leg.hostedFallback.job;
 
 // #4149: a failed step is evidence even if shutdown cancelled the rest of the job.
-function headlessLoss(job) {
+export function headlessLoss(job) {
   return job.name === POLICY.legs.find((l) => l.key === "native-headless").job &&
     job.status === "completed" && runnerOk(job, "owner-nongui") &&
     ["failure", "cancelled"].includes(job.conclusion) && Array.isArray(job.steps) &&

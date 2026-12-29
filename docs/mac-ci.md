@@ -418,8 +418,8 @@ For a macOS release, record the exact candidate SHA and its own current passing 
 commit may lie behind main's head, so landing does not pause for it. A newer `green` alone does not establish proof for the candidate.
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
-on the same commit. Losing the owner Mac uses that one ordinary retry. If a test fails on the hosted retry, the train
-is red like any other second failure. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
+on the same commit. If the owner Mac is lost without a failed step and no other leg failed, the first test failure
+on the hosted retry still gets one ordinary rerun. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
 both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
 then attributed over the first-parent range from `green`: only when GitHub records every commit in it as a pull
 request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything

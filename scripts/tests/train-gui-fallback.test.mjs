@@ -948,7 +948,7 @@ test("#4149: a lost headless runner gets one hosted retry before publication", a
     assert.deepEqual(await retryAfter(interrupted), ["all"], conclusion);
     assert.deepEqual(await retryAfter({ run: interrupted.run, jobs: [interrupted.jobs[0], jobsOf({ ...interrupted.run, run_attempt: 2 }, "owner", {
       [key]: { ...HOSTED, labels: ["macos-latest"], conclusion: "failure", steps: [] },
-    })] }), [], "the hosted retry is spent");
+    })] }), [], "acquisition recovery ends here, leaving the ordinary retry to runRed");
   }
   assert.equal(plan(first).rerun, lost.run.id);
   const second = { ...lost.run, run_attempt: 2, conclusion: "success" };
@@ -959,8 +959,7 @@ test("#4149: a lost headless runner gets one hosted retry before publication", a
   assert.equal(plan(verdict).rerun, null);
   const failed = judge({ ...second, conclusion: "failure" }, [{ ...retried[0], ...TESTED }], lost.jobs[0]);
   assert.equal(failed.state, "fail");
-  assert.equal(plan(failed).rerun, null);
-  assert.equal(plan(failed).incident.failed[0].cls, "product");
+  assert.equal(failed.failed[0].cls, "product");
   const tested = firstAttempt({ [key]: TESTED });
   assert.equal(judge(tested.run, tested.jobs[0]).failed[0].cls, "product");
   assert.deepEqual(await retryAfter(tested), []);
