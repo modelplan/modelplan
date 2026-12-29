@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import Foundation
 import XCTest
 import ModelPlanDock
@@ -177,6 +178,40 @@ import ModelPlanEngineStore
     }
     private func dot(_ app: EngineDockMenuApplication, _ member: String) -> DockResetSignal? {
         app.composition.resetSignals.first { $0.id == member }?.reset
+    }
+
+    func testCompactAnnouncementKeepsTheDeadlineOrExactTimeInBothLanguages() async throws {
+        let time = scene.iso(5 * 3600)
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            for precision in ["deadline", "window"] {
+                var announcement = event(first, "announced", published: -60)
+                announcement["schedule"] = ["precision": precision, "from": time, "through": time]
+                let app = try await launch(rows([announcement]), language: language)
+                let notice = try card(app, a, first)
+                let content = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+                let view = DockCardView(frame: .zero)
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                try view.apply(content, style: style)
+                let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first {
+                    $0.accessibilityIdentifier() == "dock.card.text.row." + notice.id + ".value"
+                })
+                let line = field.stringValue
+                XCTAssertEqual(line, notice.teNotice)
+                if precision == "deadline" {
+                    let deadline = english ? "By Today 17:00" : "今天 17:00 前"
+                    XCTAssertEqual(notice.value, deadline)
+                    XCTAssertTrue(line.contains(deadline), line)
+                } else {
+                    XCTAssertEqual(line, english ? "announced reset 17:00 (unconfirmed)" : "官宣 17:00 重置（待确认）")
+                }
+                XCTAssertEqual(field.bounds.width - 4, 212)
+                XCTAssertLessThanOrEqual(field.attributedStringValue.size().width, 212, line)
+                await app.composition.stop()
+            }
+        }
     }
 
     func testAnArrivalBeforeTheConfirmationNotifiesThatAccountOnce() async throws {

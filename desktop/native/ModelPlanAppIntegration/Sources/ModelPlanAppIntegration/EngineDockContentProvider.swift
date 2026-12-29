@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import AppKit
+import CoreText
 import ModelPlanEngineStore
 import ModelPlanDock
 import ModelPlanWire
@@ -468,9 +469,20 @@ public enum EngineDeadlineFacts {
                     let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
                     notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
                 } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
-                    let clock = event.schedulePrecision == "deadline" ? wording.dayClock(date, now: context.now)
-                        : TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
-                    notice.teNotice = english ? "announced reset \(clock) (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+                    // The title already carries the deadline qualifier. Keep it with the clock
+                    // when the compact card replaces the separate title and detail fields.
+                    let deadline = event.schedulePrecision == "deadline"
+                    let clock = deadline ? notice.value : TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
+                    let prefix = deadline ? "announced reset · " : "announced reset "
+                    let line = english ? prefix + clock + " (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+                    let font = DockCardStyle.teRowFont(StaticDockPreviewHost.teWidgetFont(10, .medium))
+                    let text = CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [.font: font]))
+                    if CTLineGetTypographicBounds(text, nil, nil, nil) > 212, let time = line.range(of: clock) {
+                        let timed = String(line[time.lowerBound...])
+                        notice.teNotice = english ? "Reset · " + timed : timed
+                    } else {
+                        notice.teNotice = line
+                    }
                 }
                 reserve.append(notice)
             }

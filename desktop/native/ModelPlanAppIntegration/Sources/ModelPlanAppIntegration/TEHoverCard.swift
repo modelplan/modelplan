@@ -17,11 +17,11 @@ extension StaticDockPreviewHost {
                        application: SettingsApplication?, effectiveRedBelow: Double, effectiveYellowBelow: Double,
                        currentCardSourceLinks: (String, Date) -> [DockCardLink]) throws -> DockCardContent {
         let live = try DockInstrumentProjection.evaluate(input, now: now)
-        // #3206: with no plan window that has a value, the engine's headline names the window the sentence speaks of.
-        let headline = live.remainingPercent == nil ? input.headline : nil
-        let spokenWindowID = headline?.windowID ?? live.selectedWindowID
+        // Only the live observation can establish the age of the reading.
+        let liveHeadline = live.remainingPercent == nil ? input.headline : nil
+        let liveWindowID = liveHeadline?.windowID ?? live.selectedWindowID
         let wallet = row.payAsYouGo ? row.additionalRows.first { $0.id == "credits" && $0.hint == "money" } : nil
-        let observed = wallet == nil ? row.cardObservedAt(selectedWindowID: spokenWindowID)
+        let observed = wallet == nil ? row.cardObservedAt(selectedWindowID: liveWindowID)
             : row.walletObservedAt ?? row.originalObservedAt
         let age = observed.map { now.timeIntervalSince($0) >= 600 } ?? false
         let stale = age || row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
@@ -65,6 +65,9 @@ extension StaticDockPreviewHost {
             }
         }
         let reading = try DockInstrumentProjection.evaluate(shown, now: at)
+        // #3206: only a model-only reading uses the engine's headline. The tape can
+        // change the limiting plan window, so the bar follows the same reading as the sentence.
+        let headline = reading.remainingPercent == nil ? shown.headline : nil
         let window = shown.windows.first { $0.id == reading.selectedWindowID }
         let paidWindow = shown.windows.first {
             $0.isGeneral && DockInstrumentProjection.isAtOverageLimit($0, in: shown, now: at)
@@ -92,7 +95,7 @@ extension StaticDockPreviewHost {
             let name = quotaName(window)
             return name.prefix(1).uppercased() + name.dropFirst()
         }
-        var mainID = spokenWindowID
+        var mainID = headline?.windowID ?? reading.selectedWindowID
         var wrapBasis = false
         var lastOKText: String?
         let conclusion: String
@@ -281,7 +284,7 @@ extension StaticDockPreviewHost {
         var content = try DockCardProjection.content(input: shown, selectedWindowID: mainID,
             revision: application?.snapshot.revision ?? 0, plan: row.payAsYouGo ? "API" : row.plan,
             sourceAndAge: stale || (failed && failureCode != "ok") ? "" : loading ? WidgetCardText.reading.value(preferences.language)
-                : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: spokenWindowID),
+                : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: mainID),
             stateLabel: running ? (english ? "running" : "运行中") : "",
             windowDetails: details,
             leadingRows: leading,
@@ -296,7 +299,7 @@ extension StaticDockPreviewHost {
         content.teWrapBasis = wrapBasis
         // A kept model headline names the least remaining model. Keep its named row alongside
         // the other models: the large bar would hide that row and its label.
-        let keptModels = stale && live.remainingPercent == nil && headline != nil
+        let keptModels = stale && headline != nil
         if !keptModels, let mainID, let main = content.rows.first(where: { $0.id == "quota:" + mainID }),
            let fraction = main.remainingFraction {
             content.teMainRowID = main.id

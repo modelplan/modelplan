@@ -77,6 +77,16 @@ import CryptoKit
     public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
     public var teFont: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
     public var teHeadlineBaseline: CGFloat = 48
+
+    /// The same tabular face measures the compact reset notice and draws it.
+    public static func teRowFont(_ medium: NSFont) -> NSFont {
+        let numbers: [NSFontDescriptor.FeatureKey: Int] = [
+            .typeIdentifier: Int(kNumberSpacingType), .selectorIdentifier: Int(kMonospacedNumbersSelector)
+        ]
+        let descriptor = medium.fontDescriptor.addingAttributes([.featureSettings: [numbers]])
+        return NSFont(descriptor: descriptor, size: 10) ?? medium
+    }
+
     public init(){}
 }
 @MainActor private final class DockCardBar:NSView {
@@ -696,12 +706,7 @@ import CryptoKit
         let left: CGFloat = 14, right = style.width - left
         let headline = style.teHeadlineBaseline
         let header: CGFloat = headline == 41 ? 22.5 : headline == 55 ? 27.5 : 25
-        let medium = font(10, .medium)
-        let numbers: [NSFontDescriptor.FeatureKey: Int] = [
-            .typeIdentifier: Int(kNumberSpacingType), .selectorIdentifier: Int(kMonospacedNumbersSelector)
-        ]
-        let descriptor = medium.fontDescriptor.addingAttributes([.featureSettings: [numbers]])
-        let small = NSFont(descriptor: descriptor, size: 10) ?? medium
+        let small = DockCardStyle.teRowFont(font(10, .medium))
         let bold = font(14, .bold)
         func field(_ id: String, _ text: String, x: CGFloat, baseline: CGFloat, width: CGFloat,
                    large: Bool = false, colour: NSColor, align: NSTextAlignment = .left,

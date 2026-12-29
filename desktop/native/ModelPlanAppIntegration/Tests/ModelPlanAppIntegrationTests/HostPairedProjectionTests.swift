@@ -1148,7 +1148,7 @@ actor EntrySyntheticClient: EngineClient {
             (root as? NSTextField).map { [$0.stringValue] } ?? root.subviews.flatMap(text)
         }
         // card-announced-reset puts the announced day and clock together on the notice row.
-        XCTAssertTrue(text(dock.card).contains("announced reset Today 17:00 (unconfirmed)"))
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("By Today 17:00 (unconfirmed)") })
         // card.js:79-81: the count leads the one reserve line, its earliest expiry on the right.
         func reserve() throws -> DockCardRow {
             try XCTUnwrap(try XCTUnwrap(dock.cardContent(for: id, at: wall)).rows.first { $0.id == "reserve" })
@@ -1187,7 +1187,7 @@ actor EntrySyntheticClient: EngineClient {
         oldAction(URL(string: "https://example.invalid/unlisted")!)
         XCTAssertEqual(opened.count, 1)
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
-        XCTAssertTrue(text(dock.card).contains("官宣 今天 17:00 重置（待确认）"))
+        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix("今天 17:00 前 重置（待确认）") })
         XCTAssertEqual(try reserve().label, "储备"); XCTAssertEqual(try reserve().value, "2 次")
         XCTAssertTrue(text(dock.card).contains("1天6时后到期"))
         let chinese = try XCTUnwrap(dock.cardContent(for: id, at: wall))

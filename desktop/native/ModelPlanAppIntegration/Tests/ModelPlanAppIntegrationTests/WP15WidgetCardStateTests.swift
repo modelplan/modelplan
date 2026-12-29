@@ -525,6 +525,60 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(drawn(), "140h")
     }
 
+    func testTECardFollowsThePreviewedWindowAcrossAResetAndBack() async throws {
+        let member = WP15Rows.Member.tight
+        let snapshot = try WP15Rows.snapshot([member], base: base, sessionForecastKnown: false,
+                                             weeklyRemaining: 20, sessionRemaining: 5)
+        let (app, _) = try await launch([member], snapshot: snapshot)
+        let dock = app.composition.dock
+        let five = "quota:" + WP15Rows.session, week = "quota:" + WP15Rows.weekly
+        let reset = base.addingTimeInterval(2 * 3600)
+        let weeklyReset = base.addingTimeInterval(58 * 3600)
+
+        func check(at instant: Date, main: String, percentage: Int, timeLeft: Int, deadline: Date,
+                   other: String, otherValue: String, otherReset: Date?) throws {
+            let content = try card(app, member)
+            XCTAssertEqual(content.teMainRowID, main)
+            XCTAssertEqual(content.teLegend?.quota, "quota left \(percentage)%")
+            XCTAssertEqual(content.teLegend?.time, "time left \(timeLeft)%")
+            XCTAssertEqual(content.rows.first?.value, "Quota available")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
+                           TEWidgetCardWords.reset(deadline, now: instant, chinese: false))
+            let window = try XCTUnwrap(content.rows.first { $0.id == main })
+            XCTAssertEqual(window.value, "\(percentage)%")
+            XCTAssertTrue(window.emphasised)
+            let others = content.rows.filter { $0.kind == .quota && $0.id != content.teMainRowID }
+            XCTAssertEqual(others.map(\.id), [other])
+            XCTAssertEqual(others.first?.value, otherValue)
+            XCTAssertEqual(others.first?.detail, TEWidgetTime.after(until: otherReset, now: instant, chinese: false) ?? "")
+
+            let view = DockCardView(frame: .zero)
+            var style = DockCardStyle()
+            style.width = 240
+            style.teFont = StaticDockPreviewHost.teWidgetFont
+            try view.apply(content, style: style)
+            let fields = view.subviews.compactMap { $0 as? NSTextField }
+            func painted(_ id: String) -> String? {
+                fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }?.stringValue
+            }
+            XCTAssertEqual(painted("legend.quota"), "quota left \(percentage)%")
+            XCTAssertNil(painted("row." + main + ".value"))
+            XCTAssertEqual(painted("row." + other + ".value"), otherValue)
+        }
+
+        func checkLive() throws {
+            try check(at: base, main: five, percentage: 5, timeLeft: 40, deadline: reset,
+                      other: week, otherValue: "20%", otherReset: weeklyReset)
+        }
+        try checkLive()
+        let preview = reset.addingTimeInterval(3600)
+        dock.setTETapePreview(preview)
+        try check(at: preview, main: week, percentage: 20, timeLeft: 33, deadline: weeklyReset,
+                  other: five, otherValue: "100%", otherReset: nil)
+        dock.setTETapePreview(nil)
+        try checkLive()
+    }
+
     func testTECardChecksOverlappingHardLimitsBeforeShowingRecovery() async throws {
         let member = WP15Rows.Member.tight
         let cases: [(session: Double, weekly: Double, sessionResetKnown: Bool, weeklyResetKnown: Bool, recoveryHours: Double?)] = [
@@ -844,6 +898,7 @@ actor WP15Engine: EngineClient {
         }
         let current = try await card(said("Pro lasts to its reset"))
         XCTAssertEqual(current.rows.first?.value, "Pro lasts to its reset")
+        XCTAssertEqual(current.teMainRowID, "quota:Pro")
         XCTAssertEqual(current.teLegend?.quota, "quota left 20%")
         let spent = try await card(said("Pro used up", usedUp: true), remaining: 0)
         XCTAssertEqual(spent.rows.first?.value, "Pro used up, back in 2d 10h")
@@ -854,6 +909,8 @@ actor WP15Engine: EngineClient {
         let after = try await card(exhausted, remaining: 0, preview: base.addingTimeInterval(59 * 3600))
         XCTAssertEqual(after.rows.first { $0.id == "quota:Pro" }?.value, "100%")
         XCTAssertEqual(after.rows.first?.value, "Pro 100% left")
+        XCTAssertEqual(after.teMainRowID, "quota:Pro")
+        XCTAssertEqual(after.teLegend?.quota, "quota left 100%")
         XCTAssertNil(after.rows.first { $0.id == "te.basis" })
         let kept = try await card(said("Pro was 20%", kept: true), state: .stale)
         XCTAssertEqual(kept.rows.first?.value, "Pro was 20%")
