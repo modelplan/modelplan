@@ -684,6 +684,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
+	if scope == consent.ScopeClaudeAccountUsageSavedLogin && identity {
+		if err := filterQuotaHistoryLedgers(observed, claudeSavedLoginRow); err != nil {
+			return err
+		}
+	}
 	if quotaOnly {
 		// Quota cycles include unprefixed status-line and runtime readings.
 		// Filter their provenance sidecars with them under the same locks.
@@ -868,6 +873,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	keys := []string{"providers"}
 	if name == "cycles.json" || name == "pace.json" || name == "cycles-feeds.json" || name == "pace-feeds.json" {
 		keys = []string{"cycles"}
+	}
+	if name == "pace.json" {
+		keys = append(keys, "days")
 	}
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
 		keys = []string{"rows"}

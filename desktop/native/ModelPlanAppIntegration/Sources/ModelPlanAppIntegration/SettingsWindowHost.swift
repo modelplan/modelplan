@@ -94,6 +94,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     /// #2976: the window of the one-page first run; a build without the page sets none.
     var makeFirstRunWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
+    var onDeckLightChange: (() -> Void)?
     /// The Diagnostics page came on screen.
     var onDiagnosticsShown: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
@@ -314,6 +315,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
                                                          consentEntry: scopeConsentEntry, cockpitPlugins: cockpitPlugins,
                                                          replacing: previousFrame)
+                framePreview?.onDeckLightChange = { [weak self] in self?.onDeckLightChange?() }
                 framePreview?.onSystemChange = { [weak self] in
                     guard let self else { return }
                     self.application.update(environment: self.environment())

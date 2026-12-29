@@ -70,7 +70,7 @@ import XCTest
         return calendar
     }
 
-    private static func glance(_ name: String) throws -> (WireSurface, Date) {
+    static func glance(_ name: String) throws -> (WireSurface, Date) {
         let all = try Self.fixture()
         return (try XCTUnwrap(all.scenes.first { $0.name == name }, name).surfaces.glance, all.now)
     }

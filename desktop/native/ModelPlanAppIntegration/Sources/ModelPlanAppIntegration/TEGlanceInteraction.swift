@@ -88,9 +88,13 @@ struct TEGlanceInteraction: Equatable {
         press = Press(control: control, start: point)
     }
 
-    /// Past the slop the press is over for good. A key that the pointer leaves only looks released until it comes back.
+    /// Sliding off Full panel cancels its place cue and the release, even if the pointer comes back.
     mutating func drag(_ target: TEGlanceTarget?, to point: CGPoint) {
         guard var current = press else { return }
+        if current.control.target == .panelKey, target != .panelKey {
+            press = nil
+            return
+        }
         if !current.control.target.isKey, Self.isDrag(from: current.start, to: point) {
             press = nil
             return

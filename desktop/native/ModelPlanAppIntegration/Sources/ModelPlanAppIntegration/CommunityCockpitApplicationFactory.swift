@@ -161,6 +161,11 @@ import ModelPlanTEWindowLayout
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            application.deckLanding = { [weak owner] point, glance in
+                guard let owner else { return nil }
+                return owner.shell.landing(at: point, glance: glance, size: owner.appearance.size, anchor: owner.anchor?())
+            }
+            application.setDeckArrival = { [weak owner] in owner?.shell.nextArrival = $0 }
             application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
                                           addSubscription: { [weak application] in application?.openEmptyGlanceTarget() },
                                           deckPlace: { [weak owner] frame in
@@ -204,6 +209,10 @@ import ModelPlanTEWindowLayout
         }
         application.firstRunConsentGate = .engine(executable: configuration.executableURL, environment: configuration.allowedEnvironment)
         if owner.usesTE && makeSettingsSurface == nil {
+            application.settingsHost.onDeckLightChange = { [weak owner] in
+                guard let owner else { return }
+                owner.coordinator?.updateAppearance(owner.appearance)
+            }
             let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
                 guard let owner else { return nil }
                 owner.prepare()

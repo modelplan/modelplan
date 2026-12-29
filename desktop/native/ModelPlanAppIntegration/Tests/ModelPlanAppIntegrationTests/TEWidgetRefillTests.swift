@@ -9,7 +9,7 @@ import ModelPlanEngineStore
 import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
-/// #2392: the widget's usage bar fills cell by cell, once, when the engine confirms that the shown window reset.
+/// Calibration frames exist only in these synthetic tests, never as production art.
 @MainActor final class WorkingFixtureFrames: EffectFrameProvider {
     let identifier = "org.modelplan.synthetic-working-test", revision = "1"
     func draw(pose: Int, request: EffectFrameRequest, in context: CGContext) throws {
@@ -18,6 +18,7 @@ import ModelPlanWire
     }
 }
 
+/// #2392: the widget's usage bar fills cell by cell, once, when the engine confirms that the shown window reset.
 @MainActor final class TEWidgetRefillTests: XCTestCase {
     private let base = Date(timeIntervalSince1970: 1_800_000_000)
     private var clock: TimeInterval = 100
