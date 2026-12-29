@@ -150,7 +150,12 @@ test('the Deck only supplies an Open Glance action while the host is available (
   const factory = native(app + 'CommunityCockpitApplicationFactory.swift');
   const host = native(app + 'EngineDockMenuApplication.swift');
   assert.match(factory, /owner\.canOpenGlance = .*application\?\.canOpenGlanceFromDeck/);
-  assert.match(factory, /\.openGlance: canOpenGlance\(\) \? \{[\s\S]*?openGlance\?\(\)[\s\S]*?\} : nil,/);
+  const start = factory.indexOf('func makeContextMenu(');
+  const deck = factory.slice(start, factory.indexOf('return menu', start));
+  assert.match(deck, /var actions: \[SurfaceMenu\.Key: \(\) -> Void\] = \[/);
+  assert.doesNotMatch(deck, /\.openGlance\s*:/);
+  assert.match(deck, /if canOpenGlance\(\) \{\s*actions\[\.openGlance\] = \{ \[weak self, weak page\] in\s*if page\?\.deckInputOwned == false \{ self\?\.openGlance\?\(\) \}\s*\}\s*\}/);
+  assert.match(deck, /surface\.items\(language: .*actions: actions\)/);
   assert.match(host, /var canOpenGlanceFromDeck: Bool \{\s*[^}]*teGlance != nil/);
   assert.match(host, /func openGlanceFromDeck\(\) \{\s*guard canOpenGlanceFromDeck else/);
 });

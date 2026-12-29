@@ -454,17 +454,20 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         let menu = component.menu
         component.retainWithMenu()
         let surface = SurfaceMenu.deck(moved: page.isAwayFromMark)
-        component.replace(with: surface.items(language: appearance.locale == .en ? .english : .chinese, actions: [
-            .openGlance: canOpenGlance() ? { [weak self, weak page] in
-                if page?.deckInputOwned == false { self?.openGlance?() }
-            } : nil,
+        var actions: [SurfaceMenu.Key: () -> Void] = [
             .putBack: { [weak page] in page?.resetPosition() },
             .close: { [weak page] in page?.requestClose() },
             .settings: { [weak self, weak page] in
                 if page?.deckInputOwned == false { self?.settings?() }
             },
             .help: { [weak page] in page?.showHelpMap() }
-        ]))
+        ]
+        if canOpenGlance() {
+            actions[.openGlance] = { [weak self, weak page] in
+                if page?.deckInputOwned == false { self?.openGlance?() }
+            }
+        }
+        component.replace(with: surface.items(language: appearance.locale == .en ? .english : .chinese, actions: actions))
         return menu
     }
     /// The one way a cockpit website link leaves the app; tests read the URL instead of a browser.
