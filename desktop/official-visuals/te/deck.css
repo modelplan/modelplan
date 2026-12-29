@@ -557,11 +557,12 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-quota-conclusion .te-tape-event-mark { display:inline-block; flex:none; width:12px; font-style:normal }
 .te-deck .te-tape-event-mark::before { content:attr(data-mark) }
 .te-deck .te-quota-conclusion [data-estimate=true] { color:var(--te-muted) }
-.te-deck .te-quota-conclusion button.te-tape-event-name {
+.te-deck .te-quota-conclusion .te-tape-event-name {
   min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
   font:inherit; vertical-align:bottom; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
-.te-deck .te-quota-conclusion button.te-tape-event-name:hover { text-decoration:underline }
+.te-deck .te-quota-conclusion .te-lead-name { display:inline-flex; vertical-align:bottom; max-width:45% }
+.te-deck .te-quota-conclusion .te-lead-name .te-tape-event-name { max-width:none }
 .te-deck .te-lower[data-tape-legend] .te-quota-conclusion { visibility:hidden }
 .te-deck .te-tape-legend {
   position:absolute; left:30px; top:calc(var(--te-lower-y, 236px) + 5px); font:500 11px/16px var(--te-font);
@@ -810,7 +811,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck[data-reduce-motion=true] .te-dial-index { transition:none }
 .te-deck .te-where-session .te-where-tool, .te-deck .te-where-session small { color:var(--te-muted) }
 .te-deck .te-where-model .star { color:var(--te-accent); font-style:normal }
-.te-deck .te-where-model > .te-name:not(.te-muted), .te-deck .te-where-session .te-where-running { color:var(--te-ink) }
+.te-deck .te-where-model .te-name:not(.te-muted), .te-deck .te-where-session .te-where-running { color:var(--te-ink) }
 .te-deck .te-where-running > span { color:var(--te-muted) }
 .te-deck .te-where-status i { display:inline-block; width:5px; height:5px; margin-left:5px; border-radius:50%; background:var(--te-ink); vertical-align:1.5px }
 .te-deck .te-where-session strong { color:var(--te-ink) }
@@ -1119,7 +1120,6 @@ details.te-sub-disclosure > summary { padding:0 14px; cursor:pointer }
 .te-deck .te-home-usage-detail button {
   appearance:none; background:none; color:inherit; padding:0; border:0; font:inherit;
 }
-.te-deck .te-home-usage-detail button:is(:hover,:focus-visible) { text-decoration:underline }
 .te-deck .te-screen-title .te-home-plan { font:500 11px/1.2 var(--te-font); max-width:44%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 /* Every value cell of a 48 pt row: the reading on + 20, the bar on + 25, the small text on + 42. */
 .te-deck :is(.te-quota-home-row,.te-home-window-row,.te-usage-row,.te-snapshot-usage-row) .te-value {
@@ -1243,7 +1243,7 @@ button.te-first-open { cursor:pointer }
 .te-deck :is(.te-quota-home-row > strong,.te-usage-name,.te-where-session) > .te-vendor, .te-deck .te-where-session > span > .te-vendor {
   position:absolute; left:-22px; top:7px; margin:0; width:14px; height:14px }
 .te-deck .te-quota-home-row > strong > .te-vendor { left:8px }
-.te-deck :is(.te-quota-home-row > strong .te-reading-name,.te-usage-name > b,.te-where-session > span > b) {
+.te-deck :is(.te-quota-home-row > strong .te-reading-name,.te-usage-name b,.te-where-session > span > b) {
   display:block; width:112px; margin-top:5px; color:inherit; font:700 14px/20px var(--te-font) }
 .te-deck :is(.te-quota-home-row > strong small,.te-usage-name > small,.te-where-tool) {
   display:block; width:112px; margin-top:6px; color:var(--te-muted); font:500 11px/14px var(--te-font); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
@@ -1253,7 +1253,28 @@ button.te-first-open { cursor:pointer }
 /* Plain text in a column: the first line on + 20, the second on + 42. */
 .te-deck :is(.te-usage-row,.te-snapshot-usage-row) [role=cell] > :is(.te-muted,small), .te-deck .te-where-status, .te-deck .te-where-model {
   display:block; margin-top:9px; color:var(--te-muted); font:500 11px/14px var(--te-font); white-space:nowrap }
-.te-deck :is(.te-usage-row,.te-snapshot-usage-row) [role=cell] > .te-muted + small, .te-deck .te-where-status > span, .te-deck .te-where-model > .te-name ~ span { display:block; margin-top:8px }
+.te-deck :is(.te-usage-row,.te-snapshot-usage-row) [role=cell] > .te-muted + small, .te-deck .te-where-status > span, .te-deck .te-where-model > :is(.te-name,.te-lead-name) ~ span { display:block; margin-top:8px }
+.te-deck .te-lead-name { display:flex; align-items:baseline; width:fit-content; max-width:112px; gap:3px }
+.te-deck .te-screen .te-lead-name > .te-name { width:auto }
+.te-deck .te-where-model .te-lead-name { max-width:88px }
+.te-deck .te-lead-mark { color:var(--te-muted); flex:none }
+.te-deck .te-lead-mark::after { content:'›' }
+.te-deck .te-reminders .te-lead-mark { margin-left:3px }
+.te-deck .te-screen [data-lead]:hover { background:rgb(255 255 255 / 7.5%) }
+.te-deck .te-screen [data-lead][data-pressed] { background:rgb(255 255 255 / 17%) }
+.te-deck .te-screen [data-lead] { --te-home-hover:transparent }
+.te-deck .te-screen [data-lead]:hover { --te-home-hover:rgb(255 255 255 / 7.5%) }
+.te-deck .te-screen [data-lead][data-pressed] { --te-home-hover:rgb(255 255 255 / 17%) }
+.te-deck [data-lead]:is(:hover,[data-pressed]) .te-lead-mark { color:white }
+#cockpit.te-deck[data-kbd-nav] :is([data-lead],.te-where-session,[data-reading-row],.te-time):focus { outline:1px solid var(--te-focus-light); outline-offset:-1px }
+.te-deck .te-screen-title [data-back] {
+  position:absolute; left:0; top:0; width:24px; height:40px; padding:0; border:0;
+  display:flex; align-items:center; justify-content:center; padding-bottom:4px;
+  background:none; color:inherit; font:500 26px/1 var(--te-font)
+}
+.te-deck .te-screen-title [data-back]:hover { background:rgb(255 255 255 / 7.5%); color:white }
+.te-deck .te-screen-title [data-back]:active { background:rgb(255 255 255 / 17%) }
+.te-deck .te-screen-title:has([data-back])::before { display:none }
 .te-deck .te-where-model > .te-name { max-width:88px }
 /* Two series, told apart by shape and not by shade, which Increase Contrast removes: the account's bars are filled, the
    unconfirmed ones are outlined, and each key is drawn as its bars are. */

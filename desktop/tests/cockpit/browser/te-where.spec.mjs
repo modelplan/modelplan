@@ -785,6 +785,78 @@ const box = locator => locator.evaluate(node => {
   return { x, y, width, height };
 });
 const scrolled = list => list.evaluate(node => node.scrollTop);
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 Where and Usage open one destination and restore the row in ${locale}`, async ({ page }) => {
+    const data = manySessions(8);
+    const today = data.history.usage.today;
+    today.bindings = [];
+    today.subscriptionProjects = [{ subscriptionRef: data.subscriptions[0].subscriptionRef, sessionCount: 8, projects: [], otherProjects: 0,
+      models: [{ model: 'model-a', effort: 'medium', lastObservedAt: last, tokens: 10000 }] }];
+    const { receive, sessions } = await openWhere(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const title = page.locator('.te-screen-title b'), back = page.locator('[data-back]');
+    const model = page.locator('[data-role=te-model-key][aria-pressed=true]');
+    const rows = sessions.getByRole('row');
+    const original = await title.innerText();
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Where' : 'Codex · 去向');
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toHaveCount(0);
+    for (const [key, index] of [['Home', 0], ['PageDown', 4], ['ArrowDown', 5], ['PageUp', 1], ['End', 7], ['ArrowUp', 6]]) {
+      await page.keyboard.press(key);
+      await expect(rows.nth(index)).toBeFocused();
+    }
+    expect(await scrolled(sessions)).toBeGreaterThan(0);
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Alpha · Models' : 'Alpha · 模型');
+    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
+    await rows.first().click();
+    await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await back.click();
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await page.keyboard.press('Escape');
+    await expect(rows.first()).toBeFocused();
+    await page.keyboard.press('0');
+    await page.keyboard.press('End');
+    const end = await scrolled(sessions);
+    await rows.last().click();
+    await back.click();
+    await expect(title).toHaveText(original);
+    await expect(rows.last()).toBeFocused();
+    expect(await scrolled(sessions)).toBe(end);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    expect(await scrolled(sessions)).toBe(end);
+    await expect(rows.last()).toBeFocused();
+
+    await page.keyboard.press('Meta+2');
+    const usage = page.locator('.te-usage-row[data-lead]');
+    const codex = usage.filter({ hasText: 'Codex' });
+    await expect(codex.getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Usage' : 'Codex · 用量');
+    await codex.click();
+    await expect(title).toContainText('Codex');
+    await expect(usage.first().locator('.te-lead-mark')).toBeVisible();
+    await usage.first().click();
+    await expect(model).toHaveAttribute('title', 'Alpha');
+    await back.click();
+    await expect(usage.first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('0');
+    await page.keyboard.press('Home');
+    await expect(codex).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(codex).toBeFocused();
+  });
+}
 // A row is reachable when it is drawn whole inside the list's window.
 async function expectInList(list, row) {
   await expect.poll(async () => {
@@ -828,7 +900,8 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
       await page.keyboard.press('Home');
       await expectInList(sessions, rows.first());
       await page.keyboard.press('PageDown');
-      await expectInList(sessions, rows.nth(Math.min(count - 1, 7)));
+      await expect(rows.nth(4)).toBeFocused();
+      await expectInList(sessions, rows.nth(4));
       await page.keyboard.press('PageUp');
       await expectInList(sessions, rows.first());
     }
@@ -841,7 +914,8 @@ test('#2044: a focused Where list scrolls by arrows, keeps its place across repa
   const rows = sessions.getByRole('row');
   await sessions.focus();
   await page.keyboard.press('ArrowDown');
-  await expect.poll(() => scrolled(sessions)).toBe(48);
+  await expect(rows.first()).toBeFocused();
+  await expect.poll(() => scrolled(sessions)).toBe(0);
   // Arrows belong to the focused list: the deck does not select a subscription.
   await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('ArrowUp');
@@ -853,7 +927,7 @@ test('#2044: a focused Where list scrolls by arrows, keeps its place across repa
   expect(await receive('display', { data })).toBe(true);
   await expect(rows.last()).toContainText('Renamed work');
   expect(await scrolled(sessions)).toBe(offset);
-  await expect(sessions).toBeFocused();
+  await expect(rows.last()).toBeFocused();
   expect(await receive('shell', { ...shell, range: '7d' })).toBe(true);
   await expect.poll(() => scrolled(sessions)).toBe(0);
 });
@@ -1053,6 +1127,24 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expect(page.locator('[data-role=te-where-account]')).toContainText('3 sessions without an account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-back]')).toHaveCount(0);
+});
+
+test('#3295: an unconfirmed session in a scoped Where opens nothing', async ({ page }) => {
+  const data = manySessions(2);
+  const { sessions: listed } = data.history.usage.today;
+  listed[1].subscriptionRef = null;
+  const { sessions } = await openWhere(page, data);
+  await page.keyboard.press('1');
+  const rows = sessions.getByRole('row');
+  await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
+  for (const row of await rows.all()) {
+    const id = await row.getAttribute('data-session');
+    if (id) await expect(row.locator('.te-lead-mark')).toHaveCount(0);
+  }
+  await expect(sessions.locator(`[data-lead="${listed[1].sessionRef}"]`)).toHaveCount(0);
 });
 
 for (const how of ['number key', 'subscription key']) {
@@ -1178,11 +1270,17 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
     const row = where.getByRole('row').filter({ hasText: name });
     await expect(row).toContainText(count);
     await expect(row.locator('.star')).toHaveCount(0);
+    await expect(row).not.toHaveAttribute('data-lead');
+    await expect(row).toHaveAccessibleName(/Read only$/);
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(row.getByRole('link')).toHaveCount(0);
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
   await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');
+  await expect(usage).not.toHaveAttribute('data-lead');
+  await expect(usage).toHaveAccessibleName(/Read only$/);
   await expect(usage.locator('.te-unlisted')).toHaveText('· Unlisted');
   await expect(usage).toContainText('3K');
   await expect(usage.locator('.star')).toHaveCount(0);
