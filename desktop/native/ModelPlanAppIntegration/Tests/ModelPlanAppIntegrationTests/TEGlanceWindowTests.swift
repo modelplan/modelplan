@@ -65,8 +65,8 @@ import XCTest
         XCTAssertTrue(shadow.parent === panel)
         XCTAssertFalse(panel.hasShadow, "one shadow: the window server draws none")
         XCTAssertTrue(shadow.ignoresMouseEvents)
-        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -36, dy: -36))
-        XCTAssertEqual(shadow.casts.map(\.shadowOpacity), [0.42, 0.30])
+        XCTAssertEqual(shadow.frame, panel.frame.insetBy(dx: -47, dy: -47))
+        XCTAssertEqual(shadow.casts.map(\.shadowOpacity), [0.16, 0.26])
         let body = try XCTUnwrap(panel.contentView?.layer), under = try XCTUnwrap(shadow.contentView?.layer)
         XCTAssertEqual(body.animationKeys()?.sorted(), under.animationKeys()?.sorted())
         glance.slowFactor = 1

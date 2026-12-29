@@ -13,18 +13,15 @@ export function createRocketSkin(): CockpitSkin {
       if (draw) throw new Error('Rocket skin already mounted');
       const { render, ...view } = mountCockpit(root, actions.action, actions.acknowledge, actions.pin, actions.plugins);
       const field = root.querySelector<HTMLElement>('.ck-field');
-      const still = field ? mountPortholeStill(field, root, portholeStills, focus => actions.action('openField', focus)) : null;
+      const still = field ? mountPortholeStill(field, root, portholeStills) : null;
       // D644: the live scene replaces the stills once the host is drawing it.
       const live = field && still ? mountPortholeLive(field, root) : null;
-      const enlarge = () => actions.action('openField');
-      root.addEventListener('porthole-more', enlarge);
       draw = render;
       return {
         view,
         dispose() {
           live?.dispose();
           still?.dispose();
-          root.removeEventListener('porthole-more', enlarge);
           draw = undefined;
         },
       };

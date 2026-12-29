@@ -3,6 +3,7 @@
 // entry with native panels. A movement main does not meet is an expected failure that names its repair. #3048 made the
 // card move to another cell; only closing under Reduce Motion is still expected to fail.
 import AppKit
+import ModelPlanTEShell
 import QuartzCore
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -266,6 +267,8 @@ private enum CardMovementPlace { case right, left, floating }
                 shown.dock.card.layer?.removeAllAnimations()
                 let from = panel.frame, words = shown.dock.card.accessibilityLabel()
                 try await point(at: shown.ids[index], shown)
+                XCTAssertIdentical(shown.dock.cardPanelForChecks, panel, "\(label): reuse the same window")
+                XCTAssertTrue(panel.isVisible, label)
                 XCTAssertNil(animation("te.drawer.opacity", shown), "\(label): no opening animation on a changed cell")
                 XCTAssertNil(animation("te.drawer.shift", shown), "\(label): no opening slide on a changed cell")
                 XCTAssertEqual(shown.dock.card.layer?.opacity, 1, label)

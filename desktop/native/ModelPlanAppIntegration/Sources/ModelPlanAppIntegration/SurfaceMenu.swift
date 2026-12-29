@@ -8,10 +8,11 @@ enum SurfaceMenu {
     case widget
     case status(hasUpdate: Bool, recovery: SettingsText? = nil)
     case application
+    case dockIcon(deckOpen: Bool)
 
     enum Key {
         case update, recovery, refresh, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
-        case showQuotaBar, settings, about, help, feedback, quit, separator
+        case showQuotaBar, settings, about, help, feedback, quit, separator, closeDeck
 
         var text: SettingsText? {
             switch self {
@@ -21,6 +22,7 @@ enum SurfaceMenu {
             case .openGlance: return EngineRowsText.openGlance
             case .putBack: return EngineRowsText.putBack
             case .close: return EngineRowsText.contextClose
+            case .closeDeck: return EngineRowsText.closeDeck
             case .size: return EngineRowsText.size
             case .autoCollapse: return EngineRowsText.autoCollapse
             case .hideQuotaBar: return EngineRowsText.hideQuotaWidget
@@ -42,6 +44,8 @@ enum SurfaceMenu {
             return [.size, .autoCollapse, .hideQuotaBar, .separator, .settings, .help]
         case .application:
             return [.about, .settings, .close, .separator, .quit]
+        case .dockIcon(let deckOpen):
+            return deckOpen ? [.closeDeck] : []
         case .status(let hasUpdate, let recovery):
             var rows: [Key] = hasUpdate ? [.update, .separator] : []
             if recovery != nil { rows += [.recovery, .refresh, .separator] }
@@ -67,7 +71,7 @@ enum SurfaceMenu {
             var id: String?
             var shortcut = ""
             switch self {
-            case .deck: break
+            case .deck, .dockIcon: break
             case .widget: id = "dock.menu.\(key)"
             case .application:
                 if key == .settings { shortcut = "," }

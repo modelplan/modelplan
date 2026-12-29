@@ -12,21 +12,13 @@ final class TEDeckLightRenderTests: XCTestCase {
     return device
   }
 
-  /// The shader with every lamp term of #2083 taken out again: the text that was on main before it.
+  /// Compare with an independently fixed direction, bypassing the experimental lamp rotation entirely.
   private func fixedLightSource() throws -> String {
-    var source = TEShellVisuals.shaderSource
-    let terms = [
-      ("q = abs(max(p / DECK, 0.) - lampFoot(C)), go = (LAMP_REST - uRecLamp.xy) / 100.;", "q = max(p / DECK, 0.);"),
-      ("  float tone = 1. + go.x * (P[249] + P[251] * go.x + P[252] * go.y) + go.y * (P[250] + P[253] * go.y);\n", ""),
-      ("(1. - exp(-pow(away, P[139])))) * tone);", "(1. - exp(-pow(away, P[139])))));"),
-      ("length(p - lampFoot(C) * uDevice)", "length(p)"),
-    ]
-    for (term, before) in terms {
-      XCTAssertEqual(source.components(separatedBy: term).count, 2, "fixture: \(term)")
-      source = source.replacingOccurrences(of: term, with: before)
-    }
-    XCTAssertEqual(source.components(separatedBy: "lampFoot(C)").count, 1, "fixture: no other lamp term")
-    return source
+    let source = TEShellVisuals.shaderSource
+    let start = try XCTUnwrap(source.range(of: "static float2 lampTurn("))
+    let end = try XCTUnwrap(source.range(of: "static float2 sun89("))
+    return source.replacingCharacters(in: start.lowerBound..<end.lowerBound,
+      with: "static float2 lampTurn(thread Ctx& C, float2 v) { return v; }\n")
   }
 
   private func changed(_ a: TEShellImage, _ b: TEShellImage) -> Int {
@@ -56,20 +48,20 @@ final class TEDeckLightRenderTests: XCTestCase {
   }
 
   /// Finish, share of the way right and down, the mean of a 12 pt box in each corner (upper left, upper right, lower
-  /// left, lower right) and of the metal along the four sides. Reference: the approved formula at 1x, computed on a CPU.
+  /// left, lower right) and of the metal along the four sides. Reference: the #4036 centred slope and corner lift at 1x, computed on a CPU.
   private static let approved: [(black: Bool, x: CGFloat, y: CGFloat, corners: [Double], metal: Double)] = [
-    (false, 0, 0, [216.57, 186.20, 188.40, 171.06], 193.44),
-    (false, -0.75, 0, [215.89, 192.56, 185.41, 172.54], 194.21),
-    (false, 0.5, 0.5, [217.13, 183.83, 189.56, 170.66], 193.16),
-    (false, 0, 1, [216.84, 187.84, 187.40, 171.55], 193.65),
-    (false, -1, 1, [215.99, 194.48, 184.47, 173.01], 194.43),
-    (false, 1, 0, [216.96, 181.47, 191.12, 170.08], 192.86),
-    (true, 0, 0, [62.02, 36.68, 34.78, 33.17], 41.47),
-    (true, -0.75, 0, [61.78, 38.29, 34.42, 33.07], 41.78),
-    (true, 0.5, 0.5, [62.23, 36.36, 35.12, 33.44], 41.35),
-    (true, 0, 1, [62.09, 37.27, 34.95, 33.48], 41.60),
-    (true, -1, 1, [61.80, 38.53, 34.62, 33.36], 41.83),
-    (true, 1, 0, [62.01, 35.77, 35.12, 33.28], 41.17),
+    (false, 0, 0, [217.12, 215.94, 213.97, 213.69], 215.23),
+    (false, -0.75, 0, [216.95, 217.23, 212.65, 213.87], 215.21),
+    (false, 0.5, 0.5, [217.1, 215.49, 214.41, 213.7], 215.24),
+    (false, 0, 1, [217.09, 216.32, 213.59, 213.69], 215.22),
+    (false, -1, 1, [216.81, 217.68, 212.24, 214.0], 215.20),
+    (false, 1, 0, [217.03, 214.92, 215.01, 213.79], 215.25),
+    (true, 0, 0, [57.17, 49.64, 47.07, 46.13], 49.45),
+    (true, -0.75, 0, [57.08, 50.64, 46.06, 46.2], 49.43),
+    (true, 0.5, 0.5, [57.17, 49.33, 47.35, 46.13], 49.46),
+    (true, 0, 1, [57.17, 50.04, 46.65, 46.13], 49.44),
+    (true, -1, 1, [57.06, 50.79, 45.89, 46.24], 49.43),
+    (true, 1, 0, [57.09, 48.78, 47.9, 46.19], 49.46),
   ]
 
   func testTheMovedLampDrawsTheApprovedLight() throws {

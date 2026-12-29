@@ -380,6 +380,20 @@ func TestLocalUsageSnapshotRevision(t *testing.T) {
 	}
 }
 
+func TestSnapshotRevisionIgnoresPaceDays(t *testing.T) {
+	pace := history.PaceView{OK: true, Recording: true, Now: now}
+	in := Input{Pace: &pace, Now: now, Recording: true}
+	before := Build(in).DataRevision
+	pace.Ledger.Days = []history.PaceDay{{Source: "claude-code", Day: now.Local().Format(time.DateOnly), LastUsed: 20}}
+	if got := Build(in).DataRevision; got != before || len(pace.Ledger.Days) != 1 {
+		t.Fatalf("daily entry changed the revision or was removed: %s -> %s", before, got)
+	}
+	pace.Ledger.Cycles = []history.PaceCycle{{Source: "claude-code", LastUsed: 20}}
+	if Build(in).DataRevision == before {
+		t.Fatal("a new cycle must change the revision")
+	}
+}
+
 func TestSnapshotPaceTwoAccountsOnePlan(t *testing.T) {
 	pace := history.PaceView{OK: true, Recording: true, Now: now}
 	for i, ref := range []string{"account-a", "account-b"} {

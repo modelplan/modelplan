@@ -12,8 +12,9 @@ type ComparisonModel = {
   usedEfforts?: ReadonlySet<string>;
   /** Listed only because "show all models" is on: drawn, never what the verdict or an answer is chosen from. */
   extra?: boolean;
-  /** Left out by a capped ranking: compared, and drawn only where an answer names it or it is lit. */
+  /** A missing record cannot establish that the model was unused. */
   useUnknown?: boolean;
+  offeredBy?: readonly number[];
 };
 
 type Options = {
@@ -151,10 +152,18 @@ export function buildModelsComparison(models: readonly ComparisonModel[], option
   let points = candidates.map(({ point }) => point);
   if (!single && !showAll) {
     const places = new Set(unusedPlaces(points, named, base));
-    // A ring offers a model nobody ran, which cannot be said of one a capped ranking left out.
+    // Unknown use must leave room for known alternatives in the ordinary ring budget.
     const unknown = new Set(candidates.flatMap(({ point, entry }) => entry.useUnknown ? [point] : []));
-    points = points.filter(point => point.used || point === base ||
-      (unknown.has(point) ? named : places).has(point));
+    const drawn = new Set(points.filter(point => point.used || point === base ||
+      (unknown.has(point) ? named : places).has(point)));
+    // Keep the ordinary comparison intact. Add the first published point for each plan still missing.
+    const covered = new Set(candidates.flatMap(({ point, entry }) => drawn.has(point) ? entry.offeredBy ?? [] : []));
+    for (const { point, entry } of own) {
+      if (!entry.offeredBy?.some(index => !covered.has(index))) continue;
+      drawn.add(point);
+      for (const index of entry.offeredBy) covered.add(index);
+    }
+    points = points.filter(point => drawn.has(point));
   }
 
   // "Nothing stronger" and "all cost more" speak of the plans: where a drawn extra model says otherwise, the head says so.

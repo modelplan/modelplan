@@ -60,7 +60,7 @@ final class TEShellDynamicRenderTests: XCTestCase {
     }
   }
 
-  /// Shadows follow the height of the part. With a number key and the knob cap pressed to the end of their strokes, the shadow below
+  /// #4036 Gaussian casts at reduced height, sampled on the CPU. With a number key and the knob cap pressed to the end of their strokes, the shadow below
   /// each is the one the approved material reference draws with the same press values (mean colour of the knob ring below the cap and
   /// of the plate at the foot of the pressed key): shorter than at rest, so the metal is lighter.
   func testPressedKeyAndKnobCastTheShadowOfTheirLowerHeight() throws {
@@ -78,12 +78,12 @@ final class TEShellDynamicRenderTests: XCTestCase {
     // Device pixels at DPR 2: x, y, width, height, then the mean R, G, B.
     let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
       "silver": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [149.18, 149.93, 151.32]),
-        ("plate at the foot of the pressed key", [188, 505, 72, 2], [152.03, 152.80, 153.49]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [161.83, 163.44, 164.86]),
+        ("plate at the foot of the pressed key", [188, 505, 72, 2], [153.42, 154.76, 156.31]),
       ],
       "black": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [24.61, 25.09, 26.57]),
-        ("plate at the foot of the pressed key", [188, 505, 72, 2], [29.16, 29.68, 30.80]),
+        ("knob ring below the cap", [1118, 1120, 16, 6], [26.7, 27.2, 28.75]),
+        ("plate at the foot of the pressed key", [188, 505, 72, 2], [40.21, 40.89, 43.16]),
       ],
     ]
     for theme in TEShellScene.themes {

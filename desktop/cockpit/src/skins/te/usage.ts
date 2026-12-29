@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
-import { lastColumnHTML, modelNameHTML, nameHTML, unlistedHTML, unlistedNameHTML } from './label.js';
+import { lastColumnHTML, leadName, leadRow, modelNameHTML, nameHTML, unlistedHTML, unlistedNameHTML } from './label.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
 import { estCostText } from '../../prototype-cost.js';
 import type { CockpitRange } from '../../range.js';
@@ -342,8 +342,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
     const detail = marker ? unlistedHTML(marker, effort && effort.current ? effortMark(effort.current) : '') : selected ? effort && effort.current ?
       `<small data-role="te-usage-effort">${effort.current === effort.model.recommended ? '<i class="star">★</i>' : ''}${html(effortMark(effort.current))}</small>` : '' :
       nameHTML(observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '', 'small');
-    return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row">
-      <div class="te-usage-name" role="rowheader">${selected ? '' : brand(row)}${title}${detail}</div>
+    const link = row.consent ? '' : leadRow(key, selected ? undefined : row.id, modelID && names.has(modelID) && efforts.has(modelID) ? modelID : undefined);
+    return `<div class="te-usage-row${row.stale ? ' stale' : ''}" role="row"${link}>
+      <div class="te-usage-name" role="rowheader">${selected ? '' : brand(row)}${leadName(title, !!link)}${detail}</div>
       <div role="cell">${modelID ? trendHTML(modelID) : trendHTML(key, value?.tokens ?? 0)}</div>
       <div role="cell">${reading}</div><div class="te-usage-price" role="cell">${price ? `<b>${html(price)}</b>` : ''}</div></div>`;
   };
@@ -361,9 +362,9 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   const rowName = (row: QuotaRow) => locale === 'en' ? row.row.name.en : row.row.name.zh;
   const planName = (row: QuotaRow) => observe(row) || (locale === 'en' ? row.account?.plan.name?.en : row.account?.plan.name?.zh) || '';
   // Keep unlike count measures and ledger cost totals separate.
-  const localRow = (key: string, head: string, window: typeof localEntries[number]['window'], partial: boolean, tokens: number) => {
+  const localRow = (key: string, head: string, window: typeof localEntries[number]['window'], partial: boolean, tokens: number, link = '') => {
     const [digits, suffix] = usageNumber(tokens);
-    return `<div class="te-usage-row" role="row"><div class="te-usage-name" role="rowheader">${head}</div>
+    return `<div class="te-usage-row" role="row"${link}><div class="te-usage-name" role="rowheader">${head}</div>
         <div role="cell"></div><div role="cell"><span class="te-value" data-reading="${html('usage:' + range + ':' + key)}" ${retained ? '' : `data-reading-value="${tokens}"`}>
         <span class="te-reading-clip"><b><span data-role="reading-number">${digits}<sup>${suffix}</sup></span></b></span>
         <small class="te-usage-caption te-local-caption">${html(window.measure === 'input-output' ? words.captionInputOutput : localCountUnit(window.measure, locale))} · ${html(partial ? words.incomplete : words.localObserved)}</small></span></div><div role="cell"></div></div>`;
@@ -374,12 +375,19 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       entries.push(line(selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id) ?? id, selected, value,
         !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null, id));
     for (const { source, window } of localEntries) {
+      if (source.subscriptionRef === null) {
+        entries.push(localRow(source.source, nameHTML(rowName(selected), 'b') + nameHTML(words.toolWide, 'small'),
+          window, source.availability === 'partial', window.tokens ?? 0));
+        continue;
+      }
       // Unreadable names have no row (#2113); without a readable one the tool's own row keeps the count.
       const named = window.models.filter(entry => entry.model !== 'unknown');
-      for (const entry of named.length ? named : [{ model: '', tokens: window.tokens ?? 0 }])
+      for (const entry of named.length ? named : [{ model: '', tokens: window.tokens ?? 0 }]) {
+        const link = names.has(entry.model) && efforts.has(entry.model) ? leadRow('local:' + entry.model, undefined, entry.model) : '';
         entries.push(localRow(selected.id + (entry.model ? ':' + entry.model : ''),
-          nameHTML(entry.model ? names.get(entry.model)?.name ?? entry.model : rowName(selected), 'b'),
-          window, source.availability === 'partial', entry.tokens));
+          leadName(nameHTML(entry.model ? names.get(entry.model)?.name ?? entry.model : rowName(selected), 'b'), !!link),
+          window, source.availability === 'partial', entry.tokens, link));
+      }
     }
   } else {
     // A subscription's local count stands in its own place, under the same name cell as any other subscription row.
@@ -387,8 +395,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
       if (totals.has(row.id) || !countRefs.has(row.id)) entries.push(line(row.id, rowName(row), row, totals.get(row.id),
         !missingReadings.length && !listsLocal && total.tokens > 0 && totals.has(row.id) ? 100 * totals.get(row.id)!.tokens / total.tokens : null));
       for (const { source, window } of localEntries.filter(entry => entry.source.subscriptionRef === row.id))
-        entries.push(localRow(row.id, `${brand(row)}${nameHTML(rowName(row), 'b')}${nameHTML(planName(row), 'small')}`,
-          window, source.availability === 'partial', window.tokens ?? 0));
+        entries.push(localRow(row.id, `${brand(row)}${leadName(nameHTML(rowName(row), 'b'), !row.consent)}${nameHTML(planName(row), 'small')}`,
+          window, source.availability === 'partial', window.tokens ?? 0, row.consent ? '' : leadRow('local:' + row.id, row.id)));
     }
     // A count without a subscription is one row of its tool, holding the window's total.
     for (const { source, window } of localEntries.filter(entry => !entry.source.subscriptionRef)) {
@@ -515,7 +523,8 @@ export function usageHTML(data: WireCockpitData | undefined, rows: QuotaRow[], v
   }).join('');
   const allTotal = pagedAll ? words.allTotal.replace('{count}', String(rows.length)) : '';
   // The first line of the lower area states the page's answer; what qualifies it stands grey at the right edge.
-  const own = selected && !hasTotals && localEntries.length === 1 ? localEntries[0]!.window : undefined;
+  const own = selected && !hasTotals && localEntries.length === 1 && localEntries[0]!.source.subscriptionRef ?
+    localEntries[0]!.window : undefined;
   const rangeLabel = start && !selected ? words.since.replace('{date}', dayKey(start).slice(5)) : teRangeNames[locale][range];
   // Over unconfirmed records alone the title says that nothing is confirmed, rather than leave their bars unexplained.
   const noneConfirmed = split && !!unbound.tokens && !total.tokens && !own;

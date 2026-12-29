@@ -2,7 +2,7 @@
 import type { CockpitRange } from '../../range.js';
 import { shortModelName } from '../../../shared/runtime/model-display.js';
 import { sessionTool } from '../../session-binding.js';
-import { unlistedHTML } from './label.js';
+import { leadName, unlistedHTML } from './label.js';
 import { estCostText } from '../../prototype-cost.js';
 import { tePageNames, teRangeNames } from '../../strings/te/common.js';
 import { teHomeQuotaWords } from '../../strings/te/quota.js';
@@ -96,7 +96,8 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     let model = keys[0] as typeof keys[number] | undefined;
     if (usage.localObserved) {
       // A local count names a top model only when what it cannot name (unknown, unpublished, past the wire's bound) is smaller.
-      const window = localCountWindows(c.model?.data, [row], row, committedRange)[0]?.window;
+      const window = localCountWindows(c.model?.data, [row], row, committedRange)
+        .find(({ source }) => source.subscriptionRef === row.id)?.window;
       const published = publishedModelLookup(c.model?.data.details);
       const named = window?.models.filter(entry => published.has(entry.model)) ?? [];
       const top = named.reduce((best, entry) => entry.tokens > (best?.tokens ?? 0) ? entry : best, named[0]);
@@ -112,7 +113,7 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
     // #3192: the share of a single subscription is 100% and says nothing, so it is not drawn.
     const share = !usage.localObserved && compatible.length > 1 && compatible.length === measured.length ?
       words.shareOf(Math.round(100 * usage.tokens / total)) : '';
-    // #2118: the marker sits beside the name, which alone truncates. The second line has no room for it beside the share and link.
+    // #2118: the marker sits beside the name, which alone truncates.
     const marker = model?.unlisted ? teWhereWords[c.appearance.locale].unlistedModel : '';
     const full = model ? model.model.name + marker : '';
     const short = !model ? '' : model.unlisted ? model.model.name : shortModelName(model.model.name, [...keys, ...c.models].map(key => key.model.name));
@@ -126,8 +127,12 @@ function homeUsage(c: TE, currentDay: boolean, countedAt: number, committedRange
 
   return {
     column: (row: QuotaRow) => '<div class="te-home-usage-value" data-role="quota-home-usage" role="cell">' + reading(row, false) + '</div>',
-    detailRow: (row: QuotaRow) => '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange + '" role="row">' +
-      '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + html(range) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
-      '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + detail(row) + '</div>',
+    detailRow: (row: QuotaRow) => {
+      const info = detail(row);
+      return '<div class="te-home-window-row te-home-single-usage" data-role="quota-home-single-usage" data-range="' + committedRange +
+        '" data-lead="usage:' + committedRange + '"' + (info ? '' : ' data-act="page1"') + ' tabindex="-1" role="row">' +
+        '<span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">' + leadName(html(range), true) + '</b><small class="te-home-line-two">' + html(page) + '</small></span>' +
+        '<span class="te-home-usage-value" role="cell">' + reading(row, true) + '</span>' + info + '</div>';
+    },
   };
 }

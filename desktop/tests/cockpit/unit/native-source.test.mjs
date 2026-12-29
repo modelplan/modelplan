@@ -92,16 +92,26 @@ test('a changed Deck click fixture reaches the browser spec through its hash', (
   }
 });
 
-test('no native Deck, Glance or widget source asks for a hand pointer (#3302, #3303)', () => {
+test('only the Quota Bar drag states use hand pointers (#3302, #4084)', () => {
   const root = new URL('../../../native/', import.meta.url);
   for (const folder of ['ModelPlanCockpitWeb/Sources/', 'ModelPlanTEShell/Sources/', 'ModelPlanAppIntegration/Sources/', 'ModelPlanDock/Native/']) {
     const files = readdirSync(new URL(folder, root), { recursive: true }).filter(name => name.endsWith('.swift'));
     assert.ok(files.length > 5, folder);
-    for (const name of files) assert.doesNotMatch(native(folder + name), /\b(?:openHand|closedHand|pointingHand)\b/, folder + name);
+    for (const name of files) {
+      const source = native(folder + name);
+      if (folder + name === 'ModelPlanDock/Native/DockInstrumentView.swift') {
+        assert.deepEqual(source.split('\n').filter(line => /\b(?:openHand|closedHand|pointingHand)\b/.test(line)).map(line => line.trim()), [
+          'if backgroundDragDelegate?.isBackgroundMoving == true{NSCursor.closedHand.set()}',
+          'else if isPainted(atLocal: point), backgroundDragDelegate?.backgroundCanDrag(local: point) == true{NSCursor.openHand.set()}',
+          'if handler.isBackgroundMoving{NSCursor.closedHand.set()}',
+          'if handler.isBackgroundMoving{NSCursor.closedHand.set()}'
+        ]);
+      } else assert.doesNotMatch(source, /\b(?:openHand|closedHand|pointingHand)\b/, folder + name);
+    }
   }
 });
 
-test('the four surfaces use one menu definition and the former lists and labels are gone (#3303)', () => {
+test('the five surfaces use one menu definition and the former lists and labels are gone (#3303)', () => {
   const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
   const web = 'ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/';
   const root = new URL('../../../native/', import.meta.url);
@@ -120,7 +130,13 @@ test('the four surfaces use one menu definition and the former lists and labels 
   const host = native(app + 'EngineDockMenuApplication.swift');
   assert.match(host, /let surface = SurfaceMenu\.application/);
   assert.match(host, /windowMinimizeItem = NSMenuItem\(.*keyEquivalent: "m"\)/);
-  assert.doesNotMatch(host + native(app + 'EngineRowsText.swift'), /Close Window|Close Deck|关闭窗口|applicationMinimizeItem|closeCockpit|closeWindow/);
+  assert.doesNotMatch(host + native(app + 'EngineRowsText.swift'), /Close Window|关闭窗口|applicationMinimizeItem|closeCockpit|closeWindow/);
+  assert.doesNotMatch(host, /Close Deck|收起大面板/);
+  assert.match(native(app + 'EngineRowsText.swift'), /static let closeDeck = SettingsText\("Close Deck", "收起大面板"\)/);
+  assert.match(native(app + 'SurfaceMenu.swift'), /case \.dockIcon\(let deckOpen\):\s*return deckOpen \? \[\.closeDeck\] : \[\]/);
+  assert.match(host, /func applicationDockMenu\([\s\S]*?SurfaceMenu\.dockIcon\(deckOpen: canCloseDeckFromDock\)/);
+  assert.match(host, /private func closeDeckFromDock\(\) \{\s*guard canCloseDeckFromDock else \{ return \}[\s\S]*?owner\.closeThroughInputOwner\(\)[\s\S]*?console\?\.requestClose\(\)/);
+  assert.match(native(web + 'CockpitWindowController+Input.swift'), /guard window != nil, !ending, !closing, !deckInputOwned else \{ return nil \}/);
   assert.match(native(app + 'SurfaceMenu.swift'), /case \.application:\s*return \[\.about, \.settings, \.close, \.separator, \.quit\]/);
   assert.match(native(web + 'CockpitWindowInput.swift'), /override func performClose[\s\S]*?onOwnedClose\?\(\)[\s\S]*?else if let onHideRequest \{ onHideRequest\(\) \}/);
   assert.match(native(app + 'SurfaceMenu.swift'), /keyEquivalent: "w", selector: #selector\(NSWindow\.performClose\(_:\)\)/);
@@ -182,7 +198,7 @@ test('#2014 the slow factor for review recordings is off by default and applied 
   const geometry = using(/\bslow\b/, glance + 'Geometry.swift');
   assert.equal(geometry.length, 4);
   assert.match(geometry[0], /^static func duration\(.*slow: Double = 1\) -> Double \{$/);
-  assert.equal(geometry[1], 'return full * (opening ? 1 - p : p) * slow');
+  assert.equal(geometry[1], 'return remaining == 0 ? 0 : full * max(0.4, remaining) * slow');
   assert.match(geometry[2], /^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/);
   assert.equal(geometry[3], 'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)');
 });

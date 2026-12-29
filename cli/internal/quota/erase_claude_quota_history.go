@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // PRIV-09: the Claude Code status line (claude.local_history) feeds the derived quota-history ledgers
@@ -41,8 +43,9 @@ func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.
 	}
 	var doc map[string]json.RawMessage
 	var version int
-	var rows []map[string]json.RawMessage
+	var rows, days []map[string]json.RawMessage
 	if status != "" || json.Unmarshal(b, &doc) != nil || json.Unmarshal(doc["schemaVersion"], &version) != nil || version != 1 ||
+		(doc["days"] != nil && json.Unmarshal(doc["days"], &days) != nil) ||
 		(doc["cycles"] != nil && string(doc["cycles"]) != "null" && json.Unmarshal(doc["cycles"], &rows) != nil) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -61,12 +64,7 @@ func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.
 		if ok {
 			feeds = MatchLedgerFeed(entries, ids, id)
 		}
-		malformed := false
-		if feeds == nil {
-			if raw := row["feeds"]; raw != nil && string(raw) != "null" && json.Unmarshal(raw, &feeds) != nil {
-				feeds, malformed = nil, true
-			}
-		}
+		feeds, malformed := historyRowFeeds(row, feeds)
 		if drop(row, lastKey, feeds, malformed) {
 			continue
 		}
@@ -76,8 +74,22 @@ func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.
 			keptFeeds = append(keptFeeds, id)
 		}
 	}
+	// Daily entries keep provenance inline. Older writers that strip fields
+	// from cycles discard the entire days array, so it needs no sidecar.
+	keptDays := make([]map[string]json.RawMessage, 0, len(days))
+	for _, row := range days {
+		feeds, malformed := historyRowFeeds(row, nil)
+		if !drop(row, lastKey, feeds, malformed) {
+			keptDays = append(keptDays, row)
+		}
+	}
+	if len(keptDays) != len(days) {
+		doc["days"], _ = json.Marshal(keptDays)
+	}
 	if len(kept) != len(rows) {
 		doc["cycles"], _ = json.Marshal(kept)
+	}
+	if len(kept) != len(rows) || len(keptDays) != len(days) {
 		out, err := json.Marshal(doc)
 		if err != nil {
 			return err
@@ -92,6 +104,17 @@ func filterQuotaHistoryRows(path, lastKey string, drop func(row map[string]json.
 		return nil
 	}
 	return WriteLedgerFeeds(sidecar, keptFeeds)
+}
+
+func historyRowFeeds(row map[string]json.RawMessage, matched []string) ([]string, bool) {
+	if matched != nil || row["feeds"] == nil {
+		return matched, false
+	}
+	var feeds []string
+	if json.Unmarshal(row["feeds"], &feeds) != nil {
+		return nil, true
+	}
+	return feeds, false
 }
 
 // claudeLocalHistoryRow: a claude-code row a status-line reading fed, or one that may have been. The
@@ -117,4 +140,21 @@ func ClaudeHistoryMayContainLocal(feeds []string) bool {
 		}
 	}
 	return false
+}
+
+// Before the saved-login reader stamped its windows, its feed was "other".
+// A row with no provenance could have come from either Claude reader.
+func ClaudeHistoryMayContainSavedLogin(feeds []string) bool {
+	for _, feed := range feeds {
+		if feed != "local_history" {
+			return true
+		}
+	}
+	return len(feeds) == 0
+}
+
+func claudeSavedLoginRow(row map[string]json.RawMessage, _ string, feeds []string, malformed bool) bool {
+	var source string
+	return json.Unmarshal(row["source"], &source) == nil && source == toolid.ClaudeCodeSource &&
+		(malformed || ClaudeHistoryMayContainSavedLogin(feeds))
 }

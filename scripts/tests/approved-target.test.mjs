@@ -488,6 +488,27 @@ test("#3052: an issue without an open milestone, or in Later, is red; in an open
   green("open", world({ issues: [issue(5, { milestone: { title: "Later fixes", state: "OPEN" } })] }));
 });
 
+const laterIncident = {
+  ...issue(5, { milestone: { title: "Later", state: "OPEN" } }),
+  author: { __typename: "Bot", login: "github-actions" },
+  labels: { nodes: [{ name: "train-red" }] },
+};
+
+test("#4095: a workflow train-red incident in Later is green", (t) => {
+  onPull(t).green("incident", world({ issues: [laterIncident] }));
+  assert.match(requests()[0].query, /labels\(first:\d+\)\{nodes\{name\}\}/);
+});
+
+test("#4095: an ordinary issue in Later is red even from the workflow", (t) => {
+  const ordinary = { ...laterIncident, labels: { nodes: [] } };
+  onPull(t).red("no incident label", world({ issues: [ordinary] }), /Issue #5 sits in "Later"/);
+});
+
+test("#4095: train-red in Later is red for another author", (t) => {
+  const other = { ...laterIncident, author: { __typename: "User", login: "someone" } };
+  onPull(t).red("another author", world({ issues: [other] }), /Issue #5 sits in "Later"/);
+});
+
 test("#3052: no done-when is red, text on the line or below it is green", (t) => {
   const { green, red } = onPull(t);
   red("none", world({ issues: [issue(5, { body: "Text." })] }), /Issue #5 has no done-when\. Add a "## Done when" section/);

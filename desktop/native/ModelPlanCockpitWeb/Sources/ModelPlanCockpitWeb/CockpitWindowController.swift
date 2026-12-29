@@ -34,12 +34,10 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   /// D49: the Quota Gauges's resting level, one above the cockpit, so the cockpit never covers it. Its order among
   /// windows of other levels is all that changes; the widget never takes focus (non-activating panel).
   public static let widgetLevel = NSWindow.Level(rawValue: panelLevel.rawValue + 1)
-  /// Windows the open cockpit brings up (the enlarged field, the Help overlay) sit above it and above the widget.
+  /// The Help overlay sits above the cockpit and widget.
   public static let aboveCockpitLevel = NSWindow.Level(rawValue: widgetLevel.rawValue + 1)
   /// D88: help and hint panels carry this identifier; a press on one is not an outside click.
   public static let helpOverlayIdentifier = NSUserInterfaceItemIdentifier("modelplan.help-overlay")
-  /// The enlarged field's panel carries this identifier. It opens from the cockpit and is wider than it, so a press on
-  /// it outside the cockpit's frame is not an outside click either (audit A-1: it closed both windows).
   public static let fieldWindowIdentifier = NSUserInterfaceItemIdentifier("modelplan.field")
   #if DEBUG && !MODELPLAN_E2E_JOURNEY
   public static let debugFeelTuningIdentifier = NSUserInterfaceItemIdentifier("modelplan.te-feel-tuning")
@@ -83,6 +81,9 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var dragStart: (point: CGPoint, frame: CGRect, detached: Bool)?
   var dragRegion: CockpitWindowDragArea?
   let animation = CockpitWindowAnimation()
+  var activeArrival: (plan: TEDeckArrival, destination: CGRect, closing: Bool)?
+  var arriving: Bool { activeArrival != nil }
+  var closing: Bool { closeTask != nil || activeArrival?.closing == true }
   public let bridge: CockpitBridgeState
   public var makeNativeDeck: ((CockpitAppearance) -> (any CockpitDeckMount)?)?
   var deck: (any CockpitDeckMount)?
@@ -299,6 +300,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     public var verificationCloseOrigin: ((String)->Void)?
     /// The fade or instant transition for each first show and close.
     public var verificationEntrance: ((String)->Void)?
+    public var verificationArrivalFrame: ((NSWindow) -> Void)?
     public var verificationContextMenu: NSMenu? { contextMenu() }
     public var verificationPlacement: (usable: CGRect, anchor: CGRect)? {
       didSet { applyLayout() }

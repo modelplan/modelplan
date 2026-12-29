@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,6 +110,232 @@ func total(l ImportLedger, source string) (reqs int, out int64) {
 		}
 	}
 	return
+}
+
+func TestImportPruningBetweenSourceCommits(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		foreign bool
+		want    int
+	}{
+		{"same import", false, 2},
+		{"intervening import", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			adm := both()
+			f.codexLog("rollout-old.jsonl", -4)
+			f.claudeLog("old.jsonl", -2)
+			f.run(7, adm)
+			l, _ := LoadImported(f.cache)
+			oldest := day(t0.AddDate(0, 0, -4))
+			for len(l.Rows) < maxRows {
+				l.Rows = append(l.Rows, PerfRow{Origin: OriginImport, Source: "claude-code",
+					GrantEpoch: currentEpoch(*adm, "claude-code"), Day: day(t0.AddDate(0, 0, -2)),
+					Model: fmt.Sprint(len(l.Rows)), ObservedRequests: 1})
+			}
+			if err := writeImported(f.cache, l); err != nil {
+				t.Fatal(err)
+			}
+			f.now = f.now.AddDate(0, 0, 2)
+			f.claudeLog("new.jsonl", 3)
+			f.codexLog("rollout-new.jsonl", 2.25, 3)
+			ctx := context.Background()
+			opt := ImportOptions{Days: 7, Now: f.now, Admission: adm, Claude: &ImportRoot{Dir: f.claude}, Codex: &ImportRoot{Dir: f.home}}
+			opt.Guard = func(tool string, commit func() error) error {
+				if tool == "codex" {
+					afterClaude, _ := LoadImported(f.cache)
+					if c := afterClaude.Coverage["codex"]; day(c.From) <= oldest || !c.Through.Equal(t0.AddDate(0, 0, 2)) {
+						t.Fatalf("Claude did not prune the oldest Codex day: %+v", c)
+					}
+					if tc.foreign {
+						// A second importer owns only the first of the two new requests.
+						_, err := Import(ctx, f.cache, ImportOptions{Days: 1, Now: f.now.AddDate(0, 0, -1), Admission: adm, Codex: opt.Codex})
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return commit()
+			}
+			_, err := Import(ctx, f.cache, opt)
+			if tc.foreign {
+				if err == nil || !strings.Contains(err.Error(), "import coverage changed") {
+					t.Fatalf("expected coverage conflict, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			l, ok := LoadImported(f.cache)
+			if !ok || len(l.Rows) != maxRows || !l.Coverage["claude-code"].Through.Equal(f.now) {
+				t.Fatal("Claude's extension was not saved at the row cap")
+			}
+			if n, out := total(l, "codex"); n != tc.want || out != int64(tc.want*300) {
+				t.Fatalf("Codex got %d requests and %d output tokens, want %d requests", n, out, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuditImportCommitRaces(t *testing.T) {
+	if cache := os.Getenv("MODELPLAN_AUDIT_IMPORT_CACHE"); cache != "" {
+		utc(t)
+		f := fixture{t: t, cache: cache, home: filepath.Join(filepath.Dir(cache), "codex"), now: t0.Add(48 * time.Hour)}
+		f.run(30, both())
+		return
+	}
+	for _, remove := range []bool{true, false} {
+		f := newFixture(t)
+		f.codexLog("rollout-a.jsonl", -1)
+		opt := ImportOptions{Days: 30, Codex: &ImportRoot{Dir: f.home}, Now: f.now, Admission: both()}
+		if !remove {
+			// A first import replaces the legacy span. An extension merges into it.
+			f.run(1, both())
+		}
+		ready, resume := make(chan struct{}), make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			pending := opt
+			pending.Guard = func(_ string, commit func() error) error {
+				close(ready)
+				<-resume
+				return commit()
+			}
+			_, err := Import(context.Background(), f.cache, pending)
+			done <- err
+		}()
+		<-ready
+		want := 1
+		var err error
+		if remove {
+			want = 0
+			err = RemoveImportedUnder(f.cache, *opt.Admission)
+		} else {
+			child := osexec.Command(os.Args[0], "-test.run=^TestAuditImportCommitRaces$")
+			child.Env = append(os.Environ(), "MODELPLAN_AUDIT_IMPORT_CACHE="+f.cache)
+			if output, childErr := child.CombinedOutput(); childErr != nil {
+				err = fmt.Errorf("second importer: %w: %s", childErr, output)
+			}
+		}
+		close(resume)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		l, ok := LoadImported(f.cache)
+		if n, _ := total(l, "codex"); !ok || n != want {
+			t.Errorf("remove=%v: got %d requests, want %d", remove, n, want)
+		}
+		if remove {
+			usage, ok := loadAccounting(f.cache)
+			if !ok || len(usage.Files) != 0 || len(l.Coverage) != 0 {
+				t.Error("removed accounting or coverage came back")
+			}
+		}
+	}
+}
+
+func TestAuditIncompleteWalk(t *testing.T) {
+	f := newFixture(t)
+	f.codexLog("rollout-a.jsonl", -1)
+	t.Cleanup(func() { importWalkDir = filepath.WalkDir })
+	importWalkDir = func(root string, fn fs.WalkDirFunc) error {
+		if filepath.Base(root) == "archived_sessions" {
+			return fn(root, nil, fs.ErrPermission)
+		}
+		return filepath.WalkDir(root, fn)
+	}
+	f.run(30, both())
+	if l, _ := LoadImported(f.cache); !l.Coverage["codex"].From.IsZero() {
+		t.Error("partial listing claimed coverage")
+	}
+	importWalkDir = filepath.WalkDir
+	f.run(30, both())
+	if l, _ := LoadImported(f.cache); len(l.Rows) != 1 || !l.Coverage["codex"].Complete {
+		t.Fatal("complete retry did not count the request once")
+	}
+}
+
+func TestAuditPartialDayPrune(t *testing.T) {
+	f := newFixture(t)
+	f.codexLog("rollout-a.jsonl", -1)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	row := l.Rows[0]
+	for i := 0; i < maxRows; i++ {
+		other := row
+		other.Model = fmt.Sprint(i)
+		l.Rows = append(l.Rows, other)
+	}
+	l.Rows[0], l.Rows[1] = l.Rows[1], l.Rows[0]
+	l.prune(f.now)
+	if len(l.Rows) != maxRows || l.Rows[0].Model != row.Model {
+		t.Fatal("fixture did not retain the request")
+	}
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, both())
+	l, _ = LoadImported(f.cache)
+	for _, r := range l.Rows {
+		if r.Model == row.Model && r.ObservedRequests != 1 {
+			t.Fatalf("surviving request counted %d times", r.ObservedRequests)
+		}
+	}
+}
+
+func TestAuditOlderPartialDay(t *testing.T) {
+	f := newFixture(t)
+	f.codexLog("rollout-a.jsonl", -1)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	c := l.Coverage["codex"]
+	c.From = mustDay(nextDay(l.Rows[0].Day))
+	l.Coverage["codex"] = c
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, both())
+	l, _ = LoadImported(f.cache)
+	if n, _ := total(l, "codex"); n != 1 {
+		t.Fatalf("older partial day counted %d times", n)
+	}
+}
+
+func TestAuditMigrationPreservesMissingLog(t *testing.T) {
+	f := newFixture(t)
+	path := f.codexLog("rollout-a.jsonl", -1)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	c := l.Coverage["codex"]
+	c.AccountingVersion = 0
+	l.Coverage["codex"] = c
+	if err := writeImported(f.cache, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.run(30, both())
+	l, _ = LoadImported(f.cache)
+	if n, _ := total(l, "codex"); n != 1 {
+		t.Fatalf("migration kept %d of one recorded request", n)
+	}
+}
+
+func TestAuditFirstLiveDay(t *testing.T) {
+	f := newFixture(t)
+	f.codexLog("rollout-a.jsonl", 0)
+	since := t0.Add(time.Hour)
+	seedPerf(t, f.cache, since)
+	f.run(30, both())
+	l, _ := LoadImported(f.cache)
+	v := PerfView{OK: true, Ledger: PerfLedger{Since: since, Rows: []PerfRow{{Source: "codex", Day: day(since)}}}}
+	if got := v.ImportedRows(l, *both()); len(got) != 1 {
+		t.Fatalf("lost earlier request on first live day: %+v", got)
+	}
 }
 
 func TestImportConsentToolForOpenCode(t *testing.T) {

@@ -9,10 +9,12 @@ import ModelPlanCommunityHost
 @MainActor private final class ConnectionSurfaceFake: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing {
     var onClosed: (@MainActor () -> Void)?
     var prepares = 0, shows = 0, hides = 0, raises = 0
-    func raiseToFront() { raises += 1 }
+    var onShow: (() -> Void)?
+    var onRaise: (() -> Void)?
+    func raiseToFront() { raises += 1; onRaise?() }
     var onPrepare: (() -> Void)?
     func prepare() async { prepares += 1; onPrepare?() }
-    func show(paneID: String?) { shows += 1 }
+    func show(paneID: String?) { shows += 1; onShow?() }
     func hide() { hides += 1 }
 }
 @MainActor private final class ConnectionBackendFake: SettingsConnectionAllowing, SettingsConnectionAvailabilityProviding {
@@ -64,10 +66,8 @@ import ModelPlanCommunityHost
             makeFirstRun: { current in XCTAssertTrue(current === editor); factories += 1; return surface })
         await flow.restoreFirstRunIfNeeded()
         XCTAssertEqual(backend.detects, 1); XCTAssertEqual(backend.mutations, 0)
-        // G3-37: an accessory app's window stays behind the front app unless the app activates.
+        // G3-37: the launch must bring the app and its key window forward together.
         XCTAssertEqual(factories, 1); XCTAssertEqual(surface.shows, 1); XCTAssertEqual(activations, 1, "the launch's first run comes to the front")
-        // Hosted macOS 15 evidence: activate() alone is ignored while another app is active, so the
-        // window itself is ordered above the front app's windows on that same presentation.
         XCTAssertEqual(surface.raises, 1, "the launch's first run window is raised above the front app")
         await flow.restoreFirstRunIfNeeded()
         // Owner 11-12 (E1): the page is already up, so a restore only refreshes admission and never re-shows it.
@@ -76,6 +76,37 @@ import ModelPlanCommunityHost
         await flow.openFirstRun(); XCTAssertEqual(factories, 1); XCTAssertEqual(surface.shows, 2); XCTAssertEqual(activations, 2)
         XCTAssertEqual(surface.raises, 2, "an explicit open is raised too")
         flow.dispose()
+    }
+    func testSecondFreshProfileActivatesOnceAfterTheWindowMakesTheAppRegular() async throws {
+        // #4080: two distinct profiles, with Finder still active on the second launch.
+        for start in 1...2 {
+            let settings = try application(), surface = ConnectionSurfaceFake()
+            var policy: NSApplication.ActivationPolicy = .accessory
+            var active = start == 1
+            var events: [String] = []
+            surface.onShow = {
+                events.append("show")
+                policy = .regular
+                // A policy flip can leave the window visible while another app is frontmost.
+                if start == 2 { active = false }
+            }
+            surface.onRaise = {
+                events.append("key")
+                XCTAssertTrue(active, "start \(start): the app must be active when the window becomes key")
+            }
+            let flow = try CommunityConnectionFlow(application: settings, canPresent: { true },
+                showSettings: { _ in XCTFail("unexpected Settings") }, activate: {
+                    events.append("activate")
+                    XCTAssertEqual(policy, .regular)
+                    active = policy == .regular
+                }, makeFirstRun: { _ in surface })
+            await flow.presentSetupAtLaunch()
+            XCTAssertEqual(events, ["show", "activate", "key"])
+            XCTAssertTrue(active)
+            await flow.restoreFirstRunIfNeeded()
+            XCTAssertEqual(events, ["show", "activate", "key"])
+            flow.dispose()
+        }
     }
     func testAShownPageIsSavedAndAClosedOneIsNotShownAgain() async throws {
         let application = try application(), surface = ConnectionSurfaceFake(); var closed = 0

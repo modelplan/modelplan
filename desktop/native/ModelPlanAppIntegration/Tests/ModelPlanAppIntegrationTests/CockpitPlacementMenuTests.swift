@@ -7,6 +7,8 @@ import ModelPlanSettings
 
 @MainActor private final class PlacementConsole: EngineRowsConsoleSurface {
     var showing = false, detached = false
+    var isVisibleToUser: Bool { showing && ownedWindow?.isMiniaturized != true }
+    var closeRequests = 0
     var centered: [CGRect?] = [], broughtBack = 0
     var ownedWindow: NSWindow?
     var onShowingChanged: (() -> Void)?
@@ -15,7 +17,7 @@ import ModelPlanSettings
     func hide() { showing = false }
     var isShowing: Bool { showing }
     var isDetached: Bool { detached }
-    func requestClose() { showing = false; onShowingChanged?() }
+    func requestClose() { closeRequests += 1; showing = false; onShowingChanged?() }
     func centerCockpit(onDisplay displayFrame: CGRect?) { centered.append(displayFrame) }
     func bringCockpitBack() { broughtBack += 1 }
     func ownsWindow(_ window: NSWindow?) -> Bool { window != nil && window === ownedWindow }
@@ -91,6 +93,40 @@ import ModelPlanSettings
         XCTAssertEqual(last, Optional(right), "Move to display")
         let fill = app.applicationWindowMenu.items.first { $0.action == #selector(EngineDockMenuApplication.windowFill(_:)) }
         XCTAssertFalse(app.validateMenuItem(try XCTUnwrap(fill)), "Fill is for resizable windows, not the cockpit")
+    }
+
+    func testDockIconClosesOnlyTheOpenDeckAcrossReopens() async throws {
+        let application = NSApplication.shared
+        for (language, title) in [(SettingsLanguage.english, "Close Deck"), (.chinese, "收起大面板")] {
+            let app = try await makeApp(language: language)
+            XCTAssertNil(app.applicationDockMenu(application))
+            app.showConsole()
+            let deck = try XCTUnwrap(console)
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 240),
+                                  styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            deck.ownedWindow = window
+            deck.detached = true
+            for attempt in 1...2 {
+                if attempt == 2 {
+                    app.showConsole()
+                    window.orderFront(nil)
+                    window.miniaturize(nil)
+                    XCTAssertTrue(window.isMiniaturized)
+                    XCTAssertFalse(deck.isVisibleToUser)
+                }
+                let menu = try XCTUnwrap(app.applicationDockMenu(application))
+                XCTAssertEqual(menu.items.map(\.title), [title])
+                XCTAssertTrue(menu.items[0].isEnabled)
+                XCTAssertTrue(menu.items[0].keyEquivalent.isEmpty)
+                menu.performActionForItem(at: 0)
+                XCTAssertFalse(deck.isShowing)
+                XCTAssertNil(app.applicationDockMenu(application))
+                menu.performActionForItem(at: 0)
+                XCTAssertEqual(deck.closeRequests, attempt, "a stale command cannot close the Deck twice")
+            }
+        }
     }
 
     func testTheIconMenuOffersTheCockpitPlacementItemsAttachedAndDetached() async throws {

@@ -22,7 +22,7 @@ extension CockpitWindowController {
   public var hasNativeDeck: Bool { deck != nil }
   /// Spec item 4: the window counts for the Dock icon only while detached.
   public var detachedPresence: (visible: Bool, miniaturized: Bool) {
-    guard let window, shellSession.detached, !ending, closeTask == nil else { return (false, false) }
+    guard let window, shellSession.detached, !ending, !closing else { return (false, false) }
     return (window.isVisible && !window.isMiniaturized, window.isMiniaturized)
   }
   /// Spec item 1: a suppression the host holds (a widget carry, an activation-policy flip).
@@ -48,7 +48,7 @@ extension CockpitWindowController {
     }
     // A widget press left over from before (its release never reached us) does not decide anything after this.
     // #2624: a press elsewhere, another app or another window never closes the TE Deck.
-    if detached || usesTE || !shown || ending || closeTask != nil { if dismissal.isArmed { dismissal.disarm(); endWidgetPress() } }
+    if detached || usesTE || !shown || ending || closing { if dismissal.isArmed { dismissal.disarm(); endWidgetPress() } }
     else if !dismissal.isArmed { endWidgetPress(); dismissal.rearm() }
   }
   var usesTE: Bool { bundle.edition == "official" && appearance.skin.usesTE }
@@ -61,6 +61,77 @@ extension CockpitWindowController {
     (window as? CockpitPanel)?.deckShadow?.animator().alphaValue = alpha
   }
 
+  private func beginArrival(_ arrival: TEDeckArrival, in panel: NSWindow) -> CGRect {
+    let destination = panel.frame
+    if arrival.offset != .zero {
+      panel.setFrame(destination.offsetBy(dx: arrival.offset.x, dy: arrival.offset.y), display: false)
+    }
+    return destination
+  }
+
+  /// Drive the visible panel and its shadow together. An animator proxy exposes the end value,
+  /// and starting the animation on an ordered-out panel can spend the entrance before it is visible.
+  private func animateArrival(_ arrival: TEDeckArrival, in panel: NSWindow, to destination: CGRect,
+                              closing: Bool = false, duration: TimeInterval? = nil, done: @escaping @MainActor () -> Void) {
+    let reversing = arriving
+    let start = (frame: panel.frame, opacity: panel.alphaValue)
+    let end = closing ? Self.arrivalFrame(arrival, destination: destination, time: 0) : (frame: destination, opacity: CGFloat(1))
+    activeArrival = (arrival, destination, closing)
+    runMotion(duration ?? arrival.duration, step: { [weak self, weak panel] time in
+      guard let panel else { return }
+      let state = reversing
+        ? Self.reversalFrame(from: start, to: end, time: time, closing: closing, reduced: arrival.reduced)
+        : Self.arrivalFrame(arrival, destination: destination, time: time)
+      if state.frame.origin != panel.frame.origin {
+        panel.setFrameOrigin(state.frame.origin)
+      }
+      panel.alphaValue = state.opacity
+      #if MODELPLAN_TEST_ONLY_SPI
+      self?.verificationArrivalFrame?(panel)
+      #endif
+    }, done: { [weak self] in
+      self?.activeArrival = nil
+      arrival.finished?()
+      done()
+    })
+  }
+
+  static func arrivalFrame(_ arrival: TEDeckArrival, destination: CGRect, time: CGFloat) -> (frame: CGRect, opacity: CGFloat) {
+    let progress = arrival.reduced ? time : arrivalProgress(time)
+    let frame = destination.offsetBy(dx: arrival.offset.x * (1 - progress), dy: arrival.offset.y * (1 - progress))
+    return (frame, progress)
+  }
+
+  /// The first write of a reversal uses the actual window, including any rounding by AppKit.
+  private static func reversalFrame(from start: (frame: CGRect, opacity: CGFloat), to end: (frame: CGRect, opacity: CGFloat),
+                                    time: CGFloat, closing: Bool, reduced: Bool) -> (frame: CGRect, opacity: CGFloat) {
+    if time == 0 { return start }
+    if time == 1 { return end }
+    let progress = reduced ? time : closing ? curve(time, 0.4, 0, 1) : arrivalProgress(time)
+    let frame = start.frame.offsetBy(dx: (end.frame.minX - start.frame.minX) * progress,
+                                     dy: (end.frame.minY - start.frame.minY) * progress)
+    return (frame, start.opacity + (end.opacity - start.opacity) * progress)
+  }
+
+  /// The approved open curve (.3, .4, .15, 1). Solve the time axis before reading the opacity axis.
+  static func arrivalProgress(_ time: CGFloat) -> CGFloat {
+    curve(time, 0.3, 0.4, 0.15)
+  }
+
+  private static func curve(_ time: CGFloat, _ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat) -> CGFloat {
+    guard time > 0, time < 1 else { return time }
+    func axis(_ first: CGFloat, _ second: CGFloat, _ t: CGFloat) -> CGFloat {
+      let u = 1 - t
+      return 3 * first * t * u * u + 3 * second * t * t * u + t * t * t
+    }
+    var low: CGFloat = 0, high: CGFloat = 1
+    for _ in 0..<24 {
+      let mid = (low + high) / 2
+      if axis(x1, x2, mid) < time { low = mid } else { high = mid }
+    }
+    return axis(y1, 1, (low + high) / 2)
+  }
+
   public func prewarm() {
     guard web == nil, !bridge.disposed, !ending else { return }
     build()
@@ -68,13 +139,15 @@ extension CockpitWindowController {
   public func open() {
     // P2-50 rule 3: an open that waits for the kept page's clear keeps Glance's frame for then.
     if freezeInProgress { reopenAfterFreeze = true; reopenGlance = shellSession.nextGlance; return }
+    let arrival = usesTE ? shellSession.nextArrival : nil
+    shellSession.nextArrival = nil
     // G3-123: an open during a running entrance (fade) continues that transition's clock.
-    if closeTask != nil || fadeEntranceTiming == nil {
+    if closing || fadeEntranceTiming == nil {
       transitionTiming.beginOpen(requestedAt: CockpitTimingLog.clickAt)
       timing(transitionTiming.openStage("window-start"))
     }
     let wasVisible = isVisibleToUser
-    let wasClosing = closeTask != nil
+    let wasClosing = closing
     closeTask?.cancel(); closeTask = nil
     if openedAt == nil { openedAt = ProcessInfo.processInfo.systemUptime }
     if web == nil, !bridge.disposed, !ending { build() }
@@ -82,11 +155,15 @@ extension CockpitWindowController {
     // P2-50: a closed panel's place is decided once, here (records per display, Glance's growth); an open one only comes
     // forward. One taken back from its close by Glance's expand still grows from Glance (rule 3); the place it was leaving
     // stays its record.
-    let regrown = shown && wasClosing && shellSession.nextGlance != nil
+    let samePlace = activeArrival?.closing == true && arrival?.target == activeArrival?.plan.target
+    let regrown = shown && wasClosing && shellSession.nextGlance != nil && !samePlace
     // Asked for on another display while its close still runs, it opens at that display's place: the record there, else
     // under the mark. The place it was leaving stays its record.
     let moved = shown && wasClosing && !regrown
       && windowLayout.clickDisplay().map { windowLayout.recordKey(of: $0) != windowLayout.recordKey(placed: panel.frame) } == true
+    // A press on the same place takes the closing Deck back from its last visible frame.
+    let resume = activeArrival?.closing == true && !regrown && !moved
+    if wasClosing && !resume && arriving { stopMotion() }
     if regrown || moved { leavePlace(panel.frame) }
     if !shown || regrown || moved { prepareOpenPlacement() } else { shellSession.nextGlance = nil }
     // G3-102: a page built or warmed while the shared session had another attachment opens at the session's level.
@@ -112,29 +189,34 @@ extension CockpitWindowController {
       publishPluginState()
       installOutsideMonitors()
       occlusionReported = false
-      panel.alphaValue = appearance.reduceMotion ? 1 : 0
+      let fadeIn = arrival != nil || !appearance.reduceMotion
+      let destination = arrival.map { beginArrival($0, in: panel) } ?? panel.frame
+      panel.alphaValue = fadeIn ? 0 : 1
       orderFrontActivated(panel)
-      if !appearance.reduceMotion {
+      if fadeIn {
         fadeEntranceTimingCount += 1
         let fade = fadeEntranceTimingCount
         fadeEntranceTiming = fade
-        NSAnimationContext.runAnimationGroup({ context in
-          context.duration = Self.openFade
-          Self.animateOpacity(of: panel, to: 1)
-        }, completionHandler: { [weak self] in
-          Task { @MainActor in
-            guard let self else { return }
-            if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
-            guard self.closeTask == nil, !self.ending else { return }
-            self.timing(self.transitionTiming.openStage("animation-complete"))
-          }
-        })
+        let complete: @MainActor () -> Void = { [weak self] in
+          guard let self else { return }
+          if self.fadeEntranceTiming == fade { self.fadeEntranceTiming = nil }
+          guard !self.closing, !self.ending else { return }
+          self.timing(self.transitionTiming.openStage("animation-complete"))
+        }
+        if let arrival {
+          animateArrival(arrival, in: panel, to: destination, done: complete)
+        } else {
+          NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.openFade
+            Self.animateOpacity(of: panel, to: 1)
+          }, completionHandler: { Task { @MainActor in complete() } })
+        }
       } else {
         timing(transitionTiming.openStage("animation-complete"))
       }
       timing(transitionTiming.openStage("window-visible"))
       #if MODELPLAN_TEST_ONLY_SPI
-        verificationEntrance?(appearance.reduceMotion ? "instant" : "fade")
+        verificationEntrance?(fadeIn ? "fade" : "instant")
       #endif
       onShellChanged?()
       applyPresentationTraits()
@@ -148,10 +230,10 @@ extension CockpitWindowController {
       #endif
       return
     }
-    if wasClosing {
+    if wasClosing && !resume {
       // Reopening cancels the fade and restores the layout frame.
       NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0
+        context.duration = arrival.map { max(0.4 * $0.duration, $0.duration * Double(1 - panel.alphaValue)) } ?? 0
         Self.animateOpacity(of: panel, to: 1)
         panel.animator().setFrame(panel.frame, display: false)
       }
@@ -160,15 +242,34 @@ extension CockpitWindowController {
       if regrown || moved { onShellChanged?() }
     }
     // D204: an open brings the cockpit in front (a detached one where it is); an unseen attached one is laid out again.
-    if !wasVisible, !wasClosing, !shellSession.detached { applyLayout() }
-    panel.alphaValue = 1
-    // b9-owner-81: every open path (cold or shown, attached or detached) activates the app before ordering front.
-    bringToFront(panel)
+    if !wasVisible, !wasClosing, !shellSession.detached, !arriving { applyLayout() }
+    if let plan = arrival ?? activeArrival?.plan, resume || (arrival != nil && !wasClosing) {
+      let destination: CGRect
+      let duration: TimeInterval
+      if let motion = activeArrival {
+        if arrival != nil { motion.plan.finished?() }
+        destination = motion.destination
+        duration = plan.duration * max(0.4, Double(1 - panel.alphaValue))
+      } else {
+        finishMotion()
+        destination = beginArrival(plan, in: panel)
+        panel.alphaValue = 0
+        duration = plan.duration
+      }
+      bringToFront(panel)
+      animateArrival(plan, in: panel, to: destination, duration: duration) { [weak self] in
+        guard let self, !self.ending else { return }
+        self.timing(self.transitionTiming.openStage("animation-complete"))
+      }
+    } else {
+      if let arrival { arrival.finished?() }
+      else if !arriving { panel.alphaValue = 1 }
+      bringToFront(panel)
+    }
     timing(transitionTiming.openStage("window-visible"))
-    // A re-open during the fade-in sets full alpha above, which ends that entrance now (its own completion is then a
-    // duplicate and dropped); the stage still counts from the first click.
+    // A new arrival reports completion from the last tick, after the panel has reached its place.
     fadeEntranceTiming = nil
-    timing(transitionTiming.openStage("animation-complete"))
+    if !arriving { timing(transitionTiming.openStage("animation-complete")) }
     applyPresentationTraits()
     // A panel grown from Glance may have left a detached place: the Dock presence follows it back.
     if shellSession.detached || regrown || moved { onPresenceChanged?(shellSession.detached) }
@@ -178,7 +279,7 @@ extension CockpitWindowController {
   /// and not fully covered (a partly covered window is visible), with the app not hidden. An open of an attached
   /// cockpit the user cannot see lays it out again under the icon of the display asked on before it comes in front.
   public var isVisibleToUser: Bool {
-    guard shown, !ending, closeTask == nil, let window else { return false }
+    guard shown, !ending, !closing, let window else { return false }
     return CockpitUserVisibility(onScreen: window.isVisible, miniaturized: window.isMiniaturized, onActiveSpace: window.isOnActiveSpace,
       occluded: occlusionReported && !ignoresDesktopOcclusion && !window.occlusionState.contains(.visible), appHidden: NSApp.isHidden).visible
   }
@@ -188,7 +289,7 @@ extension CockpitWindowController {
   public var isClosing: Bool { ending || (closeCanBeUndone && !reopenAfterFreeze) }
   public var isClearingAfterClose: Bool { freezeInProgress && !ending }
   /// Repeated opens must still reach the kept page synchronously while its clear is outstanding.
-  public var closeCanBeUndone: Bool { !ending && (closeTask != nil || freezeInProgress) }
+  public var closeCanBeUndone: Bool { !ending && (closing || freezeInProgress) }
   /// D204: off the Dock if minimised, and onto the current Space without switching the user to the window's own Space.
   func bringToFront(_ panel: NSWindow) {
     activateForFront()
@@ -454,7 +555,7 @@ extension CockpitWindowController {
     return window.isKeyWindow && NSApp.isActive
   }
   /// b9-owner-81: the panel is the key window of the active app (a covered or background detached cockpit is not).
-  public var isInFront: Bool { guard let window, shown, closeTask == nil, !ending else { return false }; return windowIsKey(window) }
+  public var isInFront: Bool { guard let window, shown, !closing, !ending else { return false }; return windowIsKey(window) }
   /// The windows of the CI desktop say nothing about the Deck under test.
   private var ignoresDesktopOcclusion: Bool {
     #if MODELPLAN_TEST_ONLY_SPI
@@ -466,7 +567,7 @@ extension CockpitWindowController {
   /// #2624: another window lies over a part of this one. Partly covered is still `isVisibleToUser`, but a press then
   /// brings the Deck to the front instead of closing it.
   public var isOverlapped: Bool {
-    guard shown, !ending, closeTask == nil, let window, window.isVisible, window.windowNumber > 0 else { return false }
+    guard shown, !ending, !closing, let window, window.isVisible, window.windowNumber > 0 else { return false }
     if ignoresDesktopOcclusion { return false }
     let number = window.windowNumber
     let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .optionIncludingWindow, .excludeDesktopElements], CGWindowID(number))
@@ -526,7 +627,7 @@ extension CockpitWindowController {
   /// Now the detach (key, menu, or a drag's drop) activates the app unless the user is switching away, orders the window
   /// front and makes it key, and answers a flip's later resign once, as a put back does (`CockpitPutBackActivation`).
   func presentDetached(wasActive: Bool, wasRegular: Bool) {
-    guard let window, shown, closeTask == nil, !ending, shellSession.detached else { return }
+    guard let window, shown, !closing, !ending, shellSession.detached else { return }
     putBackActivation.arm(wasActive: wasActive, leftRegular: wasRegular != applicationIsRegular, commandHeld: commandKeyHeld,
                           now: dismissalNow(), detached: true)
     if !applicationIsActive, !commandKeyHeld, !putBackActivation.userSwitching { activateApplication() }
@@ -538,7 +639,7 @@ extension CockpitWindowController {
   /// (macrevd-1033-1: armed only by a real flip, retired when the user switches away). G3-129: the same for a detach's
   /// flip to regular; the recovery acts only while the cockpit keeps the attachment it was armed for.
   @discardableResult func reactivateAfterPutBack() -> Bool {
-    let presentable = window?.isVisible == true && shown && closeTask == nil && !ending
+    let presentable = window?.isVisible == true && shown && !closing && !ending
       && shellSession.detached == putBackActivation.armedDetached
     guard putBackActivation.reactivates(isActive: applicationIsActive, presentable: presentable,
                                         now: dismissalNow()) else { return false }
@@ -549,7 +650,7 @@ extension CockpitWindowController {
   }
   func visibilityChanged() {
     // The alpha-0 warm paint is not a visible cockpit; the page keeps the hidden state it was given.
-    guard !ending, !warmPainting, closeTask == nil, let value = hostVisibility() else { return }
+    guard !ending, !warmPainting, !closing, let value = hostVisibility() else { return }
     // #981 sampling P2: liveness follows the host's window facts before the page is ready too. A hidden unready page
     // accrues nothing; shown again, it gets a fresh grace period and its bootstrap is monitored again. Everything
     // that delivers to the page stays behind the query-ticket guard below.
@@ -627,7 +728,7 @@ extension CockpitWindowController {
   public func windowDidResignKey(_ notification: Notification) {
     // Spec item 1: key moving to another of our windows closes the attached cockpit, as Maccy's panel does. Not when
     // the app is not active (an accessory app that was never activated: our own helper took key) and not for a panel
-    // the cockpit owns (Help overlay, hint, the enlarged field).
+    // the cockpit owns (Help overlay or hint).
     if NSApp.isActive, let window, window.isVisible, let key = NSApp.keyWindow, key !== window, !Self.isOwnedChild(key) {
       _ = dismissal.request(.keyResigned)
     }
@@ -645,7 +746,7 @@ extension CockpitWindowController {
   public func windowDidChangeScreen(_ notification: Notification) {
     // #2624: only the user's drag changes a place; the TE Deck moves by itself only off a display that is gone.
     if usesTE { leaveRemovedDisplay(); return }
-    guard let window, shown, shellSession.detached, dragStart == nil, !animation.isMoving, closeTask == nil, !ending else { return }
+    guard let window, shown, shellSession.detached, dragStart == nil, !animation.isMoving, !closing, !ending else { return }
     fitToDropDisplay(window)
   }
   /// The detached cockpit's current place becomes its remembered origin and the layout is applied there. G3-132: the
@@ -657,7 +758,7 @@ extension CockpitWindowController {
     applyLayout()
     rememberPlace(window.frame)
   }
-  /// The cockpit window's frame while it is on screen (the field opens on its display), else nil.
+  /// The cockpit window's frame while it is on screen, else nil.
   public var cockpitFrame: CGRect? {
     guard let window, window.isVisible, !ending else { return nil }
     return window.frame
@@ -679,7 +780,7 @@ extension CockpitWindowController {
   public func closeAnimated() {
     guard !ending else { return }
     if freezeInProgress { reopenAfterFreeze = false; return }
-    guard closeTask == nil else { return }
+    guard !closing else { return }
     suspendDeckInput()
     timing(transitionTiming.beginClose())
     fadeEntranceTiming = nil
@@ -691,13 +792,25 @@ extension CockpitWindowController {
     forgetPluginDelivery(); stopPluginSampling()
     visibilityFence.invalidate(); visibilityTimeout?.cancel(); visibilityTimeout = nil
     receiptWatchdog.cancel(); renderWatchdog.cancel(); pauseHealth()
+    let duration: TimeInterval
+    if let motion = activeArrival, let window {
+      let full = motion.plan.reduced ? motion.plan.duration : 0.14
+      duration = full * max(0.4, Double(window.alphaValue))
+    } else {
+      duration = appearance.reduceMotion ? 0 : 0.12
+    }
     #if MODELPLAN_TEST_ONLY_SPI
-    verificationCloseStarted?(appearance.reduceMotion ? 0 : 0.12)
-    verificationEntrance?(appearance.reduceMotion ? "instant" : "fade")
+    verificationCloseStarted?(duration)
+    verificationEntrance?(duration == 0 ? "instant" : "fade")
     #endif
-    guard !appearance.reduceMotion, let window else { finishUserClose(); return }
+    guard duration > 0, let window else { finishUserClose(); return }
+    if let motion = activeArrival {
+      animateArrival(motion.plan, in: window, to: motion.destination, closing: true, duration: duration) { [weak self] in
+        self?.finishUserClose()
+      }
+      return
+    }
     finishMotion()
-    let duration = 0.12
     NSAnimationContext.runAnimationGroup { context in
       context.duration = duration
       Self.animateOpacity(of: window, to: 0)

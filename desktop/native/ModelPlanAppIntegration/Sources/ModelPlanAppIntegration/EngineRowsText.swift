@@ -23,6 +23,7 @@ enum EngineRowsText {
     static let settings = SettingsText("Settings…", "设置…")
     static let contextSettings = SettingsText("Settings", "设置")
     static let contextClose = SettingsText("Close", "关闭")
+    static let closeDeck = SettingsText("Close Deck", "收起大面板")
     static let cockpitAction = SettingsText("Deck", "完整面板")
     static let openCockpit = SettingsText("Open Deck", "打开完整面板")
     /// D371 B4e: the label of every Dock card's footer row (the target's name follows it, in grey).

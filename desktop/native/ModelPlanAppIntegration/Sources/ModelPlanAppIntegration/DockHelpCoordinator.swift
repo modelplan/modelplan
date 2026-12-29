@@ -160,16 +160,13 @@ struct DockStatusHelpDismissal {
         dock.dockHelpInteractionDidChange = { [weak self] interaction in self?.interactionDidChange(interaction) }
     }
 
-    /// G3-10: hover (after the 500 ms dwell) or keyboard focus (at once) shows the element's
-    /// explanation; VoiceOver reads the same text on the focused control. Leaving clears it.
+    /// AppKit owns pointer tips. Only keyboard focus presents the G3-10 explanation.
     private func interactionDidChange(_ interaction: DockHelpInteraction?) {
         explanationTask?.cancel(); explanationTask = nil
         presenter?.hideExplanation()
         explanationInteraction = interaction
-        guard let interaction, !retired, !suspended, !cockpitShowing, mapSurface == nil else { return }
-        let dwell: Duration = interaction.source == .keyboard ? .zero : .milliseconds(500)
+        guard let interaction, interaction.source == .keyboard, !retired, !suspended, !cockpitShowing, mapSurface == nil else { return }
         explanationTask = Task { @MainActor [weak self] in
-            if dwell > .zero { try? await Task.sleep(for: dwell) }
             guard let self, !Task.isCancelled else { return }
             self.explanationTask = nil
             self.presentExplanation(interaction)
@@ -183,11 +180,8 @@ struct DockStatusHelpDismissal {
         let language: InstrumentLanguage = application.latest?.effective.language == .chinese ? .chinese : .english
         guard let explanation = DockHoverExplanation.explanation(anchorID: interaction.anchor.id, language: language,
                                                                  refreshAvailable: dock.ringRefreshAvailable) else { return }
-        if interaction.source == .keyboard {
-            dock.setDockHelpAccessibilityExplanation(explanation.accessibleDescription, for: interaction, on: surface)
-        }
-        // A pointer explanation never covers the open quota card or a first-use hint.
-        guard presenter?.showsHint != true, interaction.source == .keyboard || dock.card.isHidden else { return }
+        dock.setDockHelpAccessibilityExplanation(explanation.accessibleDescription, for: interaction, on: surface)
+        guard presenter?.showsHint != true else { return }
         _ = presenter?.showExplanation(explanation, id: interaction.receipt.uuidString,
                                         anchor: interaction.anchor.rect, surface: surface)
     }

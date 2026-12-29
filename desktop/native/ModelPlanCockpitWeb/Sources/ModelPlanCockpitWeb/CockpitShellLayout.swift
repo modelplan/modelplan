@@ -109,6 +109,8 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// P2-50: the Glance (expanded, or pulled down and let go), set by the console just before the open it asks for and
     /// consumed by that open.
     public var nextGlance: CockpitDeckPlacement.Entry?
+    /// #2636: consumed by the actual window open, including an open waiting on the page.
+    public var nextArrival: TEDeckArrival?
     /// P2-50: the Glance this open of the panel grew from; while it is set the attached panel keeps that place (rule 3).
     /// Cleared when the panel closes, is dragged or is put back. Never a record.
     public var glanceGrown: CGRect?
@@ -152,12 +154,24 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// connected displays; a test and the design capture give their own.
     public func deckPlace(fromGlance frame: CGRect, size: CockpitSize, anchor: CGRect?,
                           screens: @escaping @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }) -> CGPoint? {
-        let layout = CockpitWindowLayout(
+        layout(at: CGPoint(x: frame.midX, y: frame.midY), size: size, anchor: anchor, screens: screens)
+            .deckPlace(fromGlance: frame)
+    }
+
+    public func landing(at point: CGPoint, glance: CGRect?, size: CockpitSize, anchor: CGRect?,
+                        screens: @escaping @MainActor () -> [CockpitScreen] = { CockpitScreenSelection.system() }) -> CockpitDeckPlacement.Result? {
+        layout(at: point, size: size, anchor: anchor, screens: screens)
+            .openPlacement(glance.map(CockpitDeckPlacement.Entry.glanceExpand) ?? .open)?.1
+    }
+
+    private func layout(at point: CGPoint, size: CockpitSize, anchor: CGRect?,
+                        screens: @escaping @MainActor () -> [CockpitScreen]) -> CockpitWindowLayout {
+        CockpitWindowLayout(
             shellSession: self, screens: screens, anchor: { anchor },
-            statusScreen: { nil }, openPoint: { CGPoint(x: frame.midX, y: frame.midY) },
+            statusScreen: { CockpitScreenSelection.openScreen(point: point, anchor: anchor, screens: screens())?.frame },
+            openPoint: { point },
             size: { size }, usesTE: { true }, currentLayout: { nil }, windowFrame: { nil },
             placementOverride: { nil })
-        return layout.deckPlace(fromGlance: frame)
     }
 
     /// P2-50: the records of the connected `displays`.

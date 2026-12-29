@@ -45,7 +45,7 @@ import XCTest
     }
 
     func testSilverAndBlackAreAnEvenBodyWithAnInnerEdgeAndADarkSlot() throws {
-        for (dark, body) in [(false, [206, 207, 208]), (true, [52, 53, 55])] {
+        for (dark, body) in [(false, [213, 215, 217]), (true, [48, 49, 52])] {
             let view = try strip(dark: dark)
             assertColour(try pixel(view, 1.25, 10), body, "body, dark=\(dark)")
             assertColour(try pixel(view, 1.25, 110), body, "one even tone, dark=\(dark)")

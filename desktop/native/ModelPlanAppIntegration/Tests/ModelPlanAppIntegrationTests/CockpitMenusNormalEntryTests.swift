@@ -394,6 +394,32 @@ extension CommunityCockpitEntryTests {
         }
     }
 
+    @MainActor func testDockCloseDeckLeavesSettingsAndTheQuotaBarRunning() async throws {
+        try await withComposedCockpit(edition: .official) { entry, page, _ in
+            let window = try XCTUnwrap(page.window)
+            page.setAttached(false)
+            try await waitUntil("the Deck is detached") { page.isAwayFromMark }
+            await entry.presentSettings()
+            let settings = try XCTUnwrap(entry.settingsHost.window)
+            settings.makeKeyAndOrderFront(nil)
+            let status = try XCTUnwrap(entry.liveStatusMenu)
+            let delivery = try XCTUnwrap(entry.composition.store.snapshot.delivery)
+            let widget = entry.composition.dock
+            let showing = try XCTUnwrap(widget.currentMenuBarPreferences).showDock
+            let menu = try XCTUnwrap(entry.applicationDockMenu(NSApp))
+            XCTAssertEqual(menu.items.map(\.title), ["Close Deck"])
+            menu.performActionForItem(at: 0)
+            try await waitUntil("only the Deck closes") { !window.isVisible }
+            XCTAssertTrue(settings.isVisible)
+            XCTAssertNil(entry.applicationDockMenu(NSApp))
+            XCTAssertTrue(entry.liveStatusMenu === status)
+            XCTAssertEqual(widget.currentMenuBarPreferences?.showDock, showing)
+            XCTAssertEqual(entry.composition.store.snapshot.delivery, delivery)
+            XCTAssertTrue(entry.composition.client.isCurrent(delivery))
+            settings.close()
+        }
+    }
+
     @MainActor func testApplicationCloseItemRoutesToTheDeckWithAndWithoutPageInput() async throws {
         try await withComposedCockpit(edition: .official) { entry, page, _ in
             let window = try XCTUnwrap(page.window)
@@ -417,6 +443,12 @@ extension CommunityCockpitEntryTests {
             defer { panel.onOwnedClose = forward }
             menu.performActionForItem(at: menu.index(of: close))
             XCTAssertEqual(forwarded, 1, "the menu sends Close to the input owner")
+            let dockMenu = try XCTUnwrap(entry.applicationDockMenu(NSApp))
+            dockMenu.performActionForItem(at: 0)
+            XCTAssertTrue(page.deckInputOwned)
+            XCTAssertTrue(window.isVisible)
+            XCTAssertFalse(page.isClosing)
+            XCTAssertEqual(forwarded, 1, "the Dock routes to the page without performing the front window command")
             // Keyboard Help consumes Command-W and stays open until Escape.
             try press("\u{1b}", code: 53)
             try await waitUntil("Escape releases the keyboard") { !page.deckInputOwned }

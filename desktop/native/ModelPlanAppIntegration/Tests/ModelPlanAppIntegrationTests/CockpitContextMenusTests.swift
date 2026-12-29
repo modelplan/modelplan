@@ -5,7 +5,7 @@ import ModelPlanSettings
 import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
-/// The Deck, widget, status and application menus. No window or page is created.
+/// The Deck, widget, status, application and system Dock menus. No window or page is created.
 @MainActor final class CockpitContextMenusTests: XCTestCase {
     /// performActionForItem sends the action through NSApp: without NSApplication.shared the items do nothing, which is
     /// what happened when this class ran alone (the CI selects the changed test classes; the full suite always had it).
@@ -14,6 +14,8 @@ import ModelPlanDock
 
     func testCockpitMenuItemsFollowTheAppLanguage() throws {
         let rows: [(SurfaceMenu, [String], [String])] = [
+            (.dockIcon(deckOpen: false), [], []),
+            (.dockIcon(deckOpen: true), ["Close Deck"], ["收起大面板"]),
             (.application, ["About ModelPlan", "Settings…", "Close", "—", "Quit ModelPlan"],
              ["关于 ModelPlan", "设置…", "关闭", "—", "退出 ModelPlan"]),
             (.deck(moved: false), ["Open Glance", "Close", "—", "Settings…", "Help…"],
