@@ -35,16 +35,18 @@ readonly MAC_COMPILE_PARTITION
 . "$script_dir/seedlib.sh"
 wipe "$LOGS"; mkdir -p "$LOGS" || exit 1
 deck_package=
+deck_verified=0
 if [ "$PHASE" = test ] && [ -n "${MAC_PR_BASE+x}${MAC_PR_PLAN+x}" ]; then
   # The build's TSV is writable by PR code. Use the fresh Actions input for
   # both the proof and the rows actually executed.
   shared=$(cut -f2 <<<"$MAC_PR_PLAN" | sort | uniq -d)
-  exec 4<<<"$MAC_PR_PLAN" || exit 1
   deck_package=$(node --input-type=module - "$script_dir/pr.mjs" "$SHA" <<'JS'
     const { hostedDeckPackage } = await import(process.argv[2]);
     process.stdout.write(hostedDeckPackage(process.env.MAC_PR_BASE, process.argv[3], process.env.MAC_PR_PLAN));
 JS
   ) || exit 1
+  exec 4<<<"$MAC_PR_PLAN" || exit 1
+  unset MAC_PR_PLAN
 else
   shared=$(cut -f2 "$PLAN" | sort | uniq -d)
   exec 4<"$PLAN" || exit 1
@@ -79,7 +81,7 @@ PY
 limited() {
   local left=$(( deadline - $(date +%s) ))
   [ "$left" -gt 0 ] || { echo "time limit reached before: $*"; return 124; }
-  "$@" & local pid=$!
+  "$@" </dev/null & local pid=$!
   ( sleep "$left"; kill -TERM "$pid" 2>/dev/null && { echo "::error::$(basename "$dir"): over ${PACKAGE_MINUTES:-25} minutes, stopped"; sleep 15; kill -KILL "$pid" 2>/dev/null; } ) &
   local watch=$!
   wait "$pid"; local rc=$?
@@ -134,11 +136,16 @@ while IFS=$'\t' read -r dir scratch mode filter skip flags; do
     grep -vE "$results" "$tlog" | tail -60
     echo "::endgroup::"
     if [ "$dir" = "$deck_package" ]; then
-      node --input-type=module - "$script_dir/pr.mjs" "$tlog" <<'JS' || trc=1
+      if node --input-type=module - "$script_dir/pr.mjs" "$tlog" <<'JS'
         import { readFileSync } from "node:fs";
         const { checkDeckResults } = await import(process.argv[2]);
         checkDeckResults(readFileSync(process.argv[3], "utf8"));
 JS
+      then
+        deck_verified=1
+      else
+        trc=1
+      fi
     fi
     if [ "$mode" = build-tests ]; then
       test="build-tests $([ "$trc" = 0 ] && echo ok || echo fail)"
@@ -168,8 +175,13 @@ JS
   built_in="build $build ${build_secs}s; "; [ "$PHASE" != test ] || built_in=
   rows="$rows- \`$dir\`${fl[*]:+ ($flags)}: ${built_in}test $test; row $(( $(date +%s) - row_start ))s$cold"$'\n'
   errors="$errors$(cat "$blog" "$tlog" | grep -E '^[^ :]+:[0-9]+:[0-9]+: error:' | sed "s#^$PWD/##")"$'\n'
-done <&4
+# Only the loop reads the plan. Children get neither its descriptor nor its contents.
+done <&4 4<&-
 exec 4<&-
+if [ -n "$deck_package" ] && [ "$deck_verified" != 1 ]; then
+  echo "::error::Deck light verification did not complete"
+  ok=0
+fi
 
 {
   echo "$([ "$PHASE" = test ] && echo TESTS || echo COMPILE) $([ "$ok" = 1 ] && echo ok || echo fail) @ ${SHA:0:8}"

@@ -14,6 +14,7 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
 const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 const registry = readCaptures();
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
@@ -21,7 +22,7 @@ const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Set
 const pull = (over = {}) => ({ draft: false, body: "", labels: [], ...over });
 const ask = (paths, over = {}, event = "pull_request") => decide({ pr: pull(over), paths, registry, event });
 
-test("#4129: both Deck light paths select the tests independently of discovery", () => {
+product.test("#4129: both Deck light paths select the tests independently of discovery", () => {
   const pkg = "desktop/native/ModelPlanTEShell";
   const source = `${pkg}/Sources/ModelPlanTEShell/TEDeckLight.swift`;
   const tests = `${pkg}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
@@ -44,6 +45,24 @@ test("#4129: both Deck light paths select the tests independently of discovery",
   for (const path of ["desktop/cockpit/src/calendar-data.ts", "desktop/tests/cockpit/unit/deck-light.test.mjs"])
     assert.equal(ask([path]).mac, false);
   const original = read(tests);
+  const extra = `
+extension TEDeckLightTests {
+  #if DEBUG
+  func testExtra() {
+    let message = """
+    func testAtRestNothingIsAskedFor() { }
+    """
+    XCTAssertFalse(message.isEmpty)
+  }
+  #endif
+}`;
+  const withExtra = text => plan([tests], files, f => f === tests ? text + extra : read(f));
+  assert.match(withExtra(original), /TEDeckLightTests/);
+  for (const addition of [extra.replace(/^  #(?:if|endif).*$/gm, ""),
+    "\n#if DEBUG\nextension TEDeckLightTests { func testDebug() {} }\n#endif"]) {
+    assert.match(plan([tests], files, f => f === tests ? original + addition : read(f)), /TEDeckLightTests/);
+  }
+  assert.throws(() => withExtra(original.replace("testAtRestNothingIsAskedFor", "testReplacement")), /Missing Deck light declaration/);
   for (const altered of [original.replace("testAtRestNothingIsAskedFor", "testReplacement"),
     original.replace("func testAtRestNothingIsAskedFor()", "func helper()"),
     original.replace("class TEDeckLightTests", "class OtherTests")]) {

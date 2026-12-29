@@ -169,7 +169,12 @@ const deckCases = [
 ].map(method => `ModelPlanTEShellTests.${deckClass} ${method}`);
 
 function checkDeckSource(source) {
-  const methods = new Set((testCases(source) ?? []).filter(([owner]) => owner === deckClass).map(([, method]) => method));
+  // Keep the opt-in skip scanner conservative. Here we need declarations
+  // across branches, with actual execution checked separately by XCTest.
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|(#*)"""[\s\S]*?"""\1|"(?:\\.|[^"\\\n])*"/g,
+    (text, hashes) => hashes === undefined ? text : " ")
+    .replace(/^[ \t]*#(?:if|elseif|else|endif)\b[^\n]*/gm, "");
+  const methods = new Set((testCases(code) ?? []).filter(([owner]) => owner === deckClass).map(([, method]) => method));
   for (const identity of deckCases) {
     if (!methods.has(identity.split(" ")[1])) throw new Error(`Missing Deck light declaration: ${identity}`);
   }

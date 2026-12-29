@@ -105,7 +105,16 @@ test("#4129: the hosted test step uses the original selection and requires every
   const step = steps.find(s => s.env?.PHASE === "test");
   const pkg = "desktop/native/ModelPlanTEShell";
   const file = `${pkg}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
-  const d = setupTests("filter", 'if [ "$1" = test ]; then cat results; fi');
+  const d = setupTests("filter", `if [ "$1" = test ]; then
+  if [[ " $* " == *" --package-path desktop/native/Pkg "* ]]; then
+    cat <&4 > consumed 2>/dev/null || :
+    cat >> consumed
+    printf '%s' "$MAC_PR_PLAN" >> consumed
+    echo "Test Case '-[PkgTests.OtherTests testFirst]' passed (0.000 seconds)"
+  else
+    cat results
+  fi
+fi`);
   t.after(() => fs.rmSync(d, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
     { cwd: d, encoding: "utf8" }).trim();
@@ -113,7 +122,8 @@ test("#4129: the hosted test step uses the original selection and requires every
   git("commit", "--allow-empty", "-qm", "base");
   const base = git("rev-parse", "HEAD");
   fs.mkdirSync(path.dirname(path.join(d, file)), { recursive: true });
-  fs.copyFileSync(new URL(`../../${file}`, import.meta.url), path.join(d, file));
+  const declarations = deckPasses.map(line => `  func ${line.match(/ (test\w+)\]/)[1]}() {}`);
+  fs.writeFileSync(path.join(d, file), ["import XCTest", "final class TEDeckLightTests: XCTestCase {", ...declarations, "}"].join("\n"));
   git("add", file);
   git("commit", "-qm", "tests");
   const inputs = { sha: git("rev-parse", "HEAD"), base: `main:${base}` };
@@ -131,9 +141,14 @@ test("#4129: the hosted test step uses the original selection and requires every
       cwd: d, encoding: "utf8", env: env(d, { TRUSTED: path.resolve(path.dirname(runSh), "../.."), SHA: inputs.sha, ...values }),
     });
     assert.equal(result.status === 0, expected, result.stdout + result.stderr || result.error?.message);
+    return result.stdout;
   };
   const [first, ...rest] = deckPasses;
   const all = [...deckPasses, first, skippedCase, first.replace("testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner", "testExtra")];
+  const multi = "desktop/native/Pkg\tfirst\tfilter\tOtherTests\tNone\t-\n" + filtered;
+  assert.match(check(multi, all, true), /ModelPlanTEShell: tests \(filter\)/);
+  assert.equal(fs.readFileSync(path.join(d, "consumed"), "utf8"), "");
+  check(multi, rest, false);
   for (const selection of [filtered, row("skip", "-")]) {
     check(selection, all, true, null);
     check(selection, all, true, "");

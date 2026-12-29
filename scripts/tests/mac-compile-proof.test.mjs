@@ -41,7 +41,8 @@ test("#4129: only the hosted package tests for this head and comparison can be r
   const hosted = (over = {}) => {
     const job = build("success", { steps: [step], ...over });
     job.steps.splice(2, 0, { name: `Merge head ${H} into base ${OLD}`, conclusion: "success" });
-    return { ...job, run_id: 10, steps: job.steps.map(s => ({ status: "completed", ...s })) };
+    return { labels: ["macos-15"], runner_group_name: "GitHub Actions", runner_group_id: 0,
+      ...job, run_id: 10, steps: job.steps.map(s => ({ status: "completed", ...s })) };
   };
   const good = hosted();
   const check = async (run, job, expected) => {
@@ -57,7 +58,15 @@ test("#4129: only the hosted package tests for this head and comparison can be r
     }
   };
   await check(macRun(10), good, true);
+  const legacy = hosted({ steps: [{ name: "Tests of the touched packages, the test-only-SPI ones included", conclusion: "success" }] });
+  await check(macRun(10), legacy, false);
+  assert.match(evaluate({ files: [source], macBuild: { run: macRun(10), job: legacy } }).why, /new mac pr with the updated workflow/);
   await check(macRun(10, { event: "workflow_dispatch" }), good, true);
+  for (const fields of [{ labels: undefined }, { labels: ["ubuntu-latest"] }, { labels: ["self-hosted", "macos-15"] },
+    { labels: ["macos-15", "ubuntu-latest"] },
+    { runner_group_name: null }, { runner_group_name: "Default" }, { runner_group_id: undefined }, { runner_group_id: 42 }]) {
+    await check(macRun(10), { ...good, ...fields }, false);
+  }
   await check(macRun(10, { head_sha: OLD }), good, false);
   await check(macRun(10, { event: "push" }), good, false);
   await check(macRun(10), { ...good, steps: good.steps.map(s => ({ ...s, name: s.name.replace(H, OLD) })) }, false);

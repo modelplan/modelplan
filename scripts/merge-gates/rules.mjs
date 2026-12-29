@@ -292,6 +292,8 @@ export function deckLightProof({ run, job }, { repo, number, head, base }) {
   if (!run || !job || !macPrRunsOf([run], { repo, number, head }).length
       || !["pull_request", "workflow_dispatch"].includes(run.event)
       || job.name !== "mac / build" || job.status !== "completed" || job.conclusion !== "success"
+      || !Array.isArray(job.labels) || job.labels.length !== 1 || !onHostedMac(job)
+      || job.runner_group_name !== HOSTED_RUNNER_GROUP || job.runner_group_id !== 0
       || job.run_id !== run.id || !Number.isInteger(run.run_attempt)
       || !Number.isInteger(job.run_attempt) || job.run_attempt < 1 || job.run_attempt > run.run_attempt
       || !macBuildMatchesBase(job, base)) return false;
@@ -1328,7 +1330,7 @@ export function trainScenarioGap(pr, members) {
 
 // ---- CI at one commit (merge-when.sh) ----
 // (An import may sit anywhere at module top level; it is here, next to its only users, to keep the file's head stable.)
-import { HOSTED_MAC_LEGS, MAC_PR_WORKFLOW, hostedInfo, hostedJobIds, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
+import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, MAC_PR_WORKFLOW, hostedInfo, hostedJobIds, onHostedMac, runWithoutHostedLegs, touchesWorkflows } from "./hosted.mjs";
 import { TRAIN, builtInTrainMode, nativeSmokeEvidence, runWithoutTrainLegs, sharedQueueScope, queueFamilyRuns, queueRequiredEvidence, queueSmokeLayout, trainBuiltRuns, trainJobIds, TRAIN_MARKER_STEP } from "./queue-mac.mjs";
 // runs: Actions workflow runs whose head_sha is the commit. A head sha is not unique to us: a fork can open a PR
 // with the same head and produce its own runs, which the head_sha listing returns too. So only runs that
@@ -1745,11 +1747,11 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
     return res(PENDING, say(`waiting for mac-compile at this head${needsCompile(paths) || files.length >= FILE_LIST_LIMIT ? "" : " (Design-captures asks: re-run mac pr)"}`), extra);
   if (!dataSync && macBuild?.unreadable) return res(PENDING, say("the mac pr jobs cannot be read"), extra);
   if (built && built.status !== "completed") return res(PENDING, say("waiting for the mac build and tests at this head"), { ...extra, checksInProgress: true });
-  if (mac && built && !macBuildMatchesBase(built, macComparison(pr, macBase)))
-    return res(PENDING, say("waiting for a mac pr build against the current comparison base; re-run mac pr"), extra);
   if (mac && deckLightChanged(paths) && !deckLightProof(macBuild ?? {}, {
     repo: pr.base.repo.full_name, number: pr.number, head, base: macComparison(pr, macBase),
-  })) return res(PENDING, say("waiting for hosted Deck light tests at this head and comparison; re-run mac pr"), extra);
+  })) return res(PENDING, say("need Deck light v1 on this head and comparison; start a new mac pr with the updated workflow, not a rerun of an older one"), extra);
+  if (mac && built && !macBuildMatchesBase(built, macComparison(pr, macBase)))
+    return res(PENDING, say("waiting for a mac pr build against the current comparison base; re-run mac pr"), extra);
   // A success posted by a "mac pr" run is its early one: without that run's build-and-test job it proves nothing yet.
   const early = (s) => s.context === COMPILE_CONTEXT && (s.macPr || runs.some((r) =>
     String(r.path ?? "").split("@")[0] === MAC_PR_WORKFLOW && String(s.target_url ?? "").endsWith(`/actions/runs/${r.id}`)));
