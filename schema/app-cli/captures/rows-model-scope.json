@@ -20,6 +20,7 @@
       "state": "fresh",
       "reason": {
         "code": "ok",
+        "class": "reading",
         "text": {
           "en": "Reading available",
           "zh": "已读到用量"
@@ -186,6 +187,7 @@
         "state": "stale",
         "reason": {
           "code": "stale_reading",
+          "class": "reading",
           "text": {
             "en": "Showing the last reading",
             "zh": "显示的是上次读到的数"

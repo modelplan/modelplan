@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {deckModel,type DeckModel} from '../../deck-model.js';
+
 import {ht} from '../../host-text.js';
 import {mountHeaderRange} from './header-range.js';
 import type { WireCockpitData } from '../../../generated/wire.js';
@@ -26,6 +26,13 @@ import {forgetReserveReadings,noteReserveReadings} from '../../reset-evidence.js
 import {mountHoverCards} from '../../hover-card.js';
 import {expireSessionActivity,nextSessionActivityDeadline,workingSignature} from '../../session-activity.js';
 import {connectTarget,engineEmptyLines,foundTools,type DetectedTool} from '../../first-run-guide.js';
+
+/** Rocket keeps its original delivery contract until retirement. */
+export function rocketModel(received:WireCockpitData,now:number) {
+ return {received,now,data:expireSessionActivity(received,now)};
+}
+type DeckModel=ReturnType<typeof rocketModel>;
+
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,className?:string):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 /** Controls focusable through their own tabindex that a pointer presses (B1): buttons, radios and sliders. */
 export const POINTER_UNFOCUSED='button,a[href],input,select,textarea,[tabindex],[role="button"],[role="radio"],[role="slider"]';
@@ -375,7 +382,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
    for(const restore of modules)restore();
   };
  }
- function renderData(data:WireCockpitData,now:number){renderModel(deckModel(data,now));}
+ function renderData(data:WireCockpitData,now:number){renderModel(rocketModel(data,now));}
  function renderModel({data,received,now}:DeckModel){
   // Owner badcase 11-21 (B1): within one page context (a consent or store change arrives as `clear` first and drops
   // lastData), a reply whose history the engine could not read this time ("unavailable" right after "local-history") is
@@ -439,6 +446,7 @@ shutter.onkeydown=e=>{const target=e.key==='ArrowRight'||e.key==='End'?true:e.ke
   visible(value){root.dataset.visible=String(value);plugins.setVisible(value);if(value!==pageShown){pageShown=value;/* macrevc-1486-1: 'cleared' reports a withdrawal the user saw; once the page is hidden or shown again it is past, and the page just waits. Native's close sends the clear and the hidden state in either order, so the line is relabelled here, whichever came first */if(root.dataset.engineWait==='cleared'){root.dataset.engineWait='waiting';frame.engine.replaceChildren(waitLine('waiting'));}armWait();}if(present!==value)newsClock.present(value,lastRenderedAt);if(value&&!present)openLook=true;present=value;},
   plugins(raw){return plugins.applyHostState(raw);},
   pluginData(id,data){return plugins.deliver(id,data);},
+  pluginScreens:plugins.registry.list().map(plugin=>plugin.id),
   openPluginScreen(id){return plugins.openScreen(id,true);},
   dispose(){if(disposed)return;disposed=true;stopWait();hudCards.dispose();detachEngineHover?.();caution.removeAttribute('title');forgetSeenSubscriptions();forgetReserveReadings();root.removeEventListener('click',noteAfterInput);window.removeEventListener('keyup',noteAfterInput);shutterRun=null;plugins.dispose();base.dispose();unwireHud();document.removeEventListener('contextmenu',noMenu);root.removeEventListener('keydown',kbdNavOn,true);root.removeEventListener('pointerdown',kbdNavOff,true);root.removeEventListener('mousedown',kbdNavOff,true);window.removeEventListener('focus',kbdNavOff);window.removeEventListener('blur',kbdNavOff);document.removeEventListener('visibilitychange',kbdNavOff);root.removeEventListener('mousedown',pointerKeepsFocus,true);root.removeEventListener('focusin',pointerFocusStarts,true);window.removeEventListener('mouseup',pointerPressEnds,true);root.removeEventListener('focusout',pointerFocusEnds,true);pressed=null;window.removeEventListener('keydown',scopeShortcut);window.removeEventListener('keydown',rangeShortcut);caution.onclick=null;caution.removeEventListener('animationend',finishCaution);motionQuery.removeEventListener('change',motionChanged);applyScope=null;engineRange=null;refreshEngine=null;localiseEngine=null;quotaFocusIdentity=null;lastData=null;lastReceived=null;heldHistory=null;showingHeld=false;nativeShell=null;deck.dispose();help.dispose();stop();frame.settings.onclick=null;attach.onclick=null;shutter.onclick=null;shutter.onpointerdown=null;shutter.onpointermove=null;shutter.onpointerup=null;shutter.onpointercancel=null;shutter.onlostpointercapture=null;shutter.onkeydown=null;close.onclick=null;root.replaceChildren();root.removeAttribute('data-active');delete root.dataset.scope;},
  };

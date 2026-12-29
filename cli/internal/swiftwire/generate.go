@@ -613,6 +613,34 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
 	fmt.Fprint(b, "}\n\n")
 }
 
+// Compile the same catalog used by the web resolver. Swift interpolation consumes
+// the named labels once, so placeholder-like text inside a name stays literal.
+func emitDisplayMessages(b *bytes.Buffer, keys []string) {
+	catalog := rows.SummaryCatalog()
+	fmt.Fprintln(b, "public extension WireDisplayMessage {\n    var resolvedText: RowsText? {\n        switch key {")
+	for _, key := range keys {
+		text := catalog[rows.SummaryMessageKey(key)]
+		fmt.Fprintf(b, "        case .%s:\n", ident(enumCase(key)))
+		for _, arg := range []string{"tools", "action"} {
+			if strings.Contains(text.EN, "{"+arg+"}") {
+				fmt.Fprintf(b, "            guard let %s = args.%s else { return nil }\n", arg, arg)
+			}
+		}
+		label := func(value, locale string) string {
+			return strings.NewReplacer("{tools}", "\\(tools."+locale+")", "{action}", "\\(action."+locale+")").Replace(quoted(value))
+		}
+		fmt.Fprintf(b, "            return try? RowsText(en: %s, zh: %s)\n", label(text.EN, "en"), label(text.ZH, "zh"))
+	}
+	fmt.Fprintln(b, "        case .unknown: return nil\n        }\n    }\n}")
+	fmt.Fprintln(b, `public extension WireCockpitData {
+    var summaryText: RowsText {
+        let fallback = projection.rowsSummary.text
+        guard let text = summaryMessage?.resolvedText, text.en == fallback.en, text.zh == fallback.zh else { return fallback }
+        return text
+    }
+}`)
+}
+
 // Generate derives field presence/nullability from JSON tags and pointer syntax.
 func Generate(root string) ([]byte, error) {
 	m, err := load(root)
@@ -644,5 +672,6 @@ func Generate(root string) ([]byte, error) {
 			emitStruct(&b, d)
 		}
 	}
+	emitDisplayMessages(&b, m.Types["rows.SummaryMessageKey"].Enum)
 	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n'), nil
 }

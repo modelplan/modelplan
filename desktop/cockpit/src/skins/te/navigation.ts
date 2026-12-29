@@ -180,7 +180,7 @@ function nameActions(c: TE) {
       const member = c.rows.find(item => item.id === row.dataset.member);
       const word = member && c.local(member.row.name);
       const text = mark?.previousSibling;
-      if (word && text instanceof Text && text.data.endsWith(word)) {
+      if (word && text instanceof Text && text.nodeValue?.endsWith(word)) {
         name = document.createElement('span');
         text.splitText(text.length - word.length).replaceWith(name);
         name.textContent = word;
