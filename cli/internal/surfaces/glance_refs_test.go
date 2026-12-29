@@ -299,6 +299,10 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	return map[string][]glanceFact{
 		// The key and its word are the face's own.
 		"top-key-full-panel": {fact("an open Glance", func(s scene) bool { return len(listed(s)) > 0 })},
+		"glance-counted-used": {
+			fact("percentages count what is used", func(s scene) bool { return s.Basis == wire.SurfaceBasisUsed }),
+			glanceCellFact("a percentage with a bar", func(c wire.SurfaceCell) bool { return c.Unit.EN == "%" && c.Bar != nil }),
+		},
 		"top-key-alerts": {fact("the alerts and their count", func(s scene) bool {
 			return slices.ContainsFunc(glanceTexts(glance(s)), func(got rows.Text) bool {
 				for _, w := range words("top-key-alerts", "") {
@@ -655,6 +659,45 @@ func sceneProblems(id string, names sceneNames, scenes map[string]scene, facts [
 		}
 	}
 	return out
+}
+
+func TestGlanceCountedUsedHeader(t *testing.T) {
+	const id = "glance-counted-used"
+	refs := readGlanceRefs(t)
+	index := slices.IndexFunc(refs, func(ref glanceRef) bool { return ref.ID == id })
+	if index < 0 {
+		t.Fatalf("no scene reference for %s", id)
+	}
+	check := func(label rows.Text, scenes sceneNames) error {
+		if label.ZH != "已用比例" || label.EN != "% used" {
+			return fmt.Errorf("%s: got zh %q and en %q, want 已用比例 and %% used", id, label.ZH, label.EN)
+		}
+		if !slices.Equal(scenes, sceneNames{"counted_used"}) {
+			return fmt.Errorf("%s: got scenes %q, want counted_used", id, scenes)
+		}
+		return nil
+	}
+	label, scenes := wholeCell(t, id), refs[index].Scene
+	if err := check(label, scenes); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []struct {
+		name   string
+		label  rows.Text
+		scenes sceneNames
+	}{
+		{"wrong Chinese", text("剩余比例", label.EN), scenes},
+		{"wrong English", text(label.ZH, "% left"), scenes},
+		{"wrong scene", label, sceneNames{"normal"}},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			err := check(bad.label, bad.scenes)
+			if err == nil {
+				t.Fatal("accepted a mismatched header or scene")
+			}
+			t.Log(err)
+		})
+	}
 }
 
 func TestEveryGlanceRowNamesASceneThatHoldsIt(t *testing.T) {

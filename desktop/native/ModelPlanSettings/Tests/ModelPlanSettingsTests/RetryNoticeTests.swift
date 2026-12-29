@@ -266,8 +266,12 @@ import XCTest
         XCTAssertEqual(controller.retryNotice(tool: "kiro"), started)
         controller.receiveAcceptedRows(try rowWithoutAccounts(.failed, sequence: 2))
         now = now.addingTimeInterval(29)
+        let running = controller.beginRetry(tool: "kiro")
+        XCTAssertEqual(running, started)
+        let repeated = try XCTUnwrap(reply([entry("kiro.runtime_usage", at: "2026-12-25T14:05:10Z")]))
+        controller.setRetryNotice(repeated, tool: "kiro", continuing: running)
         XCTAssertEqual(controller.retryNotice(tool: "kiro"), started)
-        now = now.addingTimeInterval(2)
+        now = now.addingTimeInterval(1)
         XCTAssertNil(controller.retryNotice(tool: "kiro"))
         XCTAssertEqual(controller.toolRowFacts["kiro"]?.state, .failed)
 

@@ -31,7 +31,7 @@ import { client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 import { replacementFor } from "./fallback.mjs";
-import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
+import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs, interruptedHeadless, headlessLoss, headlessReleased } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -213,7 +213,10 @@ export function renderIncident(input, repo) {
 // -> {rerun: run id | null, incident: {fingerprint, green, red, latest, run, attempt, failed} | null,
 //     close: [{number, why}]}
 // Reduced historical coverage withholds full proof but is not a red-train incident.
-const isRed = ({ train }) => train.state === "fail";
+// A lost headless Mac can need the ordinary retry when requeue did not run.
+// Only the first attempt qualifies, so a loss alone never opens an incident.
+const isRed = ({ train }) => train.state === "fail" ||
+  (train.state === "unverified" && train.attempt === 1 && train.failed.length === 1 && train.failed[0].notRun);
 export function plan({ green, records, open, isAncestor }) {
   const reds = records.filter(isRed);
   const first = reds.at(-1) ?? null; // the oldest red after green
@@ -291,9 +294,13 @@ async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
     if (n > 1) {
       const rerun = current.map((j) => previous.get(j.name)).filter(Boolean);
       if (rerun.some((j) => j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
-          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))))) return false;
-      const notes = await capacityNotes(gh, rerun, trainUnstarted);
-      if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))) && !headlessLoss(j))) return false;
+      if (rerun.some((j) => headlessLoss(j) || headlessReleased(j))) {
+        if ([...previous.values()].some((j) => j.steps?.some((step) => step.conclusion === "failure"))) return false;
+      } else {
+        const notes = await capacityNotes(gh, rerun, trainUnstarted);
+        if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+      }
     }
     for (const j of current) {
       seen.add(j.id);
@@ -444,7 +451,11 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
       : { sha, train: { state: "pending", run: run.id, status: run.status } };
     // A cancelled run alone is not a product incident, but cancellation must
     // not hide a product failure that already ran on this exact commit.
-    if (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product")) continue;
+    const lost = record.train.state === "unverified" && record.train.failed?.some((failure) => failure.notRun);
+    if (lost || (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product"))) {
+      if ([...runs.values()].some((r) => r.id > run.id) ||
+          !await interruptedHeadless(gh, run, cache.get(run.id + "#" + run.run_attempt))) continue;
+    }
     records.push(record);
   }
   const firstRed = records.findLast(isRed);
@@ -461,13 +472,14 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
     const newest = latestPerSha(fresh).get(p.rerunSha) ?? exact;
     const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
-    if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
+    const train = records.find((e) => e.sha === p.rerunSha).train;
+    const superseded = train.state === "unverified" && [...latestPerSha(fresh).values()].some((r) => r.id > p.rerun);
+    if (!sameAttempt(exact) || !sameAttempt(newest) || superseded) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else {
       // Rerunning every failed job would also start hosted misses that a replacement already covered. Then rerun one failed leg
       // only; the others are not reproduced, so the attribution goes to the fixer. Not with MAC_POOL_INVENTORY off.
       const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
       const covered = switchOn && all.some((j) => replacementFor(all, j));
-      const train = records.find((e) => e.sha === p.rerunSha).train;
       // A failure outside every named check has the physical job's name as its key, not a leg's (#2555).
       const physical = (key) => all.filter((j) => j.name === key && j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)).at(-1)?.id;
       const target = covered ? train.failed.map((f) => train.legs.find((l) => l.key === f.key && l.id != null)?.id ?? physical(f.key)).find(Boolean) : null;

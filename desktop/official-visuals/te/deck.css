@@ -992,7 +992,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-manage-screen .te-vendor[src$="openai-white.svg"] { transform:scale(1.7) }
 .te-sub-status { display:flex; align-items:center; gap:5px; white-space:nowrap }
 .te-sub-status[data-state=signed-out] { align-items:flex-start }
-.te-sub-status:is([data-state=failed],[data-state=signed-out]) { white-space:normal; overflow-wrap:anywhere }
+.te-sub-status[data-wrap-cause] { white-space:normal; overflow-wrap:anywhere }
+.te-sub-status small[role=status] { white-space:nowrap }
 .te-sub-disclosure .te-sub-cause { margin:0 0 6px }
 .te-sub-status small { display:block }
 .te-sub-status[data-state=reading] { color:var(--te-muted) }

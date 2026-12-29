@@ -316,24 +316,31 @@ final class CoordinatorPrewarmTests: XCTestCase {
     }
   }
 
-  /// WP-17: load the first page as soon as the session is known and close without starting a replacement.
+  /// WP-17: the first page starts immediately and an ordinary close keeps that page.
   @MainActor func testPrewarmStartsAtOnceAndDoesNotRepeatAfterClose() async throws {
     var pages: [WarmProbe] = []
     let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
     let client = CountingClient(); coordinator.bind(client: client)
     XCTAssertEqual(coordinator.prewarmDelay, .zero)
+    XCTAssertEqual(coordinator.replacementPrewarmDelay, .seconds(5))
     coordinator.prewarmEnabled = true
     let start = ContinuousClock.now
     await coordinator.consume(.context(delivery()))
     await settle { pages.count == 1 }
     XCTAssertEqual(pages.count, 1)
     XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(400), "no half-second wait before the hidden page")
+    let first = try XCTUnwrap(pages.first)
+    coordinator.replacementPrewarmDelay = .zero
+    first.freezesOnClose = true
     coordinator.open()
     coordinator.requestClose()
-    try await Task.sleep(for: .milliseconds(300))
-    XCTAssertEqual(pages.count, 1, "no speculative replacement after a close")
+    coordinator.memoryPressureChanged(pressured: false)
+    XCTAssertNil(coordinator.prewarmTask)
+    XCTAssertFalse(first.discarded)
+    XCTAssertFalse(coordinator.presented)
     coordinator.open()
-    XCTAssertEqual(pages.count, 2, "the next click builds a page")
+    XCTAssertEqual(pages.count, 1)
+    XCTAssertEqual(first.opened, 2, "the next click reuses the frozen page")
     await coordinator.shutdown(); await client.complete()
   }
 
@@ -716,26 +723,154 @@ final class CoordinatorPrewarmTests: XCTestCase {
     }
   }
 
-  /// Releasing the speculative page for memory pressure leaves the app idle until a click.
-  @MainActor func testMemoryPressureReleasesTheOnlyPrewarm() async throws {
+  @MainActor func testNormalPressureReplacesTheReleasedPageAndKeepsTheReading() async throws {
     var pages: [WarmProbe] = [], closed = 0
     let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
     let client = CountingClient(); coordinator.bind(client: client)
     coordinator.onClosed = { closed += 1 }
+    coordinator.replacementPrewarmDelay = .zero
     coordinator.prewarmEnabled = true
-    await coordinator.consume(.context(delivery()))
-    await settle { pages.count == 1 }
+    let session = delivery()
+    await coordinator.consume(.context(session))
+    await coordinator.prewarmTask?.value
+    await settle { await client.requests == 1 }
+    await coordinator.consume(try reply(session, name: "cached"))
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
     let warm = try XCTUnwrap(pages.first)
     coordinator.requestClose()
     XCTAssertFalse(warm.discarded, "a close request is for a shown page only")
     coordinator.memoryPressureChanged(pressured: true)
     XCTAssertTrue(warm.discarded)
     XCTAssertEqual(closed, 0)
+    XCTAssertNil(coordinator.prewarmTask)
     coordinator.memoryPressureChanged(pressured: false)
-    try await Task.sleep(for: .milliseconds(300))
-    XCTAssertEqual(pages.count, 1, "normal pressure does not start a replacement")
+    await coordinator.prewarmTask?.value
+    XCTAssertEqual(pages.count, 2)
+    let replacement = try XCTUnwrap(pages.last)
+    XCTAssertTrue(replacement.prewarmed)
+    XCTAssertEqual(replacement.opened, 0)
+    XCTAssertEqual(replacement.displayedWhileHidden, 0)
+    let requests = await client.requests
+    XCTAssertEqual(requests, 1, "the retained reading already fills the cache")
     coordinator.open()
-    XCTAssertEqual(pages.count, 2, "a click still opens a page")
+    XCTAssertEqual(pages.count, 2)
+    XCTAssertEqual(replacement.displayedNames, ["cached"])
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  @MainActor func testSystemClosePrewarmsOnlyTheNewContext() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.replacementPrewarmDelay = .zero
+    coordinator.prewarmEnabled = true
+    let first = delivery()
+    await coordinator.consume(.context(first))
+    await coordinator.prewarmTask?.value
+    coordinator.open()
+    let old = try XCTUnwrap(pages.first)
+    await settle { await client.requests == 1 }
+    await coordinator.consume(try reply(first, name: "old"))
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    XCTAssertEqual(old.displayedNames, ["old"])
+
+    coordinator.close()
+    XCTAssertTrue(old.discarded)
+    XCTAssertNil(old.queryTicket)
+    await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .stopped, previous: first, nextFloor: nil)))
+    XCTAssertNil(coordinator.cachedReplyBytes)
+    XCTAssertNil(coordinator.prewarmTask)
+    let second = delivery()
+    await coordinator.consume(.context(second))
+    await coordinator.prewarmTask?.value
+    XCTAssertEqual(pages.count, 2)
+    let replacement = try XCTUnwrap(pages.last)
+    XCTAssertTrue(replacement.prewarmed)
+    XCTAssertEqual(replacement.queryTicket?.context, try EngineCockpitCoordinator.bridgeContext(second))
+    await settle { await client.requests == 2 }
+    let requests = await client.requests
+    XCTAssertEqual(requests, 2)
+    await coordinator.consume(try reply(first, name: "late"))
+    XCTAssertNil(coordinator.cachedReplyBytes)
+    await coordinator.consume(try reply(second, name: "new"))
+    await client.complete(); await coordinator.joinCurrentQueryForVerification()
+    XCTAssertEqual(replacement.displayedWhileHidden, 0)
+    coordinator.open()
+    XCTAssertEqual(pages.count, 2)
+    XCTAssertEqual(replacement.displayedNames, ["new"])
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  @MainActor func testRepeatedPressureCancelsAndCoalescesReplacement() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.prewarmEnabled = true
+    await coordinator.consume(.context(delivery()))
+    await coordinator.prewarmTask?.value
+    coordinator.memoryPressureChanged(pressured: true)
+    coordinator.memoryPressureChanged(pressured: false)
+    let waiting = try XCTUnwrap(coordinator.prewarmTask)
+    coordinator.memoryPressureChanged(pressured: false)
+    XCTAssertEqual(coordinator.prewarmTask, waiting)
+    coordinator.memoryPressureChanged(pressured: true)
+    XCTAssertTrue(waiting.isCancelled)
+    XCTAssertNil(coordinator.prewarmTask)
+
+    coordinator.replacementPrewarmDelay = .zero
+    coordinator.memoryPressureChanged(pressured: false)
+    let next = try XCTUnwrap(coordinator.prewarmTask)
+    await waiting.value
+    await next.value
+    coordinator.memoryPressureChanged(pressured: false)
+    XCTAssertNil(coordinator.prewarmTask)
+    XCTAssertEqual(pages.count, 2)
+    XCTAssertEqual(pages.filter { !$0.discarded }.count, 1)
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  @MainActor func testOpenDuringReplacementWaitBuildsImmediately() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.prewarmEnabled = true
+    await coordinator.consume(.context(delivery()))
+    await coordinator.prewarmTask?.value
+    coordinator.memoryPressureChanged(pressured: true)
+    coordinator.memoryPressureChanged(pressured: false)
+    let waiting = try XCTUnwrap(coordinator.prewarmTask)
+    coordinator.open()
+    XCTAssertTrue(waiting.isCancelled)
+    XCTAssertNil(coordinator.prewarmTask)
+    XCTAssertEqual(pages.count, 2)
+    XCTAssertEqual(pages.last?.opened, 1)
+    XCTAssertFalse(try XCTUnwrap(pages.last).prewarmed)
+    await waiting.value
+    XCTAssertEqual(pages.count, 2)
+    await coordinator.shutdown(); await client.complete()
+  }
+
+  @MainActor func testThreeHiddenFailuresStopPrewarmingUntilAnOpen() async throws {
+    var pages: [WarmProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
+    let client = CountingClient(); coordinator.bind(client: client)
+    coordinator.prewarmEnabled = true
+    await coordinator.consume(.context(delivery()))
+    for attempt in 1...3 {
+      await coordinator.prewarmTask?.value
+      XCTAssertEqual(pages.count, attempt)
+      let page = try XCTUnwrap(pages.last)
+      XCTAssertTrue(page.prewarmed)
+      await settle { await client.requests == attempt }
+      page.failWhileHidden()
+      await client.complete()
+      coordinator.memoryPressureChanged(pressured: false)
+    }
+    XCTAssertNil(coordinator.prewarmTask)
+    XCTAssertEqual(pages.count, 3)
+    coordinator.open()
+    XCTAssertEqual(pages.count, 4)
+    XCTAssertEqual(pages.last?.opened, 1)
     await coordinator.shutdown(); await client.complete()
   }
 
