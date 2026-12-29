@@ -82,7 +82,11 @@ func runsOut(w rows.WindowInput, after time.Duration) rows.WindowInput {
 }
 
 func project(subs ...sub) rows.Projection {
-	input := rows.Input{Now: now}
+	return projectAt(now, subs...)
+}
+
+func projectAt(clock time.Time, subs ...sub) rows.Projection {
+	input := rows.Input{Now: clock}
 	for i, s := range subs {
 		consent := s.consent
 		if consent == "" {
@@ -100,8 +104,9 @@ func project(subs ...sub) rows.Projection {
 			continue
 		}
 		if s.never {
-			input.Profiles = append(input.Profiles, rows.ProfileState{ToolID: s.tool, LatestAttempt: rows.AttemptResultFailed, AttemptedAt: in(-time.Minute),
-				LastFailure: &rows.FailureInput{Code: s.failed, At: in(-time.Minute)}})
+			attempt := ptr(clock.Add(-time.Minute))
+			input.Profiles = append(input.Profiles, rows.ProfileState{ToolID: s.tool, LatestAttempt: rows.AttemptResultFailed, AttemptedAt: attempt,
+				LastFailure: &rows.FailureInput{Code: s.failed, At: attempt}})
 			continue
 		}
 		if s.age == 0 {
@@ -111,12 +116,12 @@ func project(subs ...sub) rows.Projection {
 		if ref == "" {
 			ref = fmt.Sprintf("%016x", i+1)
 		}
-		observed := in(-s.age)
+		observed := ptr(clock.Add(-s.age))
 		profile := rows.ProfileState{ToolID: s.tool, ProfileKey: ref, LatestAttempt: rows.AttemptResultSucceeded, AttemptedAt: observed, ObservedAt: observed,
 			WithinFreshness: s.age < 30*time.Minute, FreshUntil: ptr(observed.Add(30 * time.Minute))}
 		if s.failed != "" {
 			profile.LatestAttempt, profile.WithinFreshness = rows.AttemptResultFailed, false
-			profile.LastFailure = &rows.FailureInput{Code: s.failed, At: in(-time.Minute)}
+			profile.LastFailure = &rows.FailureInput{Code: s.failed, At: ptr(clock.Add(-time.Minute))}
 		}
 		account := rows.AccountInput{ToolID: s.tool, ProfileKey: ref, Route: rows.RouteSavedLoginAPI, SubscriptionRef: &ref, PlanID: s.plan}
 		for _, w := range s.windows {
@@ -144,7 +149,7 @@ func project(subs ...sub) rows.Projection {
 		}
 		if s.running {
 			input.Activities = append(input.Activities, rows.ActivityInput{ToolID: s.tool, SubscriptionRef: ref, SessionRef: "aaaaaaaaaaaaaaaa", BindingVerified: true,
-				Phase: rows.ActivityPhaseTool, RecordAt: now.Add(-30 * time.Second), ExpiresAt: now.Add(270 * time.Second)})
+				Phase: rows.ActivityPhaseTool, RecordAt: clock.Add(-30 * time.Second), ExpiresAt: clock.Add(270 * time.Second)})
 		}
 		input.Profiles = append(input.Profiles, profile)
 		input.Accounts = append(input.Accounts, account)
