@@ -93,6 +93,24 @@ import XCTest
     private let secondRow = CGPoint(x: 100, y: 52 + 40 + 48 + 20)
     private let alertsKey = CGPoint(x: 230, y: 32), panelKey = CGPoint(x: 318, y: 32)
 
+    func testFullPanelShowsItsPlaceOnlyWhilePressedAndSlidingOffCancels() throws {
+        let content = content()
+        let (_, panel) = try open(content)
+        var presses: [Bool] = []
+        content.panelPress = { presses.append($0) }
+        panel.sendEvent(try mouse(.mouseMoved, panelKey, panel))
+        XCTAssertTrue(presses.isEmpty)
+        panel.sendEvent(try mouse(.leftMouseDown, panelKey, panel))
+        XCTAssertEqual(presses, [true])
+        XCTAssertTrue(routed.isEmpty)
+        panel.sendEvent(try mouse(.leftMouseDragged, secondRow, panel))
+        XCTAssertEqual(presses, [true, false])
+        panel.sendEvent(try mouse(.leftMouseUp, secondRow, panel))
+        XCTAssertTrue(routed.isEmpty)
+        try click(panelKey, panel)
+        XCTAssertEqual(routed, [.glanceToDeck])
+    }
+
     func testNineSubscriptionsOpenThePageOfTheFirstOmittedRowByClickAndReturn() throws {
         surface = try Self.scene("nine")
         let content = content()

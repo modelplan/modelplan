@@ -38,7 +38,11 @@ import ModelPlanResources
                             readerKeyVault: ReaderKeyVault? = nil,
                             resourceReader: (() -> ResourceReader)? = nil,
                             credentialReader: (any FixedItemReading)? = nil,
-                            activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
+                            activateSettings: @escaping @MainActor () -> Void = {
+                                // Like the Deck, an explicit open must work even when Finder is frontmost.
+                                let app = NSApplication.shared
+                                if !app.isActive { app.activate(ignoringOtherApps: true) }
+                            }) -> EngineDockMenuApplication {
         let app=CommunityCockpitApplicationFactory.make(configuration: configuration, settingsStore: settingsStore, createsNativePanels: createsNativePanels, bundleURL: bundleURL, cockpitEntryEnabled: cockpitEntryEnabled, dockEnvironment: dockEnvironment, edition: edition, deadlineNow: deadlineNow, deadlineElapsed: deadlineElapsed, deadlineScheduling: deadlineScheduling, makeClient: makeClient, makeSettingsSurface: makeSettingsSurface, makeConsole: makeConsole, installsResourcePlugin: installsResourcePlugin, readerKeyVault: readerKeyVault, resourceReader: resourceReader, credentialReader: credentialReader, activateSettings: activateSettings)
         #if MODELPLAN_DOCK_NATIVE_JOURNEY
         let ledger = isolatedResetNotificationLedger ?? nativeJourneyProfile?.appendingPathComponent("reset-notifications.json")

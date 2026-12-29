@@ -1456,6 +1456,10 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 			// its value on the legacy report path, but never label it plan-wide.
 			if provider == "claude" || provider == "gemini" {
 				for i := range a.Windows {
+					if provider == toolid.Claude {
+						// Restore the in-memory feed after reading the saved-login cache.
+						a.Windows[i].savedLogin = true
+					}
 					if !a.Windows[i].ScopeKnown {
 						a.Windows[i].ModelIDs = []string{"unknown"}
 					}
