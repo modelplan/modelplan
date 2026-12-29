@@ -12,7 +12,7 @@ const states = [
   'preview-max', 'compare-hover-preview', 'preview-restored', 'compare-hover',
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
   'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
-  'mixed-history',
+  'mixed-history', 'two-accounts-one-history',
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
   'combined-reasons', 'wide-gain', 'no-speed',
   'current-h-preview-xh',
@@ -109,4 +109,20 @@ test('the mixed-history scene has one read tool, one that waits, and models of b
   assert.ok(offered(waitingRef).includes('mixed-5') && !offered(readRef).includes('mixed-5'));
   assert.match(readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8'),
     /edgeData\("models-mixed"[\s\S]*data-model-id=mixed-5/);
+});
+
+test('two accounts of one tool offer separate models and only the first has history', () => {
+  const { projection, subscriptions, history, details } = teEdgeFixture('models-two-accounts');
+  const [tool] = projection.rows;
+  assert.equal(projection.rows.length, 1);
+  assert.equal(tool.consent, 'allowed');
+  const refs = tool.accounts.map(account => account.subscriptionRef);
+  assert.equal(new Set(refs).size, 2);
+  assert.deepEqual(subscriptions.map(entry => entry.subscriptionRef), refs);
+  assert.deepEqual(history.providerHistory, [{ tool: tool.id, availability: 'ok' }]);
+  assert.deepEqual(history.subscriptions.map(entry => entry.subscriptionRef), [refs[0]]);
+  assert.deepEqual(details.subscriptions.map(entry => [entry.subscriptionRef, entry.reportedModels]), [
+    [refs[0], ['mixed-1', 'mixed-4']], [refs[1], ['mixed-5']],
+  ]);
+  assert.deepEqual(details.recentSessions.map(session => [session.subscriptionRef, session.model]), [[refs[0], 'mixed-1']]);
 });

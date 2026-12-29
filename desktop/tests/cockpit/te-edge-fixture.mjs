@@ -489,7 +489,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.effortComparisons = { publicationId: data.details.publication.publicationId,
       today: scopes, recent7d: scopes, recent30d: scopes, ladders: [], fallbackLadders: catalog.map(fallbackLadder),
       truncated: false };
-  } else if (scenario === 'models-mixed') {
+  } else if (scenario === 'models-mixed' || scenario === 'models-two-accounts') {
     // #3270: one tool's local history is read and the other's waits for permission. Each tool reports its own models.
     const [read, waiting] = data.projection.rows;
     data.projection.rows = [read, waiting];
@@ -518,6 +518,20 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (300 + index).toString(16).padStart(16, '0'), subscriptionRef: readRef, source: read.id,
       model: entry.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10 - index), totalTokens: (2 - index) * 1000,
     }));
+    if (scenario === 'models-two-accounts') {
+      // Keep the same comparison, but give the second account of the read tool its own model and no history.
+      const other = { ...structuredClone(read.accounts[0]), subscriptionRef: waitingRef, accountLocator: 'fedcba9876543210' };
+      read.accounts.push(other);
+      data.projection.rows = [read];
+      data.subscriptions[1].accounts = [{ tool: read.id, account: structuredClone(other) }];
+      data.history.providerHistory = [{ tool: read.id, availability: 'ok' }];
+      data.history.subscriptions[0].sources[0].bindingBasis = 'session-binding';
+      const [used, , , idle, unknown] = catalog;
+      data.details.publication.models = data.details.publishedModels = [used, idle, unknown];
+      data.details.subscriptions[0].reportedModels = [used.id, idle.id];
+      data.details.subscriptions[1].reportedModels = [unknown.id];
+      data.details.recentSessions = data.details.recentSessions.slice(0, 1);
+    }
     withEffortComparisons(data);
   } else if (scenario === 'deck-waiting') {
     // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).
