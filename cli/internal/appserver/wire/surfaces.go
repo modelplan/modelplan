@@ -75,10 +75,10 @@ type Surface struct {
 	NoteDrops bool `json:"noteDrops,omitempty" null:"forbidden"`
 	// Subject is the one subscription the Glance's sentence is about. Absent when the sentence names none, or several.
 	Subject *SurfaceSubject `json:"subject,omitempty" null:"forbidden"`
-	// Rows is all there is to draw. The Glance has no page turning (D925), so RestRows is always empty; it stays for clients
-	// of surfacesV1 that expect it.
+	// Rows is all there is to draw. RestRows is empty on the Glance (D925).
+	// On the widget it carries the individual cards and menu lines behind +N.
 	Rows     []SurfaceRow `json:"rows" schema:"maxItems=8"`
-	RestRows []SurfaceRow `json:"restRows" schema:"maxItems=8"`
+	RestRows []SurfaceRow `json:"restRows"`
 	// Days label the Glance's time strip, left to right. The strip runs from now to RangeDays later; every instant on it
 	// is at (at - now) / RangeDays of its width. Empty on the widget.
 	Days []SurfaceDay `json:"days" schema:"maxItems=8"`
@@ -123,8 +123,10 @@ type SurfaceSingle struct {
 
 // SurfaceWindow is one window's row: its share and bar, the time until something happens to it, its period and pace.
 type SurfaceWindow struct {
-	WindowID string    `json:"windowId,omitempty" null:"forbidden"`
-	Name     rows.Text `json:"name"`
+	// The continuous fill on a card, independent of the percentage basis.
+	RemainingFraction *float64  `json:"remainingFraction,omitempty" null:"forbidden" schema:"minimum=0,maximum=1"`
+	WindowID          string    `json:"windowId,omitempty" null:"forbidden"`
+	Name              rows.Text `json:"name"`
 	// Value with a unit is a number; without one it is "used up". Detail is the time.
 	Value  rows.Text `json:"value"`
 	Unit   rows.Text `json:"unit"`
@@ -246,6 +248,14 @@ type SurfaceRow struct {
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
 // SurfaceCard holds the facts of one subscription, including a failure even when its last figures are still valid.
 type SurfaceCard struct {
+	LegendQuota    rows.Text `json:"legendQuota"`
+	LegendTime     rows.Text `json:"legendTime"`
+	StateLabel     rows.Text `json:"stateLabel"`
+	Dimmed         bool      `json:"dimmed"`
+	DimmedHeadline bool      `json:"dimmedHeadline"`
+	WrapBasis      bool      `json:"wrapBasis"`
+	// The menu can keep this line while the host holds a reading across a restart.
+	HeldMenuLine rows.Text `json:"heldMenuLine"`
 	// The hover card and menu use the same admitted reading as the tile.
 	Conclusion   rows.Text       `json:"conclusion"`
 	Basis        rows.Text       `json:"basis"`

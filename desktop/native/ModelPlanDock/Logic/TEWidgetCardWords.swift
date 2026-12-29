@@ -28,6 +28,10 @@ public enum TEWidgetCardWords {
     public struct Legend: Sendable, Equatable {
         public let quota: String
         public let time: String?
+        public init(quota: String, time: String?) {
+            self.quota = quota
+            self.time = time
+        }
     }
 
     public static func legend(remainingPercent: Double, timeLeft: Double?, chinese: Bool) -> Legend {

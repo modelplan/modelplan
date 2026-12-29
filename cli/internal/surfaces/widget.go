@@ -18,13 +18,13 @@ import (
 
 // widgetRows are the tiles in their order. A subscription has a tile while there is something of it to show (D942, D943):
 // one that waits for consent and a tool that was never read have none.
-func (b *builder) widgetRows(list []member) []wire.SurfaceRow {
+func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []wire.SurfaceRow) {
 	shown := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.reading })
 	if len(shown) == 0 {
 		if i := slices.IndexFunc(list, func(m member) bool { return m.reading }); i >= 0 {
-			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}
+			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}, []wire.SurfaceRow{}
 		}
-		return []wire.SurfaceRow{b.noTile()}
+		return []wire.SurfaceRow{b.noTile()}, []wire.SurfaceRow{}
 	}
 	ahead := b
 	if at := b.in.Params.At; at != nil && at.After(b.in.Now) {
@@ -42,13 +42,14 @@ func (b *builder) widgetRows(list []member) []wire.SurfaceRow {
 	}
 	words := twinWords(shown, b.in.Params.Aliases)
 	out := []wire.SurfaceRow{}
-	for i, m := range shown[:front(shown, MaxSlots)] {
+	for i, m := range shown {
 		out = append(out, drawn[i].widgetRow(m, words[m.id]))
 	}
-	if len(out) < len(shown) {
-		out = append(out, b.widgetRest(shown[len(out):]))
+	slots := front(shown, MaxSlots)
+	if slots == len(shown) {
+		return out, []wire.SurfaceRow{}
 	}
-	return out
+	return append(out[:slots:slots], b.widgetRest(shown[slots:])), out[slots:]
 }
 
 // noTile stands where no subscription has a tile: "+ Add", or "—" while every one that could be shown is hidden.
@@ -312,7 +313,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {
 		c.Balance = same(rows.Money(*m.account.Credits, false))
 	}
-	if m.left != nil {
+	if m.left != nil || m.headline() != nil {
 		// Each window is judged by its own verdict: one can be kept while another is current, and the member then reads as
 		// old although that other window is not.
 		listed := b.listed(m)
@@ -323,10 +324,17 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 		mixed := slices.ContainsFunc(listed, func(w *rows.Window) bool { return !kept(w) })
 		for _, w := range listed {
 			own := m
+			own.window = w
 			own.State = m.display(w).State
 			own.windowState = own.State
 			line := b.windowRow(own, w)
 			line.WindowID = w.ID
+			fraction := *w.RemainingPercent / 100
+			line.RemainingFraction = &fraction
+			// The card shows the remaining share even when the tile counts usage.
+			if *w.RemainingPercent > 0 || kept(w) || w.Full {
+				line.Value, line.Unit = same(strconv.Itoa(int(math.Round(*w.RemainingPercent)))), same("%")
+			}
 			if kept(w) {
 				line.Detail, line.Bar.Needle, line.Tooltip = rows.Text{}, nil, nil
 				// The account's last read is not this window's while another window is newer.

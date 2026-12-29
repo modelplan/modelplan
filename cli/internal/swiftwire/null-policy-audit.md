@@ -219,6 +219,7 @@ containers and failure ID retain their required-key checks.
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
 | SurfaceCard.MainWindowID | forbidden | [hover.go](../surfaces/hover.go), `hover` (#3278) omits the large bar's window when there is no quota to draw. |
 | SurfaceWindow.WindowID | forbidden | [widget.go](../surfaces/widget.go), `card` (#3278) identifies the window in a card. The Glance's single view omits it. |
+| SurfaceWindow.RemainingFraction | forbidden | Same producer, `card` (#3278) sends the continuous fill on the card, absent from the Glance's segmented bars. |
 | SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |
 | SurfaceBand.Until | forbidden | Same producer: absent on the last band, which runs to the right edge. |
 | SurfaceDay.At | forbidden | Same producer, `days`: absent on the first label, which stands at the moment now. |

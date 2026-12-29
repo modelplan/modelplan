@@ -1,4 +1,23 @@
 {
+  "legendQuota": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "legendTime": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "stateLabel": {
+    "en": "Weekly",
+    "zh": "周"
+  },
+  "dimmed": true,
+  "dimmedHeadline": true,
+  "wrapBasis": true,
+  "heldMenuLine": {
+    "en": "Weekly",
+    "zh": "周"
+  },
   "conclusion": {
     "en": "Weekly",
     "zh": "周"
@@ -22,6 +41,7 @@
   },
   "windows": [
     {
+      "remainingFraction": 0.5,
       "windowId": "week",
       "name": {
         "en": "Weekly",

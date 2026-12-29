@@ -2,6 +2,7 @@
 import Foundation
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 /// A value-only copy of a proof from one accepted Provider projection.
 struct HostVerifiedWindowFact: Equatable, Sendable {
@@ -172,6 +173,27 @@ enum HostVerifiedWindowError: Error, Equatable {
                 // A forecast is about a current reading only.
                 runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) },
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
+            // A finished line is indivisible. Reject the whole card if any value in it has
+            // lost its proof. Matching the member alone would allow a previous account's text.
+            if let card = row.surfaceCard, !unproved, (admitted || card.windows.isEmpty && card.balance.en.isEmpty),
+               card.windows.allSatisfy({ window in
+                   guard let id = window.windowId, shownIDs.contains(id),
+                         let value = input.windows.first(where: { $0.id == id })?.remainingPercent else { return false }
+                   return window.remainingFraction == value / 100
+               }), card.mainWindowId.map({ shownIDs.contains($0) }) ?? true {
+                rows[input.id]?.surfaceCard = card
+                rows[input.id]?.admittedMenuLine = language == "en" ? card.menuLine.en : card.menuLine.zh
+                if let main = card.mainWindowId, shownIDs.contains(main) {
+                    rows[input.id]?.heldMenuLine = language == "en" ? card.heldMenuLine.en : card.heldMenuLine.zh
+                }
+                // The preview may change a number, but cannot introduce a window that this
+                // same subscription's live answer did not prove.
+                if let preview = row.previewCard,
+                   preview.windows.allSatisfy({ $0.windowId.map(shownIDs.contains) == true }),
+                   preview.mainWindowId.map({ shownIDs.contains($0) }) ?? true {
+                    rows[input.id]?.previewCard = preview
+                }
+            }
             rows[input.id]?.actionLabel = row.actionLabel
             rows[input.id]?.failureCause = row.failureCause
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
@@ -207,15 +229,8 @@ enum HostVerifiedWindowError: Error, Equatable {
             guard let state = states[original.id] else { return nil }
             var signal = original; signal.dataState = provenMembers.contains(original.id) ? state : .unavailable; return signal
         }
-        // Rebuild menu text from the same proof-checked values, never the raw
-        // preformatted Provider lines that bypass this projection.
-        let lines = inputs.map { input -> String in
-            let reading = try? DockInstrumentProjection.evaluate(input, now: now)
-            let step = subscriptions[input.id]?.cause == nil ? nil : rows[input.id]?.nextStep
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
-        return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? content.emptyText.map { [$0] } : lines,
+        let lines = inputs.compactMap { rows[$0.id]?.admittedMenuLine }
+        return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? (content.emptyText.map { [$0] } ?? []) : lines,
                      emptyText: content.emptyText, signals: signals, recomputeDeadline: content.recomputeDeadline)
     }
     /// `content`, `deadline` and `proofs` must be mapped synchronously from the

@@ -190,7 +190,8 @@ public enum EngineDeadlineFacts {
     /// Master spec §2.1 / DOCK-3.8-51 (D474, C23): a verified subscription's today figures from `cost.daily` (total tokens,
     /// priced + unpriced, and the ≈$ text when any usage is priced); nil without a cost section. Keyed by subscription ref.
     public var todayFigures: ((String) -> (tokens: Int64, cost: String?)?)?
-    var cardSpend: ((String, Date) -> (today: String?, week: String?))?
+    var surfaceRows: () -> [WireSurfaceRow] = { [] }
+    var previewRows: () -> [WireSurfaceRow] = { [] }
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
@@ -320,6 +321,8 @@ public enum EngineDeadlineFacts {
         var inputs: [DockInstrumentInput] = []
         var reasons: [String: DockContentRow] = [:]
         let members=EngineAccountMemberCatalogue(rows:value.dockRows).members
+        let surfaces = Dictionary(grouping: surfaceRows(), by: \.memberId)
+        let previews = Dictionary(grouping: previewRows(), by: \.memberId)
         noteReserveReadings(members)
         let passWindows = value.status == .ready ? verifiedWindowFacts(members, now: context.now) : []
         let passInstability=Dictionary(uniqueKeysWithValues:members.map { ($0.id,!$0.isStable) })
@@ -592,12 +595,12 @@ public enum EngineDeadlineFacts {
                 presentation.cardFailureCode = ReaderCauseTable.canonical(code)
                 presentation.cardToolName = member.name(english: english)
             }
-            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref {
-                let spend = cardSpend?(ref, context.now)
-                presentation.paidToday = spend?.today
-                presentation.paidWeek = spend?.week
-                if spend == nil, let figures = todayFigures?(ref), figures.tokens > 0 {
-                    presentation.paidToday = figures.cost
+            if let matches = surfaces[member.id], matches.count == 1, let surface = matches.first,
+               surface.rowId == member.rowID {
+                presentation.surfaceCard = surface.card
+                if let matches = previews[member.id], matches.count == 1, let preview = matches.first,
+                   preview.rowId == member.rowID {
+                    presentation.previewCard = preview.card
                 }
             }
             if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
@@ -625,17 +628,6 @@ public enum EngineDeadlineFacts {
         case .failed: status = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared: status = english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
         case .ready: status = value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
-        }
-        let lines = EngineAccountMemberCatalogue(rows: value.menuRows).members.map { member -> String in
-            let row = member.row
-            let reading = try? DockInstrumentProjection.evaluate(makeInput(member, now: context.now), now: context.now)
-            let number = reading?.remainingPercent.map { " · \(Int($0.rounded()))%" } ?? ""
-            let language: SettingsLanguage = english ? .english : .chinese
-            let cause = cause(member, now: context.now)
-            let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
-                ((row.state == .stale || member.account.valueState == .retained) && member.account.lastFailure.map { $0.code != .ok } == true)
-            let step = failed ? cause.stepBesideReason?.value(language) : nil
-            return [member.name(english: english) + number, cause.reason.value(language), step].compactMap { $0 }.joined(separator: " · ")
         }
         // S9 (#1099 D322-2): a row on the Settings surface only (a free $0 Grok Build balance) has accounts but no
         // Dock member; its Settings line comes from the same account projection, from the Settings surface.
@@ -707,7 +699,10 @@ public enum EngineDeadlineFacts {
             }
         }
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
-                     menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
+                     menuStatusLines: value.status == .ready ? inputs.compactMap { input in
+                         guard let line = reasons[input.id]?.surfaceCard?.menuLine else { return nil }
+                         return text(line)
+                     } : [status], emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
         newsClock.tick(shown:passNewsKeys,present:isPresent(),at:context.now)
         onNewsTick?()

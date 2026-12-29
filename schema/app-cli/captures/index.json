@@ -4131,6 +4131,13 @@
         }
       ],
       "required": [
+        "legendQuota",
+        "legendTime",
+        "stateLabel",
+        "dimmed",
+        "dimmedHeadline",
+        "wrapBasis",
+        "heldMenuLine",
         "conclusion",
         "basis",
         "menuLine",
@@ -4479,6 +4486,14 @@
       "file": "WireSurfaceWindow.json",
       "type": "WireSurfaceWindow",
       "optional": [
+        {
+          "field": "remainingFraction",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "windowId",
           "omission": true,

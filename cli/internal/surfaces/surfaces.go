@@ -85,7 +85,7 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
 	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Sentence: b.tucked(tiles, expired), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Unread = b.unread()
-	widget.Rows, widget.RestRows = b.widgetRows(tiles), []wire.SurfaceRow{}
+	widget.Rows, widget.RestRows = b.widgetRows(tiles)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}

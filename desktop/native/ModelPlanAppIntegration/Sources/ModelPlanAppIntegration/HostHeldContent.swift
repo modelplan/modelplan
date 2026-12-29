@@ -70,17 +70,15 @@ enum HostHeldContent {
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,
             readerDiagnostics: original.readerDiagnostics, emptyDiagnostic: original.emptyDiagnostic)
-        let failures = Set(original.subscriptions.filter { $0.cause != nil }.map(\.id))
-        let lines = inputs.map { input -> String in
-            let reading = try? DockInstrumentProjection.evaluate(input, now: now)
-            let step = failures.contains(input.id) ? rows[input.id]?.nextStep : nil
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
         let signals = content.signals.map { original -> DockSubscriptionSignal in
             var signal = original
             signal.dataState = live[original.id] == nil ? .unavailable : .stale
             return signal
+        }
+        let lines = inputs.compactMap { input -> String? in
+            guard let row = original.presentationRows[input.id], let main = row.surfaceCard?.mainWindowId,
+                  live[input.id]?.contains(main) == true else { return nil }
+            return row.heldMenuLine
         }
         return .init(snapshot: snapshot, menuStatusLines: lines, emptyText: content.emptyText,
                      signals: signals, recomputeDeadline: content.recomputeDeadline)

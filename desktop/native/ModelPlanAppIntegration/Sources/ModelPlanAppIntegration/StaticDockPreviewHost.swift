@@ -2932,11 +2932,9 @@ struct DockHelpInteraction: Equatable {
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         }
         if usesTEWidget {
-            projected.working = workingSignals[id] ?? projected.working
-            return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english,
-                                     model: model, teTapePreview: teTapePreview, preferences: preferences,
-                                     application: application, effectiveRedBelow: effectiveRedBelow,
-                                     effectiveYellowBelow: effectiveYellowBelow, currentCardSourceLinks: currentCardSourceLinks)
+            guard let card = row.previewCard ?? row.surfaceCard else { return nil }
+            return try teCardContent(card, row: row, now: now, language: language,
+                                     revision: application?.snapshot.revision ?? 0, links: currentCardSourceLinks(for: id, at: now))
         }
         let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error

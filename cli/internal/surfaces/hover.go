@@ -14,6 +14,16 @@ import (
 // hover uses the tile's member, including its preview instant and its own failure.
 // The card's large bar always counts what is left, even when the tile counts usage.
 func (b *builder) hover(m member, c *wire.SurfaceCard) {
+	c.Dimmed = m.old()
+	c.DimmedHeadline = c.Dimmed && c.Balance != (rows.Text{})
+	c.HeldMenuLine = joined(" · ", m.name, text("上次读数", "Last reading"))
+	c.Plan = planName(m)
+	if m.api() {
+		c.Plan = same("API")
+	}
+	if m.runningUntil != nil && !m.old() && b.in.Params.At == nil {
+		c.StateLabel = text("运行中", "running")
+	}
 	w := m.window
 	if m.blocker != nil && !m.old() {
 		w = m.blocker
@@ -22,21 +32,40 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	if w != nil {
 		c.MainWindowID = w.ID
+	} else if said := m.headline(); said != nil {
+		w = m.headlined(said).window
+		c.MainWindowID = said.WindowID
 	}
 	var amount rows.Text
 	if w != nil {
 		amount = same(strconv.Itoa(int(math.Round(*w.RemainingPercent))) + "%")
+		c.HeldMenuLine = joined(" · ", c.HeldMenuLine, amount)
+		if m.old() || *w.RemainingPercent > 0 {
+			c.LegendQuota = wordf("额度剩 %s", "quota left %s", amount)
+			if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) && w.DurationSeconds != nil && *w.DurationSeconds > 0 && m.State != rows.QuotaStateFailed {
+				share := min(1, float64(b.minutesLeft(*w.ResetsAt)*60)/float64(*w.DurationSeconds))
+				left := same(strconv.Itoa(int(math.Round(share*100))) + "%")
+				c.LegendTime = wordf("本周期时间剩 %s", "time left %s", left)
+			}
+		}
 	}
 	if c.Cause != (rows.Text{}) {
 		c.Conclusion = joined(" · ", c.Cause, c.LastOK)
+		step := c.NextStep
+		if strings.HasPrefix(step.EN, c.Cause.EN+" · ") && strings.HasPrefix(step.ZH, c.Cause.ZH+" · ") {
+			step = text(strings.TrimPrefix(step.ZH, c.Cause.ZH+" · "), strings.TrimPrefix(step.EN, c.Cause.EN+" · "))
+		}
 		if failure(m).Class == rows.ClassUserMustAct {
 			c.Conclusion = plus(same("? "), c.Conclusion)
+			c.WrapBasis = true
+		} else if w != nil {
+			c.Basis = c.Conclusion
+			c.Conclusion = wordf("%s上次剩 %s", "%s was %s", hoverName(m, w), amount)
 		}
-		c.Basis = c.NextStep
-		if strings.HasPrefix(c.Basis.EN, c.Cause.EN+" · ") && strings.HasPrefix(c.Basis.ZH, c.Cause.ZH+" · ") {
-			c.Basis = text(strings.TrimPrefix(c.Basis.ZH, c.Cause.ZH+" · "), strings.TrimPrefix(c.Basis.EN, c.Cause.EN+" · "))
+		if step != (rows.Text{}) {
+			c.Basis = step
 		}
-		c.MenuLine = joined(" · ", m.name, amount, c.Cause, c.Basis)
+		c.MenuLine = joined(" · ", m.name, amount, c.Cause, step)
 		return
 	}
 	c.MenuLine = joined(" · ", m.name, amount, m.row.Reason.Text)
@@ -58,7 +87,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	case m.headline() != nil:
 		said := m.headline()
 		c.MainWindowID, c.Conclusion = said.WindowID, said.Text
-		subject := m.headlined(said).window
+		subject := w
 		if m.old() {
 			c.Basis = b.hoverAge(m)
 		} else if subject != nil && said.State == rows.QuotaStateUsedUp {

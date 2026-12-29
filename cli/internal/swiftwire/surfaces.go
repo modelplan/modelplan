@@ -36,6 +36,9 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	card := wire.SurfaceCard{Name: text, Plan: text, Windows: []wire.SurfaceWindow{window}, Reserve: &reserve, PeakUntil: &now, LastOK: text, Cause: text, NextStep: text, Today: text, SevenDays: text, Balance: text, ResetEvent: text}
 	speech := wire.SurfaceSpeech{Name: text, Tag: text, Window: text, Value: text, State: text, Timing: text, Running: text, LastRead: text, NextStep: text}
 	card.Conclusion, card.Basis, card.MenuLine, card.MainWindowID = text, text, text, window.WindowID
+	card.LegendQuota, card.LegendTime, card.StateLabel, card.HeldMenuLine = text, text, text, text
+	card.Dimmed, card.DimmedHeadline, card.WrapBasis = true, true, true
+	card.Windows[0].RemainingFraction = &needle
 	row.Card, row.Speech, row.Refill = &card, &speech, &rows.WidgetRefill{WindowID: "week", At: now}
 	single := wire.SurfaceSingle{MemberID: row.MemberID, Plan: text, SpokenRead: &text, Windows: []wire.SurfaceWindow{window}, Reserve: &reserve}
 	strip := wire.SurfaceStripLane{MemberID: row.MemberID, RowID: row.RowID, VendorKey: &vendor, Name: text, Lane: lane}

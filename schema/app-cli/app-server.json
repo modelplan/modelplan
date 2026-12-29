@@ -7986,7 +7986,6 @@
           "items": {
             "$ref": "#/$defs/SurfaceRow"
           },
-          "maxItems": 8,
           "type": "array"
         },
         "rows": {
@@ -8111,7 +8110,22 @@
         "conclusion": {
           "$ref": "#/$defs/Text"
         },
+        "dimmed": {
+          "type": "boolean"
+        },
+        "dimmedHeadline": {
+          "type": "boolean"
+        },
+        "heldMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
         "lastOk": {
+          "$ref": "#/$defs/Text"
+        },
+        "legendQuota": {
+          "$ref": "#/$defs/Text"
+        },
+        "legendTime": {
           "$ref": "#/$defs/Text"
         },
         "mainWindowId": {
@@ -8142,6 +8156,9 @@
         "sevenDays": {
           "$ref": "#/$defs/Text"
         },
+        "stateLabel": {
+          "$ref": "#/$defs/Text"
+        },
         "today": {
           "$ref": "#/$defs/Text"
         },
@@ -8150,9 +8167,19 @@
             "$ref": "#/$defs/SurfaceWindow"
           },
           "type": "array"
+        },
+        "wrapBasis": {
+          "type": "boolean"
         }
       },
       "required": [
+        "legendQuota",
+        "legendTime",
+        "stateLabel",
+        "dimmed",
+        "dimmedHeadline",
+        "wrapBasis",
+        "heldMenuLine",
         "conclusion",
         "basis",
         "menuLine",
@@ -8664,6 +8691,11 @@
         },
         "period": {
           "$ref": "#/$defs/Text"
+        },
+        "remainingFraction": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
         },
         "tooltip": {
           "$ref": "#/$defs/Text"

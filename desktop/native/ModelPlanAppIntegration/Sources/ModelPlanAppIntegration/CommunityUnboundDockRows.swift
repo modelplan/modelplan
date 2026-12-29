@@ -15,6 +15,10 @@ public struct DockWindowObservation: Sendable {
 }
 
 public struct DockContentRow: Sendable {
+    var surfaceCard: WireSurfaceCard?
+    var previewCard: WireSurfaceCard?
+    var admittedMenuLine: String?
+    var heldMenuLine: String?
     public let input: DockInstrumentInput
     public let reason: String
     public let nextStep: String

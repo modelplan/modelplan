@@ -1121,19 +1121,13 @@ actor WP15Engine: EngineClient {
         XCTAssertTrue(host.card.isHidden)
     }
 
-    func testEarlyGapAndReadingAgeWords() {
-        let reset = base.addingTimeInterval(10 * 86_400)
-        let gaps: [(TimeInterval, String, String)] = [
-            (20 * 60, "20 min", "20 分钟"), (5 * 3600, "5 h", "5 小时"), (24 * 3600, "1 day", "1 天"), (72 * 3600, "3 days", "3 天"),
-        ]
-        for (seconds, english, chinese) in gaps {
-            XCTAssertEqual(StaticDockPreviewHost.teEarlyGap(from: reset.addingTimeInterval(-seconds), to: reset, english: true), english)
-            XCTAssertEqual(StaticDockPreviewHost.teEarlyGap(from: reset.addingTimeInterval(-seconds), to: reset, english: false), chinese)
-        }
-        XCTAssertNil(StaticDockPreviewHost.teEarlyGap(from: reset, to: reset, english: true))
-        let observed = base.addingTimeInterval(-25 * 60)
-        XCTAssertEqual(StaticDockPreviewHost.teReadingAge(observedAt: observed, now: base, english: true), "read 25 min ago")
-        XCTAssertEqual(StaticDockPreviewHost.teReadingAge(observedAt: observed, now: base, english: false), "25 分钟前读到")
+    func testEarlyGapAndReadingAgeWords() throws {
+        let early = try XCTUnwrap(teWidgetScene("normal").rows.first { $0.mark == .inverted }?.card)
+        XCTAssertEqual(early.conclusion.en, "! Weekly out ~3 days early")
+        XCTAssertEqual(early.conclusion.zh, "! 周额度预计早用完约 3 天")
+        let old = try XCTUnwrap(teWidgetScene("old").rows.first { $0.tile == .kept }?.card)
+        XCTAssertEqual(old.basis.en, "read 12 min ago")
+        XCTAssertEqual(old.basis.zh, "12 分钟前读到")
     }
 
     /// b14-owner-39: an unreadable subscription without a reading stays available in Subscriptions.

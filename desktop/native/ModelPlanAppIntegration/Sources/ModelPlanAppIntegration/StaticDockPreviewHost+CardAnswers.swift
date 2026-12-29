@@ -51,19 +51,6 @@ extension StaticDockPreviewHost {
         return row.actionLabel
     }
 
-    func teFailureLines(_ row: DockContentRow, observed: Date?, now: Date, language: SettingsLanguage) -> (String, String) {
-        let english = language == .english
-        if let cause = row.failureCause {
-            var conclusion = (cause.kind == .userMustAct ? "? " : "") + cause.reason.value(language)
-            if let observed, observed <= now {
-                let clock = TEWidgetTime.lastRead(observed, now: now, chinese: !english)
-                conclusion += (english ? " · last ok " : " · 上次成功 ") + clock
-            }
-            return (conclusion, row.nextStep)
-        }
-        return (row.reason, row.nextStep)
-    }
-
     func teCardLines(conclusion: String, reason: String, failureID: String?, language: SettingsLanguage) -> [DockCardRow] {
         var lines = [DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)]
         if !reason.isEmpty { lines.append(.init(id: "te.basis", kind: .footnote, label: "", value: reason)) }

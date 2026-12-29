@@ -35,12 +35,14 @@ public struct EngineMenuRefreshResult {
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.
     private func teSurfacesChanged() {
-        let key = try? Self.teWidgetKeyEncoder.encode(teSurfaces.widget)
+        let key = try? Self.teWidgetKeyEncoder.encode([teSurfaces.widget.rows, teSurfaces.widget.restRows,
+                                                      teSurfaces.dockRows, teSurfaces.previewCards])
         guard key != teWidgetKey else { return }
         teWidgetKey = key
         // Between a withdrawal and the next install, and while suspended, the next install reads the rows.
         guard !deadlineLifecycleSuspended, admittedCache.isAdmissible(at: deadlineWall()) else { return }
-        dock.refreshDockContent()
+        // Rebind the answer to the current proof before either the menu or the card can see it.
+        if !refreshCurrentPresentation(at: deadlineWall()) { dock.refreshDockContent() }
     }
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
@@ -245,7 +247,8 @@ public struct EngineMenuRefreshResult {
         latestSettings = value
         setLanguage(preferences.language.rawValue)
         teSurfaces.configure(preferences)
-        teSurfaces.setWidget(wanted: preferences.showDock)
+        // The status menu also needs the subscription lines when the Dock is hidden.
+        teSurfaces.setWidget(wanted: true)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
@@ -291,17 +294,8 @@ public struct EngineMenuRefreshResult {
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
-        adapter.cardSpend = { [weak store] ref, now in
-            let data = store?.snapshot.cockpit
-            func amount(_ range: CockpitRange) -> String? {
-                guard let sum = CockpitCostTotals.subscription(data, ref: ref, range: range, now: now),
-                      sum.tokens > 0, let usd = sum.estimatedUSD, usd.isFinite, usd >= 0 else { return nil }
-                if usd > 0 && usd < 0.01 { return "<$0.01" }
-                let format = range == .today || usd.rounded() != usd ? "$%.2f" : "$%.0f"
-                return String(format: format, locale: Locale(identifier: "en_US_POSIX"), usd)
-            }
-            return (amount(.today), amount(.sevenDays))
-        }
+        adapter.surfaceRows = { [weak self] in self?.teSurfaces.dockRows ?? [] }
+        adapter.previewRows = { [weak self] in self?.teSurfaces.previewCards ?? [] }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
         dock.teSurface = { [weak self] at in
