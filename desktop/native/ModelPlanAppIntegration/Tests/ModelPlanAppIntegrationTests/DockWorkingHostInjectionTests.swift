@@ -33,15 +33,6 @@ import XCTest
     func makeContent(_ context: DockContentContext) -> DockContent { .init(snapshot: .init(inputs: [input])) }
 }
 
-/// Calibration frames exist only in this synthetic test, never as production art.
-@MainActor private final class WorkingFixtureFrames: EffectFrameProvider {
-    let identifier = "org.modelplan.synthetic-working-test", revision = "1"
-    func draw(pose: Int, request: EffectFrameRequest, in context: CGContext) throws {
-        context.setFillColor(CGColor(gray: CGFloat(pose + 1) / 10, alpha: 1))
-        context.fillEllipse(in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
-    }
-}
-
 @MainActor final class DockWorkingHostInjectionTests: XCTestCase {
     func testInjectedWorkingSpinsIdleAndReducedMotionDoNot() async throws {
         _ = NSApplication.shared

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import Foundation
 import OSLog
 import CoreGraphics
@@ -77,64 +78,19 @@ public struct StaticDockGeometry {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-@MainActor private final class DockIgnitionButton: NSButton {
+@MainActor private final class DockIgnitionButton: DockPlaceButton {
     var onHelpFocusChanged: (() -> Void)?
     private var keyboardFocused = false
     private var assistiveFocused = false
-    // D-6 (ignition.css): the painted cap stays in the Dock image; these layers repeat it above
-    // the Dock so it can lift on hover and sink on press. Nothing shows without official art.
-    private let capLayer = CALayer(), innerLayer = CALayer(), guardLayer = CALayer(), trackLayer = CAShapeLayer()
-    private var art: T2IgnitionArt?
     private var hovered = false, pressed = false
     private var hoverArea: NSTrackingArea?
     enum Pose: Equatable { case resting, raised, pressed }
     var poseForChecks: Pose { pose }
-    var capOffsetForChecks: CGFloat { capLayer.affineTransform().ty }
-    var capIsPressedArtForChecks: Bool { art != nil && capLayer.contents as AnyObject? === art?.pressed }
-    var innerOpacityForChecks: Float { innerLayer.opacity }
-    var trackOpacityForChecks: Float { trackLayer.opacity }
     private var pose: Pose {
         guard isEnabled else { return .resting }
         if pressed { return .pressed }
         return hovered || keyboardFocused ? .raised : .resting
     }
-    func installArt(_ value: T2IgnitionArt?, guardSide: CGFloat) {
-        art = value
-        wantsLayer = true
-        guard let root = layer, let value, guardSide > 0 else {
-            [trackLayer, capLayer, innerLayer, guardLayer].forEach { $0.removeFromSuperlayer() }
-            return
-        }
-        if capLayer.superlayer == nil { [trackLayer, capLayer, innerLayer, guardLayer].forEach(root.addSublayer) }
-        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
-        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
-        func box(_ side: CGFloat) -> CGRect { CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side) }
-        capLayer.frame = box(guardSide * 44 / 52); innerLayer.frame = box(guardSide); guardLayer.frame = box(guardSide)
-        innerLayer.contents = value.inner; guardLayer.contents = value.guardRing
-        // face-view.js: r 16.7 in a 40-unit box drawn at the guard's size.
-        let radius = guardSide * 16.7 / 40
-        trackLayer.frame = bounds; trackLayer.fillColor = nil; trackLayer.lineWidth = guardSide * 0.65 / 40
-        trackLayer.strokeColor = CGColor(srgbRed: 0xed/255, green: 0x92/255, blue: 0x70/255, alpha: 1)
-        trackLayer.path = CGPath(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius), transform: nil)
-        updatePose(animated: false)
-    }
-    private func updatePose(animated: Bool = true) {
-        guard let art else { return }
-        let current = pose
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.12 : 0)
-        defer { CATransaction.commit() }
-        // A resting cap is the painted one; the repeat shows only while it moves.
-        let moving = current != .resting
-        capLayer.isHidden = !moving; innerLayer.isHidden = !moving; guardLayer.isHidden = !moving
-        capLayer.contents = current == .pressed ? art.pressed : art.idle
-        let lift: CGFloat = current == .raised ? 1 : current == .pressed ? -1 : 0
-        capLayer.setAffineTransform(CGAffineTransform(translationX: 0, y: isFlipped ? -lift : lift))
-        innerLayer.opacity = current == .pressed ? 0.55 : 0.33
-        trackLayer.opacity = moving ? 0.85 : 0.25
-    }
-    func setHoveredForChecks(_ value: Bool) { hovered = value; updatePose(animated: false) }
-    func setPressedForChecks(_ value: Bool) { pressed = value; updatePose(animated: false) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea { removeTrackingArea(hoverArea) }
@@ -143,11 +99,11 @@ public struct StaticDockGeometry {
     }
     // G3-62: the key is its own view, so the widget's pointer tracking never sees the pointer leave it; without
     // this the key's tip stayed up after the pointer had gone.
-    override func mouseEntered(with event: NSEvent) { hovered = true; updatePose(); onHelpFocusChanged?() }
+    override func mouseEntered(with event: NSEvent) { hovered = true; onHelpFocusChanged?() }
     /// The Space that woke the strip may still be held when focus arrives here: its repeats must not press this key.
     override func keyDown(with event: NSEvent) { if !event.isARepeat { super.keyDown(with: event) } }
-    override func mouseExited(with event: NSEvent) { hovered = false; updatePose(); onHelpFocusChanged?() }
-    override func highlight(_ flag: Bool) { super.highlight(flag); pressed = flag; updatePose() }
+    override func mouseExited(with event: NSEvent) { hovered = false; onHelpFocusChanged?() }
+    override func highlight(_ flag: Bool) { super.highlight(flag); pressed = flag }
 
     private var canPresentHelp: Bool { isEnabled && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty }
     var hasHelpFocus: Bool { canPresentHelp && (keyboardFocused || assistiveFocused) }
@@ -183,7 +139,6 @@ public struct StaticDockGeometry {
         let wasFocused = keyboardFocused || assistiveFocused
         if let keyboard { keyboardFocused = keyboard }
         if let assistive { assistiveFocused = assistive }
-        updatePose()
         if wasFocused != (keyboardFocused || assistiveFocused) { onHelpFocusChanged?() }
     }
 }
@@ -207,7 +162,7 @@ struct DockHelpInteraction: Equatable {
     public private(set) var lastAppearanceError: Error?
     public var visibilityChanged: (() -> Void)?
     /// D324 / macrevb-1096-3: the widget's rings are on screen, i.e. the widget is expanded. The auto-hide sliver is
-    /// ordered in (`isVisible`) but shows no ring, so it does not count: the resource sampler then drops to 60 s.
+    /// ordered in (`isVisible`) but shows no ring, so it does not count toward resource sampling.
     public private(set) var isWidgetShown = false
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
@@ -244,6 +199,7 @@ struct DockHelpInteraction: Equatable {
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
+    var teWidgetPlacePress: ((CGPoint?) -> Void)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
     /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
@@ -252,7 +208,7 @@ struct DockHelpInteraction: Equatable {
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
-    /// Master spec §7.4 (D473): what a press does now, said only by the tooltip and the accessibility label. The app sets
+    /// The accessibility label names the action. The closed key's tip gives the full instruction. The app sets
     /// it on every cockpit visibility change (open, close, detach, put back).
     public var ignitionCockpitState: IgnitionCockpitState = .closed {
         didSet {
@@ -290,7 +246,8 @@ struct DockHelpInteraction: Equatable {
     }
     private func applyIgnitionLabel() {
         let text = ignitionCockpitState.text.value(preferences.language)
-        consoleButton.toolTip = text
+        let language: InstrumentLanguage = preferences.language == .chinese ? .chinese : .english
+        consoleButton.toolTip = ignitionCockpitState == .closed ? HelpCatalog(language).hint(.init(.ignition)) : text
         consoleButton.setAccessibilityLabel(text)
     }
     /// The ignition's tooltip and accessibility label now (for checks).
@@ -310,24 +267,18 @@ struct DockHelpInteraction: Equatable {
         guard let panel, panel.isVisible else { return nil }
         return panel.frame
     }
-    private func installIgnitionArt() {
-        let side = dockView.presentedSkinForChecks?.fixedLayers.first { $0.resource.contains("recessed-guard") }?.rect.width ?? 0
-        consoleButton.installArt(side > 0 ? T2IgnitionArt.shared : nil, guardSide: side)
-    }
-    var ignitionPoseForChecks: (pose: String, capOffset: CGFloat, pressedArt: Bool, inner: Float, track: Float) {
-        ("\(consoleButton.poseForChecks)", consoleButton.capOffsetForChecks, consoleButton.capIsPressedArtForChecks, consoleButton.innerOpacityForChecks, consoleButton.trackOpacityForChecks)
-    }
-    func hoverIgnitionForChecks(_ value: Bool) { consoleButton.setHoveredForChecks(value) }
-    func pressIgnitionForChecks(_ value: Bool) { consoleButton.setPressedForChecks(value) }
+    var ignitionPoseForChecks: String { "\(consoleButton.poseForChecks)" }
     public var cockpitEntryEnabled = true {
         didSet {
-            consoleButton.isEnabled = cockpitEntryEnabled
+            consoleButton.setEntryEnabled(cockpitEntryEnabled)
             guard oldValue != cockpitEntryEnabled else { return }
             if let presentation = edge.presentation { publishDockHelpSurface(presentation) }
             if !cockpitEntryEnabled { consoleButton.clearHelpFocus() }
         }
     }
     public var showSettings: (() -> Void)?
+    /// #2976: where the empty widget leads: the consent page while a tool waits, otherwise Settings.
+    public var showConsent: (() -> Void)?
     /// Widget context menu "Reset Position"; the app host supplies it.
     public var resetPosition: (() -> Void)?
     var openCardSourceURL: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
@@ -1378,10 +1329,10 @@ struct DockHelpInteraction: Equatable {
         super.init()
         consoleButton.title = ""; consoleButton.isBordered = false; consoleButton.isTransparent = true
         consoleButton.target = self; consoleButton.action = #selector(ignitionPressed)
+        consoleButton.bindPlacePress(to: self)
         consoleButton.setAccessibilityIdentifier("dock.ignition")
         consoleButton.onHelpFocusChanged = { [weak self] in self?.publishDockHelpInteraction() }
         applyIgnitionLabel()
-        // G3-23: the ignition cap shows the official red art at full strength, as in the prototype.
         // A disabled cockpit entry only disables the button; no dark veil is painted over it.
         container.addSubview(dockView); container.addSubview(consoleButton)
         bindEmptyStation(to: dockView)
@@ -1435,10 +1386,10 @@ struct DockHelpInteraction: Equatable {
         }
         view.onEmptyAction = { [weak self, weak view] in
             guard let self, let view, self.permitted, !self.retired, !self.rendering,
-                  view.emptyStationRectForChecks != nil, let showSettings = self.showSettings else { return false }
-            // G3-136: a click (or press) also says why there is no data, next to the ring, while Settings opens.
+                  view.emptyStationRectForChecks != nil, let open = self.showConsent ?? self.showSettings else { return false }
+            // G3-136: a click (or press) also says why there is no data, next to the ring, while the window opens.
             if self.interactionView === view { self.showEmptyCard() }
-            showSettings(); return true
+            open(); return true
         }
         view.onEmptyHover = { [weak self, weak view] over in
             guard let self, let view, self.interactionView === view else { return }
@@ -1965,9 +1916,7 @@ struct DockHelpInteraction: Equatable {
                                         edge: passPreferences.dockEdge, parameters: sliverParameters, scale: factor)
         }
         container.setFrameSize(dockView.frame.size)
-        consoleButton.isHidden = geometry.consoleButton == nil
-        if let rect = geometry.consoleButton { consoleButton.frame = rect }
-        installIgnitionArt()
+        consoleButton.place(in: geometry.consoleButton)
         let selected = nativeEdge(passPreferences.dockEdge)
         var nextGeometries = [selected: geometry], nextViews = [selected: dockView]
         // The same neutral rectangle is valid at every edge. Register destinations before tracking,
@@ -2219,6 +2168,7 @@ struct DockHelpInteraction: Equatable {
         let value: NSPanel
         if forDock {
             let dock = PulseDockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            dock.allowsToolTipsWhenApplicationIsInactive = true
             dock.mouseHandler = self
             if let nativeEnvironment {
                 dock.pointerLocation = { nativeEnvironment().pointer }
@@ -2247,7 +2197,7 @@ struct DockHelpInteraction: Equatable {
               let panel, panel.isVisible else { detachedShadow?.detach(); return }
         let shadow = detachedShadow ?? TEOuterShadowPanel()
         detachedShadow = shadow
-        shadow.place(under: panel, radius: 9, cast: .floatingWidget)
+        shadow.place(under: panel, radius: 9, cast: .window(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)))
     }
     /// The card's shadow around the card's window where it is now. The TE card wears the shadow of the other TE
     /// windows; any other card takes the window server's.
@@ -2417,9 +2367,7 @@ struct DockHelpInteraction: Equatable {
             if view.superview !== container { container.addSubview(view, positioned: .below, relativeTo: consoleButton) }
             container.setFrameSize(view.frame.size)
             let current = edgeGeometries[orientation] ?? geometry
-            consoleButton.isHidden = current.consoleButton == nil
-            if let rect = current.consoleButton { consoleButton.frame = rect }
-            installIgnitionArt()
+            consoleButton.place(in: current.consoleButton)
             content = container
         case .sliver:
             do { content = try prepareSliver(size: panel.frame.size) }
@@ -3423,7 +3371,8 @@ struct DockHelpInteraction: Equatable {
         card.onOpenURL = nil
         card.onEnter = { [weak self] id, _ in
             guard let self, id == Self.emptyCardID, self.cardID == Self.emptyCardID, self.cardGeneration == token else { return }
-            self.dismissCard(); self.openSettings()
+            self.dismissCard()
+            if let showConsent = self.showConsent { showConsent() } else { self.openSettings() }
         }
         card.onDismiss = { [weak self] in
             guard let self, self.cardGeneration == token else { return }
@@ -3433,6 +3382,7 @@ struct DockHelpInteraction: Equatable {
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
+        if usesTEWidget { applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius) }
         do { try card.apply(content, style: style) } catch { dismissCard(); return }
         cardSize = card.frame.size
         guard createsNativePanels else { return }
@@ -3508,17 +3458,11 @@ struct DockHelpInteraction: Equatable {
         if usesTEWidget {
             style = DockCardStyle()
             // D24 card19HTML: ch6/fc6 shell, a nearly full-bleed pk6 recess and the 208 pt glass.
-            style.width = 240; style.plateRadius = Self.teCardRadius; style.showsActions = false
-            let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
-            style.background = dark ? NSColor(srgbRed: 35 / 255, green: 37 / 255, blue: 40 / 255, alpha: 1)
-                : NSColor(srgbRed: 209 / 255, green: 210 / 255, blue: 210 / 255, alpha: 1)
-            let glass: CGFloat = dark ? 6 : 10
-            style.window = NSColor(srgbRed: glass / 255, green: glass / 255, blue: (glass + 1) / 255, alpha: 1)
-            style.windowRadius = 5.5
+            style.width = 240; style.showsActions = false
+            applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius)
             style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
             style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
             style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)
-            style.seam = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.42)
             style.teFont = Self.teWidgetFont
         }
         do {
@@ -3794,7 +3738,7 @@ struct DockHelpInteraction: Equatable {
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
         collapseGhost.stop(); orderOutDockPanel(); cardShadow?.detach(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil; cardShadow = nil
         reportVisibility(false); visibilityChanged = nil
-        showConsole = nil; showSettings = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
+        showConsole = nil; showSettings = nil; showConsent = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }
 }
 
@@ -3814,9 +3758,18 @@ extension StaticDockPreviewHost: PulsePanelMouseHandling {
     public func continuePanelMove(globalPoint: CGPoint) {
         guard permitted, !retired else { edge.cancelBackgroundMove(); return }
         edge.updateBackgroundMove(global: globalPoint)
+        if edge.isBackgroundMoving { updatePanelDragCursor(at: globalPoint) }
+    }
+    private func updatePanelDragCursor(at globalPoint: CGPoint) {
+        guard let panel, edge.presentation?.state == .expanded else { return }
+        let view = interactionView
+        view.updateDragCursor(at: view.convert(panel.convertPoint(fromScreen: globalPoint), from: nil))
     }
     public func finishPanelMove(globalPoint: CGPoint) {
-        defer { restorePanelMoveCursor() }
+        defer {
+            restorePanelMoveCursor()
+            updatePanelDragCursor(at: globalPoint)
+        }
         guard permitted, !retired else { edge.cancelBackgroundMove(); return }
         edge.endBackgroundMove(global: globalPoint)
     }
@@ -3829,59 +3782,5 @@ extension StaticDockPreviewHost: PulsePanelMouseHandling {
         defer { restorePanelMoveCursor() }
         if hasPanelControlCapture { interactionController?.cancelNozzle() }
         edge.cancelBackgroundMove()
-    }
-}
-
-/// The placement a drop committed, held by the host until a Settings snapshot carries it (see `onCommittedPlacement`).
-/// Bounded in time, so a save that never lands cannot override a later choice of the old placement for long.
-/// The placement a drop committed, held as the host's own until its asynchronous Settings save is reported.
-/// T3 (post-merge sampling 11-17): drops A -> B -> C can all be made before any save lands, and each save's
-/// snapshot (or one another writer saved in between) can arrive late. Every placement such a snapshot can still
-/// carry, the one shown before the first unacknowledged drop and each drop superseded since, is held back, so a
-/// delayed A cannot put the widget back after C. Only the latest drop's own save, a placement that was never
-/// dropped (a choice in Settings) or the time limit ends the hold.
-struct HeldDockDrop {
-    struct Fields: Equatable {
-        var displayID: String?, edge: SettingsDockEdge, alongFraction: Double, floats: Bool, spot: SettingsDockFloating?
-        /// A drop floats exactly when it has a spot; a saved Free float may have none.
-        init(displayID: String?, edge: SettingsDockEdge, alongFraction: Double, spot: SettingsDockFloating? = nil, floats: Bool? = nil) {
-            self.displayID = displayID; self.edge = edge; self.alongFraction = alongFraction; self.spot = spot
-            self.floats = floats ?? (spot != nil)
-        }
-        init(_ p: SettingsPreferences) {
-            self.init(displayID: p.dockDisplayID, edge: p.dockEdge, alongFraction: p.dockAlongFraction,
-                      spot: p.dockFloatingSpot, floats: p.dockFloating == true)
-        }
-        func write(to p: inout SettingsPreferences) {
-            p.dockDisplayID = displayID; p.dockEdge = edge; p.dockAlongFraction = alongFraction
-            p.dockFloating = floats ? true : nil; p.dockFloatingSpot = spot
-        }
-    }
-    static let limit: Duration = .seconds(10)
-    let dropped: Fields, superseded: [Fields], until: ContinuousClock.Instant
-    /// S11: the Settings revision the host showed when `dropped` was made. The latest drop's save lands at a later
-    /// revision; a republish at this revision or before (a context update re-sends the snapshot without a save) is
-    /// not its receipt, even when it carries the same placement (a drop back onto the still-saved placement).
-    var revision: UInt64 = 0
-
-    /// The hold after a drop onto `dropped` while the host shows `showing` at Settings `revision`; nil when no
-    /// earlier placement is pending.
-    static func after(drop dropped: Fields, showing: Fields, previous: HeldDockDrop?,
-                      revision: UInt64 = 0, now: ContinuousClock.Instant) -> HeldDockDrop? {
-        var superseded = previous.flatMap { now < $0.until ? $0.superseded : nil } ?? []
-        if !superseded.contains(showing) { superseded.append(showing) }
-        superseded.removeAll { $0 == dropped }
-        return superseded.isEmpty ? nil
-            : HeldDockDrop(dropped: dropped, superseded: superseded, until: now + limit, revision: revision)
-    }
-
-    /// A Settings snapshot at `revision` carries `placed`: the placement to show, and the hold that remains. Only a
-    /// snapshot newer than the latest drop that carries it (its save receipt) or another placement ends the hold.
-    /// A nil revision is treated as newer than the drop.
-    func admit(_ placed: Fields, revision snapshot: UInt64? = nil, now: ContinuousClock.Instant) -> (show: Fields, hold: HeldDockDrop?) {
-        guard now < until else { return (placed, nil) }
-        if superseded.contains(placed) { return (dropped, self) }
-        if placed == dropped, let snapshot, snapshot <= revision { return (dropped, self) }
-        return (placed, nil)
     }
 }

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { teEdgeFixture } from '../../desktop/tests/cockpit/te-edge-fixture.mjs';
-import { plan } from '../design-captures-plan.mjs';
+import { plan, readCaptures } from '../design-captures-plan.mjs';
 
 const root = new URL('../../', import.meta.url);
-const registry = JSON.parse(readFileSync(new URL('desktop/native/tools/ci/design-capture-registry.json', root), 'utf8'));
+const registry = readCaptures();
 const states = [
   'nine-used', 'overflow', 'ninth-selected', 'show-all', 'five-used-rings',
   'preview-max', 'compare-hover-preview', 'preview-restored', 'compare-hover',
@@ -14,6 +14,8 @@ const states = [
   'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
   'mixed-history',
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
+  'combined-reasons', 'wide-gain', 'no-speed',
+  'current-h-preview-xh',
 ];
 
 const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-level'];

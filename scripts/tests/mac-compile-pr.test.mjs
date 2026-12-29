@@ -11,14 +11,73 @@ import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
 import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
+import { readCaptures } from "../design-captures-plan.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
 const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
-const registry = JSON.parse(read("desktop/native/tools/ci/design-capture-registry.json"));
+const registry = readCaptures();
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsGrid.swift";
 const pull = (over = {}) => ({ draft: false, body: "", labels: [], ...over });
 const ask = (paths, over = {}, event = "pull_request") => decide({ pr: pull(over), paths, registry, event });
+
+product.test("#4129: both Deck light paths select the tests independently of discovery", () => {
+  const pkg = "desktop/native/ModelPlanTEShell";
+  const source = `${pkg}/Sources/ModelPlanTEShell/TEDeckLight.swift`;
+  const tests = `${pkg}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
+  const files = [`${pkg}/Package.swift`, source, tests];
+  const plan = (changed, present = files, load = read) => buildPlan({ changed, files: present, read: load, rocket: {} });
+  for (const path of [source, tests]) {
+    for (const event of ["pull_request", "workflow_dispatch"]) assert.equal(ask([path], {}, event).mac, true);
+    for (const change of [[path], ...["filename", "previous_filename"].map(key =>
+      prPaths([{ filename: "desktop/cockpit/src/other.ts", previous_filename: "desktop/cockpit/src/old.ts", [key]: path }]))]) {
+      const row = plan(change).split("\n").find(line => line.startsWith(pkg + "\t")).split("\t");
+      assert.equal(row[2], "filter");
+      assert.ok(row[3].split("|").includes("TEDeckLightTests"));
+    }
+    const remaining = files.filter(f => f !== path);
+    for (const changed of [[path], [path, "other.swift"]]) {
+      if (path === tests) assert.throws(() => plan(changed, remaining), /Missing Deck light test source/);
+      else assert.match(plan(changed, remaining), /TEDeckLightTests/);
+    }
+  }
+  for (const path of ["desktop/cockpit/src/calendar-data.ts", "desktop/tests/cockpit/unit/deck-light.test.mjs"])
+    assert.equal(ask([path]).mac, false);
+  const original = read(tests);
+  const raw = String.raw`
+extension TEDeckLightTests {
+  func testPattern() throws {
+    _ = try NSRegularExpression(pattern: #"P\[(\d+)\]"#)
+  }
+}`;
+  const rawPlan = plan([tests], files, f => f === tests ? original + raw : read(f));
+  assert.ok(rawPlan.split("\n").find(line => line.startsWith(pkg + "\t")).split("\t")[3].split("|").includes("TEDeckLightTests"));
+  const extra = `
+extension TEDeckLightTests {
+  #if DEBUG
+  func testExtra() {
+    let message = """
+    func testAtRestNothingIsAskedFor() { }
+    """
+    XCTAssertFalse(message.isEmpty)
+  }
+  #endif
+}`;
+  const withExtra = text => plan([tests], files, f => f === tests ? text + extra : read(f));
+  assert.match(withExtra(original), /TEDeckLightTests/);
+  for (const addition of [extra.replace(/^  #(?:if|endif).*$/gm, ""),
+    "\n#if DEBUG\nextension TEDeckLightTests { func testDebug() {} }\n#endif"]) {
+    assert.match(plan([tests], files, f => f === tests ? original + addition : read(f)), /TEDeckLightTests/);
+  }
+  assert.throws(() => withExtra(original.replace("testAtRestNothingIsAskedFor", "testReplacement")), /Missing Deck light declaration/);
+  for (const altered of [original.replace("testAtRestNothingIsAskedFor", "testReplacement"),
+    original.replace("func testAtRestNothingIsAskedFor()", "func helper()"),
+    original.replace("class TEDeckLightTests", "class OtherTests")]) {
+    assert.throws(() => plan([tests], files, f => f === tests ? altered : read(f)), /Missing Deck light declaration/);
+  }
+  assert.match(plan([tests], files, f => f === tests ? original + "\nextension TEDeckLightTests { func testExtra() {} }" : read(f)), /TEDeckLightTests/);
+});
 
 test("#3032: no Mac only when every changed file is provably unaffected", () => {
   for (const paths of [["docs/mac-ci.md"], ["README.md", "changelog.d/1.md"], ["cli/cmd/modelplan/main.go"], ["reader/src/a.ts"], [".github/workflows/ci.yml"], ["scripts/tests/a.test.mjs"]]) {

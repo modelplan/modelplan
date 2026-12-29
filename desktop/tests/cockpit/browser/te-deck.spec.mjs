@@ -463,6 +463,46 @@ test('F08: Deck share counts only subscriptions with measured usage', async ({ p
   await expect(detail).toContainText('100% of all subscriptions');
 });
 
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 scoped Quota opens Usage at the row range and restores its place in ${locale}`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    expect(await receive('display', { data: quotaHomeDesignFixture() })).toBe(true);
+    await page.keyboard.press('1');
+    await page.keyboard.press('Meta+1');
+    const screen = page.locator('.te-screen'), title = screen.locator('.te-screen-title b');
+    const quota = await title.innerText();
+    const list = screen.locator('[data-role=quota-home-window-scroll]');
+    const rows = list.locator('[data-role=quota-home-single-usage]');
+    const range = page.locator('[data-role=te-range-key][aria-pressed=true]');
+    const back = screen.locator('[data-back]');
+    for (const [index, target] of ['today', '7d'].entries()) {
+      const row = rows.nth(index);
+      await expect(row.locator('.te-home-window-label .te-lead-mark')).toBeVisible();
+      // The list scrolls, so its quota readings come first and the two usage links last.
+      await page.keyboard.press('End');
+      if (!index) await page.keyboard.press('ArrowUp');
+      await expect(row).toBeFocused();
+      const offset = await list.evaluate(node => node.scrollTop);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('[data-role=te-page-key][data-act=page1]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(title).toContainText('Codex');
+      await expect(range).toHaveAttribute('data-act', target);
+      await page.keyboard.press('Escape');
+      await expect(title).toHaveText(quota);
+      await expect(range).toHaveAttribute('data-act', '7d');
+      await expect(row).toBeFocused();
+      expect(await list.evaluate(node => node.scrollTop)).toBe(offset);
+      await row.click({ position: { x: 350, y: 20 } });
+      await expect(range).toHaveAttribute('data-act', target);
+      await expect(title).toContainText('Codex');
+      await back.click();
+      await expect(row).toBeFocused();
+      await expect(title).toHaveText(quota);
+      await expect(range).toHaveAttribute('data-act', '7d');
+    }
+  });
+}
+
 test('Single Quota ranks each usage row by its own range and shows effort only for Today', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
@@ -643,6 +683,24 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   expect(await windows.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').display)).toBe('none');
   await windows.focus();
   await expect(windows).toHaveCSS('outline-style', 'solid');
+  // #3295: the arrows walk every reading of the list, down to the usage links and back, and each stands whole in the glass.
+  await page.locator('[data-role=te-screen]').focus();
+  const stops = windows.locator('[data-reading-row], [data-lead]');
+  const count = await stops.count();
+  expect(count).toBe(account.windows.length + 2);
+  const whole = row => row.evaluate(node => {
+    const list = node.closest('[data-role=quota-home-window-scroll]').getBoundingClientRect(), box = node.getBoundingClientRect();
+    return box.top >= list.top - 1 && box.bottom <= list.bottom + 1;
+  });
+  for (let i = 0; i < count; i++) {
+    await page.keyboard.press('ArrowDown');
+    await expect(stops.nth(i)).toBeFocused();
+    expect(await whole(stops.nth(i)), 'row ' + i).toBe(true);
+  }
+  await page.keyboard.press('Home');
+  await expect(stops.first()).toBeFocused();
+  await expect(stops.first()).toHaveCSS('outline-style', 'solid');
+  expect(await whole(stops.first())).toBe(true);
 });
 
 // #3104: a one-time grant that has lapsed at the previewed instant is not chosen for the Usage column.
@@ -869,12 +927,151 @@ test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus st
   await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
-  await expect(target).toBeFocused();
+  await expect(page.locator('[data-lcd-key="1"]')).toBeFocused();
   await expect(ticks.nth(1)).toHaveCSS('background-color', 'rgb(240, 240, 236)');
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · All');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('table')).toHaveAccessibleName('Quota · Claude Code');
 });
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 keyboard reaches the quota timeline and returns to the rows in ${locale}`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const screen = page.locator('.te-screen');
+    const tape = screen.locator('[data-role=quota-tape]');
+    const plate = screen.locator('.te-tape-preview .te-tape-plate');
+    const conclusion = screen.locator('.te-quota-conclusion');
+    await expect(screen.locator('[tabindex="0"]')).toHaveCount(0);
+    await page.keyboard.press('End');
+    await expect(conclusion).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(tape).toBeFocused();
+    await expect(tape).toHaveCSS('outline', 'rgb(255, 241, 222) solid 1px');
+    await page.keyboard.press('ArrowRight');
+    await expect(plate).toHaveText('13:00');
+    await expect(tape).toBeFocused();
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(plate).toHaveText('16:00');
+    await expect(tape).toBeFocused();
+    await page.keyboard.press('Shift+ArrowLeft');
+    await expect(plate).toHaveText('13:00');
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(plate).toHaveText('16:00');
+    await page.keyboard.press('ArrowLeft');
+    await expect(plate).toHaveText('13:00');
+    await page.keyboard.press('ArrowLeft');
+    await expect(plate).toHaveCount(0);
+    await page.keyboard.press('ArrowUp');
+    await expect(conclusion).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(screen.locator('[data-back]')).toBeVisible();
+    // The list of this subscription scrolls: its quota readings come first, then Today and 7 days.
+    const readingRows = screen.locator('[data-reading-row]');
+    await expect(readingRows).not.toHaveCount(0);
+    for (const row of await readingRows.all()) {
+      await page.keyboard.press('ArrowDown');
+      await expect(row).toBeFocused();
+    }
+    for (const range of ['today', '7d']) {
+      await page.keyboard.press('ArrowDown');
+      await expect(screen.locator(`[data-role=quota-home-single-usage][data-range="${range}"]`)).toBeFocused();
+    }
+    await page.keyboard.press('ArrowDown');
+    await expect(tape).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(plate).toHaveText('13:00');
+    await expect(tape).toBeFocused();
+  });
+}
+
+for (const [theme, locale, back] of [['day', 'en', 'Back to Quota · All'], ['night', 'zh-CN', '返回 额度 · 全部']]) {
+  test(`#3295 Quota row, cancellation, keyboard and return in ${locale}`, async ({ page }, info) => {
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: true } });
+    expect(await receive('display', { data: readings() })).toBe(true);
+    const screen = page.locator('.te-screen'), row = screen.locator('[data-lcd-key="1"]');
+    const title = screen.locator('.te-screen-title b'), button = screen.getByRole('button', { name: back });
+    const overview = await title.innerText();
+    const capture = async name => {
+      const finish = theme === 'day' ? 'silver-en-US' : 'black-zh-CN';
+      const path = info.outputPath(`quota-${name}-${finish}.png`);
+      await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
+      await info.attach(`${theme}-${name}`, { path, contentType: 'image/png' });
+    };
+    await expect(row.locator('.te-lead-mark')).toBeVisible();
+    expect(await row.locator('.te-lead-mark').evaluate(node => getComputedStyle(node, '::after').content)).toBe('"›"');
+    await expect(screen.locator('[tabindex="0"]')).toHaveCount(0);
+    await expect(screen).toHaveAttribute('tabindex', '0');
+    await page.mouse.move(0, 0);
+    await capture('rest');
+    await row.hover();
+    await expect(row).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.075)');
+    await expect(row.locator('.te-lead-name > :last-child')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await capture('hover');
+    await page.mouse.down();
+    await expect(row).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.17)');
+    await expect(title).toHaveText(overview);
+    await capture('pressed');
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(title).toHaveText(overview);
+    await page.mouse.down();
+    await page.mouse.move(0, 0);
+    await row.hover();
+    await page.mouse.up();
+    await expect(title).toHaveText(overview);
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+    await expect(row).toHaveCSS('outline', 'rgb(255, 241, 222) solid 1px');
+    await capture('focus');
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Claude Code');
+    await expect(button).toHaveText('‹');
+    await expect(button).toHaveAttribute('title', back);
+    // The sign is drawn as tall and as bright as the title, in a target of 24 by 24 points or more beside it.
+    const sign = await button.boundingBox(), words = await title.boundingBox();
+    expect(sign.width).toBeGreaterThanOrEqual(24);
+    expect(sign.height).toBeGreaterThanOrEqual(24);
+    expect(sign.x + sign.width).toBeLessThanOrEqual(words.x + 1);
+    const colour = node => getComputedStyle(node).color;
+    expect(await button.evaluate(colour)).toBe(await title.evaluate(colour));
+    await capture('back');
+    await button.click();
+    await expect(title).toHaveText(overview);
+    await expect(row).toBeFocused();
+    await page.mouse.move(0, 0);
+    await capture('returned');
+    await row.click({ position: { x: 350, y: 30 } });
+    await expect(title).toContainText('Claude Code');
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await row.click();
+    await page.keyboard.press('0');
+    await expect(button).toHaveCount(0);
+    await expect(title).toHaveText(overview);
+    const conclusion = screen.locator('.te-quota-conclusion');
+    await expect(conclusion.locator('.te-lead-mark')).toBeVisible();
+    await expect(conclusion.locator('button')).toHaveCount(0);
+    await conclusion.click({ position: { x: 260, y: 8 } });
+    await expect(title).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(conclusion).toBeFocused();
+    const action = row.getByRole('link', { name: /Claude Code/ });
+    await expect(action).toHaveAccessibleName(locale === 'en' ? 'Claude Code · Quota' : 'Claude Code · 额度');
+    await action.press('Enter');
+    await expect(title).toContainText('Claude Code');
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await expect(conclusion.getByRole('link')).toHaveCount(1);
+    await page.keyboard.press('End');
+    await expect(conclusion).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await button.click();
+    await expect(conclusion).toBeFocused();
+  });
+}
 
 for (const form of ['deck']) {
   test(`D772: ${form} suppresses browser chrome while preserving text input and keyboard focus`, async ({ page }) => {
@@ -1419,6 +1616,82 @@ test('D696 and D697: knob preview requests detent feedback only with motion enab
     .toEqual([]);
 });
 
+for (const [theme, locale, finish] of [['day', 'en', 'silver'], ['night', 'zh-CN', 'black']]) {
+  for (const count of [4, 5, 8]) {
+    test(`#3296 ${count} subscriptions on Quota, Usage and Where in ${locale}`, async ({ page }, info) => {
+      const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale, reduceMotion: false } });
+      const data = quotaHomeDesignFixture();
+      for (const id of ['kimi', 'antigravity', 'copilot', 'zai'].slice(0, count - 4)) {
+        const row = structuredClone(data.projection.rows[0]);
+        const subscriptionRef = '000000000000001' + data.projection.rows.length;
+        Object.assign(row, { id, vendorKey: id, name: { en: id, zh: id } });
+        Object.assign(row.accounts[0], { subscriptionRef, accountLocator: null });
+        data.projection.rows.push(row);
+        data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef });
+      }
+      expect(await receive('display', { data })).toBe(true);
+      const top = page.locator('.te-screen > .te-top');
+      const position = top.locator('.te-screen-title [data-role=te-subscription-position]');
+      const rail = top.locator('[data-role=te-subscription-rail]');
+      const next = page.locator('[data-role=te-next]');
+      const settle = () => page.locator('.te-screen').evaluate(screen =>
+        Promise.all(screen.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {}))));
+      for (const [index, view] of ['quota', 'usage', 'where'].entries()) {
+        await page.keyboard.press('Meta+' + (index + 1));
+        await settle();
+        if (count === 4) {
+          await expect(position).toHaveCount(0);
+          await expect(rail).toHaveCount(0);
+          continue;
+        }
+        await expect(position).toHaveText(`1–4 / ${count}`);
+        await expect(rail.locator('i')).toHaveCount(count);
+        await expect(rail.locator('i[data-visible]')).toHaveCount(4);
+        await expect(rail).toHaveCSS('width', '3px');
+        expect(await rail.evaluate(node => node.getBoundingClientRect().right -
+          node.parentElement.getBoundingClientRect().right)).toBeCloseTo(0);
+        const header = await top.locator('.te-screen-title').boundingBox();
+        await page.evaluate(() => {
+          const animate = Element.prototype.animate;
+          window.turns = [];
+          Element.prototype.animate = function (frames, options) {
+            if (this.parentElement?.matches('.te-top')) window.turns.push([this.className, options.duration]);
+            return animate.call(this, frames, options);
+          };
+        });
+        await next.click();
+        const turns = await page.evaluate(() => window.turns);
+        expect(turns.some(([, duration]) => duration === 120)).toBe(true);
+        expect(turns.some(([name]) => name.includes('title') || name.includes('rail'))).toBe(false);
+        await expect(position).toHaveText(`5–${count} / ${count}`);
+        await expect(rail.locator('i[data-visible]')).toHaveCount(count - 4);
+        await settle();
+        const firstColumn = top.locator('.te-column-labels, .te-usage-labels, .te-where-labels').locator('small').first();
+        const rangeBox = await position.boundingBox();
+        expect(rangeBox.x + rangeBox.width).toBeLessThan((await firstColumn.boundingBox()).x);
+        expect(await top.locator('.te-screen-title').boundingBox()).toEqual(header);
+        await rail.hover();
+        await expect(rail).toHaveCSS('width', '5px');
+        if (count === 8) {
+          const state = `3296-${view}-${finish}-second`;
+          const path = info.outputPath(state + '.png');
+          await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled', path });
+          await info.attach(state, { path, contentType: 'image/png' });
+        }
+        await next.click();
+        await expect(position).toHaveText(`1–4 / ${count}`);
+        await settle();
+        await top.hover();
+        await page.mouse.wheel(0, 2000);
+        await expect(position).toHaveText(`5–${count} / ${count}`);
+        await page.mouse.wheel(0, -2000);
+        await expect(position).toHaveText(`1–4 / ${count}`);
+        await settle();
+      }
+    });
+  }
+}
+
 test('TE Quota names the full six subscriptions while its rows and tape are paged', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = readings();
@@ -1839,6 +2112,23 @@ test('b15-design-followups #1771: a subscription with only a 5-hour window keeps
   await expect(lanes.first().locator('.te-tape-track .te-tape-available')).toHaveCount(0);
 });
 
+test('#3295 glass keys reach View gap without switching subscriptions', async ({ page }) => {
+  const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
+  const data = readings();
+  const window = data.projection.rows[0].accounts[0].windows[0];
+  Object.assign(window, { remainingPercent: 0, resetsAt: '2026-11-04T15:00:00Z' });
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('.te-screen').press('Home');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'View gap · Codex · 5 hours · Used' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('[data-lcd-key="0"]')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=te-quota-gap]')).toContainText('Codex');
+  await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('TE an exhausted window opens its gap without switching the subscription', async ({ page }) => {
   const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
   const data = readings();
@@ -2023,13 +2313,16 @@ test('TE D712 quota labels truncate inside a 100 px column with an 8 px gutter',
     const columns = getComputedStyle(el).gridTemplateColumns.split(' ').map(Number.parseFloat);
     const label = el.querySelector('strong span[title]');
     const reading = el.querySelector('[data-role=quota-value]');
-    return { columns, gap: reading.getBoundingClientRect().left - label.getBoundingClientRect().right, overflow: getComputedStyle(label).textOverflow,
+    const mark = label.nextElementSibling;
+    return { columns, gap: reading.getBoundingClientRect().left - mark.getBoundingClientRect().right, overflow: getComputedStyle(label).textOverflow,
+      markerGap: mark.getBoundingClientRect().left - label.getBoundingClientRect().right,
       clips: label.scrollWidth > label.clientWidth };
   });
   // The approved grid: columns at glass x 150, 246 and 342, right edge 442, and an 8 px label gutter.
   expect(geometry.columns).toEqual([120, 96, 96, 100]);
   expect(geometry).toMatchObject({ overflow: 'ellipsis', clips: true });
   expect(geometry.gap).toBeCloseTo(8, 1);
+  expect(geometry.markerGap).toBeCloseTo(3, 1);
 });
 
 test('D712: the empty dot matrix shows a muted Model legend with no lit dots', async ({ page }) => {
@@ -2178,6 +2471,26 @@ test('macrevb-1756-1: the host opens a tool\'s consent disclosure over another p
   await expect(page.getByRole('heading', { name: /Grok/ })).toBeVisible();
   await page.getByRole('button', { name: /Allow and read/ }).click();
   expect((await grants()).map(({ key, sources }) => ({ key, sources }))).toEqual([{ key: 'grok', sources: ['status'] }]);
+});
+
+test('#2976 a waiting row pressed in the Glance opens that tool\'s consent on the official Deck, which leads on to it', async ({ page }) => {
+  const { receive } = await open(page);
+  // `seen` is sent by the official build: its consent is given in the app's own window, not on the Deck.
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  expect(await receive('detected', { tools: ['kimi', 'grok'].map(id => (
+    { id, name: id === 'kimi' ? 'Kimi' : 'Grok', detected: true, quotaSources: ['runtime'] })) })).toBe(true);
+  expect(await receive('consentReview', { tool: 'grok' })).toBe(true);
+  await expect(page.locator('[data-role=consent-title]')).toContainText('Grok');
+  await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
+  // Enter on the heading opens nothing; Tab reaches the key, and Enter there is the choice.
+  const settings = page.getByRole('button', { name: 'Allow in Settings' });
+  await page.locator('[data-role=consent-title]').focus();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow'))).toEqual([]);
+  await page.keyboard.press('Tab');
+  await expect(settings).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow').map(message => message.key))).toEqual(['grok']);
 });
 
 for (const [theme, finish, ink] of [
@@ -2443,7 +2756,7 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(conclusion.locator('i[aria-hidden="true"]')).toBeVisible();
     await expect(conclusion.locator('small')).toHaveCSS('font-size', '11px');
     await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveCSS('font-size', '14px');
-    const parts = await conclusion.locator(':scope > .te-tape-event-name, :scope > [data-role=deck-run-out], :scope > small').evaluateAll(nodes =>
+    const parts = await conclusion.locator('.te-tape-event-name, :scope > [data-role=deck-run-out], :scope > small').evaluateAll(nodes =>
       nodes.map(node => ({
         id: node.matches('.te-tape-event-name') ? 'name' : node.matches('small') ? 'basis' : 'event',
         pos: node.getBoundingClientRect().left,
@@ -3098,7 +3411,8 @@ test.describe('#2087 Deck page details', () => {
         expect.soft(upper.filter(text => text.opens && !near(text.x, [30, 150, 246, 342])).map(text => [text.text, text.x]), at + ' columns').toEqual([]);
         // A plan that does not fit beside the last column's name wraps out of the one-line header and is not drawn.
         const labels = texts.filter(text => !text.lower && !text.title && near(text.baseline, [24]) && !text.text.includes('/') && Math.abs(text.right - 442) > 1);
-        if (labels.length) headers.push(labels.map(text => Math.round(text.x)));
+        // The plan of one subscription stands alone beside the row range. It names no column.
+        if (labels.length > 1) headers.push(labels.map(text => Math.round(text.x)));
         const marks = await rows.locator('.te-vendor').evaluateAll(nodes => nodes.map(node => {
           const origin = node.closest('.te-top').getBoundingClientRect(), box = node.getBoundingClientRect();
           return box.x + box.width / 2 - origin.x;
@@ -3317,6 +3631,30 @@ test.describe('#2087 Deck page details', () => {
 });
 
 // #2145: a readable quota does not admit independently scoped Antigravity history.
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 history permission is reachable from the Deck keyboard in ${locale}`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
+    const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));
+    expect(await receive('display', { data: fixtures['antigravity-quota-only'].display })).toBe(true);
+    expect(await receive('detected', { tools: [{ id: 'antigravity', name: 'Antigravity', detected: true, historyConsentPending: true }] })).toBe(true);
+    const requests = () => page.evaluate(() => window.sent.filter(m => m.action === 'historyConsent').map(m => m.key));
+    const offer = page.locator('[data-act=history-consent]');
+    await page.keyboard.press('1');
+    for (const [index, key] of ['Meta+2', 'Meta+3', 'Meta+4'].entries()) {
+      await page.keyboard.press(key);
+      await expect(offer).toBeVisible();
+      await expect(page.locator('.te-screen [tabindex="0"]')).toHaveCount(0);
+      expect(await requests()).toHaveLength(index);
+      await page.keyboard.press('Enter');
+      expect(await requests()).toEqual(Array(index + 1).fill('antigravity'));
+    }
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(await requests()).toHaveLength(4);
+  });
+}
+
 test('Antigravity unset history offers confirmation on Usage and Models', async ({ page }) => {
   const { receive } = await open(page);
   const fixtures = JSON.parse(readFileSync(new URL('../../shared/provider-surfaces.json', import.meta.url)));

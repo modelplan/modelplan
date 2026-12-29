@@ -111,11 +111,10 @@ final class PortholeLiveTests: XCTestCase {
     c.thermal = .nominal; c.lowPower = true; XCTAssertEqual(PortholeMode.of(c), .still)
     c.lowPower = false; c.reduceMotion = true; XCTAssertEqual(PortholeMode.of(c), .still)
     c.reduceMotion = false
-    var d = c; d.fieldOpen = true; XCTAssertEqual(PortholeMode.of(d), .paused, "Model Map open")
-    d = c; d.screensAsleep = true; XCTAssertEqual(PortholeMode.of(d), .paused)
+    var d = c; d.screensAsleep = true; XCTAssertEqual(PortholeMode.of(d), .paused)
     d = c; d.sessionActive = false; XCTAssertEqual(PortholeMode.of(d), .paused)
     d = c; d.visible = false; XCTAssertEqual(PortholeMode.of(d), .paused)
-    c.pageWants = false; c.fieldOpen = true
+    c.pageWants = false
     XCTAssertEqual(PortholeMode.of(c), .off)
   }
 
@@ -163,8 +162,6 @@ final class PortholeLiveTests: XCTestCase {
     host.receive(Self.sceneJSON())
     host.setVisible(true)
     XCTAssertNotEqual(host.mode, .off); XCTAssertNotEqual(host.mode, .paused)
-    host.setFieldOpen(true); XCTAssertEqual(host.mode, .paused)
-    host.setFieldOpen(false)
     host.receive(#"{"type":"stop"}"#)
     XCTAssertEqual(host.mode, .off); XCTAssertFalse(host.rendererAlive); XCTAssertEqual(host.framesDrawn, 0)
   }

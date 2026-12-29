@@ -70,7 +70,7 @@ import XCTest
         return calendar
     }
 
-    private static func glance(_ name: String) throws -> (WireSurface, Date) {
+    static func glance(_ name: String) throws -> (WireSurface, Date) {
         let all = try Self.fixture()
         return (try XCTUnwrap(all.scenes.first { $0.name == name }, name).surfaces.glance, all.now)
     }
@@ -246,7 +246,7 @@ import XCTest
     }
 
     /// The pictures of the design capture scenario `glance-face`
-    /// (desktop/native/tools/ci/design-capture-registry.json), from the scenes the state table names.
+    /// (desktop/native/tools/ci/design-captures.d/glance-face.json), from the scenes the state table names.
     private static let picturesByRow = [
         "one": "rows-1", "four": "current", "six": "rows-5-8", "eight": "prepaid-balance",
         "kept": "failed-reading-user-must-act", "used-up": "used-up", "nine": "rows-9-plus",
@@ -452,6 +452,7 @@ import XCTest
         let refs = try Self.references()
         let pictured = Set(Self.picturesByRow.values).union(["top-key-full-panel", "top-key-alerts"])
         let withoutPicture: Set<String> = [
+            "glance-counted-used",
             "rows-2-4", "lanes-rest", "second-column-mixed", "monthly-mcp", "old", "failed-reading-no-action",
             "failed-reading-earlier-day", "failed-without-last-reading", "failed-no-information-no-action",
             "some-unreadable-rest-last", "one-readable-rest-last",
@@ -1178,8 +1179,11 @@ import XCTest
         }
         let normal = try Self.shows("current").0
         XCTAssertEqual(try actions("current"), normal.rows.map { .route(.glanceOpenMember($0.memberId)) })
-        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceToDeck), "the others are on the Deck")
+        XCTAssertEqual(try actions("rows-9-plus").last, .route(.glanceMore(7)), "the others are on the Deck")
         XCTAssertEqual(try actions("no-tool"), [.addSubscription])
+        for scene in ["nothing-readable-none-has-information", "all-hidden", "some-hidden-rest-empty"] {
+            XCTAssertEqual(try actions(scene), [.manageSubscriptions], scene)
+        }
         XCTAssertEqual(try actions("consent-first-run"), try Self.shows("consent-first-run").0.rows.map { .reviewConsent(tool: $0.rowId) })
         XCTAssertEqual(try actions("reading"), [])
         XCTAssertEqual(try Self.shows("failed-cause-texts").0.note.en, "")

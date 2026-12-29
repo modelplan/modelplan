@@ -38,6 +38,7 @@ type Manifest struct {
 }
 type suite struct {
 	cli, helper, home, state string
+	testArgs                 []string
 	env                      []string
 	v                        *Validator
 	files                    map[string][]byte
@@ -216,10 +217,42 @@ func Generate(root, helper string) (map[string][]byte, error) {
 	if err := s.capturePluginInstalls(tmp); err != nil {
 		return nil, err
 	}
+	if err := s.captureAppReset(root, tmp); err != nil {
+		return nil, err
+	}
 	m := Manifest{Version: 1, Generator: "same-checkout CLI; make app-cli-fixtures", States: states, Entries: s.entries}
 	b, _ := json.MarshalIndent(m, "", "  ")
 	s.files["manifest.json"] = append(b, '\n')
 	return s.files, nil
+}
+
+// Capture the destructive command last, in a profile used only by this pair.
+func (s *suite) captureAppReset(root, tmp string) error {
+	s.home, s.state = filepath.Join(tmp, "app-reset"), "fresh"
+	profile := filepath.Join(s.home, "profile")
+	s.env = []string{"HOME=" + s.home, "MODELPLAN_PROFILE_ROOT=" + profile}
+	// The test binary controls the process list even on Macs running ModelPlan.
+	s.cli = filepath.Join(tmp, "modelplan.test")
+	build := exec.Command("go", "test", "-c", "-o", s.cli, "./cmd/modelplan")
+	build.Dir = filepath.Join(root, "cli")
+	if output, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("build reset capture: %w\n%s", err, output)
+	}
+	s.testArgs = []string{"-test.run=^TestAppResetFilesCapture$", "--"}
+	settings := filepath.Join(profile, "app", "Application Support", "ModelPlan")
+	if err := os.MkdirAll(settings, 0700); err != nil {
+		return err
+	}
+	if err := s.capture("app-reset-preview", "app-reset-preview", []string{"app-reset-files", "--preview"}, nil, true, ""); err != nil {
+		return err
+	}
+	if err := s.capture("app-reset-confirm", "app-reset-confirm", []string{"app-reset-files", "--confirm"}, nil, false, ""); err != nil {
+		return err
+	}
+	if _, err := os.Stat(settings); !os.IsNotExist(err) {
+		return fmt.Errorf("app reset did not remove the synthetic app settings: %v", err)
+	}
+	return nil
 }
 
 func (s *suite) setup() error {
@@ -255,7 +288,7 @@ func (s *suite) setup() error {
 func (s *suite) run(args []string, input []byte) ([]byte, int, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, s.cli, args...)
+	cmd := exec.CommandContext(ctx, s.cli, append(s.testArgs, args...)...)
 	cmd.Env = s.env
 	cmd.Stdin = bytes.NewReader(input)
 	var out, stderr bytes.Buffer
@@ -327,7 +360,8 @@ func (s *suite) capture(name, schema string, args []string, input []byte, readon
 		}
 	}
 	encoding := "json"
-	if schema == "connections-text" || schema == "refresh-account" || schema == "help" || len(bytes.TrimSpace(raw)) == 0 {
+	if schema == "connections-text" || schema == "refresh-account" || schema == "help" ||
+		schema == "app-reset-preview" || schema == "app-reset-confirm" || len(bytes.TrimSpace(raw)) == 0 {
 		raw, _ = json.Marshal(string(raw))
 		encoding = "text"
 	}

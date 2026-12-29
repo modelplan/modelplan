@@ -2,7 +2,19 @@
 // Generated from schema/te-hardware/v1/hardware.schema.json. Do not edit.
 import type { Schema } from "../src/schema.js";
 
-export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX";
+export type HardwareTier = "L" | "M" | "H" | "XH" | "MAX" | "UNMARKED";
+
+export interface HardwareKnobStop {
+  readonly tier?: HardwareTier;
+  readonly label?: string;
+  readonly angle: number;
+}
+
+export interface HardwareKnobLadder {
+  readonly stops: ReadonlyArray<HardwareKnobStop>;
+  readonly currentIndex?: number;
+  readonly previewIndex?: number;
+}
 
 export type HardwareCancelReason = "pointerCancel" | "lostCapture" | "windowResignedKey" | "formChanged" | "systemSleep" | "controlRemoved" | "controlDisabled" | "escape" | "slidOff" | "travelled" | "releasedOutside" | "disabled" | "objectChanged" | "wrongButton" | "superseded";
 
@@ -40,6 +52,7 @@ export interface HardwareCancel {
 export interface HardwareKnobStep {
   readonly kind: "knobStep";
   readonly partId: string;
+  readonly ladderIndex?: number;
   readonly tier: HardwareTier;
 }
 
@@ -49,6 +62,7 @@ export interface HardwareKnobDrag {
   readonly pointerGen: number;
   readonly mode: HardwareDragMode;
   readonly phase: HardwareDragPhase;
+  readonly ladderIndex?: number;
   readonly tier?: HardwareTier;
 }
 
@@ -56,6 +70,7 @@ export interface HardwareKnobScroll {
   readonly kind: "knobScroll";
   readonly partId: string;
   readonly source: HardwareScrollSource;
+  readonly ladderIndex?: number;
   readonly tier: HardwareTier;
 }
 
@@ -177,6 +192,7 @@ export interface HardwareFrame {
   readonly lamps: ReadonlyArray<HardwareLamp>;
   readonly disabled: ReadonlyArray<HardwareDisabledPart>;
   readonly legends?: ReadonlyArray<HardwareLegend>;
+  readonly knobLadder?: HardwareKnobLadder;
   readonly currentTier?: HardwareTier;
   readonly previewTier?: HardwareTier;
   readonly recommendedTier?: HardwareTier;
@@ -197,8 +213,53 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "M",
       "H",
       "XH",
-      "MAX"
+      "MAX",
+      "UNMARKED"
     ]
+  },
+  "HardwareKnobStop": {
+    "type": "object",
+    "required": [
+      "angle"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "tier": {
+        "$ref": "#/$defs/HardwareTier"
+      },
+      "label": {
+        "type": "string",
+        "description": "Short display name for an unmarked stop."
+      },
+      "angle": {
+        "type": "number",
+        "description": "Drag angle in degrees, before clamping the needle to the printed scale."
+      }
+    }
+  },
+  "HardwareKnobLadder": {
+    "type": "object",
+    "required": [
+      "stops"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "stops": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/$defs/HardwareKnobStop"
+        }
+      },
+      "currentIndex": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "previewIndex": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
   },
   "HardwareCancelReason": {
     "type": "string",
@@ -354,6 +415,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string",
         "minLength": 1
       },
+      "ladderIndex": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Zero-based stop for UNMARKED."
+      },
       "tier": {
         "$ref": "#/$defs/HardwareTier"
       }
@@ -388,6 +454,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "phase": {
         "$ref": "#/$defs/HardwareDragPhase"
       },
+      "ladderIndex": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Zero-based stop for UNMARKED."
+      },
       "tier": {
         "$ref": "#/$defs/HardwareTier"
       }
@@ -412,6 +483,11 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "source": {
         "$ref": "#/$defs/HardwareScrollSource"
+      },
+      "ladderIndex": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Zero-based stop for UNMARKED."
       },
       "tier": {
         "$ref": "#/$defs/HardwareTier"
@@ -918,6 +994,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "items": {
           "$ref": "#/$defs/HardwareLegend"
         }
+      },
+      "knobLadder": {
+        "$ref": "#/$defs/HardwareKnobLadder",
+        "description": "Model order and zero-based positions when the ladder contains unmarked stops."
       },
       "currentTier": {
         "$ref": "#/$defs/HardwareTier"

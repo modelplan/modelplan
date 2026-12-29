@@ -61,7 +61,6 @@ struct WidgetTableRow: Decodable {
             case "card-used-up": return row.tile == .usedUp && row.unit.en == "h"
             case "card-used-up-unknown": return row.tile == .usedUp
             case "card-overage": return row.tile == .paidUse
-            case "card-paid-api": return !card.sevenDays.en.isEmpty
             case "card-peak": return card.peakUntil != nil
             case "card-permission-keychain": return card.cause.en.contains("Keychain")
             case "card-announced-reset", "card-confirmed-reset": return !card.resetEvent.en.isEmpty
@@ -75,7 +74,7 @@ struct WidgetTableRow: Decodable {
     static let captureRows = [
         "tile-current-s-m", "tile-used-up", "tile-used-up-unknown", "tile-overage", "tile-failed-must-act-kept-reading",
         "tile-old", "tile-monthly-only", "widget-twins", "widget-many", "widget-overflow", "widget-none", "",
-        "tile-counted-used", "tile-peak", "tile-paid-api", "widget-all-hidden", "widget-reading",
+        "tile-counted-used", "tile-peak", "", "widget-all-hidden", "widget-reading",
         "tile-failed-must-act-no-reading", "",
     ]
 
@@ -150,9 +149,7 @@ struct WidgetTableRow: Decodable {
     /// Needs no output directory: the capture's pictures are exactly the registry's outputs, every scene states.json names
     /// is pictured, and the engine rows of every scene decode with nothing refused or dropped. It draws nothing.
     func testCaptureListMatchesTheRegistryAndEveryEngineScene() throws {
-        let registry = try XCTUnwrap(json("desktop/native/tools/ci/design-capture-registry.json") as? [String: Any])
-        let scenarios = try XCTUnwrap(registry["scenarios"] as? [String: Any])
-        let scenario = try XCTUnwrap(scenarios["3051-te-widget-states"] as? [String: Any])
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/3051-te-widget-states.json") as? [String: Any])
         let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
         let pictures = try shots().map(\.file)
         let written = pictures + ["states.json"]
@@ -408,7 +405,6 @@ struct WidgetTableRow: Decodable {
                                         value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")])),
             ("monthly-only", .table("card-monthly-only")),
             ("long-names", .table("card-long-names")),
-            ("pay-as-you-go", .table("card-paid-api")),
             ("peak", .table("card-peak")),
             ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),
         ]

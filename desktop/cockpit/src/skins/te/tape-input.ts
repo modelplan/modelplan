@@ -3,7 +3,7 @@ import { teRangeNames } from '../../strings/te/common.js';
 import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
 import { inputOwner } from './input.js';
-import { firstQuotaEvent, quotaEvents } from './quota-events.js';
+import { quotaEvents, tapeNeighbours } from '../../display/events.js';
 import { monthlyOnly } from './quota.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
@@ -295,11 +295,7 @@ export function tapeEventList(c: TE) {
 }
 
 export function eventNeighbours(c: TE, events = tapeEventList(c)) {
-  const now = c.model?.now ?? Date.now();
-  const at = now + c.tapeOffset;
-  const first = firstQuotaEvent(events);
-  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next: c.tapeOffset ? events.find(event => event.at > at) : first,
-    previous: at === first?.at ? undefined : events.filter(event => event.at < at).at(-1) };
+  return tapeNeighbours(events, c.model?.now ?? Date.now(), c.tapeOffset);
 }
 
 export function moveToEvent(c: TE, forward: boolean, requestedAt?: number) {

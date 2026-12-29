@@ -104,7 +104,7 @@ extension TEGlanceContent {
     struct Environment {
         var reduceMotion: @MainActor () -> Bool = { false }
         var finish: @MainActor () -> TEGlanceFinish = { .silver }
-        /// The mark's rect in the menu bar of `display` (nil: no drawn copy there) or, from the widget, its frame.
+        /// The mark's rect in the menu bar of `display` (nil: no drawn copy there).
         var anchor: @MainActor (TEEntryOrigin, CGRect?) -> CGRect? = { _, _ in nil }
         /// The usable area of `display` (nil display: the main one).
         var visibleFrame: @MainActor (CGRect?) -> CGRect? = { _ in nil }
@@ -400,6 +400,11 @@ extension TEGlanceContent {
         let point = panel.convertPoint(toScreen: event.locationInWindow)
         switch event.type {
         case .leftMouseDown:
+            if let native = content as? TEGlanceNativeContent, let view = native.view,
+               TEGlanceGeometry.keys[1].contains(view.convert(event.locationInWindow, from: nil)) {
+                drag = nil
+                return false
+            }
             drag = (point, 0, false)
             return false
         case .leftMouseDragged:
@@ -523,9 +528,7 @@ extension TEGlanceContent {
 }
 
 extension TEGlancePlate {
-    /// The key colour of the approved material of #2981, `uCol[2]` of each scene.
     static func keyFace(_ finish: TEGlanceFinish) -> NSColor {
-        finish == .black ? NSColor(srgbRed: 67 / 255, green: 68 / 255, blue: 72 / 255, alpha: 1)
-            : NSColor(srgbRed: 87 / 255, green: 88 / 255, blue: 89 / 255, alpha: 1)
+        TEAluminium.finish(dark: finish == .black).grey
     }
 }

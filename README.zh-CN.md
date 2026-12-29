@@ -54,7 +54,7 @@ ModelPlan Mac App（测试版）把编程工具的额度、模型和档位放在
 
 ## 插件
 
-Claude Code 和 Codex 插件把 ModelPlan 带进编程会话，包含 Skill 和 CLI，支持自动提示和手动查询。自动提示可关闭。
+Claude Code 和 Codex 插件把 ModelPlan 带进编程会话，包含 Skill，下载锁定版本的 CLI，支持自动提示和手动查询。自动提示可关闭。
 
 <details>
 <summary><b>Claude Code 插件</b>：Skill、<code>/modelplan:*</code> 命令和状态栏</summary>
@@ -69,14 +69,16 @@ Claude Code 和 Codex 插件把 ModelPlan 带进编程会话，包含 Skill 和 
 </details>
 
 <details>
-<summary><b>Codex 插件</b>：Skill 加 GPT 档位面板</summary>
+<summary><b>Codex 插件</b>：文字回答和自动提醒</summary>
 
 ```sh
 codex plugin marketplace add modelplan/modelplan --sparse .agents --sparse codex
 codex plugin add modelplan-codex@modelplan
 ```
 
-对 Codex 说「打开 ModelPlan 看板」。需要 Node.js 22+，Codex 自带时会自动使用。安装检查、可选 CLI 与卸载：[详情](codex/README.zh-CN.md)
+问 Codex 哪个模型和推理档位适合你的任务和剩余额度。开启提醒后，消息钩子会从 GitHub Releases 下载锁定版本的 modelplan CLI，校验 SHA-256 后存入 `~/.cache/modelplan-cli`。设置 `MODELPLAN_PLUGIN_CLI=off` 可禁止下载。
+
+点击输入框旁的钩子图标或输入 `/hooks`，允许来源为 `modelplan-codex@modelplan` 的 UserPromptSubmit 钩子。更新时先运行 `codex plugin marketplace upgrade modelplan`，再重复上面的插件添加命令。重新审核一次变更后的钩子，再新建对话。[设置与更新](codex/README.zh-CN.md)
 
 </details>
 
@@ -192,7 +194,7 @@ OpenAI、Anthropic、Google、xAI、智谱、Kimi、小米、MiniMax、Meta、�
 | 桌面版（预览） | [`desktop/`](desktop/) | macOS 原生额度面板，包含额度小组件、档位对比、官方版发射场、日历和本机会话记录。采用 Developer ID 签名，已通过 Apple 公证 |
 | **ModelPlan Skill** | [`skills/model-plan/`](skills/model-plan/) | 适用任何支持 Skill 的 Agent：选模型和档位、每升一档的倍数、按剩余额度和重置时间规划 |
 | Claude Code 插件 | [`claude-code/`](claude-code/) | Skill、`/modelplan:*` 命令、状态栏，以及一个 prompt hook：新提示只显示给你，Claude 每个会话只收一份简短的任务开始简报，额度偏低时收一行事实（压缩后补发） |
-| Codex 插件 | [`codex/`](codex/) | Skill 和 GPT 档位面板：⚡ Fast / Ultrafast 开关、你的 Codex 额度、官方重置公告 |
+| Codex 插件 | [`codex/`](codex/) | 模型和推理档位建议、额度查询和自动提醒 |
 | `modelplan` 命令行 | [`cli/`](cli/) | 单个静态可执行文件：`lineup`、`effort`、`models`、`quota`、`advise`、`statusline`、`sync`、`doctor` |
 | 开放数据 | [`data/`](data/) | 网站背后经过审核的数据：套餐档位、价格、额度计量、日历、模型身份和档位策略。每次变化从 modelplan.ai 同步过来，一次一个 PR |
 | 方法与来源 | [`METHODOLOGY.zh-CN.md`](METHODOLOGY.zh-CN.md) | 能力、成本、耗时和 ★ 推荐档怎么算，以及数据源 |

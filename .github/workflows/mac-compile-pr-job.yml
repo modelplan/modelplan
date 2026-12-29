@@ -125,12 +125,19 @@ jobs:
         run: |
           trusted="$RUNNER_TEMP/trusted"
           mkdir -p "$trusted"
-          git archive "$MAIN" -- scripts desktop/native/tools/ci/design-capture-registry.json desktop/native/tools/ci/native-test-partition.json | tar -x -C "$trusted"
+          git archive "$MAIN" -- scripts desktop/native/tools/ci/native-test-partition.json | tar -x -C "$trusted"
           # Keep the same trusted policy across both runner invocations, before any PR code runs.
           partition=$(python3 -I -c 'import json, sys; print(json.dumps(json.load(sys.stdin)))' < "$trusted/desktop/native/tools/ci/native-test-partition.json")
           echo "partition=$partition" >> "$GITHUB_OUTPUT"
           # Bootstrap only: until the change that adds this job is on main, the scripts come from the head.
           [ -f "$trusted/scripts/mac-compile/pr.mjs" ] || git archive "$SHA" -- scripts | tar -x -C "$trusted"
+          # Until #3787 lands, only the head has a planner that reads scene files.
+          list=desktop/native/tools/ci/design-captures.d
+          if git cat-file -e "$MAIN:$list"; then
+            git archive "$MAIN" -- "$list" | tar -x -C "$trusted"
+          else
+            git archive "$SHA" -- scripts/design-captures-plan.mjs | tar -x -C "$trusted"
+          fi
           { echo "TRUSTED=$trusted"
             echo "HEADLESS_SCRATCH=$RUNNER_TEMP/mac-pr/headless"; } >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -156,8 +163,11 @@ jobs:
           git archive "$SHA" -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
           echo "SCENES=$SCENES" >> "$GITHUB_ENV"
           echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
-          list=desktop/native/tools/ci/design-capture-registry.json
-          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "$TRUSTED/$list"
+          list=desktop/native/tools/ci/design-captures.d
+          main=()
+          if [ -d "$TRUSTED/$list" ]; then main=("$TRUSTED/$list"); fi
+          unset GH_TOKEN
+          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "${main[@]}"
       - name: Record OS and selected toolchain
         run: |
           export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
@@ -283,11 +293,14 @@ jobs:
       - name: Synthetic fixture integrity
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 desktop/native/tools/check-fixture-manifests.py
-      - name: Tests of the touched packages, the test-only-SPI ones included
+      - name: Tests of the touched packages (Deck light v1)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 45
         env:
           PHASE: test
+          MAC_PR_PLAN: ${{ inputs.plan }}
+          SHA: ${{ inputs.sha }}
+          MAC_PR_BASE: ${{ inputs.base }}
           MAC_COMPILE_PARTITION: ${{ steps.trusted.outputs.partition }}
           SEED_ROOT: ""
           PACKAGE_MINUTES: "45"
@@ -348,7 +361,7 @@ jobs:
             fi
             verifier=$(jq -r '.verifier // empty' <<< "$s")
             verifier_error=
-            if [ -n "$verifier" ] && ! python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
+            if [ -n "$verifier" ] && ! MODELPLAN_DESIGN_CAPTURE_PLANNER="$TRUSTED/scripts/design-captures-plan.mjs" python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
               verifier_error="verifier: $(tail -n 1 "$log")"
             fi
             missing_picture=

@@ -173,7 +173,7 @@ import XCTest
         XCTAssertTrue(router.opensCard("b"))
     }
     private static let entries: [TEEntry] = [.pointAtCell("a"), .widgetTile("a"), .widgetTile("b"), .widgetTopKey, .markClick, .menuOpenDeck,
-        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
+        .menuOpenGlance, .menuClose, .glanceToDeck, .glanceMore(7), .glanceOpenMember("a"), .glanceTearOff, .glanceDismiss, .glanceEscape, .deckClose]
     /// Over every entry in every state: the Glance never comes up where the Deck stands, and a Deck on another display is
     /// closed only by an entry that closes everything.
     func testNoEntryShowsTheGlanceBesideTheDeckOrClosesAFarDeck() {
@@ -205,6 +205,7 @@ import XCTest
         switch scope {
         case nil: return "keep"
         case .all?: return "all"
+        case .allFromGlance(let offset)?: return "all from \(offset)"
         case .subscription(let id)?: return id
         }
     }
@@ -344,9 +345,9 @@ import XCTest
     }
     func testADoubleClickDoesNotOpenAndClose() {
         for press in [TEEntry.markClick, .widgetTopKey, .widgetTile("a")] {
-            let world = World(), entry = coordinator(world, doubleClickMs: 500)
+            let world = World(), entry = coordinator(world, doubleClickMs: 300)
             entry.handle(press, display: left)
-            world.clock += 499
+            world.clock += 299
             XCTAssertEqual(entry.handle(press, display: left), [], "\(press): the second half of a double click")
             XCTAssertTrue(entry.glanceOpen || world.deckShowing)
             world.clock += 1
@@ -354,12 +355,13 @@ import XCTest
             XCTAssertFalse(entry.glanceOpen || world.deckShowing)
         }
         // Two cells in quick succession are two presses, and a double click on a covered Deck only raises it.
-        let world = World(), entry = coordinator(world, doubleClickMs: 500)
+        let world = World(), entry = coordinator(world, doubleClickMs: 300)
         entry.handle(.widgetTile("a"), display: left); entry.handle(.widgetTile("b"), display: left)
         XCTAssertEqual(world.log, ["open(a)", "select(b)"])
         world.clock += 1000; world.deckOverlapped = true
         entry.handle(.widgetTopKey, display: left); entry.handle(.widgetTopKey, display: left)
         XCTAssertEqual(world.log.last, "raise(keep)")
+        XCTAssertEqual(entry.handle(.widgetTopKey, display: right), [.moveDeck(scope: .all)])
     }
     /// The Deck of an open that has not reported itself visible yet is here and not covered.
     func testAPressDuringTheDecksOpeningActsOnTheOpenDeck() {

@@ -1,0 +1,1 @@
+The signed Mac app’s `--reset` now removes the API keys you pasted into ModelPlan from the macOS Keychain as well as the local files. Quit the app, run `/Applications/ModelPlan.app/Contents/MacOS/ModelPlan --reset` in Terminal and type `reset` to confirm.

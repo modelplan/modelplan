@@ -55,6 +55,9 @@ func TestLocalCountIgnoresCreditOnlyCopilotRow(t *testing.T) {
 		t.Fatalf("the source was left out of local counts: %+v", out.LocalCounts)
 	}
 	source := out.LocalCounts[0]
+	if source.SubscriptionRef != nil {
+		t.Fatal("unverified local counts must stay tool-wide")
+	}
 	for name, win := range map[string]wire.CockpitLocalCountWindow{"today": source.Today, "7d": source.Recent7d, "30d": source.Recent30d} {
 		if win.Measure != "input-output" || win.Tokens == nil || *win.Tokens != 115 {
 			t.Errorf("%s: got measure %q tokens %v, want input-output 115", name, win.Measure, win.Tokens)
@@ -65,6 +68,10 @@ func TestLocalCountIgnoresCreditOnlyCopilotRow(t *testing.T) {
 func TestCountWindowCreditOnlyAndZeroRows(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
 	const day = "2026-11-04"
+	conversation := localusage.HistoryRow{Day: day, Model: "unknown"}
+	if win := countWindow([]localusage.HistoryRow{conversation}, day, day, "copilot", nil); win.Tokens != nil || len(win.Models) != 0 {
+		t.Fatalf("a conversation without counters became usage: %+v", win)
+	}
 	credit := localusage.HistoryRow{Day: day, Model: "unknown", CreditOnly: true, HistoryCounts: localusage.HistoryCounts{Total: n(0)}}
 	for name, tc := range map[string]struct {
 		zero    localusage.HistoryCounts

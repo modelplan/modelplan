@@ -37,7 +37,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 	for id, setup := range productionLegacyTests {
 		setups[id] = setup
 	}
-	for id := range nativeReaders {
+	for id := range sharedReaders {
 		if setups[id] == nil {
 			t.Fatal("no diagnostic fixture", id)
 		}
@@ -52,7 +52,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 			cache := t.TempDir()
 			paths := func() Paths { return ProductionPaths(cache, "1.0.0") }
 			rows := ReaderDiagnostics(paths(), at)
-			if len(rows) != len(nativeReaders)+len(localusage.HistoryProviders())+4 { // codex, claude:session, codex:history, claude:history
+			if len(rows) != len(nativeProviderIDs())+len(localusage.HistoryProviders())+4 { // codex, claude:session, codex:history, claude:history
 				t.Fatal("incomplete inventory", rows)
 			}
 			for _, tool := range localusage.HistoryProviders() {
@@ -100,7 +100,7 @@ func TestDoctorReadersProductionInventoryAndBudgets(t *testing.T) {
 				t.Fatal("refresh bypassed floor")
 			}
 			for _, mode := range []string{"off", "passive"} {
-				if mode == "passive" && nativeReaders[id].KeyEnv != "" {
+				if mode == "passive" && nativeFor(id).KeyEnv != "" {
 					continue
 				}
 				t.Setenv("MODELPLAN_READERS", mode)
@@ -204,7 +204,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 						switch key {
 						case "provider":
 							id := value.(string)
-							if nativeReaders[id] == nil && id != "claude:session" && id != "codex" && id != "codex:history" && id != "claude:history" {
+							if nativeFor(id) == nil && id != "claude:session" && id != "codex" && id != "codex:history" && id != "claude:history" {
 								found := false
 								for _, tool := range localusage.HistoryProviders() {
 									if id == tool+":history" {
@@ -614,7 +614,7 @@ func TestDoctorReadersRemovedKey(t *testing.T) {
 				ks.body = zaiOKBody
 			}
 			useClient(t, ks.serve(t), "api.z.ai", "opencode.ai")
-			keyEnv := nativeReaders[id].KeyEnv
+			keyEnv := nativeFor(id).KeyEnv
 			t.Setenv(keyEnv, "synthetic-key")
 			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: id, Backend: BackendNative, Enabled: true}); err != nil {
 				t.Fatal(err)
