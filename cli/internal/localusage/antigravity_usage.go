@@ -1468,12 +1468,22 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	named := make(map[string]*agGeneration)
 	mirrors := newAgMirrors()
 	// Reserve listed answers before scanning steps, even if the listed step
-	// comes after an unlinked step with the same counters.
-	answeredSteps := make(map[int64]bool)
+	// comes after an unlinked step with the same counters. A listed retry that
+	// copies the generation's answer takes its one match, too.
+	listedSteps := make(map[int64][]agStep)
 	for i, s := range steps {
-		if !stepRows[i].compaction && s.usage != nil && s.usage.tokenBearing() {
-			answeredSteps[stepRows[i].idx] = true
+		if !stepRows[i].compaction {
+			listedSteps[stepRows[i].idx] = append(listedSteps[stepRows[i].idx], s)
 		}
+	}
+	matched := func(g *agGeneration) bool {
+		return slices.ContainsFunc(g.stepIdx, func(idx int64) bool {
+			return slices.ContainsFunc(listedSteps[idx], func(s agStep) bool {
+				return s.usage != nil && s.usage.tokenBearing() || slices.ContainsFunc(s.retries, func(u agUsage) bool {
+					return u.sharesIdentity(*g.usage) || u.counters() == g.usage.counters()
+				})
+			})
+		})
 	}
 	for i := range gens {
 		g := &gens[i]
@@ -1491,9 +1501,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			for _, u := range attempts {
 				mirrors.add(g, u)
 			}
-		} else if g.answered() && g.ts != 0 && !slices.ContainsFunc(g.stepIdx, func(idx int64) bool {
-			return answeredSteps[idx]
-		}) {
+		} else if g.answered() && g.ts != 0 && !matched(g) {
 			mirrors.add(g, *g.usage)
 		}
 		id := g.modelID

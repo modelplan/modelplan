@@ -570,6 +570,20 @@ func TestAntigravityStepsBesideGenerations(t *testing.T) {
 				9: agStepBlob("", &answer, agBase()),
 			},
 		}, 200},
+		{"listed retry already counted", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7: agStepBlob("", &answer, agBase()),
+				9: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(answer)),
+			},
+		}, 200},
+		{"listed retry of another call", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7: agStepBlob("", &answer, agBase()),
+				9: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(agFix{input: 40, response: "b"})),
+			},
+		}, 140},
 		{"one generation covers one step", agDB{
 			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, nil)},
 			steps: map[int64][]byte{
