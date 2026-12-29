@@ -349,8 +349,15 @@ private actor D56SyntheticEngine: EngineClient {
         let target = QuotaWidgetSpotlightTarget(widget: CGRect(x: 300, y: 100, width: 64, height: 120),
                                                 display: CGRect(x: 0, y: 0, width: 400, height: 300), displayID: "primary")
         var polls = 0, builds = 0
+        let holdStart = ContinuousClock.now
+        var holdNow = holdStart
+        spotlight.holdNow = { holdNow }
         let silhouette = QuotaWidgetSilhouette(frame: target.widget, covered: { $0.x < target.widget.midX })
-        spotlight.run(reduceMotion: { true }, prepare: { true }, target: { polls += 1; return target },
+        spotlight.run(reduceMotion: { true }, prepare: { true }, target: {
+            polls += 1
+            if polls == 4 { holdNow = holdStart + .seconds(spotlight.timing.hold) }
+            return target
+        },
                       silhouette: { _ in builds += 1; return silhouette })
         let end = ContinuousClock.now + .seconds(4)
         while spotlight.isActive && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }

@@ -283,7 +283,7 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 // ZCodeProviderConfig: the provider file ZCode Desktop and its CLI share. Only this fixed
 // location is used; no other file or credential store of ZCode is opened.
 func ZCodeProviderConfig(home string) string {
-	return filepath.Join(home, ".zcode", "v2", "provider_config.json")
+	return filepath.Join(ZCodeLoginDir(home), "provider_config.json")
 }
 
 // zcodeTemplateRegion: ZCode's own Coding Plan templates (zcode-builtin.json), used only when
