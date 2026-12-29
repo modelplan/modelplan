@@ -23,7 +23,7 @@ import ModelPlanShellInterface
   private let statusLine = NSTextField(wrappingLabelWithString: "")
   public private(set) var statusText: String?
   private let navigation: [TELayout.Part]
-  private let split = NSSplitView()
+  private let split = SettingsSplitView()
   private let detail = NSView()
   private let continuation = SettingsContinuation()
   private var sidebar: SettingsSidebar?
@@ -350,7 +350,7 @@ import ModelPlanShellInterface
 @MainActor private final class SettingsSidebarRow: NSTableRowView {
   override func drawSelection(in dirtyRect: NSRect) {
     let active = isEmphasized
-    let color = active ? (NSColor(named: "ModelPlanOrange") ?? .controlAccentColor) : .unemphasizedSelectedContentBackgroundColor
+    let color = active ? NSColor.controlAccentColor : .unemphasizedSelectedContentBackgroundColor
     color.setFill()
     NSBezierPath(roundedRect: NSRect(x: 8, y: 1, width: 148, height: 28), xRadius: 7, yRadius: 7).fill()
   }
@@ -358,9 +358,16 @@ import ModelPlanShellInterface
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
     guard let cell = subviews.first as? NSTableCellView else { return }
-    let color: NSColor = isSelected ? (isEmphasized ? .white : .unemphasizedSelectedTextColor) : .labelColor
+    let color: NSColor = isSelected ? (isEmphasized ? .selectedMenuItemTextColor : .unemphasizedSelectedTextColor) : .labelColor
     cell.textField?.textColor = color
     cell.imageView?.contentTintColor = color
+  }
+}
+
+@MainActor private final class SettingsSplitView: NSSplitView {
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
   }
 }
 

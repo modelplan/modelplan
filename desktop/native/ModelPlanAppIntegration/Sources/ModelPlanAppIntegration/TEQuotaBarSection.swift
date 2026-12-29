@@ -139,7 +139,9 @@ import ModelPlanTEShell
         page.update(row: "autoHide", enabled: !floating,
                     note: floating ? t("悬浮时不收起；位置改成左或右才能用", "A floating bar does not collapse; set Position to Left or Right to use it")
                                    : t("指针离开后缩成贴边的细条", "Shrinks to a thin strip on the edge when the pointer leaves"))
-        page.update(row: "reveal", enabled: !floating && p.autoHide)
+        let revealNote = t("停一下：指针停稳片刻才展开，路过不误开", "After a pause: the bar opens only once the pointer rests on it")
+        page.update(row: "reveal", enabled: !floating && p.autoHide,
+                    note: !floating && !p.autoHide ? t("先打开自动收起，再选择展开方式", "Turn on Auto-collapse to choose how the bar opens") : revealNote)
     }
 
     @objc private func displayChanged(_ sender: NSPopUpButton) {

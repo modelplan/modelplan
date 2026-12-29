@@ -107,9 +107,11 @@ import AppKit
     /// Scroll the row into view (after the host showed the pane).
     func scrollToRow(_ id: String) {
         guard let view = rowViews[id] else { return }
-        let height = min(view.bounds.height, view.enclosingScrollView?.contentSize.height ?? view.bounds.height)
+        let available = view.enclosingScrollView?.contentSize.height ?? view.bounds.height
+        let height = min(view.bounds.height, max(1, available - 16))
         let top = view.isFlipped ? view.bounds.minY : view.bounds.maxY - height
-        view.scrollToVisible(NSRect(x: 0, y: top, width: view.bounds.width, height: height))
+        let visible = NSRect(x: 0, y: top, width: view.bounds.width, height: height)
+        view.scrollToVisible(visible.insetBy(dx: 0, dy: -8))
     }
     /// Put the keyboard selection back on a row after the host redrew the list (a ⌥↑ / ⌥↓ move rebuilds every row).
     func restoreKeyboardFocus(_ id: String) {
@@ -346,7 +348,10 @@ import AppKit
     }
 
     private func capabilityHeader() -> NSView {
-        let flex = NSView(); flex.translatesAutoresizingMaskIntoConstraints = false
+        let flex = NSTextField(labelWithString: configuration.look == nil ? "" : text(.init("Name / Plan", "名称 / 套餐")))
+        flex.font = .systemFont(ofSize: 10)
+        flex.textColor = .secondaryLabelColor
+        flex.translatesAutoresizingMaskIntoConstraints = false
         flex.setContentHuggingPriority(.init(1), for: .horizontal); flex.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         var views: [NSView] = [SettingsGrid.spacer(configuration.look == nil ? SettingsGrid.mark : Self.hostedMark), flex]
         for part in ReaderCapability.allCases {
@@ -369,8 +374,9 @@ import AppKit
     func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
         guard let capability = row.capability else { return [] }
         return capability.cells.map { cell in
-            let word = NSTextField(labelWithString: text(cell.tableWord))
-            word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
+            let word = NSTextField(wrappingLabelWithString: text(cell.tableWord))
+            word.font = .systemFont(ofSize: 11)
+            wrappingLabels.append(word)
             word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
             word.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             var views: [NSView] = []
@@ -387,8 +393,11 @@ import AppKit
             stack.translatesAutoresizingMaskIntoConstraints = false
             stack.widthAnchor.constraint(equalToConstant: capabilityWidth(cell.capability)).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
+            stack.setAccessibilityElement(true)
+            stack.setAccessibilityRole(.staticText)
             stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.tableWord))
-            stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
+            word.setAccessibilityElement(false)
+            stack.toolTip = text(cell.detail ?? cell.word)
             if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
             return stack
         }

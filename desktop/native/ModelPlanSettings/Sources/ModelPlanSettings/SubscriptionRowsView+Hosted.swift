@@ -75,7 +75,8 @@ extension SubscriptionRowsView {
             note(text(.init("Antigravity local usage history", "Antigravity 本机用量记录")))
         }
         if item.pending { note(text(.init("Confirm this change to reading permissions?", "确认这次读取权限变更？"))) }
-        for action in item.actions where action != primary {
+        for action in item.actions where action != primary && action != "retry" {
+            if action == "key" && row.withCapabilityFix.fix?.target == .addKey { continue }
             if let control = managementButton(action, row: row) { stack.addArrangedSubview(control) }
         }
         return stack
@@ -95,7 +96,7 @@ extension SubscriptionRowsView {
             || (row.section == .notInstalled && offered != nil)
         let line = capability?.line ?? (row.showsStatus && showStatus ? row.status : nil)
         let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : line
-        // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
+        // A paused row offers the step that clears its last cause. A transient failure only needs Retry.
         var causeFix: ConnectionButton?
         if row.isNeverRead, item?.needsInspection != true, item?.pending != true, item?.actions.contains("restore") != true,
            let caused = row.withCauseFix, !keyFieldStandsIn(for: caused, entry: entry) {
@@ -107,28 +108,25 @@ extension SubscriptionRowsView {
             status.font = look.font(.note)
             if row.needsAttention { status.textColor = UIToken.warn }
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
-            var links: [NSButton] = []
+            let repair: NSButton?
             if item?.needsInspection == true {
-                links.append(button(.init("Check current permissions", "检查当前权限"),
-                                    id: "subscriptions.inspect." + row.id, enabled: configuration.canInspect,
-                                    action: configuration.inspect))
-            } else if row.withCapabilityFix.fix?.target == .addKey, let offered,
-                      item?.pending != true, item?.actions.contains("restore") != true {
-                links.append(offered)
-            } else if let primary, let shortcut = managementButton(primary, row: row) {
-                // A named fix (install Node.js, check the sign-in) comes first; Retry stays beside it for the press after
-                // the fix. A fix that is itself Retry stands for both.
-                if primary == "retry", item?.pending != true, let offered {
-                    links.append(offered)
-                    if row.withCapabilityFix.fix?.target != .retry { links.append(shortcut) }
-                } else {
-                    links.append(shortcut)
-                }
-            } else if item?.pending != true, item?.actions.contains("restore") != true {
-                if let offered { links.append(offered) }
+                repair = button(.init("Check current permissions", "检查当前权限"),
+                                id: "subscriptions.inspect." + row.id, enabled: configuration.canInspect,
+                                action: configuration.inspect)
+            } else if item?.pending == true {
+                repair = nil
+            } else if let primary, primary != "retry" {
+                repair = managementButton(primary, row: row)
+            } else if let causeFix {
+                repair = causeFix
+            } else if let offered {
+                repair = offered
+            } else if primary == "retry", row.withCapabilityFix.fix?.target == .retry, entry == nil {
+                repair = managementButton("retry", row: row)
+            } else {
+                repair = nil
             }
-            if let causeFix { links.insert(causeFix, at: 0) }
-            views.append(SubscriptionStatusLine(reason: status, links: links))
+            views.append(SubscriptionStatusLine(reason: status, links: repair.map { [$0] } ?? [], alignTrailing: true))
         }
         if open {
             if let capability, capability.hasProblem {
@@ -142,7 +140,8 @@ extension SubscriptionRowsView {
                 }
                 views.append(off)
             }
-            if offered != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
+            if item?.needsInspection != true, item?.pending != true, entry == nil,
+               offered != nil, row.fix?.alternateKey == true || row.causeFix?.alternateKey == true {
                 let key = button(RowFixEntry.alternateKeyAction, id: "subscriptions.fix.key." + row.id, enabled: configuration.canMutate) {
                     [handlers = configuration.handlers] in handlers.addKey(row)
                 }
@@ -169,9 +168,9 @@ extension SubscriptionRowsView {
         let mark = SettingsGrid.cell(configuration.mark(row.tool), width: Self.hostedMark)
         var titles: [NSView] = [name]
         if !row.plan.isEmpty {
-            let plan = SettingsHostedLabel(labelWithString: row.plan)
+            let plan = SettingsHostedLabel(wrappingLabelWithString: row.plan)
             look.dress(plan, .note)
-            plan.lineBreakMode = .byTruncatingTail
+            wrappingLabels.append(plan)
             plan.setContentCompressionResistancePriority(.init(200), for: .horizontal)
             plan.setAccessibilityIdentifier("subscriptions.plan." + row.id)
             titles.append(plan)
@@ -179,6 +178,9 @@ extension SubscriptionRowsView {
         let title = NSStackView(views: titles)
         title.orientation = .vertical; title.alignment = .leading; title.spacing = 1
         name.widthAnchor.constraint(lessThanOrEqualTo: title.widthAnchor).isActive = true
+        if let plan = titles.dropFirst().first {
+            plan.widthAnchor.constraint(lessThanOrEqualTo: title.widthAnchor).isActive = true
+        }
         title.setContentHuggingPriority(.init(1), for: .horizontal)
         title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         // Give the title all the space left by the fixed columns, including the last gap.
@@ -221,9 +223,9 @@ extension SubscriptionRowsView {
     }
 
     private func hostedLabel(_ row: SubscriptionRow, _ value: String, look: any SettingsHostedLook) -> NSTextField {
-        let name = NSTextField(labelWithString: value)
+        let name = NSTextField(wrappingLabelWithString: value)
         look.dress(name, .name)
-        name.lineBreakMode = .byTruncatingTail
+        wrappingLabels.append(name)
         name.toolTip = value
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         name.setAccessibilityIdentifier("subscriptions.name." + row.id)
@@ -360,6 +362,7 @@ extension SubscriptionRowsView {
         super.init(frame: .zero)
         orientation = .horizontal; spacing = 0
         key.dress = .init(look: look, face: .name)
+        key.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
         key.target = self; key.action = #selector(open)
         key.setAccessibilityIdentifier("subscriptions.name." + row.id)
         key.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -379,6 +382,12 @@ extension SubscriptionRowsView {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = abs(bounds.width - newSize.width) > 0.5
+        super.setFrameSize(newSize)
+        if changed { key.invalidateIntrinsicContentSize() }
+    }
 
     /// The alias where one is saved, else the subscription's name.
     private func title() {

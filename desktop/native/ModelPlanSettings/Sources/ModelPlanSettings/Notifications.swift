@@ -17,7 +17,8 @@ public extension NotificationAuthorization {
         case .notDetermined: return .init("System permission not requested", "尚未请求系统权限")
         case .authorized: return .init("System permission authorized", "系统权限已允许")
         case .provisional: return .init("System permission provisional", "系统为临时授权")
-        case .denied: return .init("System permission denied", "系统权限被拒绝")
+        case .denied: return .init("macOS blocked notifications. Allow ModelPlan in System Settings.",
+                                   "macOS 已阻止通知。请在系统设置中允许 ModelPlan 发送通知。")
         case .unavailable: return .init("System notifications unavailable", "系统通知不可用")
         }
     }

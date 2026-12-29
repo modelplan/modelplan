@@ -148,7 +148,8 @@ final class SettingsHostedLabel: NSTextField {
             let isLink = if case .link = asked.face { true } else { false }
             isBordered = false
             let line = NSMutableParagraphStyle()
-            line.lineBreakMode = .byTruncatingTail
+            line.lineBreakMode = .byWordWrapping
+            cell?.wraps = true
             systemWords = [.font: asked.look.font(isLink ? .note : .name), .paragraphStyle: line,
                            .foregroundColor: isLink ? NSColor.linkColor : NSColor.labelColor]
             paintSystemWords()
@@ -165,7 +166,12 @@ final class SettingsHostedLabel: NSTextField {
         invalidateIntrinsicContentSize()
     }
     override var isFlipped: Bool { dress == nil ? super.isFlipped : false }
-    override var intrinsicContentSize: NSSize { dress?.size(of: self) ?? super.intrinsicContentSize }
+    override var intrinsicContentSize: NSSize {
+        let size = dress?.size(of: self) ?? super.intrinsicContentSize
+        guard systemWords != nil, let cell, bounds.width > 0, size.width > bounds.width else { return size }
+        let box = NSRect(x: 0, y: 0, width: bounds.width, height: 10_000)
+        return NSSize(width: size.width, height: max(size.height, ceil(cell.cellSize(forBounds: box).height)))
+    }
     override var alignmentRectInsets: NSEdgeInsets {
         dress == nil ? super.alignmentRectInsets : NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
     }

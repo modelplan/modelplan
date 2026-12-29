@@ -112,7 +112,7 @@ private typealias P = WindowDesign.Page
   private func addSystemText() {
     header.addSubview(systemLabel(detail.isEmpty ? heading : heading + "  " + detail, weight: .semibold))
     for (row, line) in zip(rows, lines) {
-      let color: NSColor = row.failure ? .systemRed : row.muted ? .secondaryLabelColor : .labelColor
+      let color: NSColor = row.muted ? .secondaryLabelColor : .labelColor
       let status = systemLabel(row.failure ? "? " + row.status : row.status, size: NSFont.smallSystemFontSize, color: color)
       status.toolTip = row.status
       let time = systemLabel(row.time, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
@@ -131,36 +131,33 @@ private typealias P = WindowDesign.Page
       }
     }
   }
-  /// Give each column enough width for the longest label.
-  private func placeSystemText() {
-    header.subviews.first?.frame = header.bounds
-    let designed = (history ? [D.historyTimeWidth, D.nameWidth] : [D.brandSize, 145, 104]).map { CGFloat($0) }
-    func longest(_ column: Int) -> CGFloat {
-      ceil(lines.compactMap { ($0.subviews[column] as? NSTextField)?.cell?.cellSize.width }.max() ?? 0)
+  /// Reserve the time column and let long names, methods and reasons grow downwards.
+  private var columnWidths: [CGFloat] {
+    let width = bounds.width > 0 ? bounds.width : 432
+    let fixed: [CGFloat] = history ? [64, 138, 0] : [16, 118, 94, 0, 58]
+    var widths = fixed
+    let remaining = width - fixed.reduce(0, +) - P.controlGap * CGFloat(fixed.count - 1)
+    widths[history ? 2 : 3] = max(1, remaining)
+    return widths
+  }
+
+  private func lineHeight(_ line: NSView, widths: [CGFloat]) -> CGFloat {
+    var height = rowHeight
+    for (view, width) in zip(line.subviews, widths) {
+      guard let field = view as? NSTextField, let cell = field.cell else { continue }
+      field.maximumNumberOfLines = 0
+      field.lineBreakMode = .byWordWrapping
+      cell.wraps = true
+      let box = NSRect(x: 0, y: 0, width: width, height: 10_000)
+      height = max(height, ceil(cell.cellSize(forBounds: box).height) + 8)
     }
-    let widths = designed.enumerated().map { max($0.element, longest($0.offset)) }
-    let time = history ? 0 : max(CGFloat(D.timeWidth), longest(widths.count + 1))
-    for line in lines {
-      var x: CGFloat = 0
-      let end = line.bounds.width
-      let height = NSFont.smallSystemFontSize + CGFloat(D.rowPad) / 2
-      let y = (line.bounds.height - height) / 2
-      for (view, width) in zip(line.subviews, widths) {
-        view.frame = view.frame(forAlignmentRect: NSRect(x: x, y: y, width: width, height: height))
-        x += width + CGFloat(P.controlGap)
-      }
-      let rest = line.subviews.dropFirst(widths.count)
-      if history {
-        rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - x), height: height)
-      } else {
-        rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - time - CGFloat(P.controlGap) - x), height: height)
-        rest.last?.frame = rest.last?.frame(forAlignmentRect: NSRect(x: end - time, y: y, width: time, height: height)) ?? .zero
-      }
-    }
+    return height
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
   public override var intrinsicContentSize: NSSize {
-    NSSize(width: NSView.noIntrinsicMetric, height: D.glassGap + 2 * D.glassPad + D.headerHeight + CGFloat(rows.count) * rowHeight
+    let widths = columnWidths
+    let height = lines.reduce(CGFloat.zero) { $0 + lineHeight($1, widths: widths) }
+    return NSSize(width: NSView.noIntrinsicMetric, height: D.glassGap + 2 * D.glassPad + D.headerHeight + height
         + (history ? D.glassPad : 0))
   }
   // The following group supplies the bottom margin. History has one more inset below the last row.
@@ -169,12 +166,21 @@ private typealias P = WindowDesign.Page
   public override func layout() {
     super.layout()
     header.frame = NSRect(x: glass.minX, y: glass.minY, width: glass.width, height: D.headerHeight)
+    header.subviews.first?.frame = header.bounds
+    let widths = columnWidths
     var y = header.frame.maxY
     for line in lines {
-      line.frame = NSRect(x: glass.minX, y: y, width: glass.width, height: rowHeight)
-      y += rowHeight
+      let height = lineHeight(line, widths: widths)
+      line.frame = NSRect(x: glass.minX, y: y, width: glass.width, height: height)
+      var x: CGFloat = 0
+      for (view, width) in zip(line.subviews, widths) {
+        let box = NSRect(x: 0, y: 0, width: width, height: 10_000)
+        let content = (view as? NSTextField)?.cell?.cellSize(forBounds: box).height ?? width
+        view.frame = NSRect(x: x, y: (height - ceil(content)) / 2, width: width, height: ceil(content))
+        x += width + P.controlGap
+      }
+      y += height
     }
-    placeSystemText()
   }
 }
 #endif

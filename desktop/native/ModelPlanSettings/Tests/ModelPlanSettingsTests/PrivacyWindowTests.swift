@@ -38,7 +38,7 @@ import XCTest
         consent.selectItem(at: 0); XCTAssertTrue(consent.sendAction(consent.action, to: consent.target))
         await controller.waitForPendingSave()
         XCTAssertTrue(editor.snapshot!.preferences.notifications.optedIn)
-        XCTAssertTrue(strings(controller.window!.contentView!).contains("System permission denied"))
+        XCTAssertTrue(strings(controller.window!.contentView!).contains(NotificationAuthorization.denied.settingsStatus.english))
         XCTAssertEqual(requests.last?.intent, .notificationConsentChanged(previous: false, enabled: true))
         controller.selectPane("privacy")
         let names = try XCTUnwrap(controller.choice(key: .projectNames))

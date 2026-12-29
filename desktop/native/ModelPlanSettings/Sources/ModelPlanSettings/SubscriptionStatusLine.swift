@@ -12,10 +12,12 @@ import AppKit
 
     private let reason: NSTextField
     private let links: [NSButton]
+    private let alignTrailing: Bool
     private var measuredWidth: CGFloat = 0
 
-    init(reason: NSTextField, links: [NSButton]) {
+    init(reason: NSTextField, links: [NSButton], alignTrailing: Bool = false) {
         self.reason = reason; self.links = links
+        self.alignTrailing = alignTrailing
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         for view in [reason as NSView] + (links as [NSView]) {
@@ -75,6 +77,7 @@ import AppKit
         let reasonWidth = min(natural, beside ? room : limit)
         let reasonFrame = NSRect(x: 0, y: 0, width: reasonWidth, height: reasonSize(width: reasonWidth).height)
         var x = beside ? reasonWidth + Self.spacing : 0
+        if alignTrailing && linksWidth <= limit { x = limit - linksWidth }
         var y = beside ? 0 : reasonFrame.maxY + Self.lineSpacing
         var frames: [NSRect] = []
         for (link, size) in zip(links, sizes) {

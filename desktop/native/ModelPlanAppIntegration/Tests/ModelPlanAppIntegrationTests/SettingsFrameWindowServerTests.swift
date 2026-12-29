@@ -341,11 +341,12 @@ import ModelPlanWire
         await host.present(origin: .userInitiated)
         XCTAssertTrue(first.isVisible, "unchanged inputs reopen the same window")
         XCTAssertEqual(first.frame.origin, chosen)
+        await host.present(paneID: "privacy")
         first.close()
 
         try await app.editor.commit(SettingsB21Edit.language(.english))
         let second = try await presentNewFrame()
-        XCTAssertEqual(second.title, "General")
+        XCTAssertEqual((second.contentView as? TEWindowFrame)?.selectedSection, "section-privacy")
         XCTAssertEqual(second.frame.origin, chosen)
 
         // A place on no display (it was unplugged) is not carried over.
@@ -439,7 +440,9 @@ extension SettingsFrameWindowServerTests {
         let links = [("privacy", "section-privacy"), ("subscriptions", "section-subs"), ("about", "section-about"),
                      ("diagnostics", "section-diag"), ("notifications", "section-notify"), ("dock", "section-widget"),
                      ("models", "section-appearance"), ("appearance", "section-appearance"), ("general", "section-general"),
-                     ("plugins", "section-subs")]
+                     ("plugins", "section-subs"), ("order", "section-subs"), ("updates", "section-general"),
+                     ("updateStatus", "section-general"), ("updateChannelSummary", "section-general"),
+                     ("exportDiagnosticsAbout", "section-diag"), ("feedback", "section-diag")]
         for (pane, section) in links {
             await host.present(paneID: pane, origin: .userInitiated)
             XCTAssertTrue(window.isVisible, pane)
@@ -609,6 +612,16 @@ extension SettingsFrameWindowServerTests {
         last.scrollToVisible(last.bounds)
         XCTAssertNotEqual(clip.bounds.origin, before)
         XCTAssertTrue(inSight(last, frame))
+        let details = try XCTUnwrap(find("subscriptions.details." + ids[8], in: last) as? NSButton)
+        let collapsedHeight = last.bounds.height
+        details.performClick(nil)
+        try await wait("the last row expands") {
+            frame.layoutSubtreeIfNeeded()
+            return (self.find("subscriptions.row." + ids[8], in: frame.bodyView)?.bounds.height ?? 0) > collapsedHeight
+        }
+        let expanded = try XCTUnwrap(find("subscriptions.row." + ids[8], in: frame.bodyView))
+        expanded.scrollToVisible(expanded.bounds)
+        XCTAssertTrue(inSight(expanded, frame))
     }
 
     func testSubscriptionLinkExpandsTheAccountAndRepeatSelectionKeepsDraftAndScroll() async throws {
@@ -634,6 +647,9 @@ extension SettingsFrameWindowServerTests {
         XCTAssertTrue(frame.bodyView.subviews.first === page)
         XCTAssertEqual(field.stringValue, "Draft")
         XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+        preview.show(paneID: "subscriptions")
+        XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+        XCTAssertEqual(field.stringValue, "Draft")
         preview.reveal("missing")
         XCTAssertEqual(frame.selectedSection, "section-subs")
         XCTAssertTrue(window.isVisible)
@@ -756,6 +772,36 @@ extension SettingsFrameWindowServerTests {
         XCTAssertEqual(window.title, "Appearance")
     }
 
+    func testTheDeckFollowsSystemAppearanceOnlyWhenSelected() async throws {
+        let app = try application()
+        await app.reload()
+        let editor = app.editor
+        try await editor.commit(TESurfaceEdit.appearance(.system))
+        var environment = editor.environment
+        environment.darkAppearance = false
+        editor.update(environment: environment)
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: editor, presence: presence)
+        defer { preview.hide() }
+        preview.show(paneID: "appearance")
+        let window = preview.hostWindow
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .silver)
+        environment.darkAppearance = true
+        environment.increaseContrast = true
+        environment.reduceMotion = true
+        editor.update(environment: environment)
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .black)
+        XCTAssertEqual(preview.selectedSection, "section-appearance")
+        try await editor.commit(TESurfaceEdit.appearance(.day))
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .silver)
+        try await editor.commit(TESurfaceEdit.appearance(.night))
+        environment.darkAppearance = false
+        editor.update(environment: environment)
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .black)
+        XCTAssertNil(window.appearance)
+        XCTAssertEqual(window.frame.size, NSSize(width: 640, height: 580))
+    }
+
     func testEveryPageOffersTheSameControlsAndWordsInLightAndDark() async throws {
         let app = try application()
         await app.reload()
@@ -775,6 +821,8 @@ extension SettingsFrameWindowServerTests {
             XCTAssertNil(preview.hostWindow.appearance)
             for pane in panes {
                 preview.show(paneID: pane)
+                XCTAssertEqual(preview.hostWindow.frame.size, NSSize(width: 640, height: 580), pane)
+                XCTAssertEqual(frame.navigationTable?.selectedRow, panes.firstIndex(of: pane), pane)
                 if pane == "subscriptions" {
                     try await wait("the rows are on the page") {
                         self.find("subscriptions.row." + ids[8], in: frame.bodyView) != nil
@@ -797,7 +845,7 @@ extension SettingsFrameWindowServerTests {
                             let box = view.convert(view.bounds, to: row)
                             XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), "\(id) \(part): \(box) in \(row.bounds)")
                         }
-                        XCTAssertLessThanOrEqual(row.convert(row.bounds, to: frame.bodyView).maxX, 432 + 8.5, id)
+                        XCTAssertLessThanOrEqual(row.convert(row.bounds, to: frame.bodyView).maxX, 432 + 20.5, id)
                         // A name that is pressed to edit it has a row name's ink, also once it reads differently.
                         let name = try XCTUnwrap(find("subscriptions.name." + id, in: row) as? NSButton, id)
                         for title in [name.title, "Renamed"] {

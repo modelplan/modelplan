@@ -467,7 +467,7 @@ enum SettingsWords {
                     return !editor.connections.isAvailable || (row.key != .detectedReaders && row.key != .optionalReaders)
                 }
                 // D87/D89: with the Subscriptions rows, visibility and order live in the rows, not in separate controls.
-                .filter { row in scopeConsentEntry == nil || (row.key != .visible && (usesTESettingsContent || row.key != .order)) }
+                .filter { row in scopeConsentEntry == nil || (row.key != .visible && row.key != .order) }
                 // D371: the alias field is a column of the subscription rows, so the separate alias block is gone.
                 .filter { row in scopeConsentEntry == nil || row.key != .alias }
                 // D371 / SET-9-29: a setting that is unavailable in this build is not listed (hiding from arbitrary

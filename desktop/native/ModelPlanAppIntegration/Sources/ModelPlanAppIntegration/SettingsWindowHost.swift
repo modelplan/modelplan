@@ -264,15 +264,17 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         guard current == request, canPresent() else { return }
         if opensNewWindow {
             var previousFrame: CGRect?
+            var previousSection: String?
             if let existing = framePreview, !existing.isCurrent(for: application.editor) {
                 previousFrame = existing.windowFrame
+                previousSection = existing.selectedSection
                 existing.hide() // The language or finish changed since it was built: show a fresh one.
                 framePreview = nil
             }
             if framePreview == nil {
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
                                                          consentEntry: scopeConsentEntry, cockpitPlugins: cockpitPlugins,
-                                                         replacing: previousFrame)
+                                                         replacing: previousFrame, restoring: previousSection)
                 framePreview?.onDeckLightChange = { [weak self] in self?.onDeckLightChange?() }
                 framePreview?.onSystemChange = { [weak self] in
                     guard let self else { return }

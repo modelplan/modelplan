@@ -52,13 +52,13 @@ public struct TESettingsGroup {
   }
 
   /// A full-width block such as the About identity or a diagnostics display.
-  public init(id: String, title: String = "", content: NSView, keyViews: (() -> [NSView])? = nil) {
+  public init(id: String, title: String = "", content: NSView, accessory: NSControl? = nil, keyViews: (() -> [NSView])? = nil) {
     self.id = id
     self.title = title
     self.content = content
     self.keyViews = keyViews
     compact = false
-    accessory = nil
+    self.accessory = accessory
     rows = []
   }
 }
@@ -127,12 +127,16 @@ public struct TESettingsGroup {
   }
 
   /// Changes the enabled state and note of one row without rebuilding its controls, so keyboard focus stays put.
-  public func update(row id: String, enabled: Bool, note: String? = nil) {
+  public func update(row id: String, enabled: Bool, note: String? = nil, noteStyle: TESettingsRow.NoteStyle? = nil) {
     var changed = false
     for g in groups.indices {
       for r in groups[g].rows.indices where groups[g].rows[r].id == id {
         if groups[g].rows[r].enabled != enabled { groups[g].rows[r].enabled = enabled; changed = true }
         if let note, groups[g].rows[r].note != note { groups[g].rows[r].note = note; changed = true }
+        if let noteStyle, groups[g].rows[r].noteStyle != noteStyle {
+          groups[g].rows[r].noteStyle = noteStyle
+          changed = true
+        }
       }
     }
     if changed {
@@ -252,6 +256,7 @@ public struct TESettingsGroup {
   /// Places one row and returns its height.
   private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat) -> CGFloat {
     let sizes: [NSSize] = row.controls.map { control in
+      if let value = control as? TEWindowValueText { return value.size(fitting: width * 0.6) }
       let size = control.intrinsicContentSize
       return NSSize(width: min(width, size.width), height: size.height)
     }

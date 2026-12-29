@@ -97,6 +97,7 @@ typealias WindowDesign = TEDesignParams.WindowFrame
     self.kind = kind
     self.change = change
     super.init(frame: .zero)
+    setAccessibilityElement(true)
     setAccessibilityRole(.radioGroup)
     setAccessibilityLabel(name)
     for (index, title) in labels.enumerated() {
@@ -122,7 +123,7 @@ typealias WindowDesign = TEDesignParams.WindowFrame
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
   public override var intrinsicContentSize: NSSize {
-    kind == .finish ? NSSize(width: 432, height: 90) : NSSize(width: 56 * buttons.count - 6, height: 66)
+    kind == .finish ? NSSize(width: 432, height: 90) : NSSize(width: 56 * CGFloat(buttons.count) - 6, height: 66)
   }
 
   public override func layout() {
@@ -212,6 +213,7 @@ typealias WindowDesign = TEDesignParams.WindowFrame
 }
 
 @MainActor private final class PictureButton: NSButton {
+  override var isFlipped: Bool { false }
   var move: ((Int) -> Void)?
   override func keyDown(with event: NSEvent) {
     switch event.keyCode {
@@ -230,11 +232,11 @@ typealias WindowDesign = TEDesignParams.WindowFrame
     if state == .on {
       let frame = image.size.width == 96 ? preview.insetBy(dx: -3, dy: -3) : preview.insetBy(dx: 1, dy: 1)
       let path = NSBezierPath(roundedRect: frame, xRadius: 9, yRadius: 9)
-      (NSColor(named: "ModelPlanOrange") ?? .controlAccentColor).setStroke()
+      NSColor.controlAccentColor.setStroke()
       path.lineWidth = 2
       path.stroke()
     }
-    let text = TEWindowDrawing.text(title, size: 12, weight: state == .on ? 600 : 500, color: .labelColor)
+    let text = TEWindowDrawing.text(title, size: 12, weight: state == .on ? 600 : 400, color: .labelColor)
     text.draw(at: NSPoint(x: bounds.midX - text.size().width / 2, y: 7))
     if window?.firstResponder === self {
       NSColor.keyboardFocusIndicatorColor.setStroke()

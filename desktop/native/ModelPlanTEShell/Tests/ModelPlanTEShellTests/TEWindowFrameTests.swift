@@ -54,6 +54,58 @@ final class TEWindowFrameTests: XCTestCase {
 
   /// No column of either table cuts its words off.
   @MainActor
+  func testPicturesExposeOneSelectionAndUseArrowsAndSpaceInBothLanguages() throws {
+    for (kind, labels) in [(SettingsPictures.Kind.finish, ["Follow System", "Silver", "Black"]),
+                           (.finish, ["跟随系统", "银", "黑"]),
+                           (.size, ["Small", "Medium", "Large"]), (.size, ["小", "中", "大"]),
+                           (.position, ["Left", "Right", "Floating"]), (.position, ["左", "右", "浮动"])] {
+      var choices: [Int] = []
+      let group = SettingsPictures(kind: kind, name: labels[0], labels: labels) { choices.append($0) }
+      group.frame.size = group.intrinsicContentSize
+      group.layoutSubtreeIfNeeded()
+      let buttons = group.subviews.compactMap { $0 as? NSButton }
+      XCTAssertEqual(group.accessibilityRole(), .radioGroup)
+      XCTAssertEqual(buttons.map { $0.accessibilityLabel() ?? "" }, labels)
+      XCTAssertTrue(buttons.allSatisfy { $0.accessibilityRole() == .radioButton })
+      if kind != .finish {
+        XCTAssertTrue(buttons.allSatisfy { $0.image?.size == NSSize(width: 50, height: 36) })
+        XCTAssertEqual(buttons[1].frame.minX - buttons[0].frame.maxX, 6)
+      }
+      func press(_ index: Int, _ code: UInt16) throws {
+        buttons[index].keyDown(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+          isARepeat: false, keyCode: code)))
+      }
+      try press(0, 124)
+      XCTAssertEqual(buttons.map(\.state), [.off, .on, .off])
+      XCTAssertTrue(group.focusView === buttons[1])
+      try press(1, 49)
+      try press(1, 123)
+      buttons[2].performClick(nil)
+      XCTAssertEqual(choices, [1, 1, 0, 2])
+      XCTAssertEqual(buttons.compactMap { $0.accessibilityValue() as? Int }, [0, 0, 1])
+    }
+  }
+
+  @MainActor
+  func testLongDiagnosticsReasonGrowsWithoutMovingTheTimeColumn() throws {
+    let reason = "The reader could not open the local file. Check the account and grant access in System Settings."
+    let table = TEWindowTable(heading: "2 subscriptions", rows: [
+      .init(name: "Codex", status: reason, time: "12:34", failure: true),
+      .init(name: "Claude Code", status: "OK", time: "12:35")
+    ], history: false, finish: .silver)
+    table.frame.size.width = 432
+    table.frame.size.height = table.intrinsicContentSize.height
+    table.layoutSubtreeIfNeeded()
+    let rows = table.subviews.dropFirst()
+    let first = try XCTUnwrap(rows.first)
+    let last = try XCTUnwrap(rows.last)
+    XCTAssertGreaterThan(first.frame.height, last.frame.height)
+    XCTAssertEqual(first.subviews.last?.frame.maxX, last.subviews.last?.frame.maxX)
+    XCTAssertEqual(first.frame.maxY, last.frame.minY)
+  }
+
+  @MainActor
   func testNoTableColumnCutsItsWordsOff() throws {
     func labels(_ view: NSView) -> [NSTextField] {
       view.subviews.flatMap { labels($0) } + [view as? NSTextField].compactMap { $0 }
@@ -90,9 +142,13 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertEqual(window.standardWindowButton(.zoomButton)?.isEnabled, false)
     let table = try XCTUnwrap(frame.navigationTable)
     XCTAssertEqual(table.numberOfRows, 8)
+    XCTAssertEqual(table.style, .sourceList)
+    XCTAssertFalse(table.allowsMultipleSelection)
+    XCTAssertFalse(table.allowsEmptySelection)
     XCTAssertTrue(window.initialFirstResponder === table)
 
     frame.layout()
+    XCTAssertEqual(frame.bodyView.enclosingScrollView?.superview?.frame.minX, 164)
     XCTAssertEqual(table.selectedRow, 0)
     frame.selectSection("section-about")
     frame.layout()
@@ -164,6 +220,11 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertTrue(inSight(), "the key that took the focus is scrolled to")
     frame.scrollBodyToTop()
     XCTAssertEqual(clip.bounds.minY, 0, accuracy: 0.5)
+    frame.setFrameSize(NSSize(width: 640, height: 330))
+    frame.layoutSubtreeIfNeeded()
+    XCTAssertLessThan(clip.bounds.height, 340)
+    XCTAssertEqual(frame.bodyView.bounds.height, 1200)
+    XCTAssertEqual(hint.isHidden, NSScroller.preferredScrollerStyle != .overlay)
   }
 
   @MainActor

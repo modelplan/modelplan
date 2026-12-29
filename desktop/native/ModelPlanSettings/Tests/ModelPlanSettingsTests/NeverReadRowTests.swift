@@ -222,8 +222,8 @@ import XCTest
         }
     }
 
-    /// The step that the last try needs stands first on the closed row, and every state word is whole at 11 points.
-    func testTheClosedRowOffersTheCausesStepBeforeTheRetry() throws {
+    /// A paused row with a sign-in problem offers that repair alone.
+    func testTheClosedHostedRowOffersOnlyTheCausesStep() throws {
         let view = SubscriptionRowsView(.init(
             model: model(paused("kiro", "Kiro", lastCause: "not_signed_in")), language: .english, mark: { _ in NSView() },
             toolName: { _ in .init("", "") }, lockedReason: { _ in .init("Unverified", "未验证") }, canMutate: true, canSave: true,
@@ -236,9 +236,11 @@ import XCTest
         defer { window.close() }
         view.layoutSubtreeIfNeeded()
         XCTAssertNil(find(view, "subscriptions.switchOff.kiro"), "the row is closed")
-        let own = try button(view, "subscriptions.causeFix.kiro"), retry = try button(view, "subscriptions.fix.kiro")
-        let ownFrame = own.convert(own.bounds, to: view), retryFrame = retry.convert(retry.bounds, to: view)
-        XCTAssertTrue(ownFrame.maxX <= retryFrame.minX + 1 || !ownFrame.intersects(retryFrame), "side by side or one under the other")
+        let own = try button(view, "subscriptions.causeFix.kiro")
+        XCTAssertEqual(own.title, "Sign in to kiro-cli")
+        XCTAssertNil(find(view, "subscriptions.fix.kiro"))
+        XCTAssertNil(find(view, "subscriptions.retry.kiro"))
+        XCTAssertTrue(view.bounds.contains(own.convert(own.bounds, to: view)))
         for part in ReaderCapability.allCases {
             let cell = try XCTUnwrap(find(view, "subscriptions.cap." + part.rawValue + ".kiro") as? NSStackView)
             let word = try XCTUnwrap(cell.arrangedSubviews.last as? NSTextField)

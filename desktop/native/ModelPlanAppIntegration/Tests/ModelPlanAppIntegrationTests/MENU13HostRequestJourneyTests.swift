@@ -51,6 +51,14 @@ import ModelPlanSettings
         try await editor.commit(SettingsB22Edit.notificationConsent(true))
         for _ in 0..<200 where notifications.requests == 0 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(notifications.requests, 1)
+        for _ in 0..<200 where editor.context.notificationAuthorization != .authorized { await Task.yield() }
+        XCTAssertEqual(editor.context.notificationAuthorization, .authorized)
+        notifications.state = .denied
+        app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        for _ in 0..<200 where editor.context.notificationAuthorization != .denied { await Task.yield() }
+        XCTAssertEqual(editor.context.notificationAuthorization, .denied)
+        XCTAssertEqual(editor.snapshot?.preferences.notifications.optedIn, true)
+        XCTAssertEqual(notifications.requests, 1)
         await app.composition.stop()
     }
 }

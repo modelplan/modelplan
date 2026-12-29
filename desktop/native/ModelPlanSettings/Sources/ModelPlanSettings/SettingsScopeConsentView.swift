@@ -729,8 +729,7 @@ import ModelPlanWire
                 line([keychainAllowButton()])
             }
         } else {
-            let diagnostics = button(.init("Request sanitized diagnostics", "获取脱敏诊断"), id: "scope.diagnostics", enabled: controller.canRequestDiagnostics) { [weak self] in await self?.controller.requestDiagnostics() }
-            line([inspect, diagnostics])
+            line([inspect])
             if let report = controller.diagnosticsPresentation { label(report, secondary: true) }
         }
         let installTitle: SettingsText = SettingsText("Install…", "安装…")

@@ -53,9 +53,10 @@ import ModelPlanTEWindowLayout
     /// Subscriptions here.
     static func section(for paneID: String) -> String? {
         switch paneID {
-        case "plugins": return "section-subs"
+        case "plugins", "order": return "section-subs"
         case "models": return "section-appearance"
-        case "updates": return "section-general"
+        case "updates", "update", "updateStatus", "updateChannel", "updateChannelSummary": return "section-general"
+        case "exportDiagnostics", "exportDiagnosticsAbout", "feedback": return "section-diag"
         default: return sections.first(where: { $0.value == paneID })?.key
         }
     }
@@ -86,10 +87,11 @@ import ModelPlanTEWindowLayout
 
     /// Where the window is now; a rebuilt preview takes over this place.
     var windowFrame: CGRect { window.frame }
+    var selectedSection: String? { frame.selectedSection }
 
     init(editor: SettingsEditor, presence: PulseDockPresence, consentEntry: ScopeConsentEntry? = nil,
          cockpitPlugins: CockpitPluginSettingsModel? = nil,
-         replacing previousFrame: CGRect? = nil,
+         replacing previousFrame: CGRect? = nil, restoring previousSection: String? = nil,
          windowForChecks: NSWindow? = nil,
          measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
@@ -115,7 +117,8 @@ import ModelPlanTEWindowLayout
         self.measureCache = measureCache
         frame.onSelectSection = { [weak self] id in self?.select(id) }
         status.onChange = { [weak self] in self?.showStatus() }
-        select("section-general")
+        if let previousSection { frame.selectSection(previousSection) }
+        select(frame.selectedSection ?? "section-general")
         window.center()
         // Restore the previous place only when its title bar can still be reached.
         let titleBar = CGRect(x: 0, y: window.frame.height - titleHeight, width: window.frame.width, height: titleHeight)
@@ -157,6 +160,7 @@ import ModelPlanTEWindowLayout
         guard window.isVisible, finish != frame.finish || nowEnglish != english else { return }
         let next = TEWindowFrame(surface: surface, finish: finish, navigationTitles: Self.names(english: nowEnglish))
         let selected = frame.selectedSection ?? "section-general"
+        let origin = frame.bodyView.enclosingScrollView?.contentView.bounds.origin
         english = nowEnglish
         frame = next
         next.install(in: window, title: nowEnglish ? "Settings" : "设置")
@@ -164,6 +168,11 @@ import ModelPlanTEWindowLayout
         next.selectSection(selected)
         selectedPage = nil
         select(selected)
+        if let origin, let scroll = next.bodyView.enclosingScrollView {
+            next.layoutSubtreeIfNeeded()
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
     }
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
@@ -310,9 +319,13 @@ import ModelPlanTEWindowLayout
         presence.apply()
         window.makeKeyAndOrderFront(nil)
         section?.shown()
-        if paneID == "updates" {
+        if let paneID, ["updates", "update", "updateStatus", "updateChannel", "updateChannelSummary"].contains(paneID) {
             frame.layoutSubtreeIfNeeded()
             section?.page.revealGroup("updates")
+        }
+        if let paneID, ["exportDiagnostics", "exportDiagnosticsAbout", "feedback"].contains(paneID) {
+            frame.layoutSubtreeIfNeeded()
+            section?.page.revealGroup("feedback")
         }
         showPluginRows()
         // The hosted rows settle their heights after this turn.

@@ -22,6 +22,9 @@ import AppKit
   public init(_ text: String, finish: TEWindowFrame.Finish) {
     self.text = text
     systemField = systemLabel(text, size: 12, color: .secondaryLabelColor)
+    systemField.maximumNumberOfLines = 0
+    systemField.lineBreakMode = .byWordWrapping
+    systemField.cell?.wraps = true
     systemField.alignment = .right
     super.init(frame: .zero)
     setAccessibilityRole(.staticText)
@@ -52,6 +55,13 @@ import AppKit
     super.setFrameSize(newSize)
     needsLayout = true
   }
+  func size(fitting width: CGFloat) -> NSSize {
+    let size = intrinsicContentSize
+    guard size.width > width, let cell = systemField.cell else { return size }
+    let wrapped = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000))
+    return NSSize(width: width, height: max(size.height, ceil(wrapped.height)))
+  }
+
   public override var intrinsicContentSize: NSSize {
     // The label's intrinsic size leaves out the inset it draws its words with.
     let size = systemField.intrinsicContentSize

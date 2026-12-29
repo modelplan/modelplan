@@ -165,6 +165,9 @@ import ModelPlanWire
         defer { other.close() }
         let elsewhere = try chord(in: other)
         XCTAssertTrue(section.capture(elsewhere) === elsewhere, "typing in another window is not swallowed")
+        var context = editor.context
+        context.updateState = .checking
+        editor.update(context: context)
         XCTAssertEqual(section.recording, .openCockpit)
         XCTAssertNil(section.capture(try chord(in: window)))
         try await waitUntil { editor.snapshot?.preferences.openShortcut.isUnassigned == false }
@@ -671,7 +674,8 @@ import ModelPlanWire
             let fields = table.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }
             XCTAssertEqual(fields.count, 5, file: file, line: line)
             for field in fields {
-                XCTAssertLessThanOrEqual(field.cell?.cellSize.width ?? .infinity, field.bounds.width + 0.5,
+                let box = NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000)
+                XCTAssertLessThanOrEqual(field.cell?.cellSize(forBounds: box).height ?? .infinity, field.bounds.height + 0.5,
                                          field.stringValue, file: file, line: line)
             }
         }
@@ -1042,7 +1046,9 @@ import ModelPlanWire
                 frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                 frame.layoutSubtreeIfNeeded()
                 section.page.layoutSubtreeIfNeeded()
-                XCTAssertEqual(frame.bodyView.convert(frame.bodyView.bounds, to: frame).minX + 8, 184, "the content column starts at 184")
+                let content = frame.bodyView.convert(frame.bodyView.bounds, to: frame)
+                XCTAssertEqual(content.minX, 164, "the sidebar includes the divider")
+                XCTAssertEqual(content.minX + 20, 184, "the content column starts at 184")
                 window.displayIfNeeded()
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 var bounds: NSRect { chrome.bounds }
@@ -1240,7 +1246,9 @@ import ModelPlanWire
                 let ids = ["subscriptions.alias.locked." + item.id, "subscriptions.name." + item.id]
                 let label = try XCTUnwrap(all(view).first { ids.contains($0.accessibilityIdentifier()) } as? NSControl, item.id)
                 XCTAssertEqual((label as? NSButton)?.title ?? label.stringValue, item.name.value(language))
-                XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1, "cut off: \(item.id)")
+                let box = NSRect(x: 0, y: 0, width: label.bounds.width, height: 10_000)
+                let needed = try XCTUnwrap(label.cell).cellSize(forBounds: box)
+                XCTAssertLessThanOrEqual(needed.height, label.bounds.height + 1, "cut off: \(item.id)")
                 if let notice = notices[item.id] {
                     let field = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + item.id } as? NSTextField)
                     XCTAssertEqual(field.stringValue, notice.value(language))

@@ -17,6 +17,7 @@ import ModelPlanTEShell
     private var languagePopup: NSPopUpButton?
     private var updatesRocker: SettingsSwitch?
     private var channelRocker: TEWindowRocker?
+    private weak var updateButton: NSButton?
     private var readouts: [ShortcutAction: TEWindowReadout] = [:]
     private var recordKeys: [ShortcutAction: NSButton] = [:]
     private(set) var recording: ShortcutAction?
@@ -56,9 +57,7 @@ import ModelPlanTEShell
         let capabilities = editor.context.capabilities
         let policy = editor.context.shortcutPolicy(preferences: p)
         let context = editor.context
-        let key = [p.language.rawValue, String(describing: context.updateState), context.availableUpdateVersion ?? "",
-                   context.updateCheckDateText(language: p.language, automatic: p.automaticUpdates),
-                   String(p.automaticUpdates), p.updateChannel.rawValue,
+        let key = [p.language.rawValue, String(context.updateState == .unavailable),
                    String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
                    String(capabilities.loginTranslocated), capabilities.loginFailureReason ?? "",
                    String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
@@ -67,6 +66,9 @@ import ModelPlanTEShell
         if key != structure {
             structure = key
             build(p, capabilities: capabilities, policy: policy)
+        } else if let updateButton {
+            let row = updateStatus(p, button: updateButton)
+            page.update(row: row.id, enabled: row.enabled, note: row.note, noteStyle: row.noteStyle)
         }
         sync(p)
     }
@@ -209,7 +211,7 @@ import ModelPlanTEShell
         }
     }
 
-    private func updateStatus(_ p: SettingsPreferences) -> TESettingsRow {
+    private func updateStatus(_ p: SettingsPreferences, button existing: NSButton? = nil) -> TESettingsRow {
         let t = text
         let context = editor.context
         let update = UpdateRow.make(state: context.updateState, version: context.availableUpdateVersion,
@@ -233,7 +235,12 @@ import ModelPlanTEShell
         if !checked.isEmpty && (update == .latest || update == .off || (update == .failed && !p.automaticUpdates)) {
             note += " · " + checked
         }
-        let button = TEWindowFrame.makeKey(title, style: .grey, finish: finish)
+        let button = existing ?? TEWindowFrame.makeKey(title, style: .grey, finish: finish)
+        updateButton = button
+        if button.title != title {
+            button.title = title
+            page.invalidateRowSizes()
+        }
         button.target = self
         button.action = #selector(checkForUpdates)
         button.setAccessibilityLabel(title == t("安装…", "Install…") ? t("安装新版本", "Install the new version") : title)

@@ -52,10 +52,13 @@ import ModelPlanTEShell
         manageKey.setAccessibilityIdentifier("subscriptions.connect")
         manageKey.target = self
         manageKey.action = #selector(openManager)
-        page.setGroups([
-            .init(id: "subscriptions", title: t("我的订阅", "MY SUBSCRIPTIONS"), rows: [], accessory: manageKey),
-        ] + (content.map { pane in [TESettingsGroup(id: "permissions", content: pane,
-                                                    keyViews: { [weak pane] in pane?.keyViews ?? [] })] } ?? []))
+        let title = t("我的订阅", "MY SUBSCRIPTIONS")
+        if let pane = content {
+            page.setGroups([.init(id: "subscriptions", title: title, content: pane, accessory: manageKey,
+                                  keyViews: { [weak pane] in pane?.keyViews ?? [] })])
+        } else {
+            page.setGroups([.init(id: "subscriptions", title: title, rows: [], accessory: manageKey)])
+        }
     }
 
     @objc private func openManager() { manage(nil) }
