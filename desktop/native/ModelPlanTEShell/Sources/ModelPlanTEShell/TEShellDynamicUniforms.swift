@@ -15,8 +15,10 @@ struct TEShellDynamicUniforms {
     let tierFinish = I.tierSilverOff + I.tierBlackOff + I.tierEdges + pointer
     let lenses = I.barEdges + I.keyLens + I.silverSeat + I.seatFalloff + I.orangeCore + I.orangeRamp
     let grooves = I.barGroove + I.barShade + I.dotGroove + I.dotShade + I.dotSlope
+    let silverGlow = I.silverWarm + I.silverOrange + I.silverGlow
+    let silverLens = I.silverLens + I.silverEdge + I.silverMiddle + I.silverStrength + I.silverLength
     let existing = glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish
-    return (existing + lenses + grooves).map(Float.init)
+    return (existing + lenses + grooves + silverGlow + silverLens).map(Float.init)
   }()
 
 

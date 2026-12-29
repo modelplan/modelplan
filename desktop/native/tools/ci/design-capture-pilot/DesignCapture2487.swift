@@ -1381,14 +1381,21 @@ extension G1SettingsJourneys {
         }
     }
 
-    /// The lamp colours in a 1x window image. A lit lamp has a near-white centre, and an orange one a red rim.
+    /// Sample the steady upper bar on page keys and the lens centre on round keys.
     private func edgeDrawnLamps(_ image: NSBitmapImageRep, _ window: NSWindow, _ mount: NativeDeckMount) -> [String: String] {
         var lamps: [String: String] = [:]
         for part in mount.surface.parts where part.id.hasPrefix("key-") && part.id.hasSuffix("-lamp") {
             let rect = mount.controls.convert(CGRect(x: part.rect.x, y: part.rect.y, width: part.rect.w, height: part.rect.h), to: nil)
-            let x = Int(rect.midX), y = Int(window.frame.height - rect.midY)
+            let page = part.id.hasPrefix("key-page-")
+            let yOffset: CGFloat = page ? 6 : 0
+            let x = Int(rect.midX), y = Int(window.frame.height - rect.midY + yOffset)
             func colour(_ dx: Int, _ dy: Int) -> NSColor? { image.colorAt(x: x + dx, y: y + dy)?.usingColorSpace(.deviceRGB) }
             guard let centre = colour(0, 0) else { continue }
+            if (page || part.id.hasPrefix("key-model-")) && centre.redComponent > 0.85 &&
+                centre.redComponent - centre.blueComponent > 0.25 {
+                lamps[part.id] = "orange"
+                continue
+            }
             let lit = min(centre.redComponent, centre.greenComponent, centre.blueComponent) > 0.87
             let red = [(-1, 0), (1, 0), (0, -1), (0, 1)].compactMap { colour($0.0, $0.1) }
                 .contains { $0.redComponent - $0.blueComponent > 0.2 }

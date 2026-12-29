@@ -199,9 +199,17 @@ public enum TEDesignParams {
       public static let cycles: Double = 3
       public static let peak: Double = 0.55
     }
-    public static let keyLens: [Double] = [1.87, 1.5, 0.39, 0.6]
+    public static let keyLens: [Double] = [1, 1.5, 1.4, 0.6]
+    public static let silverWarm: [Double] = [255, 160, 120, 0.4]
+    public static let silverOrange: [Double] = [255, 102, 64, 0.62]
+    public static let silverGlow: [Double] = [2.4, 1.1, 2.4, 2]
+    public static let silverLens: [Double] = [255, 116, 72, 0.3]
+    public static let silverEdge: [Double] = [254, 94, 56, 0.7]
+    public static let silverMiddle: [Double] = [255, 180, 136, 0.68]
+    public static let silverStrength: [Double] = [1, 0.7, 0.45, 0.9]
+    public static let silverLength: [Double] = [0.1, 0.9, 0, 0]
     public static let silverSeat: [Double] = [54, 54, 54, 0.39]
-    public static let seatFalloff: [Double] = [0.51, 0.78, 1.56, 0.84]
+    public static let seatFalloff: [Double] = [0.51, 0.78, 1.56, 0]
     public static let orangeCore: [Double] = [0.1, 0.16, 1.6, 1]
     public static let orangeRamp: [Double] = [255, 244, 236, 0.22, 255, 154, 124, 0.46, 232, 99, 76, 0.78, 201, 80, 60, 1]
     public static let barGroove: [Double] = [1.24, 0.64, 0.72, 1.13]

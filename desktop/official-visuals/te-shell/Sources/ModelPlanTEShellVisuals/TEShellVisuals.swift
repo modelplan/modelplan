@@ -663,6 +663,8 @@ struct TELampInk {
   float4 pointerInk;
   float4 barEdges, keyLens, silverSeat, seatFalloff, orangeCore, orangeRamp[4];
   float4 barGroove, barShade, dotGroove, dotShade, dotSlope;
+  float4 silverWarm, silverOrange, silverGlow;
+  float4 silverLens, silverEdge, silverMiddle, silverStrength, silverLength;
 };
 
 static float sampleProfile(float r, constant float* radii, constant float* coverage) {
@@ -687,8 +689,24 @@ static float3 orangeLens(constant TELampInk& I, float t) {
   return mix3(lens, last.rgb / 255., saturate((t - edge) / (last.w - edge)));
 }
 
+static float3 silverKeyLamp(thread Ctx& C, constant TELampInk& I, float3 cap, float d,
+                            float radius, float strength) {
+  float u = max(0., d - radius);
+  float4 glow = I.silverGlow;
+  float envelope = 1. - smoothstep(0., 1., (u - glow.z) / glow.w);
+  float2 falloff = u / glow.xy;
+  float2 light = exp(-falloff * falloff) * envelope;
+  float3 q = mix3(cap, I.silverWarm.rgb / 255., I.silverWarm.w * light.x);
+  q = mix3(q, I.silverOrange.rgb / 255., I.silverOrange.w * light.y);
+  float edge = smoothstep(0., 1., (d / radius - I.silverLens.w) / I.silverEdge.w);
+  float3 lens = mix3(I.silverLens.rgb, I.silverEdge.rgb, edge);
+  float middle = d / (I.silverMiddle.w * radius);
+  lens = mix3(lens, I.silverMiddle.rgb, strength * exp(-middle * middle));
+  return mix3(q, lens / 255., cover89(C, radius - d));
+}
+
 static float3 orangeLamp(thread Ctx& C, constant TELampInk& I, float3 cap, float2 local,
-                         float radius, float width, bool seat, bool silverBar) {
+                         float radius, float width, bool seat) {
   float d = length(local);
   float r = d + I.radii[0].x - radius;
   r += sampleProfile(r, (constant float*)I.rasterKnots, (constant float*)I.orangeRaster);
@@ -706,7 +724,6 @@ static float3 orangeLamp(thread Ctx& C, constant TELampInk& I, float3 cap, float
   float4 core = I.orangeCore;
   float t = length(local / float2(radius * width, radius) + core.xy) / core.z;
   t -= I.coreRaster.x * (1. - smoothstep(I.coreRaster.y, I.coreRaster.z, t));
-  if (silverBar) t = min(t, I.seatFalloff.w);
   return mix3(q, orangeLens(I, t), cover89(C, radius - I.coreRaster.w - d));
 }
 
@@ -714,7 +731,8 @@ static float2 barLocal(float2 p, float2 edges, float radius) {
   return float2(p.x, p.y - clamp(p.y, edges.x + radius, edges.y - radius));
 }
 
-static float3 pageBar(thread Ctx& C, constant TELampInk& I, float3 cap, float2 p, float2 edges, float level) {
+static float3 pageBar(thread Ctx& C, constant TELampInk& I, float3 cap, float2 p,
+                      float2 edges, float level, bool split) {
   float4 groove = I.barGroove, shade = I.barShade;
   float2 inset = barLocal(p, edges, groove.x);
   float d = length(inset);
@@ -723,8 +741,16 @@ static float3 pageBar(thread Ctx& C, constant TELampInk& I, float3 cap, float2 p
                          - shade.w * smoothstep(0., groove.x, inset.y);
   float depth = k * cover89(C, groove.x - d) * (1. - smoothstep(groove.y, groove.y + groove.z, d)) * slope;
   float radius = uNight ? I.keyLens.y : I.keyLens.x;
-  float width = uNight ? I.keyLens.w : I.keyLens.z;
-  float3 lit = orangeLamp(C, I, cap, barLocal(p, edges, radius), radius, width, !uNight, !uNight);
+  float2 local = barLocal(p, edges, radius);
+  float3 lit;
+  if (uNight) {
+    lit = orangeLamp(C, I, cap, local, radius, I.keyLens.w, false);
+  } else {
+    float g = abs(p.y - (edges.x + edges.y) * .5) / ((edges.y - edges.x) * .5);
+    float taper = smoothstep(0., 1., (g - I.silverLength.x) / I.silverLength.y);
+    float part = split ? I.silverStrength.y : I.silverStrength.x;
+    lit = silverKeyLamp(C, I, cap, length(local), radius, part * (1. - I.silverStrength.w * taper));
+  }
   return mix3(cap * (1. - depth), lit, level);
 }
 
@@ -752,8 +778,12 @@ static float4 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
       float upper = light.x > 0. ? 1. : light.z;
       float3 cap = rgb;
       float3 bar = cap;
-      if (style == 5) bar = pageBar(C, I, cap, local, edges.zw, geometry.z);
-      bar = pageBar(C, I, bar, local, style == 5 ? edges.xy : edges.xw, upper);
+      if (style == 5) {
+        float lower = geometry.z;
+        if (!uNight) lower *= smoothstep(edges.y, edges.z, local.y);
+        bar = pageBar(C, I, cap, local, edges.zw, lower, true);
+      }
+      bar = pageBar(C, I, bar, local, style == 5 ? edges.xy : edges.xw, upper, style == 5);
       rgb = mix3(cap, bar, light.w);
       continue;
     }
@@ -764,10 +794,11 @@ static float4 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     float3 original = rgb;
     if (O.flags.x >= 0. && light.x < 1.5) {
       bool tier = style == 4;
-      bool silver = !uNight && (tier || style == 3);
       if (light.x > 0.) {
-        float radius = tier ? geometry.z : (silver ? I.keyLens.x : I.keyLens.y);
-        float3 lit = orangeLamp(C, I, original, local, radius, I.orangeCore.w, silver, false);
+        float radius = tier ? geometry.z : I.keyLens.y;
+        float3 lit = !uNight && style == 3
+          ? silverKeyLamp(C, I, original, length(local), I.keyLens.z, I.silverStrength.z)
+          : orangeLamp(C, I, original, local, radius, I.orangeCore.w, tier && !uNight);
         rgb = mix3(original, lit, light.w);
         continue;
       }

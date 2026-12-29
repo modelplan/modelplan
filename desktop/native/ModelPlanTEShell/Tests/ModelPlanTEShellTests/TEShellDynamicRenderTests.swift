@@ -80,12 +80,13 @@ final class TEShellDynamicRenderTests: XCTestCase {
       let after = try draw()
       animator.setLamps(lamps, models3D: true)
       let full = try draw()
-      // The device pixel just left of the axis samples the pale core at DPR 2.
+      // The device pixel just left of the axis samples the middle of the lens at DPR 2.
       func sample(_ image: TEShellImage, _ y: Int) -> [Int] {
         let p = image.pixel(128 + 681 - 1, 128 + 2 * (420 + y))
         return [Int(p.r), Int(p.g), Int(p.b)]
       }
-      XCTAssertEqual(sample(start, 13), [255, 244, 236])
+      if theme == "black" { XCTAssertEqual(sample(start, 13), [255, 244, 236]) }
+      else { XCTAssertGreaterThan(sample(start, 13)[0] - sample(start, 13)[2], 100) }
       XCTAssertEqual(sample(peak, 13), sample(start, 13))
       XCTAssertEqual(sample(full, 26), sample(start, 13))
       XCTAssertNotEqual(sample(full, 20), sample(full, 26), "two-point break")
@@ -100,6 +101,95 @@ final class TEShellDynamicRenderTests: XCTestCase {
         }
       }
     }
+  }
+
+  func testD995SilverKeyLampsMatchTheApprovedLightAtOneAndTwoSamplesPerPoint() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    let scene = try TEShellScene.bundled("silver")
+    for scale in [1, 2] {
+      let dpr = Double(scale)
+      let clock = TEManualClock()
+      let animator = TEShellAnimator(clock: clock)
+      let cap = try renderer.render(scene, dpr: dpr)
+      let ids = ["key-page-quota-lamp", "key-model-1-lamp", "key-page-models-lamp"]
+      func draw(_ state: HardwareLampState, steady: Bool? = nil) throws -> TEShellImage {
+        animator.setHardwareLamps(ids.map {
+          HardwareLamp(partId: $0, state: state, breathing: $0 == ids[2] ? steady : nil)
+        }, disabled: [])
+        return try renderer.render(scene, dpr: dpr, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+      }
+      let off = try draw(.off)
+      let flat = try draw(.orange)
+      clock.advance(1200)
+      let peak = try draw(.orange)
+      let full = try draw(.orange, steady: false)
+      func check(_ image: TEShellImage, axis: Double, top: Int, rows: Range<Int>, level: Double) {
+        var greatestError = 0.0
+        for row in (rows.lowerBound * scale)..<(rows.upperBound * scale) {
+          for col in (Int(axis - 7) * scale)..<((Int(axis) + 8) * scale) {
+            let x = (Double(col) + 0.5) / dpr - axis
+            let y = (Double(row) + 0.5) / dpr
+            func rgb(_ image: TEShellImage) -> SIMD3<Double> {
+              let p = image.pixel(col + 64 * scale, row + (top + 64) * scale)
+              return SIMD3(Double(p.r), Double(p.g), Double(p.b))
+            }
+            let expected = silverReference(cap: rgb(cap), groove: rgb(off), x: x, y: y,
+                                           dpr: dpr, lower: level, dot: top == 468, split: axis == 340.5)
+            let error = rgb(image) - expected
+            for channel in 0..<3 { greatestError = max(greatestError, abs(error[channel])) }
+          }
+        }
+        XCTAssertLessThanOrEqual(greatestError, 2, "axis \(axis), scale \(scale), lower \(level)")
+      }
+      check(flat, axis: 88.5, top: 420, rows: 2..<38, level: 0)
+      check(flat, axis: 88.5, top: 468, rows: 2..<14, level: 0)
+      check(flat, axis: 340.5, top: 420, rows: 2..<38, level: 0)
+      check(peak, axis: 340.5, top: 420, rows: 2..<38, level: 0.55)
+      check(full, axis: 340.5, top: 420, rows: 2..<38, level: 1)
+    }
+  }
+
+  // Work in encoded byte values. The separately rendered off frame supplies the groove.
+  private func silverReference(cap: SIMD3<Double>, groove: SIMD3<Double>, x: Double, y: Double,
+                               dpr: Double, lower: Double, dot: Bool, split: Bool) -> SIMD3<Double> {
+    typealias I = TEDesignParams.LampInk
+    func smooth(_ value: Double) -> Double {
+      let t = min(1, max(0, value))
+      return t * t * (3 - 2 * t)
+    }
+    func mix(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ weight: Double) -> SIMD3<Double> {
+      a + (b - a) * weight
+    }
+    func rgb(_ ink: [Double]) -> SIMD3<Double> { SIMD3(ink[0], ink[1], ink[2]) }
+    func lit(_ base: SIMD3<Double>, _ distance: Double, _ radius: Double, _ strength: Double) -> SIMD3<Double> {
+      let u = max(0, distance - radius)
+      let glow = I.silverGlow
+      let envelope = 1 - smooth((u - glow[2]) / glow[3])
+      let warm = I.silverWarm[3] * exp(-pow(u / glow[0], 2)) * envelope
+      let orange = I.silverOrange[3] * exp(-pow(u / glow[1], 2)) * envelope
+      let q = mix(mix(base, rgb(I.silverWarm), warm), rgb(I.silverOrange), orange)
+      let edge = smooth((distance / radius - I.silverLens[3]) / I.silverEdge[3])
+      let lens = mix(rgb(I.silverLens), rgb(I.silverEdge), edge)
+      let middle = strength * exp(-pow(distance / (I.silverMiddle[3] * radius), 2))
+      let coverage = min(1, max(0, 0.5 + dpr * (radius - distance)))
+      return mix(q, mix(lens, rgb(I.silverMiddle), middle), coverage)
+    }
+    if dot { return lit(cap, hypot(x, y - I.dotY), I.keyLens[2], I.silverStrength[2]) }
+    func bar(_ base: SIMD3<Double>, _ top: Double, _ bottom: Double) -> SIMD3<Double> {
+      let radius = I.keyLens[0]
+      let nearest = min(bottom - radius, max(top + radius, y))
+      let g = abs(2 * y - top - bottom) / (bottom - top)
+      let taper = smooth((g - I.silverLength[0]) / I.silverLength[1])
+      let part = I.silverStrength[split ? 1 : 0]
+      return lit(base, hypot(x, y - nearest), radius, part * (1 - I.silverStrength[3] * taper))
+    }
+    let edges = I.barEdges
+    if !split { return bar(cap, edges[0], edges[3]) }
+    let weight = lower * smooth((y - edges[1]) / (edges[2] - edges[1]))
+    let base = y < edges[1] ? cap : mix(groove, bar(cap, edges[2], edges[3]), weight)
+    return bar(base, edges[0], edges[1])
   }
 
   func testIdleDeckKeepsTheNeedleAtNoonWithoutATier() throws {
