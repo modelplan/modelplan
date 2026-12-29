@@ -19,10 +19,6 @@ public enum ProductionEdition: String, Sendable {
 /// Official material stays external; missing official input never silently becomes community.
 @MainActor public enum ProductionDockFactory {
     public enum WiringError: Error { case missingAppearance }
-    /// Archived Rocket renderers for fixture and visual-reference tooling.
-    public static func appearance(for edition: ProductionEdition) -> StaticDockPreviewHost.Appearance? {
-        edition == .official ? T2ProductionAppearance().apply : nil
-    }
     public static func community(createsNativePanels: Bool = true,
                                  nativeEnvironment: (@MainActor () -> DockEdgeEnvironment)? = nil,
                                  elapsedClock: (() -> TimeInterval)? = nil,
@@ -33,11 +29,11 @@ public enum ProductionEdition: String, Sendable {
             prepareDetachedAlternateAppearances: true, sliverParameters: .widgetStrip, nativeEnvironment: nativeEnvironment,
             elapsedClock: elapsedClock, edgeScheduling: edgeScheduling, purpose: .production, usesTEWidget: true)
     }
-
-    public static func rocketReference(createsNativePanels: Bool = false,
+    /// The pinned Mac gallery compares these offscreen fixtures with its original baselines.
+    @_spi(DockResourceChecks) public static func rocketReference(createsNativePanels: Bool = false,
                                        nativeEnvironment: (@MainActor () -> DockEdgeEnvironment)? = nil,
                                        currentDate: @escaping @MainActor () -> Date = { Date() }) -> StaticDockPreviewHost {
-        let host = StaticDockPreviewHost(appearance: appearance(for: .official), currentDate: currentDate,
+        let host = StaticDockPreviewHost(appearance: T2ProductionAppearance().apply, currentDate: currentDate,
             createsNativePanels: createsNativePanels, prepareDetachedAlternateAppearances: true,
             nativeEnvironment: nativeEnvironment, purpose: .selfTest)
         do { host.installWorkingEffects(pool: EffectResourcePool(), provider: try T2FlameFrameProvider.bundled()) }

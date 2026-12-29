@@ -678,9 +678,11 @@ static float3 rampColor(float distance, float4 a, float4 b, float4 c) {
   return mix3(color, c.rgb, clamp((distance - b.w) / (c.w - b.w), 0., 1.)) / 255.;
 }
 
-static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverlay& O, constant TELampInk& I) {
+// A negative count asks for the same lamp on transparent paper for the compact AppKit surfaces.
+static float4 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverlay& O, constant TELampInk& I) {
   float3 rgb = base.rgb;
-  for (uint i = 0; i < uint(O.flags.x); ++i) {
+  float coverage = O.flags.x < 0. ? 0. : base.a;
+  for (uint i = 0; i < uint(abs(O.flags.x)); ++i) {
     float4 geometry = O.lamps[i * 2], light = O.lamps[i * 2 + 1];
     float2 local = p - geometry.xy;
     float distance = length(local) - geometry.z;
@@ -700,6 +702,7 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
         constant TELampGlowInk& layer = I.glow[lane];
         float strength = sampleProfile(r, (constant float*)I.radii, (constant float*)layer.coverage) * layer.color.a * light.z;
         rgb = mix3(rgb, layer.color.rgb * (base.a / 255.), strength);
+        coverage = mix(coverage, 1., strength);
       }
     }
     float3 lens;
@@ -724,6 +727,7 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
       }
       float lowerEdge = max(0., cover89(C, geometry.z - length(local - float2(0., edge.x))) - center);
       rgb = mix3(rgb, float3(base.a), lowerEdge * edge.y);
+      coverage = mix(coverage, 1., lowerEdge * edge.y);
     } else if (style == 4) {
       bool orange = light.x < 1.5;
       float4 highlight = I.tierLitGeometry[orange ? 0 : 1];
@@ -747,6 +751,7 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
       }
     }
     rgb = mix3(original, mix3(rgb, lens * base.a, center), light.w);
+    coverage = mix(coverage, 1., center);
   }
   if (O.flags.z != 0.) {
     float angle = uKnob.z;
@@ -768,7 +773,7 @@ static float3 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     float3 ink = (O.flags.y < 0. ? float3(255., 241., 222.) : float3(65., 66., 68.)) / 255.;
     rgb = mix3(rgb, ink * base.a, coverage);
   }
-  return rgb;
+  return float4(rgb, O.flags.x < 0. ? coverage : base.a);
 }
 
 fragment float4 teShellFragment(TEVertexOut in [[stage_in]], constant TEUniforms& U [[buffer(0)]],
@@ -779,9 +784,10 @@ fragment float4 teShellFragment(TEVertexOut in [[stage_in]], constant TEUniforms
   C.glFrag = float2(in.position.x, heightPx - in.position.y);
   float2 fc = float2(C.glFrag.x, heightPx - C.glFrag.y) / uDpr;
   float2 p = fc - uOrigin;
+  if (O.flags.x < 0.) return controlInk(C, p, float4(0., 0., 0., 1.), O, lamps);
   float4 base = recorderScene(C, p);
   if (base.a == 0. || all(O.flags.xyz == 0.)) return base;
-  return float4(controlInk(C, p, base, O, lamps), base.a);
+  return controlInk(C, p, base, O, lamps);
 }
 """#
 }
