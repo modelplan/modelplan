@@ -75,6 +75,12 @@ export function headlessLoss(job) {
     !job.steps.some((step) => step.conclusion === "failure");
 }
 
+// #4149: no owner Mac took the leg, and the sweep (start-publisher.mjs) or a person released it: it measured nothing.
+export function headlessReleased(job) {
+  return job.name === POLICY.legs.find((l) => l.key === "native-headless").job && job.conclusion === "cancelled" &&
+    !job.runner_id && !job.runner_name && !job.steps?.length && !!job.labels?.includes("modelplan-mac-nongui");
+}
+
 // A cancelled workflow can also be a deliberate stop. Only retry its sole gap
 // when GitHub recorded the runner disconnecting or shutting down.
 export async function interruptedHeadless(gh, run, jobs) {

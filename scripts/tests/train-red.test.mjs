@@ -325,7 +325,7 @@ test("#4149: a lost owner Mac leaves one ordinary retry for the first hosted tes
     ...attemptJobs(R1, n, failed ? { [key]: STEP } : {}).find((j) => j.name === name),
     run_id: 41, labels: ["macos-latest"], runner_name: "GitHub Actions 1", runner_group_name: "GitHub Actions",
   });
-  for (const first of ["lost", "shutdown", "failed", "failed then cancelled", "another leg failed"]) {
+  for (const first of ["lost", "shutdown", "released", "failed", "failed then cancelled", "another leg failed"]) {
     for (const repeats of [false, true]) {
       const ownerFailed = first.startsWith("failed");
       const otherFailed = first === "another leg failed";
@@ -334,6 +334,7 @@ test("#4149: a lost owner Mac leaves one ordinary retry for the first hosted tes
       const owner = firstJobs.find((j) => j.name === name);
       owner.conclusion = first === "shutdown" || first === "failed then cancelled" ? "cancelled" : "failure";
       if (!ownerFailed) owner.steps[1].conclusion = "cancelled";
+      if (first === "released") Object.assign(owner, { conclusion: "cancelled", steps: [], runner_id: 0, runner_name: "", runner_group_name: "" });
       const w = world({ runs: [trainRun(41, R1, 2)], jobs: { "41#1": firstJobs, "41#2": [hosted(2, true)] },
         commitPulls: { [R1]: [merged(12, R1, "headless-regression")] } });
       const input = { gh: w.gh, tools: tools([R1, G]), incidentOn: true, revertOn: false,

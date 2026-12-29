@@ -31,7 +31,7 @@ import { client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 import { replacementFor } from "./fallback.mjs";
-import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs, interruptedHeadless, headlessLoss } from "./train.mjs";
+import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs, interruptedHeadless, headlessLoss, headlessReleased } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -295,7 +295,7 @@ async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
       const rerun = current.map((j) => previous.get(j.name)).filter(Boolean);
       if (rerun.some((j) => j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
           && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))) && !headlessLoss(j))) return false;
-      if (rerun.some(headlessLoss)) {
+      if (rerun.some((j) => headlessLoss(j) || headlessReleased(j))) {
         if ([...previous.values()].some((j) => j.steps?.some((step) => step.conclusion === "failure"))) return false;
       } else {
         const notes = await capacityNotes(gh, rerun, trainUnstarted);
