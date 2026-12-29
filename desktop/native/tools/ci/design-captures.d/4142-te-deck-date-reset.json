@@ -1,0 +1,34 @@
+{
+  "id": "4142-te-deck-date-reset",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4142DateReset",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-date-reset-today-silver-en-US.png",
+    "deck-date-reset-today-silver-zh-CN.png",
+    "deck-date-reset-today-black-en-US.png",
+    "deck-date-reset-today-black-zh-CN.png",
+    "deck-date-reset-tomorrow-silver-en-US.png",
+    "deck-date-reset-tomorrow-silver-zh-CN.png",
+    "deck-date-reset-tomorrow-black-en-US.png",
+    "deck-date-reset-tomorrow-black-zh-CN.png",
+    "alerts-date-reset-today-silver-en-US.png",
+    "alerts-date-reset-today-silver-zh-CN.png",
+    "alerts-date-reset-today-black-en-US.png",
+    "alerts-date-reset-today-black-zh-CN.png"
+  ],
+  "verifier": null
+}

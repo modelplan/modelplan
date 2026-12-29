@@ -143,7 +143,8 @@ export const nothingReadable = (rows: readonly QuotaRow[]) =>
 export function tapeNeighbours(events: readonly QuotaEvent[], now: number, offset: number) {
   const at = now + offset;
   const first = firstQuotaEvent(events);
-  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next: offset ? events.find(event => event.at > at) : first,
+  const next = offset || events[0]?.at === now ? events.find(event => event.at > at) : first;
+  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next,
     previous: at === first?.at ? undefined : events.filter(event => event.at < at).at(-1) };
 }
 
@@ -164,8 +165,12 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
   // #3206: beside the headline only the expiry notice still counts.
   const notice = headline && !found?.showWithAvailable ? undefined : found;
   const named = notice?.showWithAvailable && (!!selected || rows.some(row => row.display.readingUsable && !old.includes(row)));
-  const event = offset ? current : unreadable ? undefined : !notice ? next : notice.showWithAvailable ? expiryLead(events, now) :
-    next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
+  // A day at the left edge is a marker for today. Only a quota change can displace it at rest.
+  const lead = !offset && current?.dateOnly && current.kind === 'announced'
+    ? firstQuotaEvent(events.filter(event => event.kind === 'forecast' || event.kind === 'restore' || event.kind === 'overage')) ?? current
+    : next;
+  const event = offset ? current : unreadable ? undefined : !notice ? lead : notice.showWithAvailable ? expiryLead(events, now) :
+    lead?.kind === 'forecast' || lead?.kind === 'overage' ? lead : undefined;
   const unavailable = rows.every(row => row.display.readingUsable && !row.display.available);
   return { current, next, unreadable, old, headline, notice, named, event, unavailable };
 }

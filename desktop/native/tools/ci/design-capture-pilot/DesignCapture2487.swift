@@ -77,6 +77,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
+    func testHostedDesignCapture4142DateReset() async throws { try await edgeCaptures("date-reset") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
     func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
@@ -108,7 +109,11 @@ extension G1SettingsJourneys {
             let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "month-strip" {
+                if area == "date-reset" {
+                    for variant in ["date-reset-today", "date-reset-tomorrow"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "month-strip" {
                     for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -550,7 +555,8 @@ extension G1SettingsJourneys {
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
                   visit: (@MainActor (CockpitWindowController, CockpitShellSession) async throws -> Void)? = nil) async throws -> [[String: Any]] {
-        let now = Date()
+        let dateReset = area.hasPrefix("date-reset-")
+        let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
@@ -587,11 +593,26 @@ extension G1SettingsJourneys {
             let page = owner.makePage(context: context, verified: bundle)
             page.verificationIgnoreDesktopOcclusion = true
             page.verificationApplicationActive = { true }
+            #if MODELPLAN_TEST_ONLY_SPI
+            if dateReset {
+                // Use the same fixed clock for the host's ticks and the page's first display.
+                let milliseconds = UInt64(now.timeIntervalSince1970 * 1000)
+                page.verificationNoWindowClock = { milliseconds }
+                page.prewarm()
+                let web = try XCTUnwrap(page.verificationWebView)
+                web.configuration.userContentController.addUserScript(WKUserScript(
+                    source: "Date.now = () => \(milliseconds)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                web.load(URLRequest(url: page.pageURL))
+            }
+            #endif
             return page
         }
         owner.coordinator = coordinator
         coordinator.updateAppearance(owner.appearance)
-        if area.hasPrefix("30d-") {
+        if dateReset {
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(.sevenDays)
+        } else if area.hasPrefix("30d-") {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.thirtyDays)
         }
@@ -646,6 +667,34 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
+        case "date-reset-today", "date-reset-tomorrow":
+            let today = area == "date-reset-today"
+            try await waitDOM("""
+                (() => {
+                  const tape = document.querySelector('[data-role=quota-tape][data-range="7d"]');
+                  const mark = tape?.querySelector('.te-tape-announced');
+                  if (!mark || !tape.querySelector('.te-tape-empty-rail') ||
+                      !document.querySelector('[data-role=te-all][aria-pressed=true]') ||
+                      !document.querySelector('[data-role=deck-run-out]')?.textContent.includes('16:00')) return false;
+                  const lane = mark.closest('.te-tape-lane');
+                  const box = mark.getBoundingClientRect(), bounds = lane.getBoundingClientRect();
+                  const label = lane.querySelector('span').getBoundingClientRect();
+                  const line = tape.querySelector('.te-tape-now').getBoundingClientRect();
+                  const day = new Date(Number(mark.dataset.tapeEvent));
+                  return day.getDate() === \(today ? 30 : 31) &&
+                    box.left >= Math.max(line.right, label.right) && box.right <= bounds.right &&
+                    box.top >= bounds.top && box.bottom <= bounds.bottom &&
+                    document.querySelector('[data-act=tape-previous]')?.disabled === true &&
+                    document.querySelector('[data-act=tape-next]')?.disabled === false;
+                })()
+                """)
+            images.append(try await image("deck-" + area))
+            if today {
+                try await press("key-alert")
+                let date = locale == "en-US" ? "~Dec 30" : "约 12月30日"
+                try await waitDOM("document.querySelector('[data-role=te-reminder-list]')?.textContent.includes('\(date)')")
+                images.append(try await image("alerts-date-reset-today"))
+            }
         case "quota-counted-used":
             try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
             try await waitDOM("!!document.querySelector('.te-home-usage-value .te-used-percent') && !!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")

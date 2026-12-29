@@ -228,7 +228,25 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
+  if (scenario === 'date-reset-today' || scenario === 'date-reset-tomorrow') {
+    // #4142: 10:00 local. The announced day runs from 16:00 to 16:00 across local midnight.
+    const start = scenario === 'date-reset-today' ? -18 * 60 : 6 * 60;
+    const reset = {
+      ...resetEvent('announced', at(start)), publishedAt: at(-5), expiresAt: at(3 * 1440),
+      schedule: { precision: 'date', from: at(start), through: at(start + 1440) },
+    };
+    const plans = [
+      sub('codex', { observed: at(-2), windows: [win('week', { left: 40, reset: at(3 * 1440) })] }),
+      sub('claude', { observed: at(-2), windows: [win('week', { left: 0, reset: at(2 * 1440) })] }),
+    ];
+    const quota = scene(plans, { now: clock, resetEvents: [reset], forecasts: { codex: { week: at(360) } } }).data;
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.forecasts = quota.details.forecasts;
+    data.details.resetEvents = quota.details.resetEvents;
+    data.details.subscriptions = [];
+    withoutLedger(data);
+  } else if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
     // The wire reports 300 of 300 requests used as zero remaining, with full indicating paid extra use.
     const paid = scenario !== '30d-overage-off';
     const announced = scenario === '30d-announced-monthly';
