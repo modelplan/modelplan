@@ -9,7 +9,7 @@ import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
 import { PAGE_SIZE, type ModelKey } from './quota.js';
 import { gapStart } from './pages/quota.js';
-import { moveForm, snapshotGlass, wipePage } from './screen.js';
+import { keepsCurrentPreview, moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
 import { clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
@@ -60,7 +60,7 @@ function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
   if (c.tapeOffset) resetTape(c, true);
   // The native knob gives its own haptic.
   if (!c.hardware && !c.appearance.reduceMotion && (c.appearance.teMotionOff || !c.reduced.matches)) c.actions.action('deckDetent');
-  c.preview = effort === key.base ? null : effort;
+  c.preview = effort === key.base && !keepsCurrentPreview(c, key) ? null : effort;
   // A wheel turn does not move browser focus. Keep Enter on the knob or its keyboard detent.
   if (c.preview && !c.hardware && !document.activeElement?.closest('[data-role=te-detent-key]')) {
     focusElement(c, c.get('te-dial'));
@@ -958,7 +958,7 @@ export function wireInput(c: TE) {
     const d = release()!;
     const held = c.holdingDial;
     c.holdingDial = false;
-    // A drag that ends on the current level leaves nothing to preview: paint the folded view.
+    // Repaint after releasing the web drag so a return to the current level folds now.
     if (held || d.moved) c.refresh();
     if (d.subject !== subject()) return;
     if (!held && !d.moved && radius(position(event, d)) <= knob.grabOuterPt) c.act('dial');

@@ -322,6 +322,9 @@ public final class TEKnobMachine {
   /// The page deliberately omits B while comparing A.
   public func reconcile(preview: TEEffortLevel?) {
     guard isIdle else { return }
+    // The release frame echoes the real tier as an explicit preview. Keep its original
+    // deadline across that echo and refreshes. An omitted preview still ends it.
+    if previewActive, previewExpiresAt != nil, preview == shown, enabled, offered.contains(shown) { return }
     let target = preview.flatMap { enabled && offered.contains($0) ? $0 : nil } ?? real
     previewActive = target != real
     previewExpiresAt = nil
@@ -344,8 +347,9 @@ public final class TEKnobMachine {
     let now = clock.nowMs
     // grabbing mid-animation takes over from the line's actual angle and keeps the selected level until the next boundary
     if let displayedTier, offered.contains(displayedTier) {
+      // A short press on a timed preview of the real tier must still emit previewEnded.
+      previewActive = displayedTier != real || (previewActive && displayedTier == shown)
       shown = displayedTier
-      previewActive = shown != real
     }
     let a = displayedAngle.flatMap { $0.isFinite ? $0 : nil } ?? needleAngle
     needle = .fixed(a)
