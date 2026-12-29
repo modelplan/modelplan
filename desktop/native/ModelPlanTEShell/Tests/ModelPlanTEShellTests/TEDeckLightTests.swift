@@ -74,10 +74,7 @@ final class TEDeckLightTests: XCTestCase {
     XCTAssertNotEqual(lamp, .rest)
   }
 
-  func testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner() throws {
-    #if os(macOS)
-    try XCTSkipIf(true, "#4129: verify rejection of a missing required Deck light pass")
-    #endif
+  func testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner() {
     let main = display(CGRect(x: 0, y: 0, width: 1512, height: 982), left: 424)
     let other = display(CGRect(x: -1512, y: -982, width: 1512, height: 982), left: 424)
     for black in [false, true] {
