@@ -18,7 +18,11 @@ import AppKit
         self.reason = reason; self.links = links
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        for view in [reason as NSView] + (links as [NSView]) { view.translatesAutoresizingMaskIntoConstraints = true; addSubview(view) }
+        for view in [reason as NSView] + (links as [NSView]) {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            view.autoresizingMask = []
+            addSubview(view)
+        }
         setContentHuggingPriority(.required, for: .vertical)
         setContentCompressionResistancePriority(.required, for: .vertical)
     }
@@ -54,8 +58,13 @@ import AppKit
         let single = reasonSize(width: 10_000)
         let natural = single.width
         let sizes = links.map { link -> NSSize in
-            let size = link.intrinsicContentSize
-            return NSSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+            // The system cell includes its bezel. Its intrinsic size alone can report
+            // the already compressed title after a resize.
+            let fit = link.fittingSize
+            let cell = link.cell?.cellSize ?? .zero
+            let title = link.attributedTitle.size()
+            let width = max(fit.width, cell.width, link.intrinsicContentSize.width, title.width + 16)
+            return NSSize(width: ceil(width), height: ceil(max(fit.height, cell.height, link.intrinsicContentSize.height)))
         }
         let linksWidth = sizes.reduce(0) { $0 + $1.width } + CGFloat(max(0, sizes.count - 1)) * Self.spacing
         let limit = width > 0 ? width : natural + Self.spacing + linksWidth
@@ -72,7 +81,7 @@ import AppKit
             // Links that do not fit side by side under the reason start a new line.
             if !beside, x > 0, x + size.width > limit { x = 0; y = (frames.last?.maxY ?? y) + Self.lineSpacing }
             let baseline = beside ? max(0, reason.firstBaselineOffsetFromTop - link.firstBaselineOffsetFromTop) : 0
-            frames.append(NSRect(x: x, y: y + baseline, width: min(size.width, limit), height: size.height))
+            frames.append(NSRect(x: x, y: y + baseline, width: size.width, height: size.height))
             x += size.width + Self.spacing
         }
         return (reasonFrame, frames, max(reasonFrame.maxY, frames.map(\.maxY).max() ?? 0))

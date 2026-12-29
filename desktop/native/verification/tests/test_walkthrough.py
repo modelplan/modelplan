@@ -548,14 +548,14 @@ class DogfoodSeed(unittest.TestCase):
         self.assertEqual(chosen["settings-window"]["actions"][3]["target"],
                          {"within": "settings-window", "match": "ax:section-subs"})
         self.assertEqual(chosen["subscriptions-window"]["actions"][2]["target"],
-                         {"within": "settings-window", "match": "label:订阅管理…"})
+                         {"within": "settings-window", "match": "label:接入…"})
         self.assertEqual(chosen["deck-range-30d"]["checks"][0], {"anyOf": [
             {"valueIs": {"target": {"within": w.DECK_WINDOW, "match": "ax:range-lever"}, "value": "30天"}},
             {"on": {"within": w.DECK_WINDOW, "match": "label:30天"}},
         ]})
         self.assertIn({"opened": {"within": "ax:te.glance", "match": "label^:提醒"}}, chosen["glance-open"]["checks"])
         self.assertEqual(chosen["subscriptions-window"]["actions"][-2]["target"],
-                         {"within": "subscriptions-window", "match": "label:接入…"})
+                         {"within": "settings-window", "match": "label:接入…"})
         self.assertEqual(chosen["tour-2"]["actions"][0]["target"], "label:第 1 步，共 5 步")
         self.assertEqual(chosen["tour-done"]["actions"][0]["target"], "label:Enter 完成")
         self.assertIn("重放导览", (self.STRINGS / "tour.ts").read_text(encoding="utf-8"))
@@ -994,7 +994,18 @@ class Script(unittest.TestCase):
         self.assertIn(chinese, w.SURFACE_TITLES["settings-window"])
         self.assertIn("section-general", keys)
         self.assertIn('window.title = Self.names(english: english)[id]', preview)
-        zh, en = re.search(r'let manageKey = TEWindowFrame.makeKey\(t\("([^"]+)", "([^"]+)"', section).groups()
+        # The accessory uses the same bilingual Add title as the removal warning.
+        self.assertIn("TEWindowFrame.makeKey(Self.addKeyTitle(chinese: language == .chinese)", section)
+        self.assertIn("manageKey.action = #selector(openManager)", section)
+        self.assertIn("else { self?.subscriptionsPane?.toggleAvailableTools() }", preview)
+        titles = re.search(r'func addKeyTitle\(chinese: Bool\) -> String \{ chinese \? "([^"]+)" : "([^"]+)" \}', section)
+        self.assertIsNotNone(titles, "Missing localized title for the Settings Add control")
+        zh, en = titles.groups()
+        rows = (native / "ModelPlanSettings/Sources/ModelPlanSettings/SubscriptionRowsView.swift").read_text()
+        available = {"within": "settings-window", "match": ["ax:subscriptions.detected.heading",
+                                                          "ax:subscriptions.notInstalled.toggle"]}
+        for match in available["match"]:
+            self.assertIn('id: "' + match.removeprefix("ax:") + '"', rows)
         for language, title in (("en", en), ("zh-Hans", zh)):
             steps = {s["id"]: s for s in d.select_steps(self.STEPS, DogfoodSeed.SEED, language)}
             settings = steps["settings-window"]
@@ -1003,8 +1014,25 @@ class Script(unittest.TestCase):
             manage = {"within": "settings-window", "match": "label:" + title}
             self.assertIn({"opened": key}, settings["checks"])
             self.assertEqual(settings["actions"][3]["target"], key)
-            self.assertEqual([(a["op"], a["target"]) for a in subscriptions["actions"][:3]],
-                             [("click", key), ("await", manage), ("click", manage)])
+            self.assertEqual(subscriptions["actions"], [
+                {"op": "click", "target": key},
+                {"op": "await", "target": manage, "timeout": 20},
+                {"op": "click", "target": manage},
+                {"op": "await", "target": available, "timeout": 25},
+                {"op": "await", "target": manage, "timeout": 20},
+                {"op": "park"},
+            ])
+            self.assertEqual(subscriptions["shot"], {"crop": "settings-window", "window": "settings-window"})
+            self.assertIn({"opened": available}, subscriptions["checks"])
+            self.assertIn({"absent": "subscriptions-window"}, subscriptions["checks"])
+            close = steps["subscriptions-close"]
+            self.assertEqual(close["actions"], [{"op": "when", "present": available, "then": [
+                {"op": "click", "target": manage},
+                {"op": "awaitAbsent", "target": available, "timeout": 12},
+            ]}])
+            self.assertIn({"opened": "settings-window"}, close["checks"])
+            self.assertIn({"absent": available}, close["checks"])
+            self.assertIn({"absent": "subscriptions-window"}, close["checks"])
 
     def test_every_step_has_what_the_manifest_needs_and_only_known_verbs(self):
         ids = [s["id"] for s in self.STEPS]

@@ -409,6 +409,9 @@ jobs:
       - name: "source-policy: cockpit unit tests (#2933)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         timeout-minutes: 10
+        env:
+          # This suite runs the provider literal baseline again, so it needs the same base as the step above (#2620).
+          PROVIDER_LITERAL_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || 'HEAD^1' }}
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix desktop/cockpit && npm test --prefix desktop/cockpit
       - name: "source-policy: reader tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}

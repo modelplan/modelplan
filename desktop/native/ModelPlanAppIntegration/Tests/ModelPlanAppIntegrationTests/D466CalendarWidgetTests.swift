@@ -90,7 +90,7 @@ final class D466CalendarWidgetTests: XCTestCase {
         }
     }
 
-    /// The key shows the state's words as its tooltip and accessibility label, and follows each change.
+    /// The closed key uses the full instruction. Its accessibility label remains the action.
     @MainActor func testIgnitionKeyFollowsTheCockpitState() async throws {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
@@ -100,8 +100,12 @@ final class D466CalendarWidgetTests: XCTestCase {
             for state in [IgnitionCockpitState.dockedOpen, .detachedOpen, .closed] {
                 dock.ignitionCockpitState = state
                 let label = dock.ignitionLabelForChecks
-                XCTAssertTrue([state.text.value(.english), state.text.value(.chinese)].contains(label.toolTip ?? ""), "\(state): \(label)")
-                XCTAssertEqual(label.accessibility, label.toolTip, "the accessibility label says the same")
+                XCTAssertTrue([state.text.value(.english), state.text.value(.chinese)].contains(label.accessibility ?? ""), "\(state): \(label)")
+                if state == .closed {
+                    XCTAssertEqual(label.toolTip, label.accessibility == "Open Deck" ? "Tap to open the Deck" : "点按打开完整面板")
+                } else {
+                    XCTAssertEqual(label.accessibility, label.toolTip)
+                }
             }
             checked = true
         }

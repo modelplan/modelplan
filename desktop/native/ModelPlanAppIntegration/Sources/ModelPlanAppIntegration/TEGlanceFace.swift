@@ -213,8 +213,8 @@ import ModelPlanWire
         }
         ink.text(chinese ? "提醒" : "Alerts", x: alerts.minX, baseline: alerts.midY + 3.75, width: alerts.width, size: 11,
                  color: legend, align: .center)
-        ink.lamp(center: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5), lit: unread || on, dark: dark,
-                 color: on ? TEQuotaInk.accent : nil)
+        TECompactPlate.drawLamp(at: CGPoint(x: alerts.maxX - 7.5, y: alerts.minY + 7.5),
+                                color: on ? .orange : unread ? .white : nil, dark: dark, greyKey: true)
         // D935: keep the mark and four points of space before the whole word.
         let gap: CGFloat = 4, mark: CGFloat = 12
         let available = panel.width - mark - gap - 4
@@ -332,8 +332,7 @@ import ModelPlanWire
     /// The lamp of a tool at work and the mark of the subscription.
     private func drawMark(_ row: WireSurfaceRow, base: CGFloat, _ ink: TEQuotaInk) {
         if let end = EngineResetTimestampContract.date(row.runningUntil), now < end {
-            TEQuotaInk.light.setFill()
-            NSBezierPath(ovalIn: CGRect(x: 3, y: base - 6, width: 3, height: 3)).fill()
+            TECompactPlate.drawLamp(at: CGPoint(x: 4.5, y: base - 4.5), color: .white, dark: true)
         }
         ink.vendor(row, name: local(row.name), zaiMarkEnabled: zaiMarkEnabled, center: CGPoint(x: 15, y: base - 5))
     }

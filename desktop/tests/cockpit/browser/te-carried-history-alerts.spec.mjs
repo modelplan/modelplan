@@ -51,11 +51,15 @@ async function open(page, data) {
 }
 const key = page => page.locator('[data-role=te-alert]');
 const list = page => page.locator('[data-role=te-reminder-list]');
-/** Each row's sentence, without its time. */
-const lines = page => list(page).locator('li > span').evaluateAll(spans => spans.map(span => span.firstChild.textContent.trim()));
+/** Each row's sentence, without its time, its last reading or its button. The name in it may be a link of its own. */
+const sentences = rows => rows.evaluateAll(spans => spans.map(span => {
+  const copy = span.cloneNode(true);
+  for (const extra of copy.querySelectorAll('small, button')) extra.remove();
+  return copy.textContent.trim();
+}));
+const lines = page => sentences(list(page).locator('li > span'));
 // #2704 also lists long-dated reserves in grey; D63's within-48-hour rows are amber.
-const amberLines = page => list(page).locator('li[data-level=amber] > span')
-  .evaluateAll(spans => spans.map(span => span.firstChild.textContent.trim()));
+const amberLines = page => sentences(list(page).locator('li[data-level=amber] > span'));
 
 for (const [name, hours, en, zh] of [
   ['one card inside 48 h', [30, 72], 'Codex: 1 spare reset · expires in 1d 6h', 'Codex 可重置 1 次 · 1天6时后到期'],

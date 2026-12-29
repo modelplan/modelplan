@@ -1,0 +1,10 @@
+{
+  "id": "4042-subscriptions-dark-en",
+  "surfaces": [],
+  "filter": "DesignCapture4042/testDarkEnglish",
+  "harnessFiles": ["desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift"],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": ["subscriptions-dark-en.png"],
+  "verifier": null
+}
