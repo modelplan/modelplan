@@ -9,7 +9,8 @@ import { client } from "../merge-gates/github.mjs";
 import { retryJobs } from "../merge-gates/hosted-retry.mjs";
 import { trainRuns, WORKFLOW_API } from "./requeue.mjs";
 import { awaitTrain } from "./await-train.mjs";
-import { matchesRequestedSha, POLICY, TRAIN_OK_WORKFLOW } from "./train.mjs";
+import { isHostedFallback, matchesRequestedSha, POLICY, TRAIN_OK_WORKFLOW } from "./train.mjs";
+import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 
 const PUBLISHER_API = "/actions/workflows/" + TRAIN_OK_WORKFLOW.split("/").pop();
 // A publisher that failed, was cancelled or only requeued a train gets one more start per finished attempt, not one per sweep.
@@ -32,6 +33,12 @@ export function publishersOf(train, publishers) {
     && (r.display_title === title || Date.parse(r.run_started_at ?? r.created_at) >= Date.parse(train.updated_at)));
 }
 
+// GitHub lists a job only after the jobs it needs have ended, so a job that is not listed has not passed.
+const nativeLeg = POLICY.legs.find((leg) => leg.key === "native");
+const REQUIRED = [(j) => j.name === nativeLeg.job || isHostedFallback(nativeLeg, j),
+  ...["hosted-mac-checks", "hosted-mac-evidence"].map((group) => (j) => j.name.startsWith(group) && SHARED_MAC_GROUP_NAMES.includes(j.name))];
+const allListed = (jobs) => REQUIRED.every((match) => jobs.some((j) => match(j) && j.conclusion !== "skipped"));
+
 // #4149: cancel only when the queued headless leg is the sole job a rerun would repeat.
 async function releaseQueuedHeadless(gh, run, now, dryRun) {
   const path = "/actions/runs/" + run.id;
@@ -41,6 +48,7 @@ async function releaseQueuedHeadless(gh, run, now, dryRun) {
   const queued = async () => {
     const jobs = await gh.runJobs(run, 1000, { confirmAttempt: true });
     if (jobs.some((j) => j.run_id !== run.id || j.head_sha !== run.head_sha || j.run_attempt !== 1)) return null;
+    if (!allListed(jobs)) return null;
     const gaps = retryJobs(jobs);
     const job = gaps[0];
     if (gaps.length !== 1 || job.name !== headless || job.status !== "queued" || job.runner_id || job.runner_name ||

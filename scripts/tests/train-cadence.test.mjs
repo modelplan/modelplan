@@ -397,6 +397,8 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   const shared = { ...job, id: 92, name: "hosted-mac-checks-v2", labels: ["macos-15"], runner_name: "GitHub Actions 1" };
   const finished = [
     { ...shared, status: "completed", conclusion: "success" },
+    { ...shared, id: 95, name: "hosted-mac-evidence-v3", status: "completed", conclusion: "success" },
+    { ...shared, id: 96, name: "train-native / native-hosted-gui (macos-15)", status: "completed", conclusion: "success" },
     { ...shared, id: 93, name: "fallback", status: "completed", conclusion: "skipped" },
     { ...shared, id: 94, name: "report", status: "completed", conclusion: "neutral" },
   ];
@@ -416,17 +418,21 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   assert.deepEqual(await sweep(9), []);
   assert.deepEqual(await sweep(10), ["/actions/runs/1/cancel", "/actions/runs/1/rerun-failed-jobs"]);
   assert.deepEqual(await sweep(11), ["/actions/runs/1/cancel", "/actions/runs/1/rerun-failed-jobs"]);
-  assert.deepEqual(await sweep(30, {}, { extra: [{ ...shared, status: "in_progress", started_at: new Date(now - 30 * 60_000).toISOString() }] }), []);
-  assert.deepEqual(await sweep(11, {}, { extra: [{ ...shared, status: "queued" }] }), []);
-  assert.deepEqual(await sweep(11, {}, { extra: [{ ...shared, status: "completed", conclusion: "failure",
-    steps: [{ name: "Tests", conclusion: "failure" }] }] }), []);
+  const instead = (over) => [{ ...finished[0], ...over }, ...finished.slice(1)];
+  assert.deepEqual(await sweep(30, {}, { extra: instead({ status: "in_progress", conclusion: null, started_at: new Date(now - 30 * 60_000).toISOString() }) }), []);
+  assert.deepEqual(await sweep(11, {}, { extra: instead({ status: "queued", conclusion: null }) }), []);
+  assert.deepEqual(await sweep(11, {}, { extra: instead({ conclusion: "failure", steps: [{ name: "Tests", conclusion: "failure" }] }) }), []);
+  for (const name of [shared.name, "hosted-mac-evidence-v3", "train-native / native-hosted-gui (macos-15)"]) {
+    assert.deepEqual(await sweep(11, {}, { extra: finished.filter((j) => j.name !== name) }), [], name + " is not listed yet");
+    assert.deepEqual(await sweep(11, {}, { extra: finished.map((j) => j.name === name ? { ...j, conclusion: "skipped" } : j) }), [], name + " was skipped");
+  }
   assert.deepEqual(await sweep(11, { status: "in_progress", runner_name: "owner" }), []);
   assert.deepEqual(await sweep(11, { labels: ["macos-latest"] }), []);
   assert.deepEqual(await sweep(11, {}, { fresh: { ...active, run_attempt: 2 } }), []);
   assert.deepEqual(await sweep(11, {}, { fresh: { ...active, path: ".github/workflows/desktop.yml" } }), []);
   assert.deepEqual(await sweep(11, {}, { started: true }), []);
   assert.deepEqual(await sweep(11, {}, { next: 2 }), ["/actions/runs/1/cancel"]);
-  assert.deepEqual(await sweep(11, {}, { extra: [{ ...job, id: 92, status: "in_progress", runner_name: "owner" }] }), []);
+  assert.deepEqual(await sweep(11, {}, { extra: [...finished, { ...job, id: 97, status: "in_progress", runner_name: "owner" }] }), []);
 });
 
 test("#2756: a rerun of failed jobs starts the publisher again, for the new attempt", (t) => {
