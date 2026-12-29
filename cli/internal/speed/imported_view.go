@@ -14,9 +14,8 @@ import (
 // Three guards keep one turn from being counted twice or shown without consent:
 //   - only rows stamped with the source's current grant epoch count (as Admitted does for live rows);
 //   - only rows tagged origin "import" count, whatever else a file holds;
-//   - a source's imported day on or after that source's first live day is dropped, so a day the
-//     live ledgers cover is never counted from both. The importer already stops at the live
-//     ledger's start; this holds even when a file was written by another version.
+//   - a day shared with live history counts only when coverage proves the
+//     imported interval ended at or before the live start.
 //
 // The rows' timing fields are cleared: the history windows' generation rate stays a live
 // reading, and an imported row only adds counts.
@@ -31,7 +30,7 @@ func (v PerfView) ImportedRows(imp ImportLedger, a consent.Admission) []PerfRow 
 		if r.Origin != OriginImport {
 			continue
 		}
-		if first, ok := liveFirst[r.Source]; ok && r.Day >= first {
+		if !v.beforeLive(imp, r.Source, r.Day, liveFirst) {
 			continue
 		}
 		r.EligibleRequests, r.EligibleOutputTokens, r.GenMs = 0, 0, 0
@@ -39,6 +38,16 @@ func (v PerfView) ImportedRows(imp ImportLedger, a consent.Admission) []PerfRow 
 		out = append(out, r)
 	}
 	return out
+}
+
+func (v PerfView) beforeLive(imp ImportLedger, source, date string, first map[string]string) bool {
+	if first[source] == "" || date < first[source] {
+		return true
+	}
+	since := v.Ledger.Since
+	through := imp.Coverage[source].Through
+	return !since.IsZero() && date == day(since) && date == first[source] &&
+		!through.IsZero() && !through.After(since)
 }
 
 // liveFirstDays: each source's first local day the live ledgers hold.
@@ -65,7 +74,7 @@ func (v PerfView) liveFirstDays() map[string]string {
 }
 
 // ImportedProjects are the imported per-day project sums a ranking may count: only those under the
-// source's current grant (as ImportedRows), and only before the source's first live day.
+// source's current grant and within the same time boundaries as ImportedRows.
 func (v PerfView) ImportedProjects(imp ImportLedger, a consent.Admission) []ImportProject {
 	liveFirst := v.liveFirstDays()
 	var out []ImportProject
@@ -74,7 +83,7 @@ func (v PerfView) ImportedProjects(imp ImportLedger, a consent.Admission) []Impo
 		if epoch == nil || !sameEpoch(p.GrantEpoch, epoch) {
 			continue
 		}
-		if first, ok := liveFirst[p.Source]; ok && p.Day >= first {
+		if !v.beforeLive(imp, p.Source, p.Day, liveFirst) {
 			continue
 		}
 		out = append(out, p)

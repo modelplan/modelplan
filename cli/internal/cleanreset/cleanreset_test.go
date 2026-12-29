@@ -492,6 +492,8 @@ func TestChosenDataFolderRefusesForeignContents(t *testing.T) {
 		"objects/notes.json", "diagnostics/notes.json", "observed/notes.json",
 		"observed/readers/notes.json", "codexbar/1.2.3/archive.zip",
 		"read-schedule/notes.json", "first-read/notes.json", "state.json/notes.txt",
+		"observed/history-claude-other.lock.flock", "observed/history-claude-projection.lock.flock.bak",
+		"observed/history-qwen.lock.flock", "observed/history-opencodego.lock.flock",
 	} {
 		t.Run(path, func(t *testing.T) {
 			h := home(t)
@@ -746,6 +748,12 @@ func TestChosenDataFolderAcceptsItsOwnRecords(t *testing.T) {
 				}
 			}
 			put(t, cache, "observed", "history-claude-projection.lock") // left by a stopped refresh
+		},
+		"local history locks": func(t *testing.T, cache string) {
+			for _, name := range []string{"history-amp.lock.flock", "history-antigravity.lock.flock",
+				"history-opencode.lock.flock", "qwen-usage.lock.flock"} {
+				put(t, cache, "observed", name)
+			}
 		},
 		// The installer unpacks every file of the helper's archive (quota/codexbar_test.go).
 		"the helper's version file": func(t *testing.T, cache string) {

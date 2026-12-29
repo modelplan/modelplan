@@ -31,6 +31,25 @@ func TestQuotaSaysWhatARefreshDidAndWhenAReadingIsOld(t *testing.T) {
 	}
 }
 
+func TestQuotaMoneyWallets(t *testing.T) {
+	for _, tc := range []struct {
+		source  string
+		balance float64
+		want    string
+	}{
+		{"native:deepseek", 12.50, "$12.50"},
+		{"native:grok", 12.34, "$12.34"},
+	} {
+		var out bytes.Buffer
+		Style{T: EN}.Quota(&out, quota.Report{Accounts: []quota.Account{{
+			Source: tc.source, Credits: &quota.Credits{Unit: "money", Currency: "USD", Balance: &tc.balance},
+		}}})
+		if !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "credits") {
+			t.Errorf("%s: want %s, got %q", tc.source, tc.want, out.String())
+		}
+	}
+}
+
 func TestD726_QuotaShowsUncappedSpend(t *testing.T) {
 	zero := 0.0
 	var out bytes.Buffer

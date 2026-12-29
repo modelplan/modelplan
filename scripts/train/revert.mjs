@@ -98,8 +98,11 @@ export async function openRevert({ gh, reader, plan, repo, token, cwd = process.
   if (!pull?.merged || pull.merge_commit_sha !== plan.sha || pull.base?.ref !== "main") throw new Error("#" + plan.pr + " did not merge into main as " + plan.sha);
   if (git(["merge-base", "--is-ancestor", plan.sha, "HEAD"]).status !== 0) throw new Error(plan.sha + " is not on main");
 
-  const record = async (number, note, revertHead = null) => {
+  const record = async (number, note, { revertHead = null, title } = {}) => {
     await gh.patch("/issues/" + plan.incident, { body: renderIncident({ ...state, revertPr: number, revertHead }, repo) });
+    // #3953: the opening check may already have read the old incident. The author token's
+    // title edit triggers repo-checks on the same head even when the optional labels fail.
+    if (title) await gh.patch("/pulls/" + number, { title: title + " (incident #" + plan.incident + ")" });
     await gh.post("/issues/" + plan.incident + "/comments", { body: note });
   };
   const owner = repo.split("/")[0];
@@ -133,12 +136,13 @@ async function writeRevert({ gh, git, plan, pull, issue, state, branch, base, re
   const extra = token ? { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader", GIT_CONFIG_VALUE_0: "AUTHORIZATION: basic " + Buffer.from("x-access-token:" + token).toString("base64") } : {};
   const push = git(["push", "-q", "--force", pushUrl, "HEAD:refs/heads/" + branch], extra);
   if (push.status !== 0) throw new Error("push of " + branch + " failed");
-  const made = await gh.post("/pulls", { title: "Revert #" + plan.pr + ": main train red on " + legKeys(plan).join(", "), head: branch, base: "main",
+  const title = "Revert #" + plan.pr + ": main train red on " + legKeys(plan).join(", ");
+  const made = await gh.post("/pulls", { title, head: branch, base: "main",
     body: revertBody({ plan, pull, incidentUrl: issue.html_url, why: state.attribution.why, repo }) });
   try { await gh.post("/issues/" + made.number + "/labels", { labels: ["pipeline", "priority:P0"] }); } catch { /* labels are a convenience */ }
   // Only a PR opened here can attest to this revert. Finding a branch on retry proves no authorship.
   const revertHead = git(["rev-parse", "HEAD"]).stdout.trim();
-  await record(made.number, "Opened revert #" + made.number + " of #" + plan.pr + " (unarmed; normal review and checks).", revertHead);
+  await record(made.number, "Opened revert #" + made.number + " of #" + plan.pr + " (unarmed; normal review and checks).", { revertHead, title });
   say({ opened: made.number, branch });
   return { opened: made.number };
 }

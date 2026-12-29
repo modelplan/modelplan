@@ -1,0 +1,41 @@
+{
+  "id": "3229-te-deck-counted-used",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3229",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceFaceTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI",
+    "-DMODELPLAN_COUNTED_USED_GLANCE"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "quota-counted-used-all-silver-en-US.png",
+    "quota-counted-used-all-silver-zh-CN.png",
+    "quota-counted-used-all-black-en-US.png",
+    "quota-counted-used-all-black-zh-CN.png",
+    "quota-counted-used-single-silver-en-US.png",
+    "quota-counted-used-single-silver-zh-CN.png",
+    "quota-counted-used-single-black-en-US.png",
+    "quota-counted-used-single-black-zh-CN.png",
+    "quota-counted-used-glance-four-silver-en-US.png",
+    "quota-counted-used-glance-four-silver-zh-CN.png",
+    "quota-counted-used-glance-four-black-en-US.png",
+    "quota-counted-used-glance-four-black-zh-CN.png",
+    "quota-counted-used-glance-eight-silver-en-US.png",
+    "quota-counted-used-glance-eight-silver-zh-CN.png",
+    "quota-counted-used-glance-eight-black-en-US.png",
+    "quota-counted-used-glance-eight-black-zh-CN.png"
+  ],
+  "verifier": null
+}

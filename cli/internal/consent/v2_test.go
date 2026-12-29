@@ -15,6 +15,19 @@ import (
 	"time"
 )
 
+func TestSchemaOneHistoryGrantsStayFrozen(t *testing.T) {
+	for _, tool := range []string{"claude", "codex", "gemini", "grok", "kimi", "copilot", "zai", "opencodego", "amp", "droid", "qwen"} {
+		if got := schemaOneScopes(tool, Record{}); !slices.Equal(got, []string{tool + ".local_history"}) {
+			t.Errorf("legacy %s grant covered %v", tool, got)
+		}
+	}
+	for _, tool := range []string{"cursor", "antigravity", "opencode", "claude-code", "zcode", "glm", "native:codex"} {
+		if got := schemaOneScopes(tool, Record{}); len(got) != 0 {
+			t.Errorf("legacy %s unexpectedly covered %v", tool, got)
+		}
+	}
+}
+
 func TestSchemaTwoBoundary(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "consent.json")
 	raw := `{"schemaVersion":1,"generation":7,"privacy":"passive","tools":{"gemini":{"allowed":true,"consentTextVersion":2,"at":"2026-01-01T00:00:00Z","readerId":"native:gemini","backend":"native","deniedSources":{"local":true}}}}`

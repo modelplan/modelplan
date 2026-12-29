@@ -1,30 +1,33 @@
 // SPDX-License-Identifier: MIT
-import { nameHTML } from '../label.js';
+import { leadName, leadRow, nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
-import { expiredHeading, expiredRows, expiredStatus, expiryLead, isTapeEstimate, tapeEventMark } from '../quota-events.js';
+import { tapeConclusion } from '../../../display/events.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teShortReserveText, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
+import { expiredHeading, expiredStatus, isTapeEstimate, tapeEventMark } from '../quota-events.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
 import { hasConnected, hiddenState } from '../../../members.js';
 import { unread } from '../overlays/empty.js';
-import { bar, keptAfterFailure, nothingReadable, observe, percent, rowBrand } from '../page.js';
+import { bar, keptAfterFailure, observe, percent, rowBrand } from '../page.js';
 import type { TEPage } from '../page.js';
-import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, headlineOf, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
+import { columnRead, displayedWindow, isShort, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, quotaCells, stopsFirst } from '../quota.js';
 import { renderHomeUsage } from '../quota-home-usage.js';
 import type { QuotaRow, QuotaWindow } from '../quota.js';
 import type { TE } from '../state.js';
 import { escapeHTML as html, projectedRemaining, tapeEventTime, tapeHTML, tapeNoteText, tapePlateTime } from '../tape.js';
-import { countdownOffset, eventNeighbours, plateOffset, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
+import { countdownOffset, plateOffset, readingOffset, tapeEventList, tapeView } from '../tape-input.js';
 import { canPush } from '../tape-push.js';
 import { countedDay, sameLocalDay } from '../usage.js';
 
 /** A labelled window's line (#1849): the time is always written whole and only the label is cut; the title carries the full sentence. */
-function labelReset(c: TE, label: string, time: string, reset: string, depleted: boolean) {
+function labelReset(c: TE, label: string, time: string, reset: string, waiting: string, depleted: boolean) {
   const full = label + ' · ' + teResetText(c.appearance.locale, reset, depleted);
-  return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · ${html(time)}</span></small>`;
+  const forms = reset === waiting ? '' :
+    ` data-spelled="${html(time)}" data-compact="${html(teResetText(c.appearance.locale, waiting, false))}"`;
+  return `<small class="te-label-reset" title="${html(full)}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"${forms}> · ${html(time)}</span></small>`;
 }
 
 /** ZCode's MCP calls left (#3028), only while the reading beside them is the observed one: after the reset, or in a preview
@@ -55,10 +58,10 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // #2914: the failed subscription's page keeps the reading and its bar. The cause below gives the only time, the last good read.
   const failedDetail = c.scope === row.id && (row.failed || keptAfterFailure(row));
   const remaining = projectedRemaining(window, stale ? now : now + readingOffset(c, now), now)!;
+  // #3229: only the number follows the basis. The bar shows quota left and the tick shows time left.
   const amount = c.showUsed ? 100 - remaining : remaining;
-  // Design review #1716 r2: the reading and its bar follow the actual remaining amount (100% lights all 12 cells). A
-  // window the engine calls full may run over (AUD-07), so it is never written as used up.
-  const number = !window.full && !c.showUsed && amount === 0 ? c.text('used') : String(Math.round(amount));
+  // A window the engine calls full may run over (AUD-07), so it is never written as used up.
+  const number = !window.full && !c.showUsed && remaining === 0 ? c.text('used') : String(Math.round(amount));
   const until = window.reset - now - readingOffset(c, now);
   // A window that has reset by the preview's instant has no countdown, whatever time the plate shows.
   const left = window.reset - now - countdownOffset(c, now);
@@ -66,8 +69,8 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   const label = typeof showLabel === 'string' ? showLabel : showLabel ? c.local(window.wire.label) : '';
   // After the month's prefix the line runs on: no capital, and the short word for a time nobody knows.
   const monthPrefix = label === teLongColumn[c.appearance.locale].prefix;
-  // The longer units do not fit after that prefix, nor in a billed line that shares its row with another reading.
-  const reset = monthPrefix || narrow && window.full && remaining <= 0 ? waiting : teSpelledDuration(waiting);
+  // The month prefix and narrow billed lines keep the short units. Other named lines are measured after rendering.
+  const reset = monthPrefix || (narrow && window.full && remaining <= 0) ? waiting : teSpelledDuration(waiting);
   const seconds = window.wire.durationSeconds;
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
@@ -96,25 +99,26 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
     joined(label, words.noNewReading, keptCount ? readWords() : '');
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
+  const basis = c.showUsed && unit ? words.usedPercent : '';
   const gap = !c.tapeOffset && gapStart(window, row, now) !== null;
   const recoveredOverage = !row.stale && window.full && window.remaining === 0 && remaining === 100;
   const reading = `<b${unit ? '' : ' class="te-used-up"'}><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
   const readingButton = gap ? `<button type="button" class="te-gap-reading" data-act="quota-gap"
     data-gap-row="${html(row.id)}" data-gap-window="${html(window.wire.id)}"
-    aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit)}"
+    aria-label="${html(teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit + (basis ? ' ' + basis : ''))}"
     aria-pressed="${c.gap?.row === row.id && c.gap.window === window.wire.id}">${reading}</button>` : reading;
   return `<span class="te-value${(emphasized || recoveredOverage) && !stale ? '' : ' te-secondary'}${keptWindow ? ' te-muted' : ''}" data-role="quota-value" data-reading="${html(row.id + ':' + window.wire.id)}"
       ${!stale && !row.failed ? `data-reading-value="${Math.round(amount)}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
       data-remaining="${remaining}" data-reset="${window.reset}" data-reading-owner="${html(row.id)}">
-      <span class="te-reading-clip">${readingButton}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
+      <span class="te-reading-clip">${readingButton}${basis ? `<span class="te-used-percent">${html(basis)}</span>` : ''}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${window.runOut && !c.tapeOffset ? '<i class="te-badge te-warning">!</i>' : ''}</span>
-      ${bar(amount, 12, needle)}
+      ${bar(remaining, 12, needle)}
       ${failedDetail ? (overage ? `<small class="te-overage-reset">${html(description)}</small>` : '') :
         keptWindow ? `<small class="te-kept-line"${whole(keptLine)}>${html(keptLine)}</small>` :
         expiry < Infinity ? `<small>${label ? html(label) + ' · ' : ''}<span>${html(teExpiryText(c.appearance.locale, c.since((lapsesAt(window) - now - countdownOffset(c, now)) / 60_000)))}</span></small>` :
         unknownReset ? (label ? `<small class="te-label-reset" title="${html(joined(label, besideLabel))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${besideLabel}</span></span></small>` :
           `<small${whole(joined(label, unknownWords))}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>`) :
-        label && description && !overage ? labelReset(c, label, description, reset, remaining === 0) :
+        label && description && !overage ? labelReset(c, label, description, reset, waiting, remaining === 0) :
         label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` title="${html(teOverageReset(c.appearance.locale, reset))}"`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
 }
 
@@ -275,28 +279,12 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (!c.rows.length) return c.screenPage !== 3 ? '' : `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
-  const { current, next } = eventNeighbours(c);
+  const { current, next, unreadable, old, headline, notice, named, event, unavailable } =
+    tapeConclusion(tapeEventList(c), c.rows, selected, now, c.tapeOffset);
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
-  // #2990: kept numbers of failed reads give no run-out, reset or availability conclusion.
-  const unreadable = !selected && nothingReadable(c.rows);
-  const old = expiredRows(selected ? [selected] : c.rows);
-  const headline = headlineOf(selected ? [selected] : c.rows);
-  const found = unreadable ? undefined : selected ? old[0]?.display.availabilityNotice : c.rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
-    const candidate = row.consent ? undefined : row.display.availabilityNotice;
-    return candidate && (candidate.showWithAvailable || !c.rows.some(item => item.display.available)) &&
-      (!best || candidate.priority > best.priority) ? candidate : best;
-  }, undefined);
-  // #3206: beside the headline only the expiry notice still counts; "availability unknown" would contradict it.
-  const notice = headline && !found?.showWithAvailable ? undefined : found;
-  // #2708: one subscription's page names it; the All view names the old ones only beside a usable reading, as the engine does.
-  const named = notice?.showWithAvailable &&
-    (selected || c.rows.some(row => row.display.readingUsable && !old.includes(row)));
   const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(notice.heading));
-  // Keep the engine's expiry notice ahead of routine resets; a run-out or a return comes first, with the notice behind it.
-  const event = c.tapeOffset ? current : unreadable ? undefined : !notice ? next : notice.showWithAvailable ? expiryLead(tapeEventList(c), now) :
-    next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
   const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
-    c.rows.every(row => row.display.readingUsable && !row.display.available) ? events.unavailable :
+    unavailable ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
   const eventName = event && c.local(event.row.row.name);
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
@@ -327,7 +315,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     pace ? `<small data-role="pace-lead">${html(pace)}</small>` : ''}${
-    selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
+    selected ? '' : `${leadName(nameHTML(eventName!, 'span', 'te-tape-event-name'), true)} `
   }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}"${tight ? ` data-tight="${html(lead(tight))}"` : ''} title="${html(eventText)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventText)}</span>` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
@@ -346,7 +334,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // #2708: names that do not fit the line give way to their number (fitQuotaConclusion); the title keeps them.
   const headingHTML = named && heading === noticeHeading ?
     `<span data-compact="${html(events.expiredCount(old.length))}" title="${html(heading)}">${html(heading)}</span>` : html(heading);
-  const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || headingHTML;
+  // The event mark separates the plate from the linked name. Keep the space for the chevron on the preview line.
+  const separator = selected ? ' · ' : ' ';
+  const factHTML = previewAt ? stampHTML + (eventHTML ? separator + eventHTML : '') : eventHTML || headingHTML;
   const more = note ? `<span class="te-tape-note">${html(note)}</span>` : !previewAt && !event && noticeDetail ? `<span>${html(noticeDetail)}</span>` : '';
   const lineHTML = factHTML + (more ? `<small class="te-conclusion-more"> · ${more}</small>` : '');
   const shape = note || previewAt ? '' : event?.kind === 'forecast' ? ' te-run-out-conclusion' : more ? ' te-notice-conclusion' : '';
@@ -354,7 +344,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
       ${previewAt ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
-  return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}">${lineHTML}</h2>${navigation}` +
+  const link = !selected && event && eventText ? leadRow('conclusion', event.row.id) + ' data-act="tape-member"' : '';
+  return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}"${link}>${lineHTML}</h2>${navigation}` +
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 
@@ -363,6 +354,12 @@ type Reserve = ReturnType<typeof cardFacts>;
 /** Q2, D943: a subscription that lost its last valid reading. The number place holds one inverted "?"; no "!", no bar, no time. */
 const lostReading = (row: QuotaRow) => row.failed && !row.display.balance && row.windows.every(window => window.remaining === null);
 const neverReadMark = () => '<span class="te-value te-secondary" data-role="never-read"><span class="te-reading-clip"><b><i class="te-badge" aria-hidden="true">?</i></b></span></span>';
+
+function quotaPlan(c: TE, row: QuotaRow, now: number) {
+  const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
+  const billing = row.account?.kind === 'api' && !row.display.balance ? c.text('payAsYouGo') : '';
+  return observe(c, row, now) || billing || plan;
+}
 
 function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
   const words = teHomeQuotaWords[c.appearance.locale];
@@ -388,9 +385,11 @@ function singleWindows(c: TE, row: QuotaRow, now: number, reserve: Reserve) {
     <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(deadline)}</small></span></div>`);
   // #3289: a pay-as-you-go wallet, current or kept; the engine writes every word.
   const wallet = row.display.balance;
+  const billing = wallet && (c.readingIndicator || !quotaPlan(c, row, now).includes(c.text('payAsYouGo')))
+    ? `<small>${html(c.text('payAsYouGo'))}</small>` : '';
   if (wallet) rows.unshift(`<div class="te-home-window-row" data-role="quota-home-balance" role="row">
     <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${html(c.local(wallet.label))}</b></span>
-    <span class="te-value te-payg-value" role="cell"><span class="te-reading-clip"><b>${html(c.local(wallet.amount))}</b></span></span>
+    <span class="te-value te-payg-value" role="cell"><span class="te-reading-clip"><b>${html(c.local(wallet.amount))}</b></span>${billing}</span>
     <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(c.local(wallet.read))}</small></span></div>`);
   return rows;
 }
@@ -424,20 +423,31 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const name = c.local(row.row.name);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = c.model && row.account ? cardFacts(c.model.data, { key: row.id, row: row.row, account: row.account, unstable: false }, now) : null;
-    const status = !selected && expiredStatus(c, row, now) || observe(c, row, now, !selected) || [plan, reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : ''].filter(Boolean).join(' · ');
+    const spare = reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : '';
+    const expired = !selected && expiredStatus(c, row, now);
+    const reading = expired || observe(c, row, now);
+    const status = reading || [plan, spare].filter(Boolean).join(' · ');
+    const failed = !expired && (row.failed || keptAfterFailure(row));
+    const shortReserve = !reading && plan && reserve?.count ? teShortReserveText(c.appearance.locale, reserve.count) : '';
+    const compact = failed ? observe(c, row, now, true) : shortReserve && `${plan} · ${shortReserve}`;
+    const fallback = shortReserve ? ` data-spare="${html(spare)}"` : '';
+    const statusHTML = !selected && compact ?
+      `<small class="te-name" title="${html(status)}" data-compact="${html(compact)}"${fallback}>${html(status)}</small>` : nameHTML(status, 'small');
     const summary = `<strong>${rowBrand(c, row)}<span>
-        ${nameHTML(name, 'span', 'te-reading-name')}
-        ${nameHTML(status, 'small')}</span></strong>`;
+        ${leadName(nameHTML(name, 'span', 'te-reading-name'), !selected && !row.consent)}
+        ${statusHTML}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
-      const windows = singleWindows(c, row, now, reserve);
       const usageRows = usage.detailRows(row);
+      const all = singleWindows(c, row, now, reserve), scrolls = all.length + usageRows.length > 4;
+      // A list that scrolls is walked by keyboard, so each reading in it can take the focus.
+      const windows = scrolls ? all.map((window, index) => window.replace('role="row"', `role="row" data-reading-row="window:${index}" tabindex="-1"`)) : all;
       return `<div class="te-home-single te-home-window-scroll${row.stale ? ' stale' : ''}" role="rowgroup"
         data-role="quota-home-window-scroll" data-scope="${html(row.id)}" aria-label="${html(teHomeQuotaWords[c.appearance.locale].windows)}"
-        ${windows.length + usageRows.length > 4 ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
+        ${scrolls ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
     }
     const api = row.account?.kind === 'api' && !!row.account.credits;
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
@@ -458,7 +468,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
       const shown = planSlot(row, window, index);
       return shown === window && window === extra && window && !planWide(window) ? undefined : shown;
     });
-    const key = selected ? '' : ` data-lcd-key="${index}"`;
+    const key = selected ? '' : ` data-lcd-key="${index}"${row.consent ? '' : leadRow(row.id, row.id)}`;
     return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}
@@ -475,7 +485,7 @@ export function createQuotaPage(): TEPage {
     id: 'quota',
     render(c, v) {
       const selected = v.selected;
-      const plan = selected ? observe(c, selected, v.now) || (selected.account?.plan.name ? c.local(selected.account.plan.name) : '') : '';
+      const plan = selected ? quotaPlan(c, selected, v.now) : '';
       const reading = selected && c.readingIndicator ?
         `<small class="te-home-plan" role="status">${teEdgeWords[c.appearance.locale].busy}</small>` : '';
       return {

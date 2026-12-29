@@ -95,12 +95,13 @@ for(const locale of locales)test('Alerts lists a retained reading after a tempor
  row.reason.code=row.accounts[0].lastFailure.code='keychain_temporarily_unavailable';
  const key={dataset:{},setAttribute(){}};
  const c={model:{data:seen.data},rows:quotaRows(seen.data,now,true),managedSubscriptions:true,redBelow:15,
-  appearance:{locale},text:name=>teCopy[locale][name],shortTime:clock,legends:new Map(),get:()=>key};
+  appearance:{locale},text:name=>teCopy[locale][name],local:value=>value[locale==='en'?'en':'zh'],shortTime:clock,legends:new Map(),get:()=>key};
  const list=remindersHTML(c,paintReminderKey(c,now),now,[]);
  assert.match(list,/<li /);
  const line=locale==='en'?row.name.en+': The Keychain is temporarily unavailable; it will retry on its own':
   row.name.zh+'：钥匙串暂时不可用，稍后自动重试';
- assert.ok(list.includes('<span>'+line+'<small>'),list);
+ assert.match(list,/data-lead=/);
+ assert.ok(list.replace('<span class="te-lead-mark" aria-hidden="true"></span>','').includes('<span>'+line+'<small>'),list);
  assert.match(list,/data-act="reminder-retry"/);
  assert.doesNotMatch(list,/access needed|permission|访问权限|reminder-settings/i);
 });
@@ -151,6 +152,30 @@ test('the Subscriptions window: signed out and an ended sign-in are two texts, a
  assert.equal(status('zh-CN',failed('schema_changed')),'·|接口变了');
  assert.equal(status('en',failed('file_unreadable')),'?|No permission to read');
  assert.equal(status('en',failed('network','')),'?|Can’t reach the service');
+});
+
+test('#3831: a stopped account stays in the count with Allow and Remove',()=>{
+ const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
+ const stopped=states.find(row=>row.id==='stopped');
+ for(const locale of locales){
+  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:true,status:'stopped',routes:['local'],actions:['allow','remove']};
+  const panel=subscriptionPanel(()=>{});
+  const body=panel.render({subscriptionTools:[tool],subscriptionFocus:tool.id},locale).body;
+  assert.ok(body.includes(stopped[locale==='en'?'en':'zh']));
+  assert.match(body,/data-sub-action="pick"/);
+  assert.match(body,/data-sub-action="remove"/);
+ }
+});
+
+test('#3831: a found account keeps its permission notice even while consent actions are unavailable',()=>{
+ const states=JSON.parse(readFileSync(new URL('../subscription-permission-cases.json',import.meta.url),'utf8'));
+ for(const locale of locales)for(const state of states.filter(row=>row.id.startsWith('allow-'))){
+  const notice=state[locale==='en'?'en':'zh'];
+  const tool={id:'a',name:'A',plan:'',last:'',location:'',attached:false,detected:true,status:'waiting',routes:['local'],
+   actions:state.id==='allow-failed'?['allow']:[],notice,permissionNotice:true};
+  const body=subscriptionPanel(()=>{}).render({subscriptionTools:[tool]},locale).body;
+  assert.ok(body.includes('<small role="status">'+notice+'</small>'),state.id+' '+locale);
+ }
 });
 
 test('every cause the user must act on has its own words, never those of a lost network',()=>{

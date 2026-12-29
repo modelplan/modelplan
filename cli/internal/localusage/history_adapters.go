@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 )
 
 // HistoryCounts retain each emitter's native buckets; input/cache/reasoning may
@@ -35,13 +38,17 @@ type historyDatum struct {
 var errUnsupportedHistory = errors.New("unsupported history mapping")
 
 type historyDecodeState struct {
-	GrokScope string     `json:"grokScope,omitempty"`
-	Protocol  string     `json:"protocol,omitempty"`
-	StartAt   *time.Time `json:"startAt,omitempty"`
+	GrokScope    string `json:"grokScope,omitempty"`
+	Protocol     string `json:"protocol,omitempty"`
+	KimiOverflow bool   `json:"kimiOverflow,omitempty"`
+	kimiRejected *historyDatum
+	StartAt      *time.Time `json:"startAt,omitempty"`
 }
 
+const maxHistoryCount = 1e15
+
 func historyCount(p *int64) *int64 {
-	if p == nil || *p < 0 || *p > 1e15 {
+	if p == nil || *p < 0 || *p > maxHistoryCount {
 		return nil
 	}
 	v := *p
@@ -58,7 +65,7 @@ func (c *HistoryCounts) add(x HistoryCounts) {
 		return
 	}
 	sum := func(a **int64, b *int64) {
-		if *a == nil || b == nil || **a > 1<<62-*b {
+		if *a == nil || b == nil || **a > math.MaxInt64-*b {
 			*a = nil
 			return
 		}
@@ -72,13 +79,78 @@ func (c *HistoryCounts) add(x HistoryCounts) {
 	sum(&c.Reasoning, x.Reasoning)
 	sum(&c.Total, x.Total)
 }
-func kimiZero(v ...*int64) bool {
-	for _, p := range v {
-		if p != nil && *p != 0 {
-			return false
+
+// Pulse@0a220151 AgentLogIO.countOrZero. A nil pointer means absent or null.
+// Keep invalid values local to their turn so later lines remain readable.
+type kimiCount int64
+
+func (c *kimiCount) UnmarshalJSON(raw []byte) error {
+	*c = -1
+	text := string(raw)
+	if raw[0] == '"' {
+		var value string
+		if json.Unmarshal(raw, &value) != nil {
+			return nil
+		}
+		text = strings.TrimSpace(value)
+	} else if strings.ContainsAny(text, ".eE") {
+		// Bound work on hostile exponents and check integrality before rounding.
+		if len(text) > 128 {
+			return nil
+		}
+		if i := strings.IndexAny(text, "eE"); i >= 0 {
+			exponent, err := strconv.Atoi(text[i+1:])
+			if err != nil || exponent < -128 || exponent > 128 {
+				return nil
+			}
+		}
+		if n, ok := new(big.Rat).SetString(text); ok && n.IsInt() && n.Num().IsInt64() {
+			*c = kimiCount(n.Num().Int64())
+		}
+		return nil
+	}
+	if n, err := strconv.ParseInt(text, 10, 64); err == nil {
+		*c = kimiCount(n)
+	}
+	return nil
+}
+
+// A recorded legacy total is an alternative measure, never an extra bucket.
+func kimiTally(c HistoryCounts) (int64, bool) {
+	var sum int64
+	for _, p := range []*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite} {
+		if p == nil {
+			continue
+		}
+		if *p < 0 || *p > math.MaxInt64-sum {
+			return 0, false
+		}
+		sum += *p
+	}
+	if c.Total != nil {
+		sum = max(sum, *c.Total)
+	}
+	return sum, true
+}
+
+func (state *historyDecodeState) kimiTurn(row historyDatum) []historyDatum {
+	c := row.Counts
+	for _, count := range []*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite, c.Total} {
+		if count != nil && *count < 0 {
+			// Older decoders could retain the other buckets. Keep the rejected
+			// turn only long enough to find its previous key during replay.
+			state.kimiRejected = &row
+			return nil
 		}
 	}
-	return true
+	sum, ok := kimiTally(c)
+	if !ok {
+		state.KimiOverflow = true
+	}
+	if sum == 0 {
+		return nil
+	}
+	return []historyDatum{row}
 }
 
 // The four counts distinguish a missing counter from a reported zero.
@@ -150,7 +222,15 @@ func historyAllowed(tool, rel string) bool {
 	return false
 }
 
-var historyDepths = map[string]int{"cursor": 0, "amp": 0, "droid": 1, "copilot": 1, "kimi": 4, "grok": 2, "qwen": 3, "gemini": 3, antigravityTool: 0}
+var historyDepths = func() map[string]int {
+	depths := make(map[string]int)
+	for _, spec := range historysource.All() {
+		if spec.Storage == "counts" {
+			depths[spec.ID] = spec.CountDepth
+		}
+	}
+	return depths
+}()
 
 func historyDepth(tool string) int {
 	// The database seam has no file-discovery adapter and is not registered in v1.
@@ -241,6 +321,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		u := r.Usage
 		return []historyDatum{{ID: "own-session-total", Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Thinking}, Unallocated: "historical_model_and_day_unavailable"}}, nil
 	case "kimi":
+		state.kimiRejected = nil
 		var header struct {
 			Type     string `json:"type"`
 			Protocol string `json:"protocol_version"`
@@ -269,21 +350,21 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			Scope string  `json:"usageScope"`
 			Model string  `json:"model"`
 			Usage *struct {
-				Input  *int64 `json:"inputOther"`
-				Output *int64 `json:"output"`
-				Read   *int64 `json:"inputCacheRead"`
-				Write  *int64 `json:"inputCacheCreation"`
+				Input  *kimiCount `json:"inputOther"`
+				Output *kimiCount `json:"output"`
+				Read   *kimiCount `json:"inputCacheRead"`
+				Write  *kimiCount `json:"inputCacheCreation"`
 			} `json:"usage"`
 			Message struct {
 				Type    string `json:"type"`
 				Payload struct {
 					ID    string `json:"message_id"`
 					Usage *struct {
-						Input  *int64 `json:"input_other"`
-						Output *int64 `json:"output"`
-						Read   *int64 `json:"input_cache_read"`
-						Write  *int64 `json:"input_cache_creation"`
-						Total  *int64 `json:"total"`
+						Input  *kimiCount `json:"input_other"`
+						Output *kimiCount `json:"output"`
+						Read   *kimiCount `json:"input_cache_read"`
+						Write  *kimiCount `json:"input_cache_creation"`
+						Total  *kimiCount `json:"total"`
 					} `json:"token_usage"`
 				} `json:"payload"`
 			} `json:"message"`
@@ -292,13 +373,10 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			return nil, fmt.Errorf("unsupported history")
 		}
 		if header.Type == "usage.record" {
-			if r.Scope != "turn" || r.Usage == nil {
+			if (r.Scope != "" && r.Scope != "turn") || r.Usage == nil {
 				return nil, nil
 			}
 			u := r.Usage
-			if kimiZero(u.Input, u.Output, u.Read, u.Write) {
-				return nil, nil
-			}
 			at := time.Time{}
 			if r.Time >= 1e11 && r.Time < 1e14 {
 				at = time.UnixMilli(int64(r.Time)).UTC()
@@ -308,9 +386,10 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				// "<provider>/<id>": the provider is the user's own endpoint name (Pulse KimiCLIStore.swift:34-39).
 				model = model[i+1:]
 			}
-			return []historyDatum{{KimiCode: true, Model: historyModel(model), At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write}}}, nil
+			counts := HistoryCounts{Input: (*int64)(u.Input), Output: (*int64)(u.Output), CacheRead: (*int64)(u.Read), CacheWrite: (*int64)(u.Write)}
+			return state.kimiTurn(historyDatum{KimiCode: true, Model: historyModel(model), At: at, Counts: counts}), nil
 		}
-		if r.Message.Type != "StatusUpdate" || r.Message.Payload.Usage == nil {
+		if (r.Message.Type != "" && r.Message.Type != "StatusUpdate") || r.Message.Payload.Usage == nil {
 			return nil, nil
 		}
 		p := r.Message.Payload
@@ -320,7 +399,8 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			at = time.UnixMilli(int64(r.At * 1000)).UTC()
 		}
 		// StatusUpdate has no model: do not splice session settings into old steps.
-		return []historyDatum{{ID: p.ID, At: at, Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Total: u.Total}}}, nil
+		counts := HistoryCounts{Input: (*int64)(u.Input), Output: (*int64)(u.Output), CacheRead: (*int64)(u.Read), CacheWrite: (*int64)(u.Write), Total: (*int64)(u.Total)}
+		return state.kimiTurn(historyDatum{ID: p.ID, At: at, Counts: counts}), nil
 	case "copilot":
 		return decodeCopilotEvent(b, state, "")
 	case "grok":

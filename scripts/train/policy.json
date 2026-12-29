@@ -33,6 +33,7 @@
       "runner": "owner-gui",
       "covers": "WP-17 cockpit measurement (cold start, open/close, idle CPU)",
       "report": true,
+      "ordinaryPlanStep": "Ordinary train skips hosted performance",
       "hostedFallback": {
         "job": "train-perf-hosted",
         "deferred": [

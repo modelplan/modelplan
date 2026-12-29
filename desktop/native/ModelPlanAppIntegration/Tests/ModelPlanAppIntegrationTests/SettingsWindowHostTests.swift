@@ -32,8 +32,9 @@ import ModelPlanWire
         var webBuilds = 0
         host.makeTEWindow = { webBuilds += 1; return nil }
         await host.present(origin: .userInitiated)
+        await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: "codex")
         XCTAssertEqual(webBuilds, 0)
-        XCTAssertEqual(surface.shown, [nil])
+        XCTAssertEqual(surface.shown, [nil, "subscriptions"])
     }
 
     func testD771NativeCatalogueIncludesSettingsAndTEControls() throws {
@@ -107,6 +108,27 @@ import ModelPlanWire
         XCTAssertEqual(try visibleRows().last?["dismissed"] as? Bool, true)
         XCTAssertEqual(try visibleRows().last?["actions"] as? [String], ["restore"])
         XCTAssertEqual(try visibleRows().last?["hidden"] as? Bool, false, "A dismissal flag alone does not pause reading")
+    }
+
+    /// #2976: the first-run page keeps a consent left with "Not now" closed while the same request repeats, and opens it
+    /// again for a new one. The panel delivers only a changed snapshot, so the request is part of it.
+    func testANewRequestForTheSameToolIsNotARepeatedSnapshot() async throws {
+        let app = try application()
+        await app.reload()
+        var context = app.editor.context
+        context.subscriptions = [.init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude")]
+        app.update(context: context)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: fixture))
+        let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
+        func request(_ page: TEManagedSubscriptions) -> String? { page.snapshot()["subscriptionFocusRequest"] as? String }
+        let first = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: "claude", firstRun: true)
+        let again = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: "claude", firstRun: true)
+        XCTAssertEqual(first.snapshot()["subscriptionFocus"] as? String, "claude")
+        let firstRequest = try XCTUnwrap(request(first))
+        XCTAssertEqual(request(first), firstRequest, "a repeated snapshot is the same request")
+        XCTAssertNotEqual(try XCTUnwrap(request(again)), firstRequest)
     }
 
     func testAnOpenedRowGivesTheDayOfAReadingThatIsNotFromToday() async throws {
