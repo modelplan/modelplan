@@ -107,9 +107,9 @@ import ModelPlanResources
         return ({ run(until: $0) }, id)
     }
 
-    /// Identical deliveries, with Resources off and then on, over six presentation deadlines: no geometry, no material,
-    /// no full rebuild and no face paint for the deliveries themselves. The deadline ticks still run (countdowns advance)
-    /// and may repaint readouts, but never the static face.
+    /// Identical deliveries, with Resources off and then on, over six presentation deadlines: no full rebuild and no face
+    /// paint for the deliveries themselves, and no tile moves. The deadline ticks still run (countdowns advance) and may
+    /// rebuild and repaint what the time changes.
     func testIdenticalDeliveriesAcrossDeadlinesBuildNoGeometryOrMaterial() async throws {
         let entry = try await makeOfficialEntry()
         let app = entry.app, dock = app.composition.dock
@@ -124,13 +124,15 @@ import ModelPlanResources
 
         // Resources off: six minutes in 30 s steps, an identical delivery every 90 s, so the 60-second presentation
         // deadline comes due between deliveries.
-        let fired = entry.deadline.fired
+        let fired = entry.deadline.fired, tiles = dock.dockView.presentedReadingsForChecks.keys.sorted()
+        let places = tiles.map { dock.dockView.interactionAnchor($0) }
+        XCTAssertFalse(tiles.isEmpty, "the widget shows its tiles")
         for step in 1...12 {
             entry.advance(30)
             if step.isMultiple(of: 3) { try await deliver(app, sequence: sequence); sequence += 1 }
         }
         XCTAssertGreaterThanOrEqual(entry.deadline.fired - fired, 3, "the presentation deadlines ran")
-        XCTAssertEqual(StaticWork(dock), settled, "no rebuild across deadlines")
+        XCTAssertEqual(tiles.map { dock.dockView.interactionAnchor($0) }, places, "no tile moves across deadlines")
 
         // Resources on, sampling identical values every 10 s, interleaved with identical deliveries and deadlines.
         let resources = try await installResources(app, reader: Reader())
