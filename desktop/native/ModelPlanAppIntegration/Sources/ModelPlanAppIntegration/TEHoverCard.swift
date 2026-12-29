@@ -7,7 +7,7 @@ import ModelPlanWire
 extension EngineDockMenuApplication {
     func wireTEHoverCard() {
         composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
-        composition.dock.teDeckFrame = { [weak self] in self?.console.deckFrame }
+        composition.dock.teDeckFrame = { [weak self] in self?.console?.deckFrame }
     }
 }
 
