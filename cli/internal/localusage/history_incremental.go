@@ -97,6 +97,8 @@ type historyStored struct {
 	HistoryCounts
 }
 type historyCursor struct {
+	Checked      bool               `json:"checked,omitempty"`
+	Refusal      *historyRefusal    `json:"refusal,omitempty"`
 	ChangeRef    string             `json:"changeRef"`
 	Status       string             `json:"status"`
 	Catchup      bool               `json:"catchup"`
@@ -154,7 +156,8 @@ const kimiPairedReadVersion = 2
 // Version 5 keeps each model's tokens when the model costs conflict with the turn cost (A08), so caches
 // decoded by version 4 are read again once.
 // Version 6 marks every row of an incomplete turn, including its separate cost row.
-const grokDecoderVersion = 6
+// Version 7 revisits refusals to record the rule and safe schema.
+const grokDecoderVersion = 7
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -1077,6 +1080,12 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	s.BytesRead = 0
 	s.ValidationBytes = 0
 	s.Availability = "ok"
+	// Retained cursors can outlive a file or its verified Grok scope.
+	// Count only files checked in this pass, including unchanged files.
+	for key, cursor := range s.Files {
+		cursor.Checked = false
+		s.Files[key] = cursor
+	}
 	cutoff := now.AddDate(0, 0, -35)
 	kimiFiles := map[string][]string{}
 	for ref, e := range s.Entries {
@@ -1188,6 +1197,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			continue
 		}
 		if identity == cursor.FileRef && change == cursor.ChangeRef && info.Size() == cursor.Size && !cursor.Catchup && !cursor.Retry {
+			cursor.Checked = true
+			s.Files[fileKey] = cursor
 			if tool == "grok" && filepath.Base(rel) == "summary.json" && cursor.Decode.GrokScope == "root" {
 				verifiedGrokScopes[fileKey] = true
 			}
@@ -1246,6 +1257,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			projection.reset(reset, cursor.OmittedPrefix)
 		}
 		cursor.FileRef = identity
+		cursor.Checked = true
+		cursor.Refusal = nil
 		fileStatus := "ok"
 		sourceChanged := false
 		retrySource := false
@@ -1270,6 +1283,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			if !isJSONL {
 				cursor.Decode = historyDecodeState{}
 			}
+			if tool == toolid.Grok {
+				cursor.Decode.grokFile = filepath.Base(rel)
+			}
 			if tool == "kimi" && historyKimiCode(rel) {
 				cursor.Decode.Protocol = "kimi-code"
 			}
@@ -1284,6 +1300,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				rows, err = decodeHistory(tool, data, isJSONL, &cursor.Decode)
 			}
 			if err != nil {
+				cursor.Refusal = historyDecodeRefusal(data, err)
 				markFile("partial")
 				if errors.Is(err, errUnsupportedHistory) {
 					markFile("not_supported_yet")
@@ -1481,6 +1498,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 							continue
 						}
 						markFile("not_supported_yet")
+						cursor.Refusal = &historyRefusal{Rule: "record_limit"}
 						break
 					}
 					previous := cursor.Offset
