@@ -2,6 +2,9 @@
 name: Select the non-GUI Mac pool
 on:
   workflow_call:
+    secrets:
+      RUNNER_INVENTORY_TOKEN:
+        required: false
     outputs:
       pool:
         value: ${{ jobs.pick.outputs.pool }}
@@ -11,6 +14,8 @@ jobs:
   # Counts from GitHub's live runner list. Skipped outside main and while its switch is off; the pick is then hosted.
   inventory:
     uses: ./.github/workflows/runner-inventory.yml
+    secrets:
+      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}
   pick:
     needs: inventory
     # A protected main train can run after a merge by an actor other than the owner.
