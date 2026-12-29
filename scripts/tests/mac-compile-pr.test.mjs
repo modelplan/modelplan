@@ -45,6 +45,14 @@ product.test("#4129: both Deck light paths select the tests independently of dis
   for (const path of ["desktop/cockpit/src/calendar-data.ts", "desktop/tests/cockpit/unit/deck-light.test.mjs"])
     assert.equal(ask([path]).mac, false);
   const original = read(tests);
+  const raw = String.raw`
+extension TEDeckLightTests {
+  func testPattern() throws {
+    _ = try NSRegularExpression(pattern: #"P\[(\d+)\]"#)
+  }
+}`;
+  const rawPlan = plan([tests], files, f => f === tests ? original + raw : read(f));
+  assert.ok(rawPlan.split("\n").find(line => line.startsWith(pkg + "\t")).split("\t")[3].split("|").includes("TEDeckLightTests"));
   const extra = `
 extension TEDeckLightTests {
   #if DEBUG

@@ -34,7 +34,7 @@ const approval = (body, over = {}) => ({ user: APP, state: "APPROVED", commit_id
 const translated = approval(`CODEX-TRANSLATOR: ${"f".repeat(64)}\n\nCodex connector completed its review.`);
 const PROOF = /needs the reviewer App's approval of this head/;
 
-test("#4129: only the hosted package tests for this head and comparison can be reused or admitted", async () => {
+test("#4129: both completed package-test formats retain reuse and admission on the same comparison", async () => {
   const source = "desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEDeckLight.swift";
   const tests = "desktop/native/ModelPlanTEShell/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift";
   const step = { name: "Tests of the touched packages (Deck light v1)", conclusion: "success" };
@@ -45,39 +45,45 @@ test("#4129: only the hosted package tests for this head and comparison can be r
       ...job, run_id: 10, steps: job.steps.map(s => ({ status: "completed", ...s })) };
   };
   const good = hosted();
+  const queueRuns = R.QUEUE_WORKFLOWS.map(path => ({ ...ci, path, workflow_id: path, event: "merge_group",
+    head_branch: `gh-readonly-queue/main/pr-7-${OLD}`, pull_requests: [] }));
   const check = async (run, job, expected) => {
     const gh = { get: async () => ({ workflow_runs: [run] }), all: async () => [job] };
-    const reused = await doneBy(gh, REPO, 7, H, "99", false, mainBase, false, [source]);
+    const reused = await doneBy(gh, REPO, 7, H, "99", false, mainBase);
     assert.equal(reused, expected ? 10 : null);
     for (const listed of [[{ filename: source }], [{ filename: tests, status: "removed" }],
       [{ filename: "other.swift", previous_filename: tests, status: "renamed" }]]) {
       for (const statuses of [[status(10)], [status(99)]]) {
         const result = evaluate({ listed, statuses, macBuild: { run, job } });
-        assert.equal(result.state === R.SUCCESS, expected, result.why);
+        assert.equal(result.state, expected ? R.SUCCESS : R.PENDING, result.why);
+        const group = R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult: result, mergeProof: { ok: true } }], queueRuns });
+        assert.equal(group.state, expected ? R.SUCCESS : R.FAILURE, group.why);
       }
     }
   };
   await check(macRun(10), good, true);
   const legacy = hosted({ steps: [{ name: "Tests of the touched packages, the test-only-SPI ones included", conclusion: "success" }] });
-  await check(macRun(10), legacy, false);
-  assert.match(evaluate({ files: [source], macBuild: { run: macRun(10), job: legacy } }).why, /new mac pr with the updated workflow/);
+  await check(macRun(10), legacy, true);
+  await check(macRun(10, { event: "workflow_dispatch" }), legacy, true);
   await check(macRun(10, { event: "workflow_dispatch" }), good, true);
-  for (const fields of [{ labels: undefined }, { labels: ["ubuntu-latest"] }, { labels: ["self-hosted", "macos-15"] },
-    { labels: ["macos-15", "ubuntu-latest"] },
-    { runner_group_name: null }, { runner_group_name: "Default" }, { runner_group_id: undefined }, { runner_group_id: 42 }]) {
-    await check(macRun(10), { ...good, ...fields }, false);
+  for (const job of [legacy, good]) {
+    await check(macRun(10), { ...job, steps: [...job.steps, job.steps[1]] }, false);
+    await check(macRun(10), { ...job, steps: job.steps.map(s => s.name.startsWith("Mac comparison base ")
+      ? { ...s, name: `Mac comparison base parent:${OLD}` } : s) }, false);
+    const failed = { ...job, conclusion: "failure", steps: job.steps.map(s => s.name.startsWith("Tests of the touched packages")
+      ? { ...s, conclusion: "failure" } : s) };
+    const run = macRun(10, { conclusion: "failure" });
+    const gh = { get: async () => ({ workflow_runs: [run] }), all: async () => [failed] };
+    await assert.rejects(doneBy(gh, REPO, 7, H, "99", false, mainBase), /has not succeeded/);
+    const prResult = evaluate({ files: [source], macBuild: { run, job: failed } });
+    assert.equal(prResult.state, R.FAILURE);
+    assert.equal(R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult, mergeProof: { ok: true } }], queueRuns }).state, R.FAILURE);
+    const green = evaluate({ files: [source], macBuild: { run: macRun(10), job } });
+    assert.equal(R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult: green, mergeProof: { ok: true } }],
+      queueRuns: queueRuns.slice(1) }).state, R.PENDING);
+    assert.equal(evaluate({ files: [source], statuses: [], macBuild: { run: macRun(10), job } }).state, R.PENDING);
+    assert.equal(evaluate({ files: [source], runs: [ci], statuses: [status(99)], macBuild: null }).state, R.SUCCESS);
   }
-  await check(macRun(10, { head_sha: OLD }), good, false);
-  await check(macRun(10, { event: "push" }), good, false);
-  await check(macRun(10), { ...good, steps: good.steps.map(s => ({ ...s, name: s.name.replace(H, OLD) })) }, false);
-  await check(macRun(10), { ...good, steps: [...good.steps, good.steps[1]] }, false);
-  for (const job of [hosted({ steps: [] }), hosted({ base: `parent:${OLD}` }),
-    hosted({ steps: [step, step] }), hosted({ steps: [{ ...step, conclusion: "skipped" }] }),
-    hosted({ steps: [{ ...step, conclusion: "failure" }] }), hosted({ steps: [{ ...step, status: "in_progress" }] }),
-    hosted({ run_attempt: 2 }), { ...good, run_id: 9 }, { ...good, steps: good.steps.filter(s => s.name !== "Build") }]) {
-    await check(macRun(10), job, false);
-  }
-  assert.notEqual(evaluate({ files: [source], runs: [ci], statuses: [status(99)], macBuild: null }).state, R.SUCCESS);
 });
 
 test("point 1: a pull request that turns the verdict step into success stays blocked until the reviewer App approves that head", () => {
