@@ -3,7 +3,7 @@ import { effectiveAt, resetDate } from '../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
-import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from '../skins/te/quota.js';
+import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -34,10 +34,12 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
   return window.remaining;
 }
 
-export type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
-export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean };
+type Candidate = NonNullable<QuotaRow['eventCandidates']>[number];
+export type EventKind = Candidate['kind'];
+export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean;
+  priority?: number; status?: Candidate['status'] };
 
-const eventPriority = ({ kind }: QuotaEvent) => kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0;
+const eventPriority = ({ kind, priority }: QuotaEvent) => priority ?? (kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0);
 
 export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
   const first = ordered[0];
@@ -46,7 +48,7 @@ export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
     ordered.find(event => event.at - first.at <= HOUR / 4 && eventPriority(event) === 1) ?? first;
 }
 
-export const isTapeEstimate = (event: QuotaEvent) => eventPriority(event) !== 0;
+export const isTapeEstimate = (event: QuotaEvent) => event.status ? event.status !== 'confirmed' : eventPriority(event) !== 0;
 
 type EventSource = { readonly details?: Pick<WireCockpitDetails, 'resetEvents' | 'peaks'> | null };
 
@@ -63,7 +65,8 @@ export function tapeInputs(data: EventSource) {
       official, observed: event.confirmedAtBasis === 'observed',
       early: event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline' }];
   });
-  return { notices, peaks: data.details?.peaks ?? [] } as const;
+  const peaks = (data.details?.peaks ?? []).map(({ rowId, startsAt, endsAt, status }) => ({ rowId, startsAt, endsAt, status }));
+  return { notices, peaks } as const;
 }
 
 export type TapeInputs = ReturnType<typeof tapeInputs>;
@@ -102,6 +105,19 @@ export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: numbe
     }
     const blocked = windows.filter(window => !window.full && window.remaining === 0);
     allBlocked &&= blocked.length > 0;
+    if (row.eventCandidates) {
+      for (const candidate of row.eventCandidates) {
+        const { at, expiresAt, kind, priority, status, dateOnly, windowId } = candidate;
+        if (at <= now || expiresAt <= now) continue;
+        const window = windowId ? windows.find(item => item.wire.id === windowId) : undefined;
+        if (windowId && !window) continue;
+        const event = { row, window, at, kind, priority, status, dateOnly };
+        if (kind === 'forecast') runOuts.push(event);
+        if (at <= end) events.push(event);
+      }
+      continue;
+    }
+    // Compatibility for engines without displayEventsV1 or an omitted, over-budget entry.
     if (blocked.length && blocked.every(window => window.reset > now)) {
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');

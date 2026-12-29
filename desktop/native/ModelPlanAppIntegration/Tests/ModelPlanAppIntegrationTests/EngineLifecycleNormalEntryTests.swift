@@ -289,7 +289,7 @@ private actor LifecycleEngine: EngineClient {
         // A failed subscription is still listed while the reader owes its first rows.
         var context = editor.context
         context.subscriptions = [.init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
-                                       source: .unavailable, causeCode: "rpc_error", tool: "codex")]
+                                       source: .unavailable, cause: .words("rpc_error"), tool: "codex")]
         editor.update(context: context)
         page.perform(tool: "codex", action: "retry", window: NSWindow())
         XCTAssertEqual(entry.controller.retryNotice(tool: "codex"), .waiting(.readings))

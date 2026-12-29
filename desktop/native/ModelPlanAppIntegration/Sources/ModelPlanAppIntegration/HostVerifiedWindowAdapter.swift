@@ -173,6 +173,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                 runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) },
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
             rows[input.id]?.actionLabel = row.actionLabel
+            rows[input.id]?.failureCause = row.failureCause
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets
@@ -210,7 +211,8 @@ enum HostVerifiedWindowError: Error, Equatable {
         // preformatted Provider lines that bypass this projection.
         let lines = inputs.map { input -> String in
             let reading = try? DockInstrumentProjection.evaluate(input, now: now)
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason]
+            let step = subscriptions[input.id]?.cause == nil ? nil : rows[input.id]?.nextStep
+            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? content.emptyText.map { [$0] } : lines,

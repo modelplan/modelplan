@@ -55,7 +55,7 @@ const TOOL_CAUSES = {
   copilot: {unsupported_login: 'causeSignIn'},
   cursor: {unsupported_login: 'causeSignIn'},
 };
-/** The reason key (`causeSignIn`, ...) a failure code shows; null when it has no short cause. Swift: AlertSentence.causeKey. */
+/** The reason key (`causeSignIn`, ...) a failure code shows; null when it has no short cause. */
 export function unreadableCauseKey(code, tool = null) {
   const id = typeof tool === 'string' ? tool.toLowerCase() : '';  // Swift lowercases the tool id the same way
   const own = id && Object.hasOwn(TOOL_CAUSES, id) && Object.hasOwn(TOOL_CAUSES[id], code) ? TOOL_CAUSES[id][code] : null;
@@ -73,7 +73,7 @@ export const notOpen = (code, tool = null) => !!code && unreadableCauseKey(code,
 export function alertSentence(input) {
   if (input.kind === 'unreadableMany') { const s = both('unreadMany', () => ({n: String(input.count)})); return {form: 'unreadableMany', text: s, short: s}; }
   if (input.kind === 'unreadable') {
-    const head = both('unread', lang => ({s: name(input.subscription, lang)})), cause = input.cause === null ? null : unreadableCause(input.cause, input.tool ?? null);
+    const head = both('unread', lang => ({s: name(input.subscription, lang)})), cause = input.reason ?? (input.cause === null ? null : unreadableCause(input.cause, input.tool ?? null));
     return {form: 'unreadable', text: join(head, cause), short: head};
   }
   const usedUp = input.remaining <= 0, who = lang => ({s: name(input.subscription, lang), w: name(input.window, lang), r: String(Math.round(input.remaining))});

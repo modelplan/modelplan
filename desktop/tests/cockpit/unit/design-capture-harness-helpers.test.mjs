@@ -20,7 +20,8 @@ const sources = new Map([TESTS, PILOT].flatMap(dir => readdirSync(new URL(dir, r
 // Helpers that staged files take from unstaged files in the head's integration test target.
 const onSubjectHeads = `
   CommunityCockpitEntryTests CommunityCockpitEntryTests.repoRoot
-  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.failureRows DesignCapture3051.providerID
+  DesignCapture3051 DesignCapture3051.drawCauseCards DesignCapture3051.drawKiroKeptCard DesignCapture3051.failureRows
+  DesignCapture3051.providerID
   SettingsWindowCaptureTests SettingsWindowCaptureTests.drawKiroSettings
   RouteClient RouteClient.cockpit RouteClient.cockpitPending RouteClient.cockpitWaiter RouteClient.refresh RouteClient.stop
   RouteClient.suspendCockpit

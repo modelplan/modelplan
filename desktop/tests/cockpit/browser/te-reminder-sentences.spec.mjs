@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // #2068: the TE Alerts list reads as the signed design does, one line per sentence, in both languages.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
+import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -53,23 +54,36 @@ async function openDeck(page, data, locale, clock, range = '7d', theme = appeara
   });
   await page.goto('/?skin=te&pageId=' + pageId);
   await page.waitForFunction(() => window.modelPlanCockpit);
-  const send = commands();
+  const send = rawCommands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
+  const display = (data, engineReasons = false) => {
+    const reading = withQuotaDisplay(data);
+    // The original #2068 cases exercise the code-only wire format before causeFactsV1.
+    if (!engineReasons) {
+      for (const row of reading.projection.rows) for (const account of row.accounts) {
+        if (account.lastFailure) {
+          const { code, at } = account.lastFailure;
+          account.lastFailure = { code, at };
+        }
+      }
+    }
+    return receive('display', { data: reading });
+  };
   expect(await receive('load', { appearance: { ...appearance, locale, theme }, shell: { ...shell, range }, redBelow: 15 })).toBe(true);
-  expect(await receive('display', { data })).toBe(true);
+  expect(await display(data)).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await page.evaluate(() => window.posted.map(message => message.type))).toEqual(expect.arrayContaining(['ready', 'rendered']));
   expect(await page.evaluate(id => window.modelPlanCockpit.state(id), pageId)).toBe('ready');
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
-  return receive;
+  return display;
 }
 
 async function openList(page, data, locale, clock = now) {
-  const receive = await openDeck(page, data, locale, clock);
+  const display = await openDeck(page, data, locale, clock);
   await page.locator('[data-role=te-alert]').press('Enter');
   const list = page.locator('[data-role=te-reminder-list]');
   await expect(list).toBeVisible();
-  return { list, receive };
+  return { list, display };
 }
 
 // Every text node of the list, with the number of lines it is drawn on.
@@ -112,7 +126,8 @@ const expected = {
 
 for (const [locale, want] of Object.entries(expected)) {
   test(`#2068: the ${locale} list says what the design says and nothing wraps`, async ({ page }, info) => {
-    const { list } = await openList(page, listFixture(), locale);
+    const data = listFixture();
+    const { list, display } = await openList(page, data, locale);
     await page.screenshot({ path: info.outputPath(`reminders-${locale}.png`) });
     const got = await sentences(list);
     expect.soft([...got].sort()).toEqual([...want.lines, want.low].sort());
@@ -121,6 +136,14 @@ for (const [locale, want] of Object.entries(expected)) {
     // The reserve has its own row, so no quota row repeats it under another name.
     await expect.soft(list).not.toContainText(want.banked);
     expect(await wrapped(list)).toEqual([]);
+
+    // With causeFactsV1, the engine supplies the words for both failed and retained readings.
+    data.projection.rows[2].accounts[0].lastFailure = { code: 'network', at: later(-0.1) };
+    expect(await display(data, true)).toBe(true);
+    await expect.poll(() => sentences(list)).toEqual(expect.arrayContaining(locale === 'en'
+      ? ['Claude: Sign-in expired', "Cursor: Can't reach the service"]
+      : ['Claude：登录过期', 'Cursor：连不上服务']));
+
   });
 }
 
@@ -134,7 +157,7 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   // A retained reading that does name its cause stays, in the cause's own words.
   cursor.accounts[0].lastFailure = { code: 'network', at: later(-0.1) };
   delete data.details.resetEvents[0].schedule;
-  const { list, receive } = await openList(page, data, 'en');
+  const { list, display } = await openList(page, data, 'en');
   await expect.poll(() => sentences(list)).toEqual(expect.arrayContaining([
     'Codex: 2 spare resets · first expires in 23h',
     'Cursor network problem, quota unreadable',
@@ -146,13 +169,13 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   await expect(list.locator('li').filter({ hasText: 'Cursor' }).getByRole('button', { name: 'Retry' })).toBeVisible();
   expect(await wrapped(list)).toEqual([]);
   cursor.accounts[0].lastFailure.code = 'login_expired';
-  expect(await receive('display', { data })).toBe(true);
+  expect(await display(data)).toBe(true);
   await expect.poll(() => sentences(list)).toContain('Cursor signed out, quota unreadable');
   await expect(row(list, 'Cursor').getByRole('button', { name: 'Retry' })).toBeVisible();
 
   cards.state = 'partial';
   cursor.accounts[0].lastFailure.code = 'not_signed_in';
-  expect(await receive('display', { data })).toBe(true);
+  expect(await display(data)).toBe(true);
   await expect.poll(() => sentences(list)).toEqual(expect.arrayContaining([
     'Codex · some resets expire within 48 hours',
     'Cursor not signed in, quota unreadable',
@@ -163,17 +186,17 @@ test('#2068: each sentence only says what is known', async ({ page }) => {
   for (const [kind, precision, start] of [['reset_credit', 'window', 'Antigravity official banked reset'],
     ['direct_reset', 'deadline', 'Antigravity official reset']]) {
     Object.assign(data.details.resetEvents[0], { kind, schedule: { ...day, precision } });
-    expect(await receive('display', { data })).toBe(true);
+    expect(await display(data)).toBe(true);
     await expect(list.locator('li > span').filter({ hasText: start })).toHaveCount(1);
     await expect(list).not.toContainText('announced reset');
   }
   // With only the day known, only the date is shown.
   Object.assign(data.details.resetEvents[0], { kind: 'direct_reset', schedule: { ...day, precision: 'date' } });
-  expect(await receive('display', { data })).toBe(true);
+  expect(await display(data)).toBe(true);
   await expect.poll(() => sentences(list)).toContain('Antigravity announced reset Nov 6');
   // A date-only schedule over several days shows its first one, marked.
   data.details.resetEvents[0].schedule = { from: day.from, through: '2026-11-08T12:00:00Z', precision: 'date' };
-  expect(await receive('display', { data })).toBe(true);
+  expect(await display(data)).toBe(true);
   await expect.poll(() => sentences(list)).toContain('Antigravity announced reset ~Nov 6');
 });
 
@@ -338,12 +361,12 @@ test('#2068: the zh-CN list never doubles 额 in a window name', async ({ page }
   const [session, week] = data.projection.rows[0].accounts[0].windows;
   session.label = { en: 'Other limit', zh: '其他额度' };
   week.label = { en: 'Weekly 2', zh: '每周 2' };
-  const { list, receive } = await openList(page, data, 'zh-CN');
+  const { list, display } = await openList(page, data, 'zh-CN');
   const codex = async (...lines) => expect.poll(() => sentences(list)).toEqual(expect.arrayContaining(lines));
   await codex('Codex 其他额度只剩 8% · 2时后恢复', '按当前速度，Codex 每周 2 约 周五 17:30 用完');
   Object.assign(session, { remainingPercent: 0, resetsAt: null });
   Object.assign(week, { remainingPercent: 0, resetsAt: null });
-  expect(await receive('display', { data })).toBe(true);
+  expect(await display(data)).toBe(true);
   await codex('Codex 其他额度已用完', 'Codex 每周 2 已用完');
   expect(await wrapped(list)).toEqual([]);
 });
@@ -358,7 +381,7 @@ for (const [locale, key, today, older] of [
     const data = listFixture();
     const account = data.projection.rows[2].accounts[0];
     Object.assign(account, { observedAt: '2026-11-04T10:42:00Z', lastFailure: { code: 'file_unreadable', at: '2026-11-04T12:26:00Z' } });
-    const { list, receive } = await openList(page, data, locale);
+    const { list, display } = await openList(page, data, locale);
     await expect.poll(() => sentences(list)).toContain(today);
     await expect(row(list, 'Cursor').locator('time')).toHaveText('12:26');
     await expect(row(list, 'Cursor').locator('[data-act=reminder-settings]')).toContainText(key);
@@ -366,7 +389,7 @@ for (const [locale, key, today, older] of [
     expect(await wrapped(list)).toEqual([]);
     // Eight days back a weekday would name the wrong week.
     account.observedAt = '2026-10-27T10:42:00Z';
-    expect(await receive('display', { data })).toBe(true);
+    expect(await display(data)).toBe(true);
     await expect.poll(() => sentences(list)).toContain(older);
     expect(await wrapped(list)).toEqual([]);
   });
@@ -379,10 +402,10 @@ for (const [locale, sentence, last] of [['en', 'Cursor network problem, quota un
     const data = listFixture();
     const account = data.projection.rows[2].accounts[0];
     Object.assign(account, { observedAt: '2026-11-04T10:42:00Z', lastFailure: { code: 'network', at: '2026-11-04T12:26:00Z' } });
-    const { list, receive } = await openList(page, data, locale);
+    const { list, display } = await openList(page, data, locale);
     for (const [index, observedAt] of ['2026-11-04T10:42:00Z', '2026-11-03T10:42:00Z'].entries()) {
       account.observedAt = observedAt;
-      expect(await receive('display', { data })).toBe(true);
+      expect(await display(data)).toBe(true);
       await expect(row(list, 'Cursor').locator('small')).toHaveText(last[index]);
       await expect(row(list, 'Cursor').locator('time')).toHaveText('12:26');
       await expect.poll(() => sentences(list)).toContain(sentence);
@@ -420,10 +443,10 @@ for (const [locale, cases] of Object.entries({
 })) {
   test(`#2068: the ${locale} list marks an announced time that was not announced as such`, async ({ page }) => {
     const data = listFixture();
-    const { list, receive } = await openList(page, data, locale);
+    const { list, display } = await openList(page, data, locale);
     for (const [kind, schedule, sentence] of cases) {
       Object.assign(data.details.resetEvents[0], { kind, schedule: schedules[schedule] });
-      expect(await receive('display', { data })).toBe(true);
+      expect(await display(data)).toBe(true);
       await expect.poll(() => sentences(list)).toContain(sentence);
       expect(await wrapped(list)).toEqual([]);
     }
@@ -442,7 +465,7 @@ for (const [locale, want] of Object.entries({
     const [session, week] = data.projection.rows[0].accounts[0].windows;
     Object.assign(session, { remainingPercent: 0 });
     Object.assign(week, { remainingPercent: 0, resetsAt: '2026-11-05T12:42:00Z' });
-    const { list, receive } = await openList(page, data, locale);
+    const { list, display } = await openList(page, data, locale);
     const codex = async (...lines) => {
       await expect.poll(() => sentences(list)).toEqual(expect.arrayContaining(lines));
       await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
@@ -451,7 +474,7 @@ for (const [locale, want] of Object.entries({
     await codex(want.today, want.dated);
     week.resetsAt = null;
     session.remainingPercent = 0.4;
-    expect(await receive('display', { data })).toBe(true);
+    expect(await display(data)).toBe(true);
     await codex(want.unknown, want.little);
   });
 }

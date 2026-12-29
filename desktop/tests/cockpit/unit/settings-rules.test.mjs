@@ -160,7 +160,7 @@ test('a row whose key was removed stays in view, and the list it moves to opens 
   assert.match(settings('ReaderKey.swift'), /if reply\.outcome == \.removed \{ typed = ""; onRemoved\?\(\) \}/);
   const view = settings('SettingsScopeConsentView.swift');
   assert.match(view, /self\?\.keyEntryOpen\.insert\(provider\.rawValue\); self\?\.removedKeyTools\.insert\(provider\.rawValue\)/);
-  assert.match(view, /if !moved\.isEmpty \{ notInstalledExpanded = true; removedKeyTools\.subtract\(moved\) \}/);
+  assert.match(view, /if !moved\.isEmpty \{ availableExpanded = true; notInstalledExpanded = true; removedKeyTools\.subtract\(moved\) \}/);
 });
 
 test('a removed key has a result on its row even when the field goes away (#3975)', () => {

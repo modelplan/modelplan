@@ -98,6 +98,7 @@ extension StaticDockPreviewHost {
         var mainID = headline?.windowID ?? reading.selectedWindowID
         var wrapBasis = false
         var lastOKText: String?
+        var step = ""
         let conclusion: String
         let reason: String
         if awaitingConsent {
@@ -121,49 +122,57 @@ extension StaticDockPreviewHost {
             reason = observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
                 ?? WidgetCardText.updated(.unknown).value(preferences.language)
         } else if failed {
+            // A failed attempt cannot date the value. Use only the selected kept reading.
+            let kept: String?
+            if let left = reading.remainingPercent {
+                kept = english ? "\(openingName(window)) was \(Int(left.rounded()))%" : "\(quotaName(window))上次剩 \(Int(left.rounded()))%"
+            } else {
+                kept = headline?.kept == true ? headline?.text : nil
+            }
             let lastOK = observed.flatMap { $0 <= now ? TEWidgetTime.lastRead($0, now: now, chinese: !english) : nil }
             lastOKText = lastOK.map { (english ? "last ok " : "上次成功 ") + $0 }
-            let suffix = lastOKText.map { " · " + $0 } ?? ""
-            switch failureCode {
-            case "network", "timeout", "http_5xx", "parse_error", "schema_changed":
-                let cause = failureCode == "network" || failureCode == "timeout"
-                    ? (english ? "Can't reach the service" : "连不上服务") : row.reason
-                if let left = reading.remainingPercent {
-                    conclusion = english ? "\(openingName(window)) was \(Int(left.rounded()))%" : "\(quotaName(window))上次剩 \(Int(left.rounded()))%"
-                    reason = cause + suffix
-                } else if let headline, headline.kept {
-                    conclusion = headline.text
-                    reason = cause + suffix
-                } else {
-                    conclusion = cause + suffix
-                    reason = ""
-                }
-            case "login_expired", "http_401":
-                let name = row.cardToolName ?? shown.name
-                let tool = name.hasSuffix(" CLI") ? String(name.dropLast(4)) : name
-                conclusion = (english ? "? Sign-in expired" : "? 登录过期") + suffix
-                let step = english ? engineCard?.nextStep.en : engineCard?.nextStep.zh
-                if let step, !step.isEmpty, engineCard?.cause.en == "Sign-in expired" {
-                    reason = step
-                } else {
-                    reason = english ? "Sign in to \(tool) again" : "重新登录 \(tool) 后再读"
-                }
-            case "privacy_blocked", "file_unreadable", "permission_denied":
-                conclusion = english ? "? No permission to read" : "? 没有读取权限"
-                reason = english ? "System Settings › Privacy & Security › Full Disk Access › ModelPlan"
-                    : "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            if let cause = row.failureCause, cause.kind != nil {
+                (conclusion, reason, step) = teFailureLines(row, cause: cause, kept: kept, lastOK: lastOKText,
+                                                           language: preferences.language)
                 wrapBasis = true
-            case "keychain_unset", "keychain_denied", "keychain_unavailable", "keychain_not_found":
-                conclusion = english ? "? Keychain access needed" : "? 需要钥匙串访问权限"
-                reason = english ? "Review this tool’s Keychain access in Subscriptions." : "在订阅管理中查看该工具的钥匙串访问权限"
-                wrapBasis = true
-            default:
-                let cause = english ? engineCard?.cause.en : engineCard?.cause.zh
-                let step = english ? engineCard?.nextStep.en : engineCard?.nextStep.zh
-                let action = step.flatMap { $0.isEmpty ? nil : $0 } ?? row.nextStep
-                let message = cause.flatMap { $0.isEmpty ? nil : $0 } ?? row.reason
-                conclusion = (action.isEmpty ? "" : "? ") + message + suffix
-                reason = action
+            } else {
+                let suffix = lastOKText.map { " · " + $0 } ?? ""
+                // Older feeds may supply only a code. Prefer their finished card words when present.
+                let supplied = english ? engineCard?.cause.en : engineCard?.cause.zh
+                let next = english ? engineCard?.nextStep.en : engineCard?.nextStep.zh
+                switch failureCode {
+                case "network", "timeout", "http_5xx", "parse_error", "schema_changed":
+                    let cause = supplied.flatMap { $0.isEmpty ? nil : $0 } ?? (failureCode == "network" || failureCode == "timeout"
+                        ? (english ? "Can't reach the service" : "连不上服务") : row.reason)
+                    conclusion = kept ?? (cause + suffix)
+                    reason = kept == nil ? "" : cause + suffix
+                    step = next ?? ""
+                case "login_expired", "http_401":
+                    let name = row.cardToolName ?? shown.name
+                    let tool = name.hasSuffix(" CLI") ? String(name.dropLast(4)) : name
+                    conclusion = (english ? "? Sign-in expired" : "? 登录过期") + suffix
+                    if let next, !next.isEmpty, engineCard?.cause.en == "Sign-in expired" {
+                        reason = next
+                    } else {
+                        reason = english ? "Sign in to \(tool) again" : "重新登录 \(tool) 后再读"
+                    }
+                    wrapBasis = true
+                case "privacy_blocked", "file_unreadable", "permission_denied":
+                    conclusion = english ? "? No permission to read" : "? 没有读取权限"
+                    reason = english ? "System Settings › Privacy & Security › Full Disk Access › ModelPlan"
+                        : "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+                    wrapBasis = true
+                case "keychain_unset", "keychain_denied", "keychain_unavailable", "keychain_not_found":
+                    conclusion = english ? "? Keychain access needed" : "? 需要钥匙串访问权限"
+                    reason = english ? "Review this tool’s Keychain access in Subscriptions." : "在订阅管理中查看该工具的钥匙串访问权限"
+                    wrapBasis = true
+                default:
+                    let action = next.flatMap { $0.isEmpty ? nil : $0 } ?? row.nextStep
+                    let message = supplied.flatMap { $0.isEmpty ? nil : $0 } ?? row.reason
+                    conclusion = (action.isEmpty ? "" : "? ") + message + suffix
+                    reason = action
+                    wrapBasis = true
+                }
             }
         } else if row.payAsYouGo {
             let payment = english ? "pay as you go" : "按量付费，没有额度"
@@ -277,9 +286,11 @@ extension StaticDockPreviewHost {
         if loading || awaitingConsent || row.payAsYouGo || row.cardReadingState == .error {
             shown.windows = []
         }
-        let leading = [
-            DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
-        ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
+        let failedRead = failed && !awaitingConsent && !(showWallet && wallet != nil)
+        let action = cardActionLabel(row, failed: failedRead && (row.failureCause != nil || !row.reason.isEmpty),
+                                     language: preferences.language)
+        let leading = teCardLines(conclusion: conclusion, reason: reason, step: step,
+                                  failureID: failedRead ? shown.id : nil, language: preferences.language)
         let running = liveReading && live.isWorking && tape == nil
         var content = try DockCardProjection.content(input: shown, selectedWindowID: mainID,
             revision: application?.snapshot.revision ?? 0, plan: row.payAsYouGo ? "API" : row.plan,
@@ -291,6 +302,7 @@ extension StaticDockPreviewHost {
             additionalRows: footer, links: currentCardSourceLinks(shown.id, now),
             enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
             dismissLabel: EngineRowsText.contextClose.value(preferences.language),
+            actionLabel: action,
             redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
             teTimeMarkers: true, usedUpText: english ? "used" : "用完", neverUsedUp: mayRunOver, at: at)
         content.teDimmed = stale || failed

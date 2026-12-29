@@ -223,6 +223,17 @@ import CryptoKit
     private var signFill: NSColor?
     override var isFlipped: Bool { true }
     override var firstBaselineOffsetFromTop: CGFloat { baseline }
+    var lastLineOffset: CGFloat { lines.last?.offset ?? 0 }
+
+    // Inspect the runs passed to CTLineDraw, including fallback fonts and any truncation.
+    var drawnLines: [(text: String, width: CGFloat)] {
+        let source = stringValue as NSString
+        return lines.compactMap { line, _ in
+            let range = CTLineGetStringRange(line)
+            guard range.location >= 0, range.length <= source.length - range.location else { return nil }
+            return (source.substring(with: NSRange(location: range.location, length: range.length)), Self.advance(line))
+        }
+    }
 
     static func advance(_ line: CTLine) -> CGFloat {
         CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
@@ -269,8 +280,7 @@ import CryptoKit
         let measured = string.boundingRect(with: CGSize(width: wraps ? width : 10000, height: 10000),
                                            options: [.usesLineFragmentOrigin, .usesFontLeading])
         let height = max(ceil(measured.height) + 2, baseline + ceil(descent + leading) + 1)
-        let lastBaseline = lines.last?.offset ?? 0
-        return max(height, baseline + lastBaseline + ceil(descent + leading) + 1)
+        return max(height, baseline + lastLineOffset + ceil(descent + leading) + 1)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -710,7 +720,7 @@ import CryptoKit
         let bold = font(14, .bold)
         func field(_ id: String, _ text: String, x: CGFloat, baseline: CGFloat, width: CGFloat,
                    large: Bool = false, colour: NSColor, align: NSTextAlignment = .left,
-                   wraps: Bool = false, sign: Bool = false, detailLines: [String]? = nil) -> NSTextField {
+                   wraps: Bool = false, sign: Bool = false, detailLines: [String]? = nil) -> TECardTextField {
             let view = TECardTextField(frame: .zero)
             view.isEditable = false
             view.isSelectable = false
@@ -810,17 +820,19 @@ import CryptoKit
         }
         var x = left
         var basisBaseline = headline + 18
-        func fitReadingTime(_ text: String, face: NSFont, available: CGFloat) -> String {
-            guard let time = value.teLastOK, text.hasSuffix(" · " + time) else { return text }
-            // Measure the same tabular figures and tracking as the field. A truncated tail
-            // would hide the successful read behind a long failure sentence.
+        func fitReadingTime(_ text: String, face: NSFont, available: CGFloat) -> (String, String?) {
+            guard let time = value.teLastOK, text.hasSuffix(" · " + time) else { return (text, nil) }
             let measured = NSAttributedString(string: text, attributes: [
                 .font: face, .kern: face == bold ? -0.14 : 0
             ])
-            guard measured.size().width > available else { return text }
-            _ = field("lastOK", time, x: left, baseline: basisBaseline, width: right - left, colour: style.muted)
-            basisBaseline += 18
-            return String(text.dropLast((" · " + time).count))
+            let line = CTLineCreateWithAttributedString(measured)
+            guard TECardTextField.advance(line) > available else { return (text, nil) }
+            return (String(text.dropLast((" · " + time).count)), time)
+        }
+        func greyLine(_ id: String, _ text: String, wraps: Bool) {
+            let line = field(id, text, x: left, baseline: basisBaseline, width: right - left,
+                             colour: style.muted, wraps: wraps)
+            basisBaseline += line.lastLineOffset + 18
         }
         if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
             let badge = sentence.hasPrefix("! ") || sentence.hasPrefix("? ")
@@ -830,21 +842,27 @@ import CryptoKit
                 x += 15
             }
             let title = badge ? String(sentence.dropFirst(2)) : sentence
-            _ = field("te.conclusion", fitReadingTime(title, face: bold, available: right - x), x: x,
-                      baseline: headline, width: right - x, large: true, colour: value.teDimmedHeadline ? style.muted : style.ink)
+            let (text, time) = fitReadingTime(title, face: bold, available: right - x)
+            let line = field("te.conclusion", text, x: x, baseline: headline, width: right - x, large: true,
+                             colour: value.teDimmedHeadline ? style.muted : style.ink,
+                             wraps: value.teWrapBasis || time != nil)
+            basisBaseline += line.lastLineOffset
+            if let time { greyLine("lastOK", time, wraps: false) }
         }
         if let basis = value.rows.first(where: { $0.id == "te.basis" })?.value {
-            let text = fitReadingTime(basis, face: small, available: right - left)
-            let wraps = value.teWrapBasis || (text != basis && width(text, small) > right - left)
-            let line = field("te.basis", text, x: left, baseline: basisBaseline, width: right - left,
-                             colour: style.muted, wraps: wraps)
-            if wraps { basisBaseline = max(basisBaseline, line.frame.maxY - 6) }
+            let (text, time) = fitReadingTime(basis, face: small, available: right - left)
+            greyLine("te.basis", text, wraps: value.teWrapBasis || time != nil)
+            if let time { greyLine("lastOK", time, wraps: false) }
         } else if !value.sourceAndAge.isEmpty, !value.rows.contains(where: { $0.id == "te.conclusion" }) {
             // A bare community card has no TE sentence. Its original account time belongs on the grey line.
-            _ = field("source", value.sourceAndAge, x: left, baseline: headline + 18, width: right - left,
-                      colour: style.muted)
+            greyLine("source", value.sourceAndAge, wraps: false)
         }
-        var y = basisBaseline + 12
+        for id in ["te.step", "te.retryAnswer"] {
+            if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
+                greyLine(id, text, wraps: true)
+            }
+        }
+        var y = max(headline + 18, basisBaseline - 18) + 12
         func drawBar(_ row: DockCardRow, main: Bool, baseline: CGFloat) {
             let rect = main ? CGRect(x: left, y: baseline, width: 212, height: 7)
                 : CGRect(x: 82, y: baseline - 6, width: 62, height: 4)
@@ -972,6 +990,9 @@ import CryptoKit
         setAccessibilityRole(.group)
         setAccessibilityLabel(value.name)
         needsDisplay = true
+    }
+    @_spi(DockResourceChecks) public func teLinesForChecks(_ id: String) -> [(text: String, width: CGFloat)] {
+        (labels[id] as? TECardTextField)?.drawnLines ?? []
     }
     /// D371 B4e checks: the cockpit footer row, its frame in card coordinates and its parts.
     @_spi(DockResourceChecks) public var cockpitRowFrameForChecks:CGRect?{cockpitRow?.frame}

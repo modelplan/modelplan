@@ -509,6 +509,8 @@ struct DockHelpInteraction: Equatable {
     public var menuBarPreferencesChanged: (() -> Void)?
     /// D41: the owner runs the card's local action; this host holds no consent state.
     public var cardActionRequested: ((String) -> Void)?
+    /// #3313: what the last "Read again" of this subscription answered when it started no read.
+    var retryAnswer: ((String) -> SettingsText?)?
     /// Composition invalidates its retained provider and deadline before close returns.
     var onWillRetire: (() -> Void)?
     /// Screen-coordinate anchors exist only while the actual Dock panel is visible.
@@ -685,7 +687,8 @@ struct DockHelpInteraction: Equatable {
     @_spi(DockResourceChecks) public var registeredConsoleButtonForChecks: CGRect? { geometry.consoleButton }
     /// Synthetic offscreen captures may select a deterministic backing scale.
     @_spi(DockResourceChecks) public var captureBackingScaleForChecks: Int?
-    private var permitted = false, retired = false, retiring = false, rendering = false
+    private var permitted = false, retiring = false, rendering = false
+    private(set) var retired = false
     private weak var trackedDockMenu: NSMenu?
     /// D376: the last menu built for one plugin ring; never kept as the widget's plain menu.
     private weak var ringSpecificMenu: NSMenu?
@@ -737,11 +740,11 @@ struct DockHelpInteraction: Equatable {
         return (menu.delegate as? DockSliverMenu)?.owner === self
     }
     private var appearanceDisplay: DockDisplayArea?
-    private var cardID: String?
+    private(set) var cardID: String?
     private var hoverSafeArea = DockHoverSafeArea()
     private var cardPresentedRevision: UInt64?, cardPresentedGeneration: UInt64?
     private var fallbackCardLeaveTask: Task<Void, Never>?
-    private var interactionController: DockInteractionController?
+    private(set) var interactionController: DockInteractionController?
     var interactionBindingInstalled: Bool { interactionController != nil }
     var interactionControllerRunning: Bool { interactionController?.isRunning ?? false }
     /// Read-only access for driving the existing controller with an injected clock.
@@ -1243,7 +1246,7 @@ struct DockHelpInteraction: Equatable {
     private let empty = StaticDockStatusLabel(wrappingLabelWithString: "")
     let card = DockCardView(frame: .zero)
     private let cardChrome = NSView(frame: .zero), cardArrow = HostCardArrowView(frame: .zero)
-    private var cardDrawerClose: Task<Void, Never>?
+    private(set) var cardDrawerClose: Task<Void, Never>?
     /// The card view's size as its content was laid out; the view itself is shorter or taller while the card moves.
     private var cardSize = CGSize.zero
     /// #3048: the open card on its way to another cell, and the task that steps it.
@@ -1724,7 +1727,7 @@ struct DockHelpInteraction: Equatable {
         let passPreferences = preferences.withoutUnstableMemberChoices(next.subscriptions)
         contentMenuStatusLines = content.menuStatusLines
         contentEmptyText = content.emptyText
-        let key = next.subscriptions.map { "\($0.id)|\($0.name.english)|\($0.source)|\($0.isUnstable)|\($0.causeCode ?? "")|\($0.lastCauseCode ?? "")" }.joined(separator: "\n")
+        let key = Self.catalogueKey(for: next.subscriptions)
         if carriedTo == nil, key != catalogueKey { catalogueKey = key; reportCatalogue(next.subscriptions) }
         guard passIsCurrent(generation) else { return }
         let byID = Dictionary(uniqueKeysWithValues: next.inputs.map { ($0.id, $0) })
@@ -2939,14 +2942,7 @@ struct DockHelpInteraction: Equatable {
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
         let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
         var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language, full: row.fullWindowIDs)
-        if unreadable {
-            // DOCK-3.8-53: one cause sentence and the one step to fix it; the button is "重新读取" (below).
-            if !row.reason.isEmpty { additional.append(.init(id: "cause", kind: .event, label: "", value: row.reason)) }
-            if !row.nextStep.isEmpty { additional.append(.init(id: "cause-step", kind: .footnote, label: "", value: row.nextStep)) }
-        } else if kept, !row.reason.isEmpty {
-            // V1-FINAL §12: a kept reading says quietly why it is not new; no badge, no alert.
-            additional.append(.init(id: "kept-cause", kind: .footnote, label: "", value: row.reason))
-        }
+        additional += cardCauseRows(row, id: id, unreadable: unreadable, kept: kept, language: language)
         let footerAlert = loading || unreadable ? nil
             : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, fullWindowIDs: row.fullWindowIDs, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
         if footerAlert != nil {
@@ -2966,10 +2962,7 @@ struct DockHelpInteraction: Equatable {
         }
         // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
         // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
-        // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
-        let readAgain = WidgetCardText.readAgain.value(language)
-        var action = row.actionLabel
-        if unreadable && action.isEmpty { action = readAgain } else if !unreadable && action == readAgain { action = "" }
+        let action = cardActionLabel(row, failed: unreadable, language: language)
         var content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
                 revision: application?.snapshot.revision ?? 0, plan: row.plan,
                 sourceAndAge: loading ? WidgetCardText.reading.value(language) : row.cardUpdatedText(at: now, language: language, selectedWindowID: selected),
@@ -3078,8 +3071,8 @@ struct DockHelpInteraction: Equatable {
     }
     /// macrevb-1096-4: an open plugin card takes the latest sample without waiting for a ring redraw.
     public func refreshPluginCard() {
-        guard !retired, !card.isHidden, let id = cardID, model?.inputs.first(where: { $0.id == id })?.pluginRing != nil else { return }
-        if let controller = interactionController, controller.isActive { controller.refresh() } else { showCard(id) }
+        guard let id = cardID, model?.inputs.first(where: { $0.id == id })?.pluginRing != nil else { return }
+        refreshOpenCard()
     }
     /// D371 B4e: a subscription card's footer label when the cockpit can be opened from here; "" hides the row.
     func cockpitFooter(for id: String, language: SettingsLanguage) -> String {
@@ -3150,7 +3143,7 @@ struct DockHelpInteraction: Equatable {
     /// G3-136: the empty reason card is open now (for checks).
     @_spi(DockResourceChecks) public var emptyCardShownForChecks: Bool { cardID == Self.emptyCardID && !card.isHidden }
     private func interactionCardContent(_ id: String) -> DockCardContent? { try? cardContent(for:id) }
-    private func showCard(_ id: String, supplied: DockCardContent? = nil) {
+    func showCard(_ id: String, supplied: DockCardContent? = nil) {
         guard permitted, !retired, preferences.showDock,
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
