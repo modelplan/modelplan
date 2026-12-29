@@ -304,7 +304,7 @@ extension SubscriptionRowsView {
         let item = configuration.management[row.id]
         let add = button(.init("Add", "添加"), id: "subscriptions.add." + row.id,
                          enabled: configuration.canMutate && row.canAdd && item?.needsInspection != true && item?.pending != true &&
-                            (item == nil || item?.actions.contains("allow") == true),
+                            (item == nil || item?.addAction != nil),
                          help: .init("Fix the problem shown first, then add it.", "请先解决上面提到的问题，再添加。")) {
             [handlers = configuration.handlers] in handlers.add(row.tool)
         }

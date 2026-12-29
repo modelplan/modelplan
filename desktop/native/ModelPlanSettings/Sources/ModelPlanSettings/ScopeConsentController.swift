@@ -46,6 +46,11 @@ public struct FirstRunTool: Sendable, Equatable {
     /// OpenCode Go key is set). Its local history can still be read, so this is not a block.
     public var keyMissing: Bool = false
     public var canRead: Bool { detected && block == nil && !scopes.isEmpty }
+    /// Only the standard paths offered by the controller count. A separate key or sign-in
+    /// opt-in must keep its own question.
+    public var canReadHistoryOnly: Bool {
+        canRead && !routes.isEmpty && routes.allSatisfy { $0 == .localLog || $0 == .localSqlite }
+    }
 }
 /// Transient UI choices over already-accepted facts. No persistence or protocol acceptance logic.
 @MainActor public final class ScopeConsentController {
