@@ -924,29 +924,61 @@ test("te-params permits only the three prototype skips without TE_PROTO_DIR", as
   assert.match(missing.stdout, /skipped tests/);
 });
 
-test("a schema change accepts the Deck's Linux-only skip on macOS but refuses missing Swift on Linux", (t) => {
+test("a schema change runs the real Deck scenes and shader without invoking Swift and refuses incomplete checks", (t) => {
   const { dir, git, bin, write, preflight } = cockpitRepo(t);
   const file = "desktop/tests/cockpit/unit/deck-light.test.mjs";
-  symlinkSync(fileURLToPath(new URL("../../" + file, import.meta.url)), join(dir, file));
-  git("add", file);
+  const scenes = "desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals";
+  for (const path of [file, "desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEDeckLight.swift",
+    `${scenes}/TEShellVisuals.swift`, `${scenes}/Scenes/silver.scene.json`, `${scenes}/Scenes/black.scene.json`]) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    cpSync(fileURLToPath(new URL("../../" + path, import.meta.url)), join(dir, path));
+  }
+  const unit = dirname(file);
+  const probe = (name, body) => write(join(unit, name + ".test.mjs"), `
+    import test from "node:test";
+    test("ready", () => {});
+    if (process.env.DECK_NEGATIVE) { ${body} }
+  `);
+  probe("skipped", 'test.skip("skipped", () => {});');
+  probe("failing", 'test("failing", () => { throw new Error("mismatch"); });');
+  probe("incomplete", 'test("unfinished", { timeout: 50 }, () => new Promise(() => {}));');
+  write(join(unit, "missing.test.mjs"), `
+    import test from "node:test";
+    test("ready", { skip: !!process.env.DECK_NEGATIVE }, () => {});
+  `);
+  git("add", "desktop");
   git("commit", "-qm", "Deck test");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   write("schema/fixture.json", "{}");
   git("add", "schema");
   git("commit", "-qm", "schema only");
   const stamp = join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok");
-  writeFileSync(join(bin, "swift"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const on = (platform) => {
-    const preload = join(bin, "platform.mjs");
-    writeFileSync(preload, `Object.defineProperty(process, "platform", { value: "${platform}" });`);
-    return preflight({ NODE_OPTIONS: `--import=${pathToFileURL(preload)}` });
-  };
-  const mac = on("darwin");
-  assert.equal(mac.status, 0, mac.stdout + mac.stderr);
+  const swift = join(bin, "swift-called");
+  writeFileSync(join(bin, "swift"), '#!/bin/sh\necho called > "$SWIFT_TRACE"\nexit 1\n', { mode: 0o755 });
+  const preload = join(bin, "platform.mjs");
+  writeFileSync(preload, 'Object.defineProperty(process, "platform", { value: "linux" });');
+  const env = { NODE_OPTIONS: `--import=${pathToFileURL(preload)}`, SWIFT_TRACE: swift };
+  assert.ok(!existsSync(stamp));
+  const linux = preflight(env);
+  assert.equal(linux.status, 0, linux.stdout + linux.stderr);
+  assert.ok(!existsSync(swift));
   assert.ok(existsSync(stamp));
-  const linux = on("linux");
-  assert.notEqual(linux.status, 0);
-  assert.match(linux.stdout, /deck-light\.test\.mjs: skipped tests/);
+  assert.ok(readFileSync(stamp, "utf8").includes(file));
+  writeFileSync(preload, `
+    import test from "node:test";
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    if (process.argv[1]?.endsWith("/deck-light.test.mjs")) {
+      test("replay on Linux", { skip: "no Swift compiler on this Linux machine; the hosted Mac runs the class" }, () => {});
+    }
+  `);
+  // Keep the same schema-only head and exercise the exact retired skip on Darwin.
+  const negative = preflight({ ...env, DECK_NEGATIVE: "1" });
+  assert.notEqual(negative.status, 0);
+  assert.match(negative.stdout, /deck-light\.test\.mjs: skipped tests/);
+  assert.match(negative.stdout, /skipped\.test\.mjs: skipped tests/);
+  assert.match(negative.stdout, /missing\.test\.mjs: no passing tests reported/);
+  assert.match(negative.stdout, /not ok \d+ - failing[\s\S]*?mismatch/);
+  assert.match(negative.stdout, /not ok \d+ - unfinished[\s\S]*?testTimeoutFailure/);
   assert.ok(!existsSync(stamp));
 });
 
