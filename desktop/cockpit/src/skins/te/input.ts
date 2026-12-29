@@ -130,16 +130,18 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (c.root.dataset.tourStep === undefined) moveForm(c, false);
     return;
   }
-  if (action === 'all' || action === 'next') {
+  const turnPage = action === 'next' || action === 'previous';
+  if (action === 'all' || turnPage) {
     c.glanceOffset = undefined;
     // Q18: paging leaves a time being previewed where it is (TS §9 lists no path that ends a preview by paging).
-    if (action === 'next') c.gap = null; else resetTape(c);
+    if (turnPage) c.gap = null; else resetTape(c);
     c.scope = 'all';
     if (c.root.dataset.tourStep === undefined) c.actions.action('scopeSelect', 'all');
     c.preview = null; c.more = false; c.alerts = false;
-    if (action === 'next') {
+    if (turnPage) {
       const count = c.rows.every(row => row.consent) ? pendingTools(c).length : c.rows.length;
-      c.page = (c.page + 1) % Math.max(1, Math.ceil(count / PAGE_SIZE));
+      const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+      c.page = (c.page + (action === 'next' ? 1 : pages - 1)) % pages;
     }
   } else if (COCKPIT_RANGES.includes(action as CockpitRange)) {
     const range = action as CockpitRange;
@@ -264,14 +266,14 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   // #2119: opening Models makes an automatic choice again.
   if (c.screenPage === 3 && previousPage !== 3 && !c.pickedModelID) c.modelID = '';
   keepTape(c);
-  const before = snapshotGlass(c, action === 'next');
+  const before = snapshotGlass(c, turnPage);
   c.refresh();
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
-  if ((action === 'next' || ((previousPage !== 0 || c.screenPage !== 0) &&
+  if ((turnPage || ((previousPage !== 0 || c.screenPage !== 0) &&
     (c.screenPage !== previousPage || c.range !== previousRange || c.scope !== previousScope || c.pages.models.wireframe !== previousWireframe) &&
-    c.screen.dataset.consent !== 'true'))) wipePage(c, before, action === 'next');
+    c.screen.dataset.consent !== 'true'))) wipePage(c, before, turnPage);
   if (action === 'alerts' && !c.alerts) {
     focusElement(c, c.get('te-alert'));
   } else if (disclosure || action.startsWith('consent-review:')) {
@@ -581,6 +583,15 @@ export function wireInput(c: TE) {
     const action = solid ? nearest?.dataset.act : nearest?.dataset.level ? nearest.dataset.act : undefined;
     return action && allowsAction(c, action) ? action : undefined;
   };
+  // A scrolling session list handles its own wheel first. Each subscription step moves one bank.
+  c.top.addEventListener('wheel', event => {
+    if (event.defaultPrevented || inputOwner(c) || event.ctrlKey || !event.deltaY ||
+      Math.abs(event.deltaX) > Math.abs(event.deltaY) || !c.top.querySelector('[data-role=te-subscription-rail]')) return;
+    event.preventDefault();
+    if (event.deltaY < 0 ? c.page > 0 : (c.page + 1) * PAGE_SIZE < c.rows.length) {
+      c.act(event.deltaY < 0 ? 'previous' : 'next');
+    }
+  }, { signal, passive: false });
   let chartPress: { pointer: number; x: number; y: number; moved: boolean } | undefined;
   c.top.addEventListener('pointerdown', event => {
     if (event.target instanceof Element && event.target.closest('svg[data-view=wireframe]')) {
