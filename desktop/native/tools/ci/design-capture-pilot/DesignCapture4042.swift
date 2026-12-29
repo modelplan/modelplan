@@ -35,7 +35,7 @@ import ModelPlanShell
         var context = editor.context
         let tools = Array(GeneratedProviders.catalogue.providers.prefix(4))
         XCTAssertEqual(tools.count, 4)
-        let healthy = tools[0].id, failed = tools[1].id, paused = "kiro", available = tools[3]
+        let healthy = tools[0].id, failed = tools[1].id, paused = SettingsConnectionTool.kiro.rawValue, available = tools[3]
         context.subscriptions = [
             .init(id: healthy, name: SettingsScopeConsentView.toolName(healthy), plan: "Pro", source: .fresh, tool: healthy),
             .init(id: failed, name: SettingsScopeConsentView.toolName(failed), plan: "Pro", source: .unavailable,

@@ -43,6 +43,8 @@ import AppKit
         /// A row the host wants the user to see (a widget card's reason links here).
         var highlightedID: String?
         var management: [String: SettingsScopeConsentView.SubscriptionManagement] = [:]
+        /// Row, action and window go to the host that owns the row when the button is pressed.
+        var manage: @MainActor (String, String, NSWindow) -> Void = { _, _, _ in }
         var availableExpanded = false
         var inspect: () -> Void = {}
         var canInspect = false

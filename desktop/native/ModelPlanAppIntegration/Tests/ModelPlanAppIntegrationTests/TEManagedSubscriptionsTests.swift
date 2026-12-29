@@ -809,6 +809,27 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
+    /// A Settings host replaced while its rows look the same leaves buttons that reach the current host.
+    @MainActor func testUnchangedRowsSendTheirActionsToTheCurrentHost() async throws {
+        let (panel, entry, client) = try await Self.manager(.allowed)
+        defer { client.finishInspection() }
+        let page = try SubscriptionPage(panel, entry: entry, windowForChecks: Self.window())
+        defer { page.close() }
+        @MainActor final class Calls { var made: [String] = [] }
+        let id = "0000000000000011", calls = Calls()
+        page.preview.reveal(id)
+        func host(_ name: String) {
+            entry.view.setManagement([id: .init(tool: id, details: ["same"], actions: ["cancel"], notice: nil, needsInspection: false,
+                                                removed: false, pending: false, request: nil) { action, _ in calls.made.append(name + " " + action) }])
+        }
+        host("former")
+        let shown = try page.button("cancel." + id)
+        host("current")
+        XCTAssertTrue(try page.button("cancel." + id) === shown, "the same rows are not drawn again")
+        try page.press("cancel." + id)
+        XCTAssertEqual(calls.made, ["current cancel"])
+    }
+
     @MainActor func testD831RemoveAlertHasNoDefaultKey() {
         let alert = TEManagedSubscriptions.removalAlert(name: "Codex", language: .english, hasLocalHistory: true)
         XCTAssertEqual(alert.buttons.map(\.title), ["Remove", "Hide Instead", "Cancel"])

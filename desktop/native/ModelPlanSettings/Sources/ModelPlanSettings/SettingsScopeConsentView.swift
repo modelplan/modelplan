@@ -79,13 +79,15 @@ import ModelPlanWire
     }
 
     public func setManagement(_ items: [String: SubscriptionManagement]) {
-        if items.count == management.count && items.allSatisfy({ id, item in
-            guard let old = management[id] else { return false }
+        // The actions belong to the current host, so they are kept even when the rows look the same.
+        let shown = management
+        management = items
+        if items.count == shown.count && items.allSatisfy({ id, item in
+            guard let old = shown[id] else { return false }
             return old.tool == item.tool && old.details == item.details && old.actions == item.actions &&
                 old.notice == item.notice && old.needsInspection == item.needsInspection &&
                 old.removed == item.removed && old.request == item.request
         }) { return }
-        management = items
         render()
     }
 
@@ -1000,7 +1002,9 @@ import ModelPlanWire
             canMutate: controller.canMutate, canSave: context.canSave, canResetOrder: context.canResetOrder && rowActions.resetOrder != nil,
             fixAvailable: { [weak self] row in self?.canPerformFix(row.withCapabilityFix) ?? false },
             notInstalledExpanded: notInstalledExpanded, notices: notices, handlers: handlers, highlightedID: highlightedRowID,
-            management: management, availableExpanded: availableExpanded,
+            management: management,
+            manage: { [weak self] id, action, window in self?.management[id]?.perform(action, window) },
+            availableExpanded: availableExpanded,
             inspect: { [weak self] in Task { await self?.controller.inspectConsent() } },
             canInspect: controller.canInspect,
             paths: { [weak self] in

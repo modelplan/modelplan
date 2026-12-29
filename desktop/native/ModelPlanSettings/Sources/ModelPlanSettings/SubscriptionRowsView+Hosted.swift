@@ -35,7 +35,7 @@ extension SubscriptionRowsView {
     }
 
     private func managementButton(_ action: String, row: SubscriptionRow) -> NSButton? {
-        guard let item = configuration.management[row.id], item.actions.contains(action) else { return nil }
+        guard configuration.management[row.id]?.actions.contains(action) == true else { return nil }
         let titles: [String: SettingsText] = [
             "allow": .init("Local sign-in", "本机登录"), "key": .init("API key…", "API 密钥…"),
             "remove": .init("Remove…", "移除…"), "dismiss": .init("Hide", "隐藏"), "restore": .init("Restore", "恢复"),
@@ -49,9 +49,9 @@ extension SubscriptionRowsView {
         ]
         guard let title = titles[action] else { return nil }
         return button(title, id: "subscriptions." + action + "." + row.id, enabled: true) { [weak self] in
-            guard let window = self?.window else { return }
-            if action == "paths" { self?.configuration.paths() }
-            else { item.perform(action, window) }
+            guard let self, let window = self.window else { return }
+            if action == "paths" { self.configuration.paths() }
+            else { self.configuration.manage(row.id, action, window) }
         }
     }
 
