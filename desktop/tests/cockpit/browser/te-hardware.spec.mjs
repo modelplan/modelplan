@@ -891,6 +891,12 @@ test('#3663: native frames locate an unmarked current and preview on the model l
   expect((await lastFrame(page)).previewTier).toBe('XH');
   await drag('changed', 'UNMARKED', 4);
   await drag('ended');
+  // The native release keeps the current comparison until the knob sends previewEnded.
+  expect(await lastFrame(page)).toMatchObject({
+    a11ySummary: 'Quota · All · Preview Alpha EXTR · now EXTR',
+    knobLadder: { currentIndex: 4, previewIndex: 4 },
+  });
+  await input({ kind: 'knobPreviewExit', partId: 'knob' });
   expect(await lastFrame(page)).toEqual(frame);
 
   for (const session of data.details.recentSessions) session.effort = 'high';
