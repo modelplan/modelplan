@@ -90,8 +90,9 @@ extension SubscriptionRowsView {
         let item = configuration.management[row.id]
         let open = configuration.expandedDetails.contains(row.id)
         let primary = item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
-        let problem = capability?.line ?? (row.needsAttention || row.isNeverRead ? row.status : nil)
-        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : problem
+        let showStatus = row.needsAttention || row.isNeverRead || (row.isPending && row.fix?.isInformational == true)
+        let line = capability?.line ?? (row.showsStatus && showStatus ? row.status : nil)
+        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : line
         // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
         var causeFix: ConnectionButton?
         if row.isNeverRead, item?.needsInspection != true, item?.pending != true, item?.actions.contains("restore") != true,
