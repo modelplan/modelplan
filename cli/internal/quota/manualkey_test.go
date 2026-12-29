@@ -341,8 +341,9 @@ func Test3968OpenCodeGoSavedKey(t *testing.T) {
 	if _, err := consent.EnsureStore(consent.Path()); err != nil {
 		t.Fatal(err)
 	}
-	if ss, err := Selections(p); err != nil || len(ss) != 1 || ss[0].Origin != "manual-key" {
-		t.Errorf("automatic selection = %+v, error = %v", ss, err)
+	// Without provider metadata, the file alone cannot name the account.
+	if ss, err := Selections(p); err != nil || len(ss) != 0 {
+		t.Errorf("undecided selection = %+v, error = %v", ss, err)
 	}
 	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey}, nil)
 	ss, err := Selections(p)

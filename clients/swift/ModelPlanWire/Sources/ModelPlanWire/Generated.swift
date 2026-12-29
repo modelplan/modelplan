@@ -20,7 +20,7 @@ public enum WireErrorCode {
 
 // Generated from Go supervision; key names only, never environment values.
 public enum WireChildEnvironment {
-    public static let allowedKeys: Set<String> = ["ALL_PROXY", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEXBAR", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_QWEN", "MODELPLAN_READERS", "MODELPLAN_TASK_BRIEF", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
+    public static let allowedKeys: Set<String> = ["ALL_PROXY", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEXBAR", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_QWEN", "MODELPLAN_READERS", "MODELPLAN_TASK_BRIEF", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "ZCODE_DATA_BASE_DIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
     public static let restrictedValues: [String: Set<String>] = [
         "CODEXBAR_DISABLE_KEYCHAIN_ACCESS": ["1"],
         "MODELPLAN_CODEXBAR": ["off", "0", "false"],
@@ -8738,6 +8738,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
     case `cursorAccountUsageSavedLogin`
     case `copilotRuntimeUsage`
     case `kimiAccountUsageSavedLogin`
+    case `kimiAccountUsageApiKey`
     case `grokAccountUsageSavedLogin`
     case `kiroRuntimeUsage`
     case `antigravityRuntimeUsage`
@@ -8756,6 +8757,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case "cursor.account_usage.saved_login": self = .`cursorAccountUsageSavedLogin`
         case "copilot.runtime_usage": self = .`copilotRuntimeUsage`
         case "kimi.account_usage.saved_login": self = .`kimiAccountUsageSavedLogin`
+        case "kimi.account_usage.api_key": self = .`kimiAccountUsageApiKey`
         case "grok.account_usage.saved_login": self = .`grokAccountUsageSavedLogin`
         case "kiro.runtime_usage": self = .`kiroRuntimeUsage`
         case "antigravity.runtime_usage": self = .`antigravityRuntimeUsage`
@@ -8776,6 +8778,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case .`cursorAccountUsageSavedLogin`: return "cursor.account_usage.saved_login"
         case .`copilotRuntimeUsage`: return "copilot.runtime_usage"
         case .`kimiAccountUsageSavedLogin`: return "kimi.account_usage.saved_login"
+        case .`kimiAccountUsageApiKey`: return "kimi.account_usage.api_key"
         case .`grokAccountUsageSavedLogin`: return "grok.account_usage.saved_login"
         case .`kiroRuntimeUsage`: return "kiro.runtime_usage"
         case .`antigravityRuntimeUsage`: return "antigravity.runtime_usage"

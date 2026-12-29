@@ -220,6 +220,7 @@ export class CockpitBridge {
   private outputSequence=0n;
   /** P2-22: the last hardware input this page took, applied or refused. */
   private hardwareThrough='0';
+  private hardwareClose=false;
   private loaded=false;
   private ended=false;
   private visible=false;
@@ -370,7 +371,15 @@ export class CockpitBridge {
         // page and do nothing. So the input brings the state itself, and `through` moves only after it is in force.
         if(m.visible!==this.visible||m.occluded!==this.occluded||m.key!==this.key)this.setVisibility(m);
         this.hardwareThrough=m.sequence;
-        try {return this.view.hardware.receive(m.input)||this.no('hardware.refused');} catch {return this.no('hardware.view');}
+        const event=m.input.event;
+        // Only this synchronous native dismissal may arrive without key focus.
+        this.hardwareClose=!this.key&&(event.kind==='commit'&&event.partId==='key-close'||
+          event.kind==='key'&&event.key==='w'&&event.modifiers.includes('meta'));
+        try {
+          if(!this.view.hardware.receive(m.input))return this.no('hardware.refused');
+          return !this.hardwareClose||this.no('hardware.closeRefused');
+        } catch {return this.no('hardware.view');}
+        finally {this.hardwareClose=false;}
       case 'visibility':
         this.sequence=BigInt(m.sequence);this.setVisibility(m);return true;
       case 'unload': this.sequence=BigInt(m.sequence);this.unload();return true;
@@ -447,7 +456,8 @@ export class CockpitBridge {
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
+    const dismissal=action==='close'&&this.hardwareClose&&this.isVisible();
+    if((!this.isActive()&&!resetsTape&&!dismissal)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
     if (action === 'teAcknowledgeUpdate') {
       if (!tool || !uuid(tool)) return false;
       this.emit('action', this.requestId(), { action, key: tool });
@@ -498,6 +508,7 @@ export class CockpitBridge {
       this.emit('action',this.requestId(),{action,...link});return true;
     }
     if(action==='openHistory'?(!tool||!this.historyTools.has(tool)):tool!==undefined) return false;
+    if(dismissal)this.hardwareClose=false;
     this.emit('action',this.requestId(),{action,...(tool?{tool}:{})});return true;
   }
   /** D466: a look recorded outside a host message (paging, opening the alert list) changed the news deadline. */

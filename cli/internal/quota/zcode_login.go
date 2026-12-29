@@ -49,8 +49,8 @@ const zcodeLoginTool = "zcode-login"
 // host; Token Monitor sends every family there, ModelPlan sends only the z.ai family.
 const zcodeBillingURL = "https://zcode.z.ai/api/v1/zcode-plan/billing/balance"
 
-// ZCodeLoginDir: the folder ZCode Desktop keeps its sign-in in.
-func ZCodeLoginDir(home string) string { return filepath.Join(home, ".zcode", "v2") }
+// ZCodeLoginDir: the folder ZCode Desktop keeps its sign-in in ($ZCODE_DATA_BASE_DIR/.zcode/v2 when set).
+func ZCodeLoginDir(home string) string { return detect.ZCodeLoginDir(home) }
 
 // ZCodeLoginPresent: ZCode's sign-in layout is there (detect.ZCodeLoginPresent; metadata only).
 func ZCodeLoginPresent(home string) bool { return detect.ZCodeLoginPresent(home) }

@@ -10,6 +10,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // StartAutomatic begins on the first initialized client session. The native
@@ -47,7 +48,12 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 	stamp := stampOfFence(admission.Fence())
 	state, mode := admission.State(), admission.Mode()
 	paths := s.paths(admission, ticket)
-	scopes := liveRefreshScopes(paths, state, mode)
+	scopes := refreshScopes(state, mode, func(tool string) string {
+		if tool == toolid.OpenCodeGo && !s.maySelectOpenCodeGo(paths, stamp, now) {
+			return ""
+		}
+		return quota.SelectedRefreshScope(paths, tool)
+	})
 	if stamp != *previous {
 		s.mu.Lock()
 		if !s.resetPacing(stamp) {
@@ -149,6 +155,32 @@ func (s *RefreshScheduler) automaticPass(first bool, previous *Stamp) time.Time 
 		s.decisions.add(now, scope, outcome, reason)
 	}
 	return next
+}
+
+// Both OpenCode Go grants address the same account. Choosing between them can
+// open its store, so check the projected member before asking the adapter.
+func (s *RefreshScheduler) maySelectOpenCodeGo(paths quota.Paths, stamp Stamp, now time.Time) bool {
+	excluded, _ := s.exclusions()
+	if len(excluded) == 0 {
+		return true
+	}
+	if s.config.Backend == nil {
+		return false
+	}
+	view, err := s.config.Backend.Get(s.ctx)
+	if err != nil || view.Stamp != stamp {
+		return false
+	}
+	// The list can change while the backend builds the view.
+	excluded, _ = s.exclusions()
+	const key = consent.ScopeOpenCodeGoAccountUsageAPIKey
+	if readable(paths, view, key, excluded) {
+		return true
+	}
+	// Neither route was selected. Record the hold for both granted scopes.
+	s.decisions.add(now, key, refreshNotAttempted, refreshWithheld)
+	s.decisions.add(now, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, refreshNotAttempted, refreshWithheld)
+	return false
 }
 
 // historyPass schedules the allowed history reads alone (ReadGrantedHistory).

@@ -50,8 +50,18 @@ func ProductionWatchPaths(cache string) Paths {
 }
 
 func ProductionPathsWithAdmission(cache, version string, admission consent.Admission) Paths {
+	return productionPaths(cache, version, admission, false)
+}
+
+// DiagnosticPaths applies the metadata-only policy before route discovery.
+func DiagnosticPaths(cache, version string) Paths {
+	return productionPaths(cache, version, consent.Capture(), true)
+}
+
+func productionPaths(cache, version string, admission consent.Admission, diagnosticsOnly bool) Paths {
 	home, _ := os.UserHomeDir()
 	p := ProductionWatchPaths(cache)
+	p.diagnosticsOnly = diagnosticsOnly
 	p.Admission, p.CLIVersion = &admission, version
 	p.CodexBarFile = profile.ConfigFile(home, "codexbar.json")
 	p.ConnectionsFile = profile.ConfigFile(home, "connections.json")
@@ -116,7 +126,7 @@ func ProductionPathsWithAdmission(cache, version string, admission consent.Admis
 		if n.Managed != nil {
 			// An explicitly selected environment-key route must remain an environment-
 			// key route. Otherwise a present supported login is admitted locally.
-			if record.KeyEnv != "" {
+			if record.KeyEnv != "" || id == toolid.Kimi && state.AllowsScope(consent.ScopeKimiAccountUsageAPIKey, mode) && KimiKeyEnv() != "" {
 				continue
 			}
 			for _, profile := range n.Profiles() {
@@ -266,7 +276,7 @@ func applyZCodeLogin(p *Paths, home string, state consent.State, mode string, co
 	// earlier ZCode must not hide the sign-in (G3-158).
 	keyAllowed := state.AllowsScope(consent.ScopeZaiAccountUsageAPIKey, mode)
 	staleProviderFile := false
-	pasted := func() bool { return projectZaiManualKeyPresent(p.Cache) && !refused.pasted() }
+	pasted := func() bool { return p.projectZaiManualKeyPresent() && !refused.pasted() }
 	if _, err := os.Lstat(ZCodeProviderConfig(home)); keyAllowed && !os.IsNotExist(err) {
 		g, granted := p.ReaderAccess.Grants["zai"]
 		if granted && g.ConfigSource != nil {
@@ -420,7 +430,10 @@ func ZCodePresent(home string) bool { return zcodePresent(home) }
 
 // zcodePresent: one of ZCode's own data folders exists. Presence metadata only.
 func zcodePresent(home string) bool {
-	for _, rel := range zcodeRoots {
+	if detect.LocalRoot(filepath.Join(detect.ZCodeDataBaseDir(home), ".zcode")) {
+		return true
+	}
+	for _, rel := range zcodeRoots[1:] {
 		if detect.LocalRoot(filepath.Join(home, filepath.FromSlash(rel))) {
 			return true
 		}

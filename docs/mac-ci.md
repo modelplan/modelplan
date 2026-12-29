@@ -56,8 +56,8 @@ asks for `modelplan-mac-nongui` instead of the plain `modelplan-mac`, and refuse
 name contains `gui`. The GUI Mac also carries `modelplan-mac`, so the plain label used to send headless jobs
 there while GUI jobs waited. Only the non-GUI Macs carry `modelplan-mac-nongui`.
 
-D198 (2026-11-12) moved `native-headless` to GitHub-hosted macOS. The PR selector can now
-request the non-GUI pool for an admitted PR once the revised `trusted-mac.yml` pin is authorized.
+D198 (2026-11-12) moved `native-headless` to GitHub-hosted macOS. The non-GUI selector
+reserves owner capacity for protected main only (#4149).
 The selected pool does not change the task's job name, test partition or artifact collection.
 The D94 "Refuse the GUI Mac" step still applies, including its lending exception.
 
@@ -98,15 +98,16 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native-headless` | pooled | Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
-| `u4b-engine-client.yml` | `transport` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
-| `u6-engine-store-core.yml` | `sequences` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. |
+| `u4b-engine-client.yml` | `transport` | pooled | Hosted macos-15 first; only admitted dispatches and standalone pushes on protected main can use an idle non-GUI owner Mac during a confirmed hosted shortage (#4149). Linux still covers PRs. |
+| `u6-engine-store-core.yml` | `sequences` | pooled | Hosted macos-15 first; only admitted dispatches and standalone pushes on protected main can use an idle non-GUI owner Mac during a confirmed hosted shortage (#4149). Linux still covers PRs. |
 
 The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
 `modelplan-mac-nongui`. They run hosted first, and also when the pool is full, discovery fails or owner
 admission is unavailable. D94 lending applies. The standalone Claude Code job stays hosted because
 the current pin supplies that task only inside the protected main train fallback. Linux PR coverage keeps its existing routes.
-After the #2459 pin rollout, protected main-train and admitted desktop PR or main-dispatch
-native-headless runs select the same non-GUI pool. A missing or stale owner
+The main train and desktop main dispatches select the same non-GUI pool for `native-headless`.
+All four callers require a push or dispatch on protected `refs/heads/main` for owner selection.
+Pull requests, merge groups and other branches stay hosted. A missing or stale owner
 selection uses hosted `macos-latest`; the train judge accepts headless evidence from either
 admitted pool. The merge-queue native-headless leg stays hosted.
 
@@ -124,8 +125,11 @@ numeric IDs of the runners that hold the compile seed slots.
 | Online, but a job waited longer than the fallback limit | Hosted. Occupied, unless a runner is idle and no job runs: then the pool takes no work and the run warns |
 | Offline, missing, wrong labels, unreadable, incomplete, or over 90 seconds old at the decision | Hosted, also when hosted capacity is full |
 
-A hosted shortage is confirmed when all five hosted Mac slots are running a job, or when GitHub reported in the last hour
-that a job of an active run was never assigned a hosted Mac. The compile pool keeps its own order (D486).
+The non-GUI selector counts hosted macOS jobs queued for at least three minutes, including jobs in the current run.
+One such job confirms a shortage. The selection reason gives the count. A shortage also exists when all five hosted
+Mac slots are busy or GitHub reported in the last hour that a job of an active run was never assigned a hosted Mac.
+The owner pool takes one job at a time. A queued or running owner job reserves that slot, including within the same run.
+The compile pool keeps its own order (D486).
 
 An online runner proves only that it is connected. The existing admission and GUI session rules still apply. A pool
 without jobs is not evidence of anything.
@@ -135,9 +139,13 @@ without jobs is not evidence of anything.
   waited for. With the switch on, a nightly run without any inventory also ends as not measured. With the
   switch off, and in the merge queue, no inventory is read and the leg waits as before.
 - **Credential.** The secret `RUNNER_INVENTORY_TOKEN` (fine-grained, organization permission "Self-hosted runners: read")
-  lives in the environment `runner-inventory`, which only `main` may use. One step reads it, and that step runs main's
-  `scripts/ci-pool/inventory.mjs`. `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use. Pull
-  requests, merge groups and other branches skip the read, so their selectors pick hosted.
+  lives in the environment `runner-inventory`, which only `main` may use.
+  A called workflow receives an environment secret only when each called workflow declares it and each caller passes it.
+  The main train's non-GUI job passes it through `nongui-pool.yml` to `runner-inventory.yml`, and
+  `runner-inventory-proof.yml` passes it directly to `runner-inventory.yml`.
+  One step reads it, and that step runs main's `scripts/ci-pool/inventory.mjs`.
+  `scripts/workflow-policy.mjs` (`runnerInventoryProblems`) rejects any other use.
+  Pull requests, merge groups and other branches skip the read, so their selectors pick hosted.
 - **Lost inventory.** With the switch on, a read that failed, timed out or never started leaves a warning on the run (job
   `warn` in `runner-inventory.yml`). It fails nothing by itself: the selectors treat every owner pool as unavailable.
 - **Switch.** `MAC_POOL_INVENTORY=on` turns the read on for the selectors. Unset, automatic routing stays hosted. It does not
@@ -359,6 +367,14 @@ as a failed `Set up runner` step with a skipped checkout. With the switch on, a 
 the owner Mac again. Until then the leg is an infrastructure failure. A leg that failed after the checkout is a real failure: this retry never
 starts it, and no hosted pass replaces it.
 
+For `native-headless`, only the first train attempt can select the owner Mac. A retry uses hosted macOS even when
+the selector ran again. `retryTrainAcquisition` in `scripts/merge-gates/hosted-retry.mjs` handles the admission refusal.
+After ten minutes in the owner queue, the sweep cancels the first attempt and retries only `native-headless` on the same run
+if every other job has finished with success, skipped or neutral.
+If the owner Mac disappears without a failed step, the train counts the leg as not run and retries it once on hosted macOS before publication.
+The pinned workflow checks Xcode 26.6 build 17F113 before building. Free memory, free disk and toolchain admission before checkout
+require the trusted runner hook to refuse the job at `Set up runner` for the existing refusal path to apply.
+
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the
 open obligation: a train whose hosted GUI leg proved nothing, once that lasts two hours, or at once a release candidate reserved
 in the last day that owes any owner evidence. It opens one `TRAIN-OWNER-DEFERRED` issue (label `train-owner-deferred`) for Mac maintenance. It says whether a GUI Mac is offline,
@@ -406,7 +422,8 @@ For a macOS release, record the exact candidate SHA and its own current passing 
 commit may lie behind main's head, so landing does not pause for it. A newer `green` alone does not establish proof for the candidate.
 
 A red train (D587 WP3, `scripts/train/red.mjs`): the first red commit after `green` gets its failed legs rerun once
-on the same commit. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
+on the same commit. If the owner Mac is lost without a failed step and no other leg failed, the first test failure
+on the hosted retry still gets one ordinary rerun. A failure that does not reproduce is a flake and opens nothing. A failure is reproduced only when
 both attempts failed the same legs in the same step, each a product failure outside runner and toolchain setup. It is
 then attributed over the first-parent range from `green`: only when GitHub records every commit in it as a pull
 request merged into main as exactly that commit, every diff is readable, and exactly one of them changes anything
