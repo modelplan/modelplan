@@ -357,15 +357,14 @@ public struct FirstRunTool: Sendable, Equatable {
 
     /// #3344: the answer to a press of "Retry" for this tool; nil takes the last one away.
     public func setRetryNotice(_ reply: RetryNotice?, tool: String, continuing: RetryNotice? = nil) {
-        var notice = reply
-        if reply?.readingSince != nil, let active = continuing ?? retryNotice(tool: tool), active.readingSince != nil {
-            // A result can arrive between the second press and its acknowledgement.
-            guard retryNotice(tool: tool) == active else { return }
-            notice = active
+        // A second press joins the running read. Keep its original expiry, even if the
+        // read finished or the notice expired before the acknowledgement arrived.
+        if reply?.readingSince != nil, (continuing ?? retryNotice(tool: tool))?.readingSince != nil {
+            return
         }
-        if let started = notice?.readingSince, (lastQuotaAttempt[tool] ?? .distantPast) >= started { return }
+        if let started = reply?.readingSince, (lastQuotaAttempt[tool] ?? .distantPast) >= started { return }
         let now = clock()
-        let answer = notice.map { notice in
+        let answer = reply.map { notice in
             // The engine gives a provider read 30 seconds. Bound the feedback even if it sends no rows.
             RetryAnswer(notice: notice, given: now, expires: notice.readingSince == nil ? notice.until : now.addingTimeInterval(30))
         }

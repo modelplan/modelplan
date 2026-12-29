@@ -26,6 +26,12 @@ const REF = { codex: '0000000000000030', claude: '0000000000000031', cursor: '00
 const NAMES = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor', gemini: 'Gemini CLI', kimi: 'Synthetic Five',
   antigravity: 'Synthetic Six', zai: 'ZCode' };
 
+// The recovery actions for the quota cases (cli/internal/rows/mapping.go).
+const RECOVERY = {
+  login_expired: 'open_tool', http_401: 'open_settings_consent', network: 'refresh',
+  file_unreadable: 'refresh', keychain_denied: 'open_settings_keychain',
+};
+
 const KINDS = {
   five: { role: 'session', seconds: 18_000, label: { en: '5 hours', zh: '5 小时' }, reset: after(120) },
   week: { role: 'weekly', seconds: 604_800, label: { en: 'Week', zh: '周' }, reset: after(4 * 1440) },
@@ -84,10 +90,13 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
         recordAt: after(-0.1, now), expiresAt: after(5, now), phase: 'model' }] : [],
     };
     const code = s.reason ?? s.failure ?? (s.never ? 'not_read_yet' : 'ok');
+    const cause = causeWords(s.id, code);
+    const action = RECOVERY[code];
     return { ...template, id: s.id, vendorKey: s.id, name: { en: s.name, zh: s.name }, order: index + 1, expiresAt: null,
       refreshNotBefore: undefined, state: s.state, consent: s.consent ? 'unset' : 'allowed',
       // The row says its cause in the engine's words, like its account's failure.
-      reason: { code, text: causeWords(s.id, code).text ?? { en: 'Synthetic reason', zh: '模拟原因' } },
+      reason: { code, text: cause.text ?? { en: 'Synthetic reason', zh: '模拟原因' } },
+      nextStep: action ? { action, text: cause.nextStep } : null,
       // The engine (cli/internal/rows/build.go) keeps a tool with no reading off the Dock surface, which this page lists.
       surfaces: s.never || s.consent ? ['menu', 'settings'] : ['dock', 'menu', 'settings'],
       accounts: account ? [account] : [] };

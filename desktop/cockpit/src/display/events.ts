@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { effectiveAt } from '../calendar-data.js';
+import { effectiveAt, resetDate } from '../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
@@ -55,12 +55,14 @@ type EventSource = { readonly details?: Pick<WireCockpitDetails, 'resetEvents' |
 /** Resolve the publication once. The strip and its navigation must use the same instant and plan scope. */
 export function tapeInputs(data: EventSource) {
   const notices = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []).flatMap(event => {
-    const at = effectiveAt(event.schedule);
+    const date = resetDate(event);
+    const at = date?.at ?? effectiveAt(event.schedule);
     if (at === null) return [];
     const official = event.source.links?.find(link => link.type === 'official')?.url;
     return [{ at, rowId: event.rowId, plans: event.planIds, expires: Date.parse(event.expiresAt),
       confirmed: event.status === 'confirmed', credit: event.kind === 'reset_credit',
-      dateOnly: event.schedule?.precision === 'date', official, observed: event.confirmedAtBasis === 'observed',
+      dateOnly: event.schedule?.precision === 'date', dateEnd: date?.end,
+      official, observed: event.confirmedAtBasis === 'observed',
       early: event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline' }];
   });
   const peaks = (data.details?.peaks ?? []).map(({ rowId, startsAt, endsAt, status }) => ({ rowId, startsAt, endsAt, status }));
@@ -74,15 +76,21 @@ type EventView = { readonly model: { readonly data?: EventSource; readonly tape?
 export function noticesFor(inputs: TapeInputs, row: QuotaRow, now: number, end: number) {
   const account = row.account;
   if (!account || row.consent || account.kind === 'api') return [];
-  return inputs.notices.filter(event => event.rowId === row.row.id && event.expires > now && event.at >= now &&
-    event.at <= end && (!event.plans?.length || event.plans.includes(account.plan.id)));
+  return inputs.notices.flatMap(event => {
+    if (event.rowId !== row.row.id || event.expires <= now || event.at > end ||
+        (event.plans?.length && !event.plans.includes(account.plan.id))) return [];
+    if (event.dateEnd === undefined) return event.at >= now ? [event] : [];
+    // The strip starts at now. Keep today's day-only mark at its left edge until the window closes.
+    if (event.dateEnd <= now) return [];
+    return [event.at < now ? { ...event, at: now } : event];
+  });
 }
 
 export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: number) {
   const end = now + tapeSpan('30d');
   const events: QuotaEvent[] = [];
   const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow, dateOnly?: boolean) => {
-    if (at > now && at <= end) events.push({ row, at, kind, window, dateOnly });
+    if ((at > now || at === now && dateOnly && kind === 'announced') && at <= end) events.push({ row, at, kind, window, dateOnly });
   };
   const inputs = c.model?.tape ?? tapeInputs(c.model?.data ?? {});
   // Every trusted run-out, also one past the thirty days the events stop at (a month can have 31).
@@ -151,7 +159,8 @@ export const nothingReadable = (rows: readonly QuotaRow[]) =>
 export function tapeNeighbours(events: readonly QuotaEvent[], now: number, offset: number) {
   const at = now + offset;
   const first = firstQuotaEvent(events);
-  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next: offset ? events.find(event => event.at > at) : first,
+  const next = offset || events[0]?.at === now ? events.find(event => event.at > at) : first;
+  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next,
     previous: at === first?.at ? undefined : events.filter(event => event.at < at).at(-1) };
 }
 
@@ -172,8 +181,12 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
   // #3206: beside the headline only the expiry notice still counts.
   const notice = headline && !found?.showWithAvailable ? undefined : found;
   const named = notice?.showWithAvailable && (!!selected || rows.some(row => row.display.readingUsable && !old.includes(row)));
-  const event = offset ? current : unreadable ? undefined : !notice ? next : notice.showWithAvailable ? expiryLead(events, now) :
-    next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
+  // A day at the left edge is a marker for today. Only a quota change can displace it at rest.
+  const lead = !offset && current?.dateOnly && current.kind === 'announced'
+    ? firstQuotaEvent(events.filter(event => event.kind === 'forecast' || event.kind === 'restore' || event.kind === 'overage')) ?? current
+    : next;
+  const event = offset ? current : unreadable ? undefined : !notice ? lead : notice.showWithAvailable ? expiryLead(events, now) :
+    lead?.kind === 'forecast' || lead?.kind === 'overage' ? lead : undefined;
   const unavailable = rows.every(row => row.display.readingUsable && !row.display.available);
   return { current, next, unreadable, old, headline, notice, named, event, unavailable };
 }

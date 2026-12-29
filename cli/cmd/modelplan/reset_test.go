@@ -228,6 +228,43 @@ func TestAppResetFilesNothingToRemove(t *testing.T) {
 	}
 }
 
+func TestAppResetFilesNamesRetainedDefaultCache(t *testing.T) {
+	isolateHome(t)
+	resetSeams(t, false, nil, false)
+	resetKeychain = true
+	standard, err := profile.DefaultCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen := filepath.Join(os.Getenv("HOME"), "chosen cache")
+	t.Setenv("MODELPLAN_CACHE", chosen)
+	for _, dir := range []string{standard, chosen} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retained := filepath.Join(standard, "state.json")
+	selected := filepath.Join(chosen, "state.json")
+	for _, step := range []string{"--preview", "--confirm", "--confirm"} {
+		code, out, errOut := consentRun([]string{"app-reset-files", step}, "")
+		if code != 0 || errOut != "" || !strings.Contains(out, "Default cache stays here / 默认缓存保留在这里："+standard+"\n") {
+			t.Fatalf("%s: exit %d: %s%s", step, code, out, errOut)
+		}
+		if step == "--preview" && !strings.Contains(out, chosen+"\n") {
+			t.Fatalf("preview missing selected cache: %s", out)
+		}
+		if present(selected) != (step == "--preview") {
+			t.Fatalf("%s: selected cache record exists: %v", step, present(selected))
+		}
+		if data, err := os.ReadFile(retained); err != nil || string(data) != "{}" {
+			t.Fatalf("%s: default cache record: %q, %v", step, data, err)
+		}
+	}
+}
+
 func TestAppResetFilesPlanningError(t *testing.T) {
 	isolateHome(t)
 	resetSeams(t, false, nil, false)
