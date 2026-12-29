@@ -48,15 +48,17 @@ final class TEGlanceInteractionTests: XCTestCase {
         XCTAssertNil(value.up(first.target, at: start))
     }
 
-    func testAKeyOnlyNeedsTheReleaseOverIt() {
+    func testFullPanelCancelsOnSlideOffEvenIfThePointerReturns() {
         var value = open()
         value.down(panel.target, at: start)
         value.drag(nil, to: CGPoint(x: start.x, y: start.y + 20))
         XCTAssertNil(value.pressed, "the pointer left the key")
-        XCTAssertTrue(value.isPressing)
+        XCTAssertFalse(value.isPressing)
         value.drag(panel.target, to: CGPoint(x: start.x + 10, y: start.y))
-        XCTAssertEqual(value.pressed, panel.target)
-        XCTAssertEqual(value.up(panel.target, at: CGPoint(x: start.x + 10, y: start.y)), panel.action)
+        XCTAssertNil(value.pressed)
+        XCTAssertNil(value.up(panel.target, at: CGPoint(x: start.x + 10, y: start.y)))
+        value.down(panel.target, at: start)
+        XCTAssertEqual(value.up(panel.target, at: start), panel.action)
         value.down(panel.target, at: start)
         XCTAssertNil(value.up(nil, at: start))
     }

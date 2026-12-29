@@ -64,8 +64,8 @@ private actor RetryPictureEngine: EngineClient {
         let out = URL(fileURLWithPath: kept ?? NSTemporaryDirectory() + "retry-pictures-" + UUID().uuidString, isDirectory: true)
         if kept == nil { addTeardownBlock { try? FileManager.default.removeItem(at: out) } }
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let application = NSApplication.shared, appearance = application.appearance, font = TEWindowFrame.latinFont
-        defer { application.appearance = appearance; TEWindowFrame.latinFont = font }
+        let application = NSApplication.shared, appearance = application.appearance
+        defer { application.appearance = appearance }
         for finish in TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
             for language in [SettingsLanguage.english, .chinese] {

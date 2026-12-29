@@ -501,6 +501,8 @@ func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s Antigravity
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	sink, _ := ctx.Value(antigravityRawKey{}).(antigravityRawSink)
 	allowed, _ := ctx.Value(antigravityRawMethodsKey{}).(map[string]bool)
+	planOnly := false
+	summaryUnavailable := false
 	rpc := func(ctx context.Context, method, body string) ([]byte, *codexbarEntry) {
 		fail := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
 		if sink != nil && !allowed[method] {
@@ -537,6 +539,7 @@ func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s Antigravity
 		if resp.StatusCode != 200 {
 			fail.Error = antigravityNext("upstream_changed")
 			fail.ErrorCode = httpErrorCode(resp.StatusCode)
+			summaryUnavailable = resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusNotImplemented
 			return nil, &fail
 		}
 		b, err := io.ReadAll(io.LimitReader(resp.Body, nativeMaxBody+1))
@@ -548,7 +551,7 @@ func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s Antigravity
 			}
 			return nil, &fail
 		}
-		if !s.Hub || method != "GetUserStatus" {
+		if method != "GetUserStatus" || (!s.Hub && !planOnly) {
 			blackboxAnswer(ctx, "antigravity.quota", resp.StatusCode, "application/json", b)
 		}
 		if sink != nil {
@@ -556,10 +559,10 @@ func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s Antigravity
 		}
 		return b, nil
 	}
-	if s.Hub {
+	if sink == nil || s.Hub {
 		body, fail := rpc(ctx, "RetrieveUserQuotaSummary", `{"forceRefresh":true}`)
 		if fail != nil {
-			if keepGrouped || fail.Error == antigravityNext("expired_login") {
+			if keepGrouped || fail.Error == antigravityNext("expired_login") || (!s.Hub && !summaryUnavailable) {
 				return *fail
 			}
 		} else if sink == nil {
@@ -568,6 +571,7 @@ func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s Antigravity
 				// Token Monitor@b16bdcb5 probe.js: groupedQuotaFromCandidates.
 				// Only the plan is optional. Keep the summary even if the status
 				// lookup fails or the runtime has no per-model quota.
+				planOnly = true
 				planCtx, cancel := context.WithTimeout(ctx, time.Second)
 				defer cancel()
 				if status, failed := rpc(planCtx, "GetUserStatus", antigravityStatusBody); failed == nil {
@@ -582,7 +586,7 @@ func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s Antigravity
 				return got
 			}
 		}
-		// First reads can still use GetUserStatus for older Hub builds.
+		// Older servers without a usable summary can still report per-model quota.
 		// The doctor can explicitly request either or both response shapes.
 	}
 	b, fail := rpc(ctx, "GetUserStatus", antigravityStatusBody)

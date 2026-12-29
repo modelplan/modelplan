@@ -168,16 +168,24 @@ func mustEffortDigest(t *testing.T) *digest.Digest {
 	return d
 }
 
+// Passive mode admits status-line history. Identify its feed explicitly so
+// these fixtures cannot be mistaken for legacy saved-login readings.
+func claudeEffortLedger(at time.Time) history.Ledger {
+	l := contracttest.EffortLedger(at, "medium", false, 40, 45, 50)
+	for i := range l.Cycles {
+		l.Cycles[i].Source = "claude-code"
+		l.Cycles[i].Feeds = []string{"local_history"}
+	}
+	return l
+}
+
 // These fixtures are handwritten; no installed quota files or sessions are read.
 func claudeEffortFixture(t *testing.T, at time.Time) (*store.Store, quota.Report) {
 	t.Helper()
 	st := effortTestCache(t, at)
 	t.Setenv("MODELPLAN_READERS", "passive")
 	t.Setenv("ANTHROPIC_BASE_URL", "")
-	l := contracttest.EffortLedger(at, "medium", false, 40, 45, 50)
-	for i := range l.Cycles {
-		l.Cycles[i].Source = "claude-code"
-	}
+	l := claudeEffortLedger(at)
 	if err := os.WriteFile(history.Path(st.Dir), publicationJSON(t, l), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -293,9 +301,9 @@ func TestEffortSuggestionFullStatusline(t *testing.T) {
 			at := time.Now()
 			st, _ := claudeEffortFixture(t, at)
 			// Real status-line cycles have no plan label; do not invent one.
-			l := contracttest.EffortLedger(at, "medium", false, 40, 45, 50)
+			l := claudeEffortLedger(at)
 			for i := range l.Cycles {
-				l.Cycles[i].Source, l.Cycles[i].Plan = "claude-code", ""
+				l.Cycles[i].Plan = ""
 			}
 			if err := os.WriteFile(history.Path(st.Dir), publicationJSON(t, l), 0600); err != nil {
 				t.Fatal(err)
@@ -336,9 +344,9 @@ func TestEffortSuggestionUnknownPlanMatchesOnlyUnlabelledCycles(t *testing.T) {
 					report.Accounts[0].Plan = ""
 					if unlabelled {
 						l := history.Load(st.Dir)
-						cycles := contracttest.EffortLedger(at, "medium", false, 40, 45, 50).Cycles
+						cycles := claudeEffortLedger(at).Cycles
 						for i := range cycles {
-							cycles[i].Source, cycles[i].Plan = "claude-code", ""
+							cycles[i].Plan = ""
 						}
 						l.Cycles = append(l.Cycles, cycles...)
 						if err := os.WriteFile(history.Path(st.Dir), publicationJSON(t, l), 0600); err != nil {

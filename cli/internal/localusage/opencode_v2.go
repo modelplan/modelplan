@@ -269,20 +269,11 @@ func RefreshOpenCodeV2(ctx context.Context, path, cache string, a HistoryAccess,
 		return r
 	}
 	gatePath, lockPath := historyGatePaths(cache, openCodeTool)
-	if os.MkdirAll(filepath.Dir(lockPath), 0700) != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return ReadOpenCodeV2Cache(cache, a, now)
 	}
-	// The two-second source deadline bounds ownership; recover abandoned locks
-	// only after the same conservative minute used by the shared history seam.
-	if info, err := os.Stat(lockPath); err == nil && time.Since(info.ModTime()) > time.Minute {
-		_ = os.Remove(lockPath)
-	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return ReadOpenCodeV2Cache(cache, a, now)
-	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	g := historyGate{SchemaVersion: 1}
 	if _, err := os.Lstat(gatePath); err == nil {
 		if !historyLoad(gatePath, &g, 4096) || g.SchemaVersion != 1 {
@@ -311,7 +302,7 @@ func RefreshOpenCodeV2(ctx context.Context, path, cache string, a HistoryAccess,
 	batch.Working = cloneOpenCodeEntries(s.Working, now)
 	deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
 	published := publication.CachedModelIDs(cache, openCodeTool)
-	err = openCodeRead(deadline, path, a, &batch, now, published)
+	err := openCodeRead(deadline, path, a, &batch, now, published)
 	cancel()
 	if err == nil {
 		s = batch

@@ -1,0 +1,1 @@
+The TE Models page shows the same models in flat and 3D views, including published models when local history is unavailable. All includes each subscription with a plottable model. Press a 3D name or point to select a model, then press it again or press empty chart space to see all models.

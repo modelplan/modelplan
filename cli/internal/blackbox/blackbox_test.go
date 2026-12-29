@@ -71,6 +71,8 @@ func TestD692_ShapeKeepsStructureAndDropsEverySecret(t *testing.T) {
 		{"zai.quota_limit", zaiBody(zaiLimits), []string{`"limits":[`, `"=TOKENS_LIMIT"`, `"=TIME_LIMIT"`, `"percentage":"int"`, `"percentage":"float"`, `"offsetMin":-30`, `"$time":"ms"`, `"usageDetails":[{`, `"?1":"string"`, `"type":"string"`}},
 		{"zai.quota_limit", zaiBody("[]"), []string{`"limits":[]`}},
 		{"zai.quota_limit", zaiBody("null"), []string{`"limits":"null"`}},
+		{"claude.usage", []byte(`{"cedar_ember":{"eligible":true,"grants":[{"id":"SYNTHETIC-handle","resets_left":2,"resets_total":3,"starts_at":null,"ends_at":"2027-01-01T00:00:00Z","paused":false}]}}`),
+			[]string{`"cedar_ember":{`, `"eligible":"bool"`, `"grants":[{`, `"resets_left":"int"`, `"resets_total":"int"`, `"paused":"bool"`, `"starts_at":"null"`, `"ends_at":"string"`}},
 		{"codex.usage", codexUsage, []string{`"primary_window":{`, `"secondary_window":"null"`, `"used_percent":"float"`, `"reset_at":{"$time":"s","offsetMin":60}`}},
 		{"codex.rpc_rate_limits", codexRPC, []string{`"#codex"`, `"status":"=available"`, `"resetsAt":{"$time":"s","offsetMin":60}`}},
 	}

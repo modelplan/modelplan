@@ -70,7 +70,7 @@ import WebKit
             window.makeKeyAndOrderFront(nil)
             return true
         }
-        guard let frame = try? TEWindowFrame(surface: surface, finish: finish(for: state)) else { return false }
+        let frame = TEWindowFrame(surface: surface, finish: finish(for: state))
         let destination = URL(string: "modelplan-cockpit://bundle/index.html?skin=te&panel=\(Self.page(kind))&chrome=host&pageId=\(UUID())")!
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -102,22 +102,27 @@ import WebKit
 
     private func mount(_ frame: TEWindowFrame, browser: WKWebView) {
         self.frame = frame
-        browser.frame = glassRect
+        // The surface includes the title bar. AppKit supplies it outside the flipped content view.
+        browser.frame = glassRect.offsetBy(dx: 0, dy: -frame.titlebarHeight)
         frame.addSubview(browser)
-        // The first-run page asks about the tools it found; adding one by hand is in Subscriptions.
-        if kind == .subscriptions {
+        // Only Subscriptions offers manual entry. Keep its button across theme changes.
+        if kind == .subscriptions, addKey == nil, let window = frame.window {
             let key = TEWindowFrame.makeKey("", style: .light, finish: frame.finish)
-            key.frame = NSRect(x: surface.width - 88, y: 8, width: 76, height: 24)
+            key.frame = NSRect(x: 0, y: 0, width: 76, height: 24)
             key.target = self
             key.action = #selector(toggleAdding)
-            key.nextKeyView = browser
-            frame.addSubview(key)
+            let accessory = NSTitlebarAccessoryViewController()
+            accessory.layoutAttribute = .right
+            accessory.view = key
+            window.addTitlebarAccessoryViewController(accessory)
             addKey = key
         }
+        addKey?.nextKeyView = browser
         let footer = NSTextField(wrappingLabelWithString: "")
-        footer.font = TEWindowFrame.latinFont(11, .medium)
+        footer.font = .systemFont(ofSize: 11, weight: .medium)
         footer.textColor = .secondaryLabelColor
-        footer.frame = NSRect(x: 20, y: glassRect.maxY + 16, width: surface.width - 40, height: 32)
+        let footerTop: CGFloat = browser.frame.maxY + 16
+        footer.frame = NSRect(x: 20, y: footerTop, width: surface.width - 40, height: 32)
         frame.addSubview(footer)
         self.footer = footer
     }
@@ -126,7 +131,7 @@ import WebKit
     public static func addKeyTitle(chinese: Bool) -> String { chinese ? "接入…" : "Add…" }
 
     private func refreshChrome() {
-        if let frame, let window, window.title != title { frame.setTitle(title, in: window) }
+        if let window, window.title != title { window.title = title }
         addKey?.title = adding ? (chinese ? "返回" : "Back") : Self.addKeyTitle(chinese: chinese)
         addKey?.isEnabled = pageAcceptedState && !changingMode
         footer?.stringValue = chinese
@@ -151,8 +156,8 @@ import WebKit
         state["systemWindowControls"] = true
         self.state = state
         let finish = finish(for: state)
-        if let window, let browser, frame?.finish != finish,
-           let next = try? TEWindowFrame(surface: surface, finish: finish) {
+        if let window, let browser, frame?.finish != finish {
+            let next = TEWindowFrame(surface: surface, finish: finish)
             let addWasFocused = window.firstResponder === addKey
             next.install(in: window, title: title)
             mount(next, browser: browser)

@@ -260,6 +260,8 @@ export interface ModelKey {
   ladder?: WireCockpitEffortLadder;
   unused?: boolean;
   chartExcluded?: boolean;
+  /** Indices of the in-scope subscriptions offering this model, for the comparison chart. */
+  offeredBy?: readonly number[];
   /** No subscription in scope offers it: listed only because "show all models" is on. */
   extra?: boolean;
   /** Left out by a capped ranking, so it may have been used: compared as `unused`, but never said to be. */
@@ -414,6 +416,7 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
   // A reader without a quota route can report counts alongside another tool's subscription (#1863).
   const localCounts = currentDay && (all || rows[0]) ?
     localCountWindows(data, rows, all ? undefined : rows[0], range).filter(({ source }) => {
+      if (!all && source.subscriptionRef === null) return false;
       if (admitted(source)) return true;
       if (!all || source.subscriptionRef !== null) return false;
       const provider = providerCatalogue.providers.find(p => (p.countSources as readonly string[]).includes(source.source));
@@ -464,7 +467,13 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
       .sort((a, b) => Number(strongest.has(b.id)) - Number(strongest.has(a.id)))
       .map(model => ({ ...fallbackKey(model), unused: true, ...(complete ? {} : { useUnknown: true }),
         ...(carried(model) ? {} : { extra: true }) }));
-    return [...listed, ...unused];
+    const keys = [...listed, ...unused];
+    if (!compareAll || !all) return keys;
+    return keys.map(key => {
+      const published = byID.get(key.model.id);
+      if (!published || key.extra || key.chartExcluded) return key;
+      return { ...key, offeredBy: carriers.flatMap((carrier, index) => carriesModel(carrier, published) ? [index] : []) };
+    });
   };
   const unlistedModel = (display?: string) => {
     const observed = observedModelName(null, display);

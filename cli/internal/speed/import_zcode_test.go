@@ -20,6 +20,26 @@ const zcodeSchema = `
 
 // The ZCode tab was empty for a database full of requests: the live reader counts only requests
 // that start after the ledger does, and the importer read Claude Code and Codex only.
+func TestAuditMalformedZCodePage(t *testing.T) {
+	f := newFixture(t)
+	path := ZCodeDB(t.TempDir())
+	db := sqliteDB(t, path, zcodeSchema)
+	exec(t, db, `WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n < ?)
+		INSERT INTO model_usage(id, model_id, started_at, completed_at, output_tokens)
+		SELECT n, 'glm', ?, ?, CASE WHEN n = 1 THEN 'invalid' ELSE 10 END FROM ids`,
+		dbBatch+1, ms(t0), ms(t0.Add(time.Second)))
+	_, err := Import(context.Background(), f.cache, ImportOptions{
+		Now: f.now, ZCode: &ImportRoot{Dir: path}, Admission: admitted(consent.ScopeZaiLocalHistory),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := LoadImported(f.cache)
+	if n, _ := total(l, "zcode"); n != dbBatch {
+		t.Fatalf("got %d requests, want %d", n, dbBatch)
+	}
+}
+
 func TestImportReadsZCodeDatabaseBeforeTheLiveLedger(t *testing.T) {
 	f := newFixture(t)
 	home := t.TempDir()

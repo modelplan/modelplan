@@ -154,7 +154,7 @@ func TestThePeakLegendIsOneTrueLine(t *testing.T) {
 func TestEveryGlanceRowHasATooltip(t *testing.T) {
 	for name, s := range goldenScenes(t) {
 		for _, row := range s.Surfaces.Glance.Rows {
-			silent := row.Kind == wire.SurfaceRowAdd || row.Kind == wire.SurfaceRowReading
+			silent := row.Kind == wire.SurfaceRowAdd || row.Kind == wire.SurfaceRowSubscriptions || row.Kind == wire.SurfaceRowReading
 			if row.RowID != "" && !silent && (row.Tooltip == nil || row.Tooltip.EN == "" || row.Tooltip.ZH == "") {
 				t.Errorf("%s: %s has no tooltip", name, row.Name.EN)
 			}

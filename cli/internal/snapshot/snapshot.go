@@ -456,7 +456,9 @@ func revision(in Input) string {
 		}
 	}
 	if in.Pace != nil {
-		v.Pace, v.PaceOK = &in.Pace.Ledger, in.Pace.OK
+		ledger := in.Pace.Ledger
+		ledger.Days = nil
+		v.Pace, v.PaceOK = &ledger, in.Pace.OK
 	}
 	if in.Digest != nil {
 		v.Publication = in.State.PublicationID

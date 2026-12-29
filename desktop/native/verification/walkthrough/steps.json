@@ -1815,8 +1815,8 @@
     },
     {
       "id": "subscriptions-window",
-      "title": "Open the Subscriptions window",
-      "expected": "Select Subscriptions in Settings and open Manage Subscriptions to see the Add control.",
+      "title": "Open Subscriptions in Settings",
+      "expected": "Select Subscriptions in Settings and use Add to show the available tools on the page.",
       "actions": [
         {
           "op": "click",
@@ -1829,7 +1829,7 @@
           "op": "await",
           "target": {
             "within": "settings-window",
-            "match": "label:Manage Subscriptions…"
+            "match": "label:Add…"
           },
           "timeout": 20
         },
@@ -1837,18 +1837,21 @@
           "op": "click",
           "target": {
             "within": "settings-window",
-            "match": "label:Manage Subscriptions…"
+            "match": "label:Add…"
           }
         },
         {
           "op": "await",
-          "target": "subscriptions-window",
+          "target": {
+            "within": "settings-window",
+            "match": ["ax:subscriptions.detected.heading", "ax:subscriptions.notInstalled.toggle"]
+          },
           "timeout": 25
         },
         {
           "op": "await",
           "target": {
-            "within": "subscriptions-window",
+            "within": "settings-window",
             "match": "label:Add…"
           },
           "timeout": 20
@@ -1858,8 +1861,8 @@
         }
       ],
       "shot": {
-        "crop": "subscriptions-window",
-        "window": "subscriptions-window"
+        "crop": "settings-window",
+        "window": "settings-window"
       },
       "prototype": "TE Subscriptions",
       "d766State": "subscriptions",
@@ -1868,35 +1871,53 @@
       ],
       "checks": [
         {
-          "opened": "subscriptions-window"
+          "opened": "settings-window"
         },
         {
           "opened": {
-            "within": "subscriptions-window",
+            "within": "settings-window",
             "match": "label:Add…"
           }
         },
         {
-          "nonblank": "subscriptions-window"
+          "opened": {
+            "within": "settings-window",
+            "match": ["ax:subscriptions.detected.heading", "ax:subscriptions.notInstalled.toggle"]
+          }
+        },
+        {
+          "absent": "subscriptions-window"
+        },
+        {
+          "nonblank": "settings-window"
         }
       ]
     },
     {
       "id": "subscriptions-close",
-      "title": "Close Subscriptions",
-      "expected": "Escape dismisses Subscriptions.",
+      "title": "Collapse available tools",
+      "expected": "Add closes the available tools list and leaves Settings open.",
       "actions": [
         {
           "op": "when",
-          "present": "subscriptions-window",
+          "present": {
+            "within": "settings-window",
+            "match": ["ax:subscriptions.detected.heading", "ax:subscriptions.notInstalled.toggle"]
+          },
           "then": [
             {
-              "op": "key",
-              "name": "escape"
+              "op": "click",
+              "target": {
+                "within": "settings-window",
+                "match": "label:Add…"
+              }
             },
             {
               "op": "awaitAbsent",
-              "target": "subscriptions-window",
+              "target": {
+                "within": "settings-window",
+                "match": ["ax:subscriptions.detected.heading", "ax:subscriptions.notInstalled.toggle"]
+              },
               "timeout": 12
             }
           ]
@@ -1905,6 +1926,15 @@
       "shot": {},
       "checks": [
         {
+          "opened": "settings-window"
+        },
+        {
+          "absent": {
+            "within": "settings-window",
+            "match": ["ax:subscriptions.detected.heading", "ax:subscriptions.notInstalled.toggle"]
+          }
+        },
+        {
           "absent": "subscriptions-window"
         }
       ]
@@ -1912,7 +1942,7 @@
     {
       "id": "settings-close",
       "title": "Close Settings",
-      "expected": "Escape dismisses Settings if it is still open after Subscriptions.",
+      "expected": "Command-W dismisses Settings after the available tools list closes.",
       "actions": [
         {
           "op": "when",

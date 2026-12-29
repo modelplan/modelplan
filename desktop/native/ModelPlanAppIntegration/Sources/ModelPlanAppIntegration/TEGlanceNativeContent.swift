@@ -20,6 +20,7 @@ import ModelPlanWire
         var zaiMarkEnabled: Bool
         var now: @MainActor () -> Date
         var addSubscription: @MainActor () -> Void
+        var manageSubscriptions: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
         var deckPlace: @MainActor () -> CGPoint? = { nil }
     }
@@ -29,6 +30,8 @@ import ModelPlanWire
 
     let environment: Environment
     var route: ((TEEntry) -> Void)?
+    var panelPress: ((Bool) -> Void)?
+    private var holdingPanel = false
     var onViewChanged: (() -> Void)?
     var enabled = false {
         didSet { if !enabled { didHide() } }
@@ -62,6 +65,7 @@ import ModelPlanWire
     }
 
     func didHide() {
+        endPanelPress()
         shown = false
         ready = nil
         opened = nil
@@ -111,6 +115,7 @@ import ModelPlanWire
         next.deckPlace = environment.deckPlace()
         next.hovered = interaction.hovered
         next.pressed = interaction.pressed
+        if holdingPanel, next.pressed != .panelKey { endPanelPress() }
         next.focused = interaction.focused
         face.show(next)
         return surface
@@ -130,7 +135,17 @@ import ModelPlanWire
 
     func down(at point: CGPoint, primary: Bool) {
         interaction.down(target(at: point), at: point, primary: primary)
+        if interaction.pressed == .panelKey, !holdingPanel {
+            holdingPanel = true
+            panelPress?(true)
+        }
         redraw()
+    }
+
+    private func endPanelPress() {
+        guard holdingPanel else { return }
+        holdingPanel = false
+        panelPress?(false)
     }
 
     func drag(to point: CGPoint) {
@@ -141,6 +156,7 @@ import ModelPlanWire
 
     func up(at point: CGPoint) {
         let action = interaction.up(target(at: point), at: point)
+        if action == .route(.glanceToDeck) { holdingPanel = false }
         redraw()
         if let action { perform(action) }
     }
@@ -168,10 +184,11 @@ import ModelPlanWire
                 opened = (unread.ids, unread.update)
             }
             redraw()
-        case .addSubscription:
+        case .addSubscription, .manageSubscriptions:
             // Settings takes the keyboard: the Glance leaves first, so that it hands it to nobody else.
             route?(.glanceDismiss)
-            environment.addSubscription()
+            if action == .manageSubscriptions { environment.manageSubscriptions() }
+            else { environment.addSubscription() }
         case .reviewConsent(let tool):
             environment.reviewConsent(tool)
             route?(.menuOpenDeck)
