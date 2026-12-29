@@ -16,6 +16,7 @@ import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
+import type { ModelKey } from '../../display/models.js';
 import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
 import { after } from './state.js';
 import type { TE } from './state.js';
@@ -27,6 +28,13 @@ import { escapeHTML as html, tapeHTML } from './tape.js';
 import { sameLocalDay } from './usage.js';
 
 const rowTurn = 120;
+
+// The native knob ends a return to the real tier with knobPreviewExit. The web body
+// keeps the comparison through the drag and folds it on release.
+export function keepsCurrentPreview(c: TE, key: ModelKey) {
+  return c.screenPage === 0 && (c.hardware || c.draggingDial) &&
+    !!key.current && key.current === key.base && key.ladder?.current === key.current;
+}
 
 function rail(role: string, total: number, start = 0, end = 0) {
   const segments = Array.from({ length: total }, (_, index) =>
@@ -121,7 +129,11 @@ export function refresh(c: TE, deliveredAt: number) {
   if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
-  if (c.preview && (c.preview === key?.base || !key?.ladder?.efforts.includes(c.preview))) c.preview = null;
+  // A change of real tier invalidates a self-comparison on either side of the refresh.
+  if (c.preview && previousKey?.current !== key?.current &&
+      (c.preview === previousKey?.current || c.preview === key?.current)) c.preview = null;
+  if (c.preview && (!key?.ladder?.efforts.includes(c.preview) ||
+      (c.preview === key.base && !keepsCurrentPreview(c, key)))) c.preview = null;
   const displayedEffort = paintDial(c, key);
   paintFinish(c);
   paintNav(c, selected, maxPage);
