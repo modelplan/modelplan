@@ -259,9 +259,9 @@ private actor SettingsSceneEngine: EngineClient {
         return nil
     }
 
-    /// Opens the collapsed list and then the DeepSeek key field with the buttons a user presses.
+    /// Presses Add, which opens the supported tools, and then opens the DeepSeek key field.
     private func openDeepSeekKey(_ frame: NSView) async throws {
-        for id in ["subscriptions.notInstalled.toggle", "subscriptions.fix.deepseek"] {
+        for id in ["subscriptions.connect", "subscriptions.fix.deepseek"] {
             try await wait(id) { control(id, in: frame) != nil }
             try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
             frame.layoutSubtreeIfNeeded()
@@ -271,9 +271,9 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(200))
     }
 
-    /// Removes the saved DeepSeek key with the button a user presses, the collapsed list opened first.
+    /// Presses Add, which opens the supported tools, and then removes the saved DeepSeek key.
     private func removeDeepSeekKey(_ frame: NSView) async throws {
-        for id in ["subscriptions.notInstalled.toggle", "readerkey.deepseek.remove"] {
+        for id in ["subscriptions.connect", "readerkey.deepseek.remove"] {
             try await wait(id) { (control(id, in: frame) as? NSButton)?.isEnabled == true }
             try XCTUnwrap(control(id, in: frame) as? NSButton, id).performClick(nil)
             frame.layoutSubtreeIfNeeded()

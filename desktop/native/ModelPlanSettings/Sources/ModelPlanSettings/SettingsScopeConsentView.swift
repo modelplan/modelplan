@@ -947,9 +947,9 @@ import ModelPlanWire
                   expandedDetails.remove(tool) != nil else { continue }
             expandedDetails.insert(row.id)
         }
-        // A row without its key can move into the collapsed list; that list opens once, so the row stays in view.
+        // A row without its key can move into the collapsed list under Add; both open once, so the row stays in view.
         let moved = removedKeyTools.intersection(model.notInstalled.map(\.tool))
-        if !moved.isEmpty { notInstalledExpanded = true; removedKeyTools.subtract(moved) }
+        if !moved.isEmpty { availableExpanded = true; notInstalledExpanded = true; removedKeyTools.subtract(moved) }
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }
