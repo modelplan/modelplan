@@ -377,8 +377,10 @@ case ("held", 4):
     let end = CGPoint(x: number(arguments[1]), y: number(arguments[2]))
     glide(from: cursor(), to: end, seconds: number(arguments[3]), type: .leftMouseDragged)
     emit(["held": [Double(end.x), Double(end.y)]])
-case ("up", 1):
-    post(.leftMouseUp, cursor())
-    emit(["up": [Double(cursor().x), Double(cursor().y)]])
+case ("up", 3):
+    // The caller names the point: on a busy Mac the cursor still reports an earlier step of the drag.
+    let end = CGPoint(x: number(arguments[1]), y: number(arguments[2]))
+    post(.leftMouseUp, end)
+    emit(["up": [Double(end.x), Double(end.y)]])
 default: fail("bad command")
 }

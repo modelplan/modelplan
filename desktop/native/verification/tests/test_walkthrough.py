@@ -1000,6 +1000,17 @@ class Script(unittest.TestCase):
         for action in (post, scroll):
             self.assertRegex(action, r"event\.flags = \[\]\s*event\.post\(tap: \.cghidEventTap\)")
 
+    def test_a_drag_is_released_at_its_end_and_not_at_a_lagging_cursor(self):
+        host = FakeHost()
+        walk = w.Walkthrough(host, "App.app", "out", [], {}, (1920, 1080))
+        walk.op_dragTo({"point": [0.01, 0.5]})
+        walk.op_dragEnd({})
+        held, up = [c for c in host.calls if c[0] in ("held", "up")]
+        self.assertEqual(up, ("up", *held[1:3]))
+        source = (ROOT / "walkthrough_input.swift").read_text(encoding="utf-8")
+        release = source.split('case ("up", 3):', 1)[1].split("default:", 1)[0]
+        self.assertNotIn("cursor()", release)
+
     def test_settings_targets_follow_the_swift_window_and_its_navigation_layout(self):
         native = ROOT.parents[1]
         shell = native / "ModelPlanTEShell/Sources/ModelPlanTEShell"
