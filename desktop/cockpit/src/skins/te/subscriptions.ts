@@ -212,6 +212,7 @@ export function subscriptionPanel(post: (message: string) => void) {
         const selected = !tool.held && (expanded === tool.id || pending?.id === tool.id);
         const signIn = tool.status === 'signed-out';
         const signInLine = (tool.reason === 'not_signed_in' ? tool.reasonLabel : tool.reasonStep) || words.relogin;
+        const wrapCause = tool.status === 'failed' && !!tool.reasonLabel || signIn && signInLine !== words.relogin;
         const declared = isDeclared(tool);
         const hidden = tool.dismissed === true && !declared;
         // #3344: only a held press keeps this row. Nothing is known of the tool yet, so it names no state and no route.
@@ -240,7 +241,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           </button>`;
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
-          <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
+          <span class="te-sub-status" data-state="${tool.status}"${wrapCause ? ' data-wrap-cause' : ''}>${plate}<span>${html(status)}
             ${signIn && !hidden ? `<small>${html(signInLine)}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',

@@ -14,7 +14,11 @@ jobs:
   pick:
     needs: inventory
     # A protected main train can run after a merge by an actor other than the owner.
-    if: ${{ !cancelled() && ((github.repository == 'modelplan/modelplan' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.id == 11829005 && !github.event.pull_request.draft)))) }}
+    if: >-
+      ${{ !cancelled() && github.repository == 'modelplan/modelplan' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.workflow_ref == 'modelplan/modelplan/.github/workflows/train.yml@refs/heads/main' ||
+      (github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

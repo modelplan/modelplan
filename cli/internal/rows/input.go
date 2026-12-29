@@ -113,6 +113,12 @@ type ProfileState struct {
 	NextAttemptAt *time.Time
 }
 
+// FreshAt reports whether the latest attempt can support a current claim.
+func (p ProfileState) FreshAt(now time.Time) bool {
+	return p.LatestAttempt == AttemptResultSucceeded && p.WithinFreshness &&
+		p.FreshUntil != nil && now.Before(*p.FreshUntil)
+}
+
 type FailureInput struct {
 	// Compiled status/error value, mapped and validated before export.
 	Code string

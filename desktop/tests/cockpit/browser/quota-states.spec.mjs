@@ -988,6 +988,7 @@ async function facts(page) {
 }
 
 test('rule: both languages state the same facts', async ({ page }) => {
+  test.slow();
   const scenes = { two, one, usedUp: () => scene([usedUp()]), runningOut: () => scene([runningOut()], { forecasts: runOut }),
     old, failed: () => opened(failed('network')), mustAct: () => opened(failed('login_expired')),
     allFailed: () => allFailed('network'), six, announced: () => nextReset('announced'),

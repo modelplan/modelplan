@@ -174,6 +174,24 @@ import ModelPlanWire
         try XCTUnwrap(button.invoke, id)()
     }
 
+    func testHostedAddOffersDeepSeekKeyOnTheFirstPress() throws {
+        let view = try deepSeekPage(keySaved: false)
+        view.look = PlainHostedLook()
+        view.setManagement(["deepseek": .init(tool: "deepseek", details: [], actions: ["key", "paths"], notice: nil,
+                                              needsInspection: false, removed: false, pending: false, request: nil,
+                                              perform: { _, _ in })])
+        XCTAssertNil(element(view, "subscriptions.row.deepseek"))
+        view.toggleAvailableTools()
+        let row = try XCTUnwrap(element(view, "subscriptions.row.deepseek"))
+        XCTAssertEqual(text(row, "subscriptions.status.deepseek"), "No API key in use")
+        let add = try XCTUnwrap(element(row, "subscriptions.fix.deepseek") as? NSButton)
+        XCTAssertEqual(add.title, "Add key")
+        XCTAssertTrue(add.isEnabled)
+        try press(row, "subscriptions.fix.deepseek")
+        XCTAssertNotNil(element(view, "readerkey.deepseek.field"))
+        XCTAssertNil(element(view, "subscriptions.fix.deepseek"))
+    }
+
     /// #3404: DeepSeek's open key field is its "Add key", and without a key it has no reading, so the key is not
     /// "optional". The collapsed list names accounts beside tools.
     func testAnOpenAPIAccountKeyFieldIsTheOnlyAddKey() async throws {
