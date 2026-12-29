@@ -11,14 +11,14 @@
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
-import { git as runGit, isAncestor } from "../merge-gates/git.mjs";
+import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
-import { MAC_PR_WORKFLOW, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
-import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, toTsv, withTestTargets } from "./plan.mjs";
+import { DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
+import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
 // modules compile once; the headless leg, the root checks and the captures use those products.
@@ -93,11 +93,11 @@ export async function pickLane({ number, runNumber, api = "https://api.github.co
 
 // The earlier build this start takes over, or null to build. A start by hand builds, and so does a re-run of a run that
 // built. A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
-export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base) {
+export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base, paths = []) {
   if (event !== "pull_request") return null;
   const rerun = attempt !== "1";
   if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
-  return doneBy(gh, repo, number, sha, runId, captures, base, rerun);
+  return doneBy(gh, repo, number, sha, runId, captures, base, rerun, paths);
 }
 
 const git = (...args) => runGit(".", args);
@@ -129,7 +129,7 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
 // a run that did nothing is passed over. When the newest build has not succeeded (failed, stopped or still running) this
 // throws: nothing is built again and the run stays red. A re-run asked for by hand (rerun) builds instead. Captures that were tried count, made or not (they are a report);
 // only captures that no build of the head was asked for start another, and never past an older build that did not succeed.
-export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun = false) {
+export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun = false, paths = []) {
   const file = MAC_PR_WORKFLOW.split("/").pop();
   const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
   let newest = true;
@@ -143,15 +143,89 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
     }
     // A different comparison ends the search, including for captures from an older run.
     if (!macBuildMatchesBase(job, base)) return null;
+    if (deckLightChanged(paths) && !deckLightProof({ run, job }, { number, head: sha, repo }, base)) return null;
     newest = false;
     if (!captures || job.steps?.some((s) => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return run.id;
   }
   return null;
 }
 
+// #4129: discovery may add coverage but cannot change these XCTest identities.
+const deckPackage = `${ROOT}/ModelPlanTEShell`;
+const deckClass = "TEDeckLightTests";
+const deckCases = [
+  "testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner",
+  "testADisplayWithNoRoomOrTheDecksOwnSizeKeepsTheRestLampOnThatAxis",
+  "testADragDuringTheWayKeepsItSmooth",
+  "testAReplayOfADragDrawsAtMostSixtyTimesASecondInStepsOfTwoAndEndsExactly",
+  "testAtRestNothingIsAskedFor",
+  "testBlackNeverGoesBelowItsAngleAndTheMappingHasNoJump",
+  "testCancelChangeOfDisplayAndSwitchingTake300Milliseconds",
+  "testMovesOfLessThanAStepAreNotDrawnUntilTheRelease",
+  "testTheBendOfBlackIsSmooth",
+  "testTheLampStopsAtTheEndOfTheWayAndSoftly",
+  "testTheMappingIsTheApprovedOne",
+  "testTheOpeningPlaceIsTheRestLampOnEveryDisplay",
+].map(method => `ModelPlanTEShellTests.${deckClass} ${method}`);
+
+function checkDeckSource(source) {
+  // Keep the opt-in skip scanner conservative. Here we need declarations
+  // across branches, with actual execution checked separately by XCTest.
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|(#*)"""[\s\S]*?"""\1|#"[^\n]*?"#|"(?:\\.|[^"\\\n])*"/g,
+    (text, hashes) => hashes !== undefined || text.startsWith('#"') ? " " : text)
+    .replace(/^[ \t]*#(?:if|elseif|else|endif)\b[^\n]*/gm, "");
+  const methods = new Set((testCases(code) ?? []).filter(([owner]) => owner === deckClass).map(([, method]) => method));
+  for (const identity of deckCases) {
+    if (!methods.has(identity.split(" ")[1])) throw new Error(`Missing Deck light declaration: ${identity}`);
+  }
+}
+
+function checkDeckSelection(tsv) {
+  const rows = tsv.split("\n").map(line => line.split("\t")).filter(([dir]) => dir === deckPackage);
+  const [, scratch, mode, filter, skip, flags] = rows[0] ?? [];
+  if (rows.length !== 1 || rows[0].length !== 6 || !scratch || !skip || flags !== "-" ||
+      !(mode === "skip" && filter === "-" || mode === "filter" && filter.split("|").includes(deckClass)))
+    throw new Error("Missing Deck light test selection");
+}
+
+// Recompute applicability from the exact comparison, even for an empty plan.
+export function hostedDeckPackage(comparison, sha, tsv) {
+  if (!/^(main|parent):[0-9a-f]{40}$/.test(comparison) || !/^[0-9a-f]{40}$/.test(sha))
+    throw new Error("Missing hosted Mac comparison or head");
+  const [kind, base] = comparison.split(":");
+  const merged = git("rev-parse", "HEAD").trim();
+  const [live, incoming] = merged === sha ? [base, sha] : parents(".", merged);
+  if (incoming !== sha || (kind === "parent" && live !== base) || git("merge-base", live, sha).trim() !== base)
+    throw new Error("Hosted Mac checkout does not match the comparison");
+  const paths = git("diff", "--no-renames", "--name-only", "-z", base, sha).split("\0");
+  if (!deckLightChanged(paths)) return "";
+  checkDeckSource(git("show", `${sha}:${DECK_LIGHT_TESTS}`));
+  checkDeckSource(readFileSync(DECK_LIGHT_TESTS, "utf8"));
+  checkDeckSelection(tsv);
+  return deckPackage;
+}
+
+export function checkDeckResults(log) {
+  const missing = new Set(deckCases);
+  for (const line of log.split("\n")) {
+    const match = /^Test Case '-\[(\w+\.\w+ \w+)\]' (passed|failed|skipped)\b/.exec(line);
+    if (!match || !deckCases.includes(match[1])) continue;
+    if (match[2] !== "passed") throw new Error(`Deck light ${match[2]}: ${match[1]}`);
+    if (/ passed \(\d+(?:\.\d+)? seconds\)\.?\s*$/.test(line)) missing.delete(match[1]);
+  }
+  if (missing.size) throw new Error(`Missing Deck light passes: ${[...missing].join(", ")}`);
+}
+
 export function buildPlan({ changed, files, read, rocket }) {
+  const deck = deckLightChanged(changed);
+  if (deck) {
+    if (!files.includes(DECK_LIGHT_TESTS)) throw new Error("Missing Deck light test source");
+    checkDeckSource(read(DECK_LIGHT_TESTS));
+  }
   const rows = withTestTargets(plan(changed, files, read, rocket, macAffected), files, changed, read, { affected: macAffected });
-  return toTsv(jobRows(forHosted(rows)));
+  const tsv = toTsv(jobRows(forHosted(rows)));
+  if (deck) checkDeckSelection(tsv);
+  return tsv;
 }
 
 async function main() {
@@ -169,7 +243,7 @@ async function main() {
   const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac) {
-    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison);
+    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison, paths);
     if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head and base`; }
   }
   let tsv = "";

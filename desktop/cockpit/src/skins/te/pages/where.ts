@@ -12,7 +12,7 @@ export function createWherePage(): TEPage {
       const offer = historyConsentOffer(c, v.selected?.row.id);
       if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const where = pagesFor(v.model).where(v, c.detected);
-      const view = renderWhere(where, row => rowBrand(c, row));
+      const view = renderWhere(where, row => rowBrand(c, row), new Set(v.models.map(entry => entry.model.id)));
       return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true };
     },
   };

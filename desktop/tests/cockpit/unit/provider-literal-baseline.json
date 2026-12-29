@@ -8,7 +8,6 @@
  "desktop/native/ContractChecks/AdditionalChecks.swift": 9,
  "desktop/native/ContractChecks/Checks.swift": 2,
  "desktop/native/ContractV1Checks/main.swift": 1,
- "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitFieldFleet.swift": 3,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityConsentContract.swift": 2,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderFactsBinding.swift": 27,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift": 14,

@@ -163,8 +163,8 @@ func (s sharedCockpit) admittedUsage(allowed map[string]bool, current consent.Ad
 	return out
 }
 
-// surfaceSpend is today and the last seven days of estimated spend by subscription, for the native widget's pay-as-you-go tiles: the same figures as
-// the cockpit's cost section, under the same admission. It reads no ledger while no such account is listed.
+// surfaceSpend returns today's and the last seven days' estimates by subscription under the same admission
+// as the cockpit's cost section. Glance uses today's figure. No ledger is read without a metered account.
 func (s sharedCockpit) surfaceSpend(ctx context.Context, view appserver.View, now time.Time) (map[string]float64, map[string]float64, error) {
 	metered := map[string]bool{}
 	for _, row := range view.Projection.Rows {

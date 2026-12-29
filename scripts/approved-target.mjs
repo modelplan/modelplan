@@ -118,6 +118,8 @@ export function isExempt({ ref, own, bot }) {
 // The train opens its revert with an author token. Its incident, created by the workflow bot,
 // records the PR number and the head the writer pushed. A branch or a copied body alone proves neither.
 const revertBranch = /^train-revert\/pr-\d+-[0-9a-f]{12}$/;
+const isWorkflowBot = (author) => author?.__typename === "Bot" && author.login === "github-actions";
+
 function revertIncident(pull, repo) {
   if (pull.isCrossRepository !== false || !pull.author?.login || !revertBranch.test(pull.headRefName)) return null;
   const prefix = `NEW-PR-REASON: train revert (D587 WP3, incident https://github.com/${repo}/issues/`;
@@ -127,7 +129,7 @@ function revertIncident(pull, repo) {
 }
 
 function recordedRevert(pull, incident, head) {
-  if (incident?.author?.__typename !== "Bot" || incident.author.login !== "github-actions") return false;
+  if (!isWorkflowBot(incident?.author)) return false;
   const record = /<!-- train-red-state (.*?) -->/s.exec(incident.body);
   if (!record) return false;
   let state;
@@ -178,7 +180,9 @@ export function issueProblems(number, issue, repo) {
   if (!issue) return [`#${number} is not an issue of this repository. Name the issue, not a pull request.`];
   const problems = [];
   if (issue.state !== "OPEN") problems.push(`Issue #${number} is closed. Reopen it if work is left, or name the open issue this work belongs to.`);
-  if (issue.milestone?.state !== "OPEN" || issue.milestone.title.trim().toLowerCase() === "later") {
+  // The train deliberately opens incidents in Later to keep a proven release candidate unblocked (#4095).
+  const incident = isWorkflowBot(issue.author) && issue.labels?.nodes?.some((label) => label?.name === "train-red");
+  if (issue.milestone?.state !== "OPEN" || (issue.milestone.title.trim().toLowerCase() === "later" && !incident)) {
     const now = !issue.milestone ? "has no milestone" : issue.milestone.state !== "OPEN" ? "sits in a closed milestone" : 'sits in "Later"';
     problems.push(`Issue #${number} ${now}: move the issue to an open milestone other than "Later", or let this work wait.`);
   }
@@ -240,7 +244,7 @@ async function ask(query, variables, env, budget) {
 }
 
 const PULL = "number state body headRefName headRefOid isCrossRepository author{__typename login}";
-const ISSUE = "number state body author{__typename login} milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
+const ISSUE = "number state body author{__typename login} labels(first:100){nodes{name}} milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
 
 // One request for any number of pull requests and issues: {pulls: Map number -> node, issues: Map number -> node, null or
 // the ReadError of that issue alone}. Every other answer that is not complete throws a ReadError.
@@ -331,7 +335,7 @@ export async function judgeIssues(members, { env, group, off = false }) {
   return verdicts;
 }
 
-const headOf = ({ headRefName, isCrossRepository, author }) => ({ ref: headRefName, own: !isCrossRepository, bot: author?.__typename === "Bot" && author.login === "github-actions" });
+const headOf = ({ headRefName, isCrossRepository, author }) => ({ ref: headRefName, own: !isCrossRepository, bot: isWorkflowBot(author) });
 
 // ---- the pull requests of this run ----
 

@@ -153,6 +153,7 @@ for (const [locale, asOf, full] of [['en', 'As of Dec 16', 'As of Dec 16, 2026']
 }
 
 const context = locale => ({
+  rows: [],
   appearance: { locale }, text: key => teCopy[locale][key], local: value => value[locale === 'en' ? 'en' : 'zh'],
   shortTime: () => '09:00', since: () => '30m',
 });

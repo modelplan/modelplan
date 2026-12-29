@@ -74,6 +74,26 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     public let detected: [SubscriptionRow]
     public let notInstalled: [SubscriptionRow]
     public var all: [SubscriptionRow] { added + detected + notInstalled }
+
+    /// An erased account can still be present in the last snapshot. Keep cleanup and outstanding
+    /// requests reachable even when the catalogue no longer contains their tool.
+    @MainActor func includingManagement(_ items: [String: SettingsScopeConsentView.SubscriptionManagement]) -> Self {
+        guard !items.isEmpty else { return self }
+        var active = added.filter { items[$0.id]?.removed != true }
+        var available = detected.filter { items[$0.id]?.removed != true }
+        var supported = notInstalled.filter { items[$0.id]?.removed != true }
+        for (id, item) in items.sorted(by: { $0.key < $1.key }) {
+            guard item.removed || item.needsInspection || item.pending || item.actions.contains("restore") else { continue }
+            guard !(active + available + supported).contains(where: { $0.id == id }) else { continue }
+            let row = SubscriptionRow(id: id, tool: item.tool, name: SettingsScopeConsentView.toolName(item.tool),
+                                      plan: "", section: item.removed ? .detected : .added, consent: nil, state: nil,
+                                      causeCode: nil, visible: false, position: nil, addedCount: active.count,
+                                      status: .init("Stopped", "已停止"), needsAttention: false, fix: nil,
+                                      canAdd: item.actions.contains("allow"))
+            if item.removed { available.append(row) } else { active.append(row) }
+        }
+        return .init(added: active, detected: available, notInstalled: supported)
+    }
     public func row(id: String) -> SubscriptionRow? { all.first { $0.id == id } }
     /// The row a widget card's reason links to: that tool's added subscription, else its detected row.
     public func row(forTool tool: String) -> SubscriptionRow? {

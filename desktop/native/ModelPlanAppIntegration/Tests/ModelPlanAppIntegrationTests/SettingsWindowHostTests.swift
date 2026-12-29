@@ -32,8 +32,9 @@ import ModelPlanWire
         var webBuilds = 0
         host.makeTEWindow = { webBuilds += 1; return nil }
         await host.present(origin: .userInitiated)
+        await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: "codex")
         XCTAssertEqual(webBuilds, 0)
-        XCTAssertEqual(surface.shown, [nil])
+        XCTAssertEqual(surface.shown, [nil, "subscriptions"])
     }
 
     func testD771NativeCatalogueIncludesSettingsAndTEControls() throws {

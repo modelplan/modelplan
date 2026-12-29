@@ -117,14 +117,15 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     if (row && !selected && !visibleRefs.has(row.id)) return undefined;
     if (row) listedBySubscription.set(row.id, (listedBySubscription.get(row.id) ?? 0) + 1);
     const toolRow = row ?? selected;
-    const tool = toolRow ? (appearance.locale === 'en' ? toolRow.row.name.en : toolRow.row.name.zh) : session.source;
+    const name = toolRow?.row.name ?? providerCatalogue.providers.find(provider => provider.id === sessionTool(session.source));
+    const tool = (appearance.locale === 'en' ? name?.en : name?.zh) ?? session.source;
     const title = appearance.showProjectNames && session.title ? session.title :
       projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
     const elapsed = duration(running ? session.firstObservedAt : session.lastObservedAt, running);
     const published = session.model && labels.get(session.model);
     const observed = observedModelName(published ? published.name : null, session.modelDisplay);
     return {
-      row, running, tool, title, elapsed, observed, effort: published ? session.effort : null,
+      row, running, tool, title, elapsed, observed, model: published ? session.model : undefined, effort: published ? session.effort : null,
       recommended: !!published && !!session.effort && session.effort === published.recommended,
       sessionRef: session.sessionRef, tokens: session.tokens.total,
       current: !retained && (!row || !row.stale && !row.failed),

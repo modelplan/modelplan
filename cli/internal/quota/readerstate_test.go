@@ -121,7 +121,7 @@ func TestManagedXSubscriptionConsentRetry(t *testing.T) {
 			grant := p.ReaderAccess.Grants[tc.provider]
 			grant.StillValid = func() bool { return valid }
 			p.ReaderAccess.Grants[tc.provider] = grant
-			reader := nativeReaders[tc.provider]
+			reader := nativeFor(tc.provider)
 			managed, client := reader.Managed, nativeClient
 			t.Cleanup(func() { reader.Managed, nativeClient = managed, client })
 			if !tc.sent {

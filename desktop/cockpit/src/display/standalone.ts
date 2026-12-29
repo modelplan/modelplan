@@ -17,8 +17,9 @@ export function standaloneUsage<T>(draw: (view: UsagePageModel, brand: RowLabel,
     draw(projectUsage(data, rows, visible, selected, keys, instant, deliveredAt, range, locale, detected), brand, observe, shareBar);
 }
 
-export function standaloneWhere<T>(draw: (view: WherePageModel, brand: RowLabel) => T) {
+export function standaloneWhere<T>(draw: (view: WherePageModel, brand: RowLabel, modelIDs: ReadonlySet<string>) => T) {
   return (data: Where[0], rows: Where[1], visible: Where[2], selected: Where[3], range: Where[4],
-    appearance: Where[5], now: number, deliveredAt: number, brand: RowLabel, detected: Where[8] = []) =>
-    draw(projectWhere(data, rows, visible, selected, range, appearance, now, deliveredAt, detected), brand);
+    appearance: Where[5], now: number, deliveredAt: number, brand: RowLabel, detected: Where[8] = [],
+    modelIDs: ReadonlySet<string> = new Set()) =>
+    draw(projectWhere(data, rows, visible, selected, range, appearance, now, deliveredAt, detected), brand, modelIDs);
 }

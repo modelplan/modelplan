@@ -115,7 +115,7 @@ export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string 
     const usedEfforts = new Set(facts.usedEfforts?.get(key.model.id));
     if (key.current) usedEfforts.add(key.current);
     return [{ model: { id: key.model.id, name: key.model.name, recommended, efforts }, used: !key.unused, extra: key.extra, useUnknown: key.useUnknown,
-      lastUsedAt: facts.lastUsedAt?.get(key.model.id), usedEfforts }];
+      offeredBy: key.offeredBy, lastUsedAt: facts.lastUsedAt?.get(key.model.id), usedEfforts }];
   });
   const comparison = buildModelsComparison(models, { selectedModelId, showAll,
     subscriptionModelIds: facts.subscription ? new Set(models.map(entry => entry.model.id)) : undefined });
@@ -129,6 +129,7 @@ export interface ModelOptions {
   readonly all: boolean;
   readonly currentDay: boolean;
   readonly onModels: boolean;
+  readonly allModels3D?: boolean;
   readonly showAll: boolean;
   readonly entering: boolean;
   readonly previousUnused: boolean;
@@ -143,6 +144,7 @@ export function projectModels(data: WireCockpitData | undefined, options: ModelO
   const includeUnused = onModels || options.previousUnused || !!pickedModelID;
   const chartModels = data ? modelKeys(data, rows, range, now, all, currentDay, includeUnused, showAll, true) : [];
   const keys = (id: string) => chartModels.filter(entry => !entry.unused || entry.model.id === id);
+  if (options.allModels3D) return { chartModels, models: keys(''), modelID: '', pickedModelID: '' };
   let models = keys(pickedModelID || modelID);
   if (pickedModelID && data && rows.length && !models.some(entry => entry.model.id === pickedModelID)) pickedModelID = '';
 

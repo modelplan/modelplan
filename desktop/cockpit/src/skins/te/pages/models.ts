@@ -21,7 +21,6 @@ export function createModelsPage(): ModelsPage {
     get wireframe() { return wireframe; },
     render(c, v) {
       const offer = historyConsentOffer(c, v.selected?.row.id);
-      if (offer) return { top: "", lower: offer, labels: "", heading: pageHeading(c, v), showsFailed: true };
       const words = teModelWords[v.appearance.locale];
       // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
       // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
@@ -32,18 +31,20 @@ export function createModelsPage(): ModelsPage {
       // The knob unfolds the lit model. Held or dragged, it stays unfolded also at the current level: to compare by
       // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
       unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
-      const { keys, facts: projected, waiting, notice, toolUse } = pagesFor(v.model).chart(v, c.tapeHome ?? v.range, c.detected);
+      const { keys, facts: projected, waiting, notice, providerNotice, toolUse } = pagesFor(v.model).chart(v, c.tapeHome ?? v.range, c.detected);
       const facts = { ...projected, unfolded };
       const { read } = facts;
       // The offer to allow history stands in the chart's place; a plain sentence gives way to the chart of what is offered.
-      const settingsOffer = historySettingsOffer(notice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"');
+      const settingsOffer = historySettingsOffer(providerNotice, v.appearance.locale);
       // Other tools' models keep their chart; the waiting tools are named in the strip under it.
       const beside = toolUse && keys.length ? `<p class="te-muted te-map-waiting" title="${html(toolUse)}">${html(toolUse)}</p>` :
         waiting.notice && !notice ? `<p class="te-muted te-map-waiting" data-role="te-map-waiting">${historyNoticeHTML(waiting)}</p>` : '';
       // With no key at all the flat chart still marks the model it compares from; pressing its point lights its key.
-      const strongest = !v.modelKey && !wireframe && !settingsOffer ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
+      const strongest = !v.modelKey && !wireframe ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
       const key = keys.find(entry => entry.model.id === (v.modelKey?.model.id ?? strongest)) ?? v.modelKey;
-      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key ? undefined : toolUse || notice, c.showAllModels, { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
+      const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key || settingsOffer ? undefined : toolUse || notice, c.showAllModels,
+        { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
+      if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true };
       const unscored = !!key && key.model.efforts.length === 0;
       const other = !map.wireframe && keys.find(entry => entry.model.id === c.modelComparison && entry !== key);
       const comparison = key && other && !unscored ? compareModels(c, key, other, read) : undefined;
@@ -62,16 +63,19 @@ export function createModelsPage(): ModelsPage {
       const nothingUsed = usage?.mode === 'models' && !usage.usedCount && !unknown.size && (entry !== undefined || rings);
       // While a tool waits for history permission, All does not say that nothing was used (#2709).
       // In 3D the same place says what the open mark is.
+      const history = !read && map.legend && !settingsOffer ? notice ?? words.noHistory : undefined;
       const note = map.speedless ? '○ ' + words.noSpeed :
+        settingsOffer || offer ? undefined : map.wireframe ? history :
         !rings && !nothingUsed || nothingUsed && read && waiting.tools.size ? undefined : !read ? words.noHistory :
         nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
-      const lower = comparison ?? (!key ? '' : marker ?
+      const hint = map.wireframe ? `<span data-role="te-3d-hint">${html(key ? words.seeAll : words.singleOut)}</span>` : '';
+      const lower = offer || (comparison ?? (!key ? hint : marker ?
         `<h2>${unlistedNameHTML(key.model.name, marker)}</h2><p>${unlistedHTML(marker)}</p><p>${html(words.noScores)}</p>` :
-        entry ?? compare(c, key, true, unscored ? words.noScores : map.hint));
+        entry ?? compare(c, key, true, unscored ? words.noScores : map.hint, hint)));
       const count = v.models.filter(entry => !entry.unused && !entry.chartExcluded).length;
       // The number counts used models: with one not seen used drawn too, ringed or of unknown use, it says so, as the
       // points no longer add up to it.
-      const ringed = map.wireframe ? !!key?.unused : unfilled.length > 0;
+      const ringed = map.wireframe ? map.hasCatalogue : unfilled.length > 0;
       // A used model with no published score has no point, so the count says how many the chart cannot draw.
       const unplotted = unscoredCount(v.models);
       // Beside the open-mark note there is room only for what the chart cannot draw, so the title stays whole (#3292).
@@ -79,7 +83,10 @@ export function createModelsPage(): ModelsPage {
         words.usedCount(count - unplotted) + ' · ' + words.notScored(unplotted) :
         ringed ? words.usedCount(count) : words.modelCount(count);
       return {
-        top: settingsOffer || map.html + beside, lower, labels: '', showsFailed: true,
+        top: settingsOffer && !map.legend ? historySettingsOffer(providerNotice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') :
+          map.html + settingsOffer + beside + (history && map.speedless && !beside ?
+          `<p class="te-muted te-map-waiting" data-role="te-history-note">${html(history)}</p>` : ''),
+        lower: settingsOffer && !v.modelKey && !map.wireframe ? '' : lower, labels: '', showsFailed: true,
         overridesEffortPreview: comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
         header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header">${map.legend ? `<small>${map.legend}</small>` : ''}${map.legend && count > 8 ? `<small data-role="te-model-count">${counted}</small>` : ''}</span>${marker}`,

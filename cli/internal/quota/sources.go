@@ -302,6 +302,7 @@ func AttachRecent(cache string, a *Account) {
 	pool, held := s.windowsFor(s.SessionKey, endpoint)
 	shared := visibleQuotaWindows(held, pool.ObservedAt, a.ObservedAt) // a.ObservedAt: the render's time
 	a.Windows = append([]Window{}, shared...)
+	a.Subscription = s.binding(pool)
 	a.ObservedAt = answeredAt(shared, a.ObservedAt)
 }
 

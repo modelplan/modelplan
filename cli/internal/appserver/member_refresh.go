@@ -14,8 +14,8 @@ import (
 
 var memberReference = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
-func liveMemberScope(tool string, route rows.Route, state consent.State, mode string, allowed []string) string {
-	for _, scope := range liveRefreshScopes(state, mode) {
+func liveMemberScope(paths quota.Paths, tool string, route rows.Route, state consent.State, mode string, allowed []string) string {
+	for _, scope := range liveRefreshScopes(paths, state, mode) {
 		definition, ok := consent.Definition(scope)
 		if !ok || definition.Tool != tool || memberRefreshRoute(definition) != route {
 			continue
@@ -137,7 +137,7 @@ func resolveMemberRefresh(paths quota.Paths, view View, member wire.RefreshMembe
 				memberRefMatches(a.SubscriptionRef, member.SubscriptionRef) && memberRefMatches(a.AccountLocator, member.AccountLocator) {
 				scope := quota.SelectedZaiAccountScope(paths)
 				d, _ := consent.Definition(scope)
-				return paths, liveMemberScope(member.RowID, rows.Route(d.Route), admission.State(), admission.Mode(), view.Scopes)
+				return paths, liveMemberScope(paths, member.RowID, rows.Route(d.Route), admission.State(), admission.Mode(), view.Scopes)
 			}
 		}
 		return paths, ""
@@ -146,7 +146,7 @@ func resolveMemberRefresh(paths quota.Paths, view View, member wire.RefreshMembe
 		return paths, ""
 	}
 	matches, routeMembers := matchingMemberCount(view, member)
-	scope := liveMemberScope(member.RowID, member.Route, admission.State(), admission.Mode(), view.Scopes)
+	scope := liveMemberScope(paths, member.RowID, member.Route, admission.State(), admission.Mode(), view.Scopes)
 	d, ok := consent.Definition(scope)
 	if !ok || matches != 1 || (!quota.MemberProfilesAreScoped(d.Tool) && routeMembers != 1) {
 		return paths, ""

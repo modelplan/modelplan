@@ -34,7 +34,7 @@ extension CockpitWindowController {
   /// #2624: the display the open TE Deck stood on was unplugged: it takes its own place on the app's target display. The
   /// place on the lost display stays and is used there again. False when that display is still connected.
   @discardableResult func leaveRemovedDisplay() -> Bool {
-    guard usesTE, shown, !ending, closeTask == nil, let lost = standsOn?.identity,
+    guard usesTE, shown, !ending, !closing, let lost = standsOn?.identity,
           !screens().contains(where: { $0.identity == lost }) else { return false }
     cancelDrag(); finishMotion()
     takePlace(userInitiated: false)
@@ -107,7 +107,9 @@ extension CockpitWindowController {
   }
 
   func applyLayout(animated: Bool = false) {
-    guard closeTask == nil, let window, let (fit, frame) = placement() else { return }
+    guard !closing else { return }
+    if arriving { animation.completeMotion() }
+    guard let window, let (fit, frame) = placement() else { return }
     layout = fit
     standsOn = windowLayout.display(holding: frame)
     (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
@@ -149,7 +151,7 @@ extension CockpitWindowController {
   }
   public var deckInputOwned: Bool { window?.hasDeckInputSheet == true || deck?.ownsDeckInput == true }
   public func closeThroughInputOwner() {
-    guard window?.hasDeckInputSheet != true, closeTask == nil, !freezeInProgress, deck != nil else { return }
+    guard window?.hasDeckInputSheet != true, !closing, !freezeInProgress, deck != nil else { return }
     delivery.hardware.menuClose()
   }
   /// D635 (Window menu and the menu bar icon menu): true for the cockpit's own panel, so a Window-menu command knows
@@ -158,7 +160,7 @@ extension CockpitWindowController {
   /// D635: centres the cockpit on `displayFrame`'s display (the display it is on when nil, else the first). Detached it
   /// moves in place; attached it is detached to that spot. The frame never changes size and keeps its strip reachable.
   public func centerCockpit(onDisplay displayFrame: CGRect? = nil) {
-    guard !deckInputOwned, let window, shown || shellSession.detached, closeTask == nil else { return }
+    guard !deckInputOwned, let window, shown || shellSession.detached, !closing else { return }
     finishMotion()
     let displays = screens()
     guard let display = displayFrame.flatMap({ frame in displays.first { $0.frame == frame } })
@@ -178,7 +180,7 @@ extension CockpitWindowController {
   /// centred on the display that holds most of it, and one on no display at all on the first display.
   public func bringCockpitBack() {
     if isClearingAfterClose { open(); return }
-    guard !deckInputOwned, let window, shown || shellSession.detached, closeTask == nil else { return }
+    guard !deckInputOwned, let window, shown || shellSession.detached, !closing else { return }
     if shellSession.detached {
       let displays = screens()
       let seen = CockpitScreenSelection.visibleFraction(window.frame, in: displays.map(\.visibleFrame))
@@ -281,7 +283,7 @@ extension CockpitWindowController {
   /// #2624: the open Deck, pressed for on another display, stands at its place there at once: the record of the app's
   /// target display (or where Glance was let go), else under the mark. No flight crosses the displays.
   public func goHome() {
-    guard shown, !ending, closeTask == nil, !deckInputOwned else { return }
+    guard shown, !ending, !closing, !deckInputOwned else { return }
     cancelDrag(); finishMotion()
     takePlace(userInitiated: true)
   }
@@ -304,7 +306,7 @@ extension CockpitWindowController {
     onPresenceChanged?(true)
     putBackActivation.arm(wasActive: wasActive, leftRegular: wasRegular && !applicationIsRegular, commandHeld: commandKeyHeld,
                           now: dismissalNow())
-    if let window, window.isVisible, shown, closeTask == nil, !ending {
+    if let window, window.isVisible, shown, !closing, !ending {
       if !reactivateAfterPutBack() { window.makeKeyAndOrderFront(nil) }
     }
     #if MODELPLAN_TEST_ONLY_SPI
@@ -314,7 +316,7 @@ extension CockpitWindowController {
   func toggleAttachment() { if !deckInputOwned { setAttached(isAwayFromMark) } }
   /// D88: the detach / put-back key on screen, once the open has settled and no drag is moving the window.
   public var attachmentHintAnchor: CockpitAttachmentHintAnchor? {
-    guard let window, shown, !ending, !animation.isMoving, closeTask == nil, dragStart == nil, window.isVisible,
+    guard let window, shown, !ending, !animation.isMoving, !closing, dragStart == nil, window.isVisible,
           window.alphaValue > 0, let layout, let content = window.contentView else { return nil }
     let height = layout.pageSize.height, size = Self.attachmentKeySize
     // The page lays out in CSS px and renders at `layout.scale`, top-anchored in the whole-point window.

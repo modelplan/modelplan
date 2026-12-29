@@ -1,0 +1,50 @@
+{
+  "id": "2636-te-place",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture2636Place",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceFaceTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2636.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "widget-edge-held.png",
+    "widget-edge-arrival.png",
+    "widget-edge-arrival-settled.png",
+    "widget-far-rest.png",
+    "widget-far-held.png",
+    "widget-far-slide-off.png",
+    "widget-far-release.png",
+    "widget-far-arrival.png",
+    "widget-far-arrival-settled.png",
+    "widget-reduced-held.png",
+    "widget-reduced-arrival.png",
+    "widget-reduced-arrival-settled.png",
+    "glance-edge-held.png",
+    "glance-edge-arrival.png",
+    "glance-edge-arrival-settled.png",
+    "glance-far-hover.png",
+    "glance-far-held.png",
+    "glance-far-slide-off.png",
+    "glance-far-release.png",
+    "glance-return.png",
+    "glance-far-arrival.png",
+    "glance-far-arrival-settled.png",
+    "glance-reduced-held.png",
+    "glance-reduced-arrival.png",
+    "glance-reduced-arrival-settled.png",
+    "glance-reversal-before.png",
+    "glance-reversal-after.png"
+  ],
+  "verifier": null
+}

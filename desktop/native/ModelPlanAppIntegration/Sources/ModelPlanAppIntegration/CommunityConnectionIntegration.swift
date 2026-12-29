@@ -4,9 +4,7 @@ import ModelPlanCore
 import ModelPlanSettings
 import ModelPlanCommunityHost
 
-/// G3-37: macOS 14+ ignores an accessory app's activate() while another app is active (hosted
-/// macOS 15 evidence, #690), so the first-run window is also ordered above other apps' windows.
-/// It does not take key focus from the front app.
+/// The first-run window becomes key after the host has applied its Dock presence and activated the app.
 @MainActor protocol FirstRunFrontRaising: AnyObject { func raiseToFront() }
 /// A surface that says when the user closed it.
 @MainActor protocol FirstRunClosing: AnyObject { var onClosed: (@MainActor () -> Void)? { get set } }
@@ -29,7 +27,7 @@ import ModelPlanCommunityHost
         onClosed?()
     }
     func hide() { host?.closeFirstRun() }
-    func raiseToFront() { host?.firstRunWindow?.orderFrontRegardless() }
+    func raiseToFront() { host?.firstRunWindow?.makeKeyAndOrderFront(nil) }
 }
 /// The per-tool Settings pane, for a composition that names no first-run surface.
 @MainActor private final class SettingsPaneSurface: SettingsWindowSurface {
@@ -169,11 +167,17 @@ import ModelPlanCommunityHost
         (surface as? FirstRunFocusing)?.focus = tool
         await surface.prepare()
         guard eligible(token) else { return }
-        if activating { activate() }
-        guard eligible(token) else { return }
         presentedThisLaunch = true; isPresentingSetup = true; interrupted = false
         surface.show(paneID: nil)
-        if activating { (surface as? FirstRunFrontRaising)?.raiseToFront() }
+        if activating {
+            // #4080: showing the page changes the app from accessory to regular. Let AppKit
+            // finish that transition before the one activation request and normal key ordering.
+            await Task.yield()
+            if eligible(token), isPresentingSetup {
+                activate()
+                if eligible(token), isPresentingSetup { (surface as? FirstRunFrontRaising)?.raiseToFront() }
+            }
+        }
         await recordShown()
     }
     /// Saved while the page is up, so that quitting without closing it does not bring the invitation back. A save that

@@ -54,7 +54,15 @@ test('movements: each row names a test that exists, or says why it cannot', () =
     const source = readFileSync(new URL(path, repository), 'utf8');
     assert.ok(source.includes(`func ${name}(`), `${row.id}: ${row.test}`);
     if (row.repair) assert.match(row.repair, /#\d+/, `${row.id}: an expected failure names an issue`);
-    if (row.repair) assert.ok(source.includes(`"${row.id}"`) && source.includes('XCTExpectFailure'),
+    // #2636 repairs the Swift tests before the separate state-table update. Require both
+    // directions to reach the table assertion directly, without an expected failure.
+    if (row.repair === '#2636' && ['glance-open', 'glance-close'].includes(row.id)) {
+      const opening = row.id === 'glance-open';
+      assert.ok(source.includes(`func ${name}() throws { try glance("${row.id}", opening: ${opening}) }`), row.id);
+      const helper = source.slice(source.indexOf('private func glance('), source.indexOf('func testGlanceOpens('));
+      assert.match(helper, /XCTAssertEqual\(TEGlanceMotion\.duration\(opening: opening, from: from, reduceMotion: false\), row\.seconds,\s*accuracy: 1e-9, id\)/);
+      assert.doesNotMatch(helper, /XCTExpectFailure/);
+    } else if (row.repair) assert.ok(source.includes(`"${row.id}"`) && source.includes('XCTExpectFailure'),
       `${row.id}: ${path} marks no expected failure for it`);
   }
 });

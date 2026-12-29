@@ -22,11 +22,11 @@ type ResetSchedule struct {
 	Through   time.Time `json:"through"`
 }
 
-// Moment places a schedule on the Deck and native Glance: a date at the start of that day,
+// Moment places a schedule on the Deck and native Glance: a date at the start of the midpoint's local day,
 // an exact deadline as given, else the middle of the window on the day's half-hour grid.
 func (s ResetSchedule) Moment(zone *time.Location) time.Time {
 	at := s.From
-	if s.Precision != "date" && !s.Through.IsZero() {
+	if !s.Through.IsZero() {
 		at = at.Add(s.Through.Sub(s.From) / 2)
 	}
 	y, m, d := at.In(zone).Date()

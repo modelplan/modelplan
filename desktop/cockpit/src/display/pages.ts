@@ -52,7 +52,8 @@ export function displayPages(data?: WireCockpitData) {
       const waiting = historyWaiting(v.selected ? undefined : data, v.rows, v.appearance.locale, v.selected ? [] : detected);
       const chart = projectModelChart(data, v.selected ? [v.selected] : v.rows, !!v.selected,
         range, v.now, v.chartModels ?? v.models, waiting.tools);
-      const notice = v.models.length ? undefined : providerHistoryNotice(data, v.selected, v.appearance.locale) ??
+      const providerNotice = providerHistoryNotice(data, v.selected, v.appearance.locale);
+      const notice = v.models.length ? undefined : providerNotice ??
         (chart.keys.length ? undefined : waiting.notice || undefined);
       const locale = v.appearance.locale;
       const currentDay = sameLocalDay(new Date(v.now), new Date(deliveredAt));
@@ -66,7 +67,7 @@ export function displayPages(data?: WireCockpitData) {
         asOf,
         source.availability === 'partial' ? teUsageWords[locale].incomplete : '',
       ].filter(Boolean).join(' · ')).join(' · ');
-      return { ...chart, waiting, notice, toolUse };
+      return { ...chart, waiting, notice, providerNotice, toolUse };
     },
     alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;

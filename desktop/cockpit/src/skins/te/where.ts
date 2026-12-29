@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { lastColumnHTML, modelNameHTML, nameHTML } from './label.js';
+import { lastColumnHTML, leadName, leadRow, modelNameHTML, nameHTML } from './label.js';
 import { teUsageWords } from '../../strings/te/usage.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
@@ -45,29 +45,9 @@ export function scrollWhere(top: HTMLElement, key: string, target: Element) {
   return true;
 }
 
-/** Bind the rendered list to its title indicator, including after a repaint. */
-export function updateWhereIndicator(top: HTMLElement) {
-  const list = top.querySelector<HTMLElement>(listSelector);
-  const indicator = top.querySelector<HTMLElement>('[data-role=te-where-position]');
-  if (!list || !indicator) return;
-  const update = () => {
-    const rows = [...list.querySelectorAll<HTMLElement>('.te-where-session')];
-    // The session rows really in view: the unconfirmed group's heading takes a row's place and counts for none.
-    const box = list.getBoundingClientRect();
-    const shown = rows.flatMap((row, index) => {
-      const { top, bottom } = row.getBoundingClientRect();
-      const middle = (top + bottom) / 2;
-      return middle > box.top && middle < box.bottom ? [index + 1] : [];
-    });
-    if (shown.length) indicator.textContent = `${shown[0]}–${shown.at(-1)} / ${rows.length}`;
-  };
-  list.addEventListener('scroll', update);
-  update();
-}
-
 export const whereHTML = standaloneWhere(renderWhere);
 
-export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string) {
+export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string, modelIDs: ReadonlySet<string> = new Set()) {
   const { range, deliveredAt, selected, modelNames, listedRows, sessionNotice, listClause, permission,
     projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
     localCounts, noRecords, historyNotice, activity, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,
@@ -78,12 +58,17 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   const renderSession = (session: WherePageModel['listedRows'][number]) => {
     const { observed, row, title, tool, elapsed, running, recommended } = session;
     const mark = effortMark(session.effort);
-    const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
+    const member = !selected && row && !row.consent ? row.id : undefined;
+    // Unconfirmed sessions have no verified subscription to open.
+    const modelID = selected && row && session.model && modelIDs.has(session.model) ? session.model : undefined;
+    const model = (observed.kind === 'published' ? leadName(modelNameHTML(observed.name, modelNames), !!modelID) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
       nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${html(mark)}</span>`);
-    return `<div class="te-where-session" role="row"><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
-      <small class="te-where-tool">${nameHTML(tool)}</small></span>
+    const link = leadRow(session.sessionRef, member, modelID);
+    const attributes = link || ` data-session="${html(session.sessionRef)}" tabindex="-1"`;
+    return `<div class="te-where-session" role="row"${attributes}><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
+      <small class="te-where-tool">${leadName(nameHTML(tool), !!member)}</small></span>
       <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + '<i aria-hidden="true"></i>' +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : ''}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"

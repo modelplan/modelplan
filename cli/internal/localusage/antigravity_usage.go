@@ -450,6 +450,7 @@ type agMirror struct {
 type agMirrors struct {
 	byID           map[string]*agMirror
 	keyed, unkeyed map[agMirrorKey][]*agMirror
+	listed         map[agMirrorKey][]*agMirror
 	counts         map[agUsage]bool // true when a generation without an ID has these counters
 }
 
@@ -458,6 +459,7 @@ func newAgMirrors() agMirrors {
 		byID:    make(map[string]*agMirror),
 		keyed:   make(map[agMirrorKey][]*agMirror),
 		unkeyed: make(map[agMirrorKey][]*agMirror),
+		listed:  make(map[agMirrorKey][]*agMirror),
 		counts:  make(map[agUsage]bool),
 	}
 }
@@ -469,13 +471,19 @@ func (m agMirrors) add(g *agGeneration, u agUsage) {
 	key := agMirrorKey{g.ts, u.counters()}
 	entry := &agMirror{gen: g}
 	ids := u.identityKeys()
+	for _, id := range ids {
+		m.byID[id] = entry
+	}
+	if len(g.stepIdx) > 0 {
+		// A listed answer can also appear under another index. Only a dated
+		// primary without IDs may claim this fallback.
+		m.listed[key] = append(m.listed[key], entry)
+		return
+	}
 	m.counts[key.counts] = m.counts[key.counts] || len(ids) == 0
 	if len(ids) == 0 {
 		m.unkeyed[key] = append(m.unkeyed[key], entry)
 		return
-	}
-	for _, id := range ids {
-		m.byID[id] = entry
 	}
 	m.keyed[key] = append(m.keyed[key], entry)
 }
@@ -572,6 +580,9 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 			primary = true
 		default:
 			g, unsure := mirrors.take(s.ts, *s.usage)
+			if g == nil && s.ts != 0 && len(s.usage.identityKeys()) == 0 {
+				g = agTakeMirror(mirrors.listed, agMirrorKey{s.ts, s.usage.counters()})
+			}
 			if unsure {
 				// Only the primary is left out. Each retry is still judged on its own.
 				primary = true
@@ -1456,6 +1467,24 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	links := make(map[int64][]*agGeneration)
 	named := make(map[string]*agGeneration)
 	mirrors := newAgMirrors()
+	// Reserve listed answers before scanning steps, even if the listed step
+	// comes after an unlinked step with the same counters. A listed retry that
+	// copies the generation's answer takes its one match, too.
+	listedSteps := make(map[int64][]agStep)
+	for i, s := range steps {
+		if !stepRows[i].compaction {
+			listedSteps[stepRows[i].idx] = append(listedSteps[stepRows[i].idx], s)
+		}
+	}
+	matched := func(g *agGeneration) bool {
+		return slices.ContainsFunc(g.stepIdx, func(idx int64) bool {
+			return slices.ContainsFunc(listedSteps[idx], func(s agStep) bool {
+				return s.usage != nil && s.usage.tokenBearing() || slices.ContainsFunc(s.retries, func(u agUsage) bool {
+					return u.sharesIdentity(*g.usage) || u.counters() == g.usage.counters()
+				})
+			})
+		})
+	}
 	for i := range gens {
 		g := &gens[i]
 		attempts := agAttempts(g.usage, g.retries)
@@ -1472,6 +1501,8 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			for _, u := range attempts {
 				mirrors.add(g, u)
 			}
+		} else if g.answered() && g.ts != 0 && !matched(g) {
+			mirrors.add(g, *g.usage)
 		}
 		id := g.modelID
 		if id == 0 && g.usage != nil {
@@ -1588,9 +1619,10 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
 			// An ambiguous primary leaves each retry to its own match above.
 			if unlinked && u.tokenBearing() && (!hasUsage || (s.ts == 0 && !copied[i])) {
-				// A response mirror must reach agDedupe to merge counter maxima and
+				// A response or message mirror must reach agDedupe to merge counter maxima and
 				// aliases. Otherwise only a distinct response proves another call.
-				mirror := u.responseID != "" && named["response:"+u.responseID] != nil
+				mirror := (u.responseID != "" && named["response:"+u.responseID] != nil) ||
+					(u.messageID != "" && named["message:"+u.messageID] != nil)
 				if !mirror && (!allResponsesKnown || u.responseID == "" || shared) {
 					dropped++
 					return
@@ -1929,18 +1961,11 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	gatePath, lockPath := historyGatePaths(cache, antigravityTool)
-	if os.MkdirAll(filepath.Dir(lockPath), 0700) != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return ReadAntigravityCache(cache, a, now)
 	}
-	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
-		_ = os.Remove(lockPath)
-	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return ReadAntigravityCache(cache, a, now)
-	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	g := historyGate{SchemaVersion: 1}
 	if _, err := os.Lstat(gatePath); err == nil {
 		if !historyLoad(gatePath, &g, 4096) || g.SchemaVersion != 1 {

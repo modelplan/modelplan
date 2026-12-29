@@ -119,6 +119,9 @@ import ModelPlanWire
                 }
                 check(id, language, holds)
             }
+            let spent = try painted(teWidgetScene("spent_today"), language)
+            XCTAssertTrue(spent.contains("—"))
+            XCTAssertFalse(spent.contains(language == .chinese ? "今天" : "today"))
         }
     }
 

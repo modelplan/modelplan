@@ -36602,12 +36602,12 @@
                   "zh": ""
                 },
                 "today": {
-                  "en": "$3.40",
-                  "zh": "$3.40"
+                  "en": "",
+                  "zh": ""
                 },
                 "sevenDays": {
-                  "en": "$21",
-                  "zh": "$21"
+                  "en": "",
+                  "zh": ""
                 },
                 "balance": {
                   "en": "",
@@ -36632,8 +36632,8 @@
                   "zh": ""
                 },
                 "value": {
-                  "en": "today $3.40",
-                  "zh": "今天 $3.40"
+                  "en": "",
+                  "zh": ""
                 },
                 "state": {
                   "en": "pay as you go",
@@ -36669,36 +36669,32 @@
                 "zh": "1"
               },
               "label": {
-                "en": "today",
-                "zh": "今天"
+                "en": "",
+                "zh": ""
               },
               "labelLong": {
-                "en": "today",
-                "zh": "今天"
+                "en": "",
+                "zh": ""
               },
               "value": {
-                "en": "≈$3.4",
-                "zh": "≈$3.4"
+                "en": "—",
+                "zh": "—"
               },
               "unit": {
                 "en": "",
                 "zh": ""
               },
               "detail": {
-                "en": "today",
-                "zh": "今天"
+                "en": "",
+                "zh": ""
               },
               "mark": "none",
-              "emphasis": "value",
-              "tile": "amount",
-              "spokenPlain": {
-                "en": "DeepSeek API, pay as you go",
-                "zh": "DeepSeek API，按量付费"
-              },
+              "emphasis": "none",
+              "tile": "nothing",
               "peak": false,
               "spoken": {
-                "en": "DeepSeek API, pay as you go, today $3.40",
-                "zh": "DeepSeek API，按量付费，今天 $3.40"
+                "en": "DeepSeek API, 1, no reading yet",
+                "zh": "DeepSeek API，1，还没有读数"
               }
             },
             {
@@ -82204,7 +82200,7 @@
           },
           "rows": [
             {
-              "kind": "add",
+              "kind": "subscriptions",
               "memberId": "",
               "rowId": "",
               "markDimmed": false,
@@ -99073,7 +99069,7 @@
           },
           "rows": [
             {
-              "kind": "add",
+              "kind": "subscriptions",
               "memberId": "",
               "rowId": "",
               "markDimmed": false,
@@ -99589,7 +99585,7 @@
           },
           "rows": [
             {
-              "kind": "add",
+              "kind": "subscriptions",
               "memberId": "",
               "rowId": "",
               "markDimmed": false,
@@ -104902,5 +104898,549 @@
     }
   ],
   "timeZone": "Asia/Shanghai",
-  "version": 1
+  "version": 1,
+  "walletExpiry": {
+    "glance": {
+      "state": "ready",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "",
+          "zh": ""
+        }
+      },
+      "sentence": {
+        "en": "Readings are out of date",
+        "zh": "读数已过期"
+      },
+      "note": {
+        "en": "Updates after the next successful read.",
+        "zh": "下次成功读取后更新"
+      },
+      "rows": [
+        {
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "deepseek",
+          "markDimmed": false,
+          "name": {
+            "en": "DeepSeek API",
+            "zh": "DeepSeek API"
+          },
+          "plan": {
+            "en": "last yesterday 03:30",
+            "zh": "上次 昨天 03:30"
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "$18.46",
+            "zh": "$18.46"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "balance",
+            "zh": "余额"
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "peak": false,
+          "spoken": {
+            "en": "DeepSeek API, pay as you go, balance $18.46. last read yesterday 03:30, Return opens the Deck on it",
+            "zh": "DeepSeek API，按量付费，余额 $18.46。上次成功 昨天 03:30，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "Wallet balance · last ok 12/14 03:30",
+            "zh": "钱包余额 · 上次成功 12/14 03:30"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T12:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T12:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T12:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T12:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T12:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T12:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": []
+    },
+    "widget": {
+      "state": "ready",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "Readings are out of date",
+        "zh": "读数已过期"
+      },
+      "note": {
+        "en": "Updates after the next successful read.",
+        "zh": "下次成功读取后更新"
+      },
+      "rows": [
+        {
+          "card": {
+            "name": {
+              "en": "DeepSeek API",
+              "zh": "DeepSeek API"
+            },
+            "plan": {
+              "en": "Pay as you go",
+              "zh": "按量付费"
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 12/14",
+              "zh": "上次成功 12/14"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "$18.46",
+              "zh": "$18.46"
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "DeepSeek API",
+              "zh": "DeepSeek API"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "balance $18.46",
+              "zh": "余额 $18.46"
+            },
+            "state": {
+              "en": "pay as you go",
+              "zh": "按量付费"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "last read yesterday 03:30",
+              "zh": "上次成功 昨天 03:30"
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "deepseek",
+          "markDimmed": false,
+          "name": {
+            "en": "DeepSeek API",
+            "zh": "DeepSeek API"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "old",
+            "zh": "旧"
+          },
+          "labelLong": {
+            "en": "old",
+            "zh": "旧"
+          },
+          "value": {
+            "en": "$18.46",
+            "zh": "$18.46"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "tile": "kept",
+          "spokenPlain": {
+            "en": "DeepSeek API, pay as you go. last read yesterday 03:30",
+            "zh": "DeepSeek API，按量付费。上次成功 昨天 03:30"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "DeepSeek API, pay as you go, balance $18.46. last read yesterday 03:30",
+            "zh": "DeepSeek API，按量付费，余额 $18.46。上次成功 昨天 03:30"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T03:30:00Z",
+    "glanceExpiries": [
+      {
+        "at": "2026-12-15T03:30:00Z",
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · All",
+            "zh": "额度 · 全部"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "",
+              "zh": ""
+            },
+            "long": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "sentence": {
+            "en": "Readings are out of date",
+            "zh": "读数已过期"
+          },
+          "note": {
+            "en": "Updates after the next successful read.",
+            "zh": "下次成功读取后更新"
+          },
+          "rows": [
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "deepseek",
+              "markDimmed": false,
+              "name": {
+                "en": "DeepSeek API",
+                "zh": "DeepSeek API"
+              },
+              "plan": {
+                "en": "Pay as you go",
+                "zh": "按量付费"
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "—",
+                "zh": "—"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "none",
+              "peak": false,
+              "spoken": {
+                "en": "DeepSeek API, reading is out of date, Return opens the Deck on it",
+                "zh": "DeepSeek API，读数已过期，按回车打开完整面板并选中"
+              },
+              "tooltip": {
+                "en": "DeepSeek API · last ok 12/14 03:30",
+                "zh": "DeepSeek API · 上次成功 12/14 03:30"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T12:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T12:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T12:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T12:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T12:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T12:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "lanes": []
+        }
+      },
+      {
+        "at": "2026-12-16T00:00:00Z",
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · All",
+            "zh": "额度 · 全部"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "",
+              "zh": ""
+            },
+            "long": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "sentence": {
+            "en": "Readings are out of date",
+            "zh": "读数已过期"
+          },
+          "note": {
+            "en": "Updates after the next successful read.",
+            "zh": "下次成功读取后更新"
+          },
+          "rows": [
+            {
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "deepseek",
+              "markDimmed": false,
+              "name": {
+                "en": "DeepSeek API",
+                "zh": "DeepSeek API"
+              },
+              "plan": {
+                "en": "Pay as you go",
+                "zh": "按量付费"
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "—",
+                "zh": "—"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "",
+                "zh": ""
+              },
+              "mark": "none",
+              "emphasis": "none",
+              "peak": false,
+              "spoken": {
+                "en": "DeepSeek API, reading is out of date, Return opens the Deck on it",
+                "zh": "DeepSeek API，读数已过期，按回车打开完整面板并选中"
+              },
+              "tooltip": {
+                "en": "DeepSeek API · last ok 12/14 03:30",
+                "zh": "DeepSeek API · 上次成功 12/14 03:30"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T12:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T12:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T12:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T12:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T12:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T12:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "lanes": []
+        }
+      }
+    ]
+  }
 }
