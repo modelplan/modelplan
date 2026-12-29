@@ -98,7 +98,16 @@ import XCTest
     let window = try XCTUnwrap(page.window)
     let area = try XCTUnwrap(page.dragRegion)
     XCTAssertEqual(window.frame.origin, start)
-    area.buttonHeld = { true }
+    let heldPoll = expectation(description: "The drag monitor completed a held-button iteration")
+    var signalled = false
+    area.buttonHeld = {
+      if !signalled {
+        signalled = true
+        // The monitor calls holdPutBack synchronously before the main queue can run this block.
+        DispatchQueue.main.async { heldPoll.fulfill() }
+      }
+      return true
+    }
     area.systemDrag = { window, _ in window.setFrameOrigin(CGPoint(x: start.x + 50, y: start.y)) }
     area.mouseDown(with: try click(.leftMouseDown))
     XCTAssertTrue(area.isDragging)
@@ -111,7 +120,8 @@ import XCTest
     XCTAssertTrue(b.frame.intersects(placed))
     // The window server can still move the Deck while the button is held.
     window.setFrameOrigin(start)
-    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertNotEqual(window.frame, placed)
+    await fulfillment(of: [heldPoll], timeout: 3)
     XCTAssertEqual(window.frame, placed)
 
     window.setFrameOrigin(CGPoint(x: start.x + 50, y: start.y))
