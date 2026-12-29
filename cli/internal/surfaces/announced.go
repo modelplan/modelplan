@@ -35,9 +35,12 @@ func (b *builder) scheduled(m member, deadlines bool) []announcement {
 			continue
 		}
 		b.wake(e.ExpiresAt)
-		next := announcement{at: b.moment(*e.Schedule), dateOnly: e.Schedule.Precision == "date"}
-		if next.at.IsZero() {
-			continue
+		next := announcement{at: e.Schedule.Moment(b.in.Zone), dateOnly: e.Schedule.Precision == "date"}
+		if next.dateOnly {
+			next.at = b.announcedDay(*e.Schedule, next.at)
+			if next.at.IsZero() {
+				continue
+			}
 		}
 		if m.account.SubscriptionRef != nil {
 			for _, answer := range e.Arrivals {
@@ -81,23 +84,6 @@ func (b *builder) announcedDay(s rows.ResetSchedule, day time.Time) time.Time {
 	today := b.localMidnight(b.in.Now)
 	b.wake(today.AddDate(0, 0, 1))
 	return today
-}
-
-// moment places a date on its local day, an exact deadline to the minute, else the
-// middle of the window on the day's half-hour grid.
-func (b *builder) moment(s rows.ResetSchedule) time.Time {
-	at := s.From
-	if !s.Through.IsZero() {
-		at = at.Add(s.Through.Sub(s.From) / 2)
-	}
-	start := b.localMidnight(at)
-	if s.Precision == "date" {
-		return b.announcedDay(s, start)
-	}
-	if s.Precision == "deadline" && s.Through.Equal(s.From) {
-		return s.From
-	}
-	return start.Add(at.Sub(start).Truncate(30 * time.Minute))
 }
 
 // nextAnnouncement is the earliest one of a subscription with a current reading, and whose it is.
