@@ -3411,7 +3411,8 @@ test.describe('#2087 Deck page details', () => {
         expect.soft(upper.filter(text => text.opens && !near(text.x, [30, 150, 246, 342])).map(text => [text.text, text.x]), at + ' columns').toEqual([]);
         // A plan that does not fit beside the last column's name wraps out of the one-line header and is not drawn.
         const labels = texts.filter(text => !text.lower && !text.title && near(text.baseline, [24]) && !text.text.includes('/') && Math.abs(text.right - 442) > 1);
-        if (labels.length) headers.push(labels.map(text => Math.round(text.x)));
+        // The plan of one subscription stands alone beside the row range. It names no column.
+        if (labels.length > 1) headers.push(labels.map(text => Math.round(text.x)));
         const marks = await rows.locator('.te-vendor').evaluateAll(nodes => nodes.map(node => {
           const origin = node.closest('.te-top').getBoundingClientRect(), box = node.getBoundingClientRect();
           return box.x + box.width / 2 - origin.x;
