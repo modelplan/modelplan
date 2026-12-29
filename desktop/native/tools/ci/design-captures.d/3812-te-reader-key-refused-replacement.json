@@ -1,0 +1,21 @@
+{
+  "id": "3812-te-reader-key-refused-replacement",
+  "surfaces": [],
+  "filter": "SettingsWindowCaptureTests/testHostedDesignCapture3812RefusedReplacement",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture3812.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ReaderKeyVaultTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "manifest.json",
+    "settings-reader-key-refused-silver-en-US.png",
+    "settings-reader-key-refused-silver-zh-CN.png",
+    "settings-reader-key-refused-black-en-US.png",
+    "settings-reader-key-refused-black-zh-CN.png"
+  ],
+  "verifier": null
+}
