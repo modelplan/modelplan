@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/historysource"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
@@ -23,7 +24,9 @@ import (
 // that was pruned or recreated cannot erase it.
 const ParserZCode = "zcode-db/2"
 
-const parserZCodeV1 = "zcode-db/1"
+const parserZCodeV1 = historysource.ZCodeDBV1
+
+var legacyZCodeSource = historysource.LegacySource(parserZCodeV1)
 
 // ZCodeDB: $MODELPLAN_ZCODE_DB, else ~/.zcode/cli/db/db.sqlite.
 func ZCodeDB(home string) string {
@@ -61,6 +64,13 @@ func readZCode(fields zcodeFields) func(db *sql.DB, after int64, pending []int64
 }
 
 func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any) ([]dbRow, error) {
+	rows, _, err := readZCodePage(db, predicate, fields, args...)
+	return rows, err
+}
+
+// Advance by the last physical row, even when a malformed value prevents
+// decoding its usage. SQLite's LIMIT applies before the parser skips rows.
+func readZCodePage(db *sql.DB, predicate string, fields zcodeFields, args ...any) ([]dbRow, int64, error) {
 	join, session, dir, pid, title := "", "''", "''", "''", "''"
 	if fields >= zcodeSessionID {
 		session = "COALESCE(mu.session_id, '')"
@@ -119,16 +129,19 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 		FROM model_usage mu` + join + ` WHERE ` + predicate + ` ORDER BY mu.rowid LIMIT ` + itoa64(dbBatch)
 	rows, err := db.Query(q, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []dbRow
+	var last int64
 	for rows.Next() {
 		var r dbRow
 		var id string
 		var recordedProvider sql.NullString
 		var input, read, write, reported sql.NullInt64
-		if rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider, &r.turnStart) != nil {
+		err := rows.Scan(&r.rowid, &id, &r.session, &r.model, &r.start, &r.end, &r.out, &r.cwd, &r.np.ID, &r.np.Title, &r.firstAt, &r.ttftMs, &r.durMs, &input, &read, &write, &reported, &recordedProvider, &r.turnStart)
+		last = r.rowid
+		if err != nil {
 			continue
 		}
 		r.timed = true
@@ -150,7 +163,7 @@ func readZCodeRows(db *sql.DB, predicate string, fields zcodeFields, args ...any
 		r.key = "zcode:" + id
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, last, rows.Err()
 }
 
 // ZCode's provider inventory pins these request-time coding plan identities to
@@ -433,7 +446,7 @@ func splitZCodeKinds(k *TokenKinds) bool {
 func (l *PerfLedger) splitZCodeV1() bool {
 	old := false
 	for i := range l.Rows {
-		if r := &l.Rows[i]; r.Source == "zcode" && r.Origin == "" && r.Parser == parserZCodeV1 {
+		if r := &l.Rows[i]; r.Source == legacyZCodeSource && r.Origin == "" && r.Parser == parserZCodeV1 {
 			splitZCodeKinds(&r.TokenKinds)
 			r.Parser, old = ParserZCode, true
 		}
@@ -442,14 +455,14 @@ func (l *PerfLedger) splitZCodeV1() bool {
 		return false
 	}
 	for i := range l.Sessions {
-		if l.Sessions[i].Source == "zcode" {
+		if l.Sessions[i].Source == legacyZCodeSource {
 			for j := range l.Sessions[i].Days {
 				splitZCodeKinds(l.Sessions[i].Days[j].Kinds)
 			}
 		}
 	}
 	for i := range l.Hourly {
-		if l.Hourly[i].Source == "zcode" {
+		if l.Hourly[i].Source == legacyZCodeSource {
 			splitZCodeKinds(&l.Hourly[i].TokenKinds)
 		}
 	}
@@ -459,7 +472,7 @@ func (l *PerfLedger) splitZCodeV1() bool {
 // splitZCodeImported: the same for imported history saved as /1.
 func (l *ImportLedger) splitZCodeImported() {
 	for i := range l.Rows {
-		if r := &l.Rows[i]; r.Source == "zcode" && r.Parser == parserZCodeV1 {
+		if r := &l.Rows[i]; r.Source == legacyZCodeSource && r.Parser == parserZCodeV1 {
 			splitZCodeKinds(&r.TokenKinds)
 			r.Parser = ParserZCode
 		}
@@ -469,7 +482,7 @@ func (l *ImportLedger) splitZCodeImported() {
 // splitZCodeDaily: the long ledger's ZCode days (they carry no parser, so the ledger is stamped once).
 func (l *LongLedger) splitZCodeDaily() {
 	for i := range l.Rows {
-		if l.Rows[i].Source == "zcode" {
+		if l.Rows[i].Source == legacyZCodeSource {
 			splitZCodeKinds(&l.Rows[i].TokenKinds)
 		}
 	}

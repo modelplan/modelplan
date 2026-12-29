@@ -154,7 +154,7 @@ import ModelPlanWire
         path.stroke()
     }
 
-    // MARK: Bar and lamp
+    // MARK: Bar
 
     /// Twelve segments; the needle stands in the segment of the time still ahead and is always white.
     /// `reach` is how far it stands out above and below.
@@ -234,16 +234,5 @@ import ModelPlanWire
         }
         context.strokePath()
         context.restoreGState()
-    }
-
-    func lamp(center: CGPoint, lit: Bool, dark: Bool, color: NSColor? = nil) {
-        let color = color ?? Self.light
-        let rect = CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3)
-        if lit {
-            NSGradient(starting: color.withAlphaComponent(0.5), ending: color.withAlphaComponent(0))?
-                .draw(in: NSBezierPath(ovalIn: rect.insetBy(dx: -4, dy: -4)), relativeCenterPosition: .zero)
-        }
-        (lit ? color : dark ? Self.rgb(52, 54, 58) : NSColor(white: 0, alpha: 0.1)).setFill()
-        NSBezierPath(ovalIn: rect).fill()
     }
 }

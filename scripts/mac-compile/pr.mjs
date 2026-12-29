@@ -13,12 +13,12 @@
 // only with the label "pictures" and a native change or a declared capture; a dispatch on the branch gets it for any such head.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { declares, missingDeclaration, visualChange } from "../design-captures-plan.mjs";
-import { git as runGit, isAncestor } from "../merge-gates/git.mjs";
+import { declares, missingDeclaration, readCaptures, visualChange } from "../design-captures-plan.mjs";
+import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
 import { MAC_PR_WORKFLOW, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
-import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, toTsv, withTestTargets } from "./plan.mjs";
+import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
 // modules compile once; the headless leg, the root checks and the captures use those products.
@@ -28,7 +28,6 @@ export const CAPTURE_STEP = "Capture the declared scenarios";
 export const CAPTURES_DONE_STEP = "The captures are made and kept";
 // Runs after a good build whenever captures were asked for, made or not.
 export const CAPTURES_TRIED_STEP = "Say what the captures gave";
-const REGISTRY = "desktop/native/tools/ci/design-capture-registry.json";
 const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
 const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
 
@@ -49,7 +48,7 @@ export function jobRows(rows) {
 export function decide({ pr, paths, registry, event }) {
   const native = paths.some((p) => p.startsWith(ROOT + "/") && !p.endsWith(".md"));
   const pictures = (pr.labels ?? []).some((l) => l.name === "pictures");
-  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length }))
+  if (!needsMac({ paths, body: pr.body, listed: pr.changed_files ?? paths.length, labels: pr.labels }))
     return { mac: false, captures: false, why: "no changed file can affect the Mac build or its tests (the web cockpit has its Linux checks), or only the approved target changed (#3052), and no capture is declared" };
   if (event === "pull_request" && pr.draft && !(pictures && (native || declares(pr.body))))
     return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change or a declared capture does)" };
@@ -112,8 +111,10 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   if (pr.base.ref === "main") return git("merge-base", "origin/main", sha).trim();
 
   const membership = await readStackMembership({ gh, repo, pr });
-  const [parent, upper] = membership.stack?.members ?? [];
-  if (membership.state !== "success" || upper?.number !== Number(number) || parent.sha !== pr.base.sha) {
+  const members = membership.stack?.members ?? [];
+  const index = members.findIndex(m => m.number === Number(number));
+  const parent = members[index - 1];
+  if (membership.state !== "success" || !parent || parent.sha !== pr.base.sha) {
     throw new Error(`PR #${number}: ${membership.why ?? "base is not main: retarget it to main, then re-run this run"}`);
   }
 
@@ -148,9 +149,85 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
   return null;
 }
 
+// #4129: discovery may add coverage but cannot change these XCTest identities.
+const deckPackage = `${ROOT}/ModelPlanTEShell`;
+const DECK_LIGHT_TESTS = `${deckPackage}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
+const deckLightChanged = paths => paths.includes(DECK_LIGHT_TESTS)
+  || paths.includes(`${deckPackage}/Sources/ModelPlanTEShell/TEDeckLight.swift`);
+const deckClass = "TEDeckLightTests";
+const deckCases = [
+  "testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner",
+  "testADisplayWithNoRoomOrTheDecksOwnSizeKeepsTheRestLampOnThatAxis",
+  "testADragDuringTheWayKeepsItSmooth",
+  "testAReplayOfADragDrawsAtMostSixtyTimesASecondInStepsOfTwoAndEndsExactly",
+  "testAtRestNothingIsAskedFor",
+  "testBlackNeverGoesBelowItsAngleAndTheMappingHasNoJump",
+  "testCancelChangeOfDisplayAndSwitchingTake300Milliseconds",
+  "testMovesOfLessThanAStepAreNotDrawnUntilTheRelease",
+  "testTheBendOfBlackIsSmooth",
+  "testTheLampStopsAtTheEndOfTheWayAndSoftly",
+  "testTheMappingIsTheApprovedOne",
+  "testTheOpeningPlaceIsTheRestLampOnEveryDisplay",
+].map(method => `ModelPlanTEShellTests.${deckClass} ${method}`);
+
+function checkDeckSource(source) {
+  // Keep the opt-in skip scanner conservative. Here we need declarations
+  // across branches, with actual execution checked separately by XCTest.
+  const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|(#*)"""[\s\S]*?"""\1|#"[^\n]*?"#|"(?:\\.|[^"\\\n])*"/g,
+    (text, hashes) => hashes !== undefined || text.startsWith('#"') ? " " : text)
+    .replace(/^[ \t]*#(?:if|elseif|else|endif)\b[^\n]*/gm, "");
+  const methods = new Set((testCases(code) ?? []).filter(([owner]) => owner === deckClass).map(([, method]) => method));
+  for (const identity of deckCases) {
+    if (!methods.has(identity.split(" ")[1])) throw new Error(`Missing Deck light declaration: ${identity}`);
+  }
+}
+
+function checkDeckSelection(tsv) {
+  const rows = tsv.split("\n").map(line => line.split("\t")).filter(([dir]) => dir === deckPackage);
+  const [, scratch, mode, filter, skip, flags] = rows[0] ?? [];
+  if (rows.length !== 1 || rows[0].length !== 6 || !scratch || !skip || flags !== "-" ||
+      !(mode === "skip" && filter === "-" || mode === "filter" && filter.split("|").includes(deckClass)))
+    throw new Error("Missing Deck light test selection");
+}
+
+// Recompute applicability from the exact comparison, even for an empty plan.
+export function hostedDeckPackage(comparison, sha, tsv) {
+  if (!/^(main|parent):[0-9a-f]{40}$/.test(comparison) || !/^[0-9a-f]{40}$/.test(sha))
+    throw new Error("Missing hosted Mac comparison or head");
+  const [kind, base] = comparison.split(":");
+  const merged = git("rev-parse", "HEAD").trim();
+  const [live, incoming] = merged === sha ? [base, sha] : parents(".", merged);
+  if (incoming !== sha || (kind === "parent" && live !== base) || git("merge-base", live, sha).trim() !== base)
+    throw new Error("Hosted Mac checkout does not match the comparison");
+  const paths = git("diff", "--no-renames", "--name-only", "-z", base, sha).split("\0");
+  if (!deckLightChanged(paths)) return "";
+  checkDeckSource(git("show", `${sha}:${DECK_LIGHT_TESTS}`));
+  checkDeckSource(readFileSync(DECK_LIGHT_TESTS, "utf8"));
+  checkDeckSelection(tsv);
+  return deckPackage;
+}
+
+export function checkDeckResults(log) {
+  const missing = new Set(deckCases);
+  for (const line of log.split("\n")) {
+    const match = /^Test Case '-\[(\w+\.\w+ \w+)\]' (passed|failed|skipped)\b/.exec(line);
+    if (!match || !deckCases.includes(match[1])) continue;
+    if (match[2] !== "passed") throw new Error(`Deck light ${match[2]}: ${match[1]}`);
+    if (/ passed \(\d+(?:\.\d+)? seconds\)\.?\s*$/.test(line)) missing.delete(match[1]);
+  }
+  if (missing.size) throw new Error(`Missing Deck light passes: ${[...missing].join(", ")}`);
+}
+
 export function buildPlan({ changed, files, read, rocket }) {
+  const deck = deckLightChanged(changed);
+  if (deck) {
+    if (!files.includes(DECK_LIGHT_TESTS)) throw new Error("Missing Deck light test source");
+    checkDeckSource(read(DECK_LIGHT_TESTS));
+  }
   const rows = withTestTargets(plan(changed, files, read, rocket, macAffected), files, changed, read, { affected: macAffected });
-  return toTsv(jobRows(forHosted(rows)));
+  const tsv = toTsv(jobRows(forHosted(rows)));
+  if (deck) checkDeckSelection(tsv);
+  return tsv;
 }
 
 async function main() {
@@ -165,7 +242,7 @@ async function main() {
   const comparison = macComparison(pr, base);
   const list = (...args) => git(...args).split("\0").filter(Boolean);
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
-  const registry = JSON.parse(readFileSync(REGISTRY, "utf8"));
+  const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac) {
     const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison);

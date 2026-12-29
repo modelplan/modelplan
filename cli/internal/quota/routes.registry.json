@@ -763,7 +763,7 @@
       "reader": "antigravity",
       "scope": "antigravity.runtime_usage",
       "status": "pilot",
-      "summary": "Antigravity app or IDE language server before 2.34: --csrf_token and port from argv, listener owner checked, GetUserStatus per-model quota and model roster",
+      "summary": "Antigravity app or IDE language server: verified loopback listeners, RetrieveUserQuotaSummary grouped quota first, GetUserStatus for the plan or legacy per-model quota",
       "ours": [
         {
           "path": "cli/internal/quota/antigravity.go",
@@ -772,12 +772,17 @@
         },
         {
           "path": "cli/internal/quota/antigravity.go",
-          "lines": "451-506",
+          "lines": "438-604",
+          "covers": "fetchAntigravityEndpoint: grouped quota and optional plan (#3221 S2, TestAntigravityLanguageServerGroupedQuota)"
+        },
+        {
+          "path": "cli/internal/quota/antigravity.go",
+          "lines": "982-1072",
           "covers": "parseAntigravity: per-model windows, reported models"
         },
         {
           "path": "cli/internal/quota/antigravity.go",
-          "lines": "512-563",
+          "lines": "1073-1149",
           "covers": "listener verification"
         }
       ],
@@ -799,6 +804,11 @@
             "path": "src/shared/providers/antigravity/probe.js",
             "lines": "630-704",
             "covers": "collapsePools, endpointCandidates"
+          },
+          {
+            "path": "src/shared/providers/antigravity/probe.js",
+            "lines": "790-831",
+            "covers": "groupedQuotaFromCandidates: summary first, optional plan"
           }
         ]
       },
@@ -835,14 +845,13 @@
           "behaviour": "picker labels other than gemini-/claude-/gpt- names are never stored",
           "gap": "privacy",
           "reason": "labels are vendor or user text; only model-name slugs are kept (#1352)",
-          "ours": "cli/internal/quota/antigravity.go:451"
-        }
-      ],
-      "openDeviations": [
+          "ours": "cli/internal/quota/antigravity.go:982"
+        },
         {
-          "behaviour": "non-hub servers never ask RetrieveUserQuotaSummary, so one account shows pools or 5h/weekly depending on the app version",
-          "where": "cli/internal/quota/antigravity.go:311",
-          "decide": "#3221 (S2)"
+          "behaviour": "GetUserStatus per-model fallback on older servers without a usable summary",
+          "gap": "no_coverage",
+          "reason": "Keep readings on builds that only implement GetUserStatus (#3221 S2).",
+          "ours": "cli/internal/quota/antigravity.go:563"
         }
       ],
       "replay": {
@@ -934,8 +943,13 @@
       "ours": [
         {
           "path": "cli/internal/quota/codexaccount.go",
-          "lines": "857-1197",
+          "lines": "880-1220",
           "covers": "refreshCodexAccount: the source selection"
+        },
+        {
+          "path": "cli/internal/quota/codexaccount.go",
+          "lines": "2311-2355",
+          "covers": "whamUsageSnapshot: monthly credit limit (#3221 A3, TestCodexMonthlyCreditLimit)"
         }
       ],
       "authority": {
@@ -951,6 +965,11 @@
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "lines": "492-529",
             "covers": "CodexOAuthFetchStrategy.shouldFallback: which OAuth failures move to the CLI"
+          },
+          {
+            "path": "Sources/CodexBarCore/Providers/Codex/CodexOAuth/CodexOAuthUsageFetcher.swift",
+            "lines": "1-100",
+            "covers": "resolvedIndividualLimit: root, rate_limit, spend_control"
           }
         ]
       },
@@ -967,6 +986,14 @@
               "covers": "fetch(source:): HTTP first, app-server on 401/403 or missing credentials"
             }
           ]
+        }
+      ],
+      "custom": [
+        {
+          "behaviour": "Keep the two admitted requests and read the monthly cap from wham/usage (#3221 O1).",
+          "gap": "privacy",
+          "reason": "Workspace balance and monthly spend controls would send the account ID in two additional URLs outside the saved-login request set. The existing grant covers usage and reset cards only.",
+          "ours": "cli/internal/quota/codex_oauth.go:295"
         }
       ],
       "replay": {
@@ -1075,6 +1102,10 @@
           {
             "path": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
             "covers": "CodexCLIUsageStrategy: app-server rate limits"
+          },
+          {
+            "path": "Sources/CodexBarCore/UsageFetcher.swift",
+            "covers": "codexCreditLimit: one individualLimit per account (#3221 A3)"
           }
         ]
       },
@@ -1453,6 +1484,7 @@
         ]
       },
       "reader": "gemini",
+      "adapter": "gemini",
       "scope": "gemini.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [
@@ -1506,6 +1538,7 @@
         ]
       },
       "reader": "grok",
+      "adapter": "grok",
       "scope": "grok.account_usage.saved_login",
       "status": "unmigrated",
       "upstream": [
@@ -1547,8 +1580,7 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Left out of the native journey until #3707: its first run also allows the API key, the unset key variable is recorded as the route, and the saved sign-in is not read. The Go journey, which allows this permission alone, runs goCases.",
-        "goCases": [
+        "cases": [
           { "fixture": "kimi-saved-login", "remainingPercent": 63,
             "omitted": { "keychain": "This route makes no Keychain request." },
             "steps": [
@@ -1558,6 +1590,7 @@
             ] }
         ]
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.saved_login",
       "status": "unmigrated",
@@ -1601,8 +1634,7 @@
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
       },
       "journey": {
-        "reason": "Left out of the native journey until #3707: the engine does not read a Kimi key on its own, so the native step's read does not happen. The Go journey, which asks for that read, runs goCases.",
-        "goCases": [
+        "cases": [
           { "fixture": "kimi-api-key", "remainingPercent": 63,
             "omitted": { "keychain": "This route makes no Keychain request." },
             "steps": [
@@ -1612,6 +1644,7 @@
             ] }
         ]
       },
+      "adapter": "kimi",
       "reader": "kimi",
       "scope": "kimi.account_usage.api_key",
       "status": "unmigrated",
@@ -1649,6 +1682,7 @@
     },
     {
       "id": "cursor.saved_login",
+      "adapter": "cursor",
       "candidate": {
         "required": false,
         "reason": "Decided on 2026-12-25 (#3147): a missing proof of this route refuses no candidate; the check prints it as unproven for the release notes."
@@ -1717,6 +1751,7 @@
             ] }
         ]
       },
+      "adapter": "minimax",
       "reader": "minimax",
       "scope": "minimax.account_usage.api_key",
       "status": "unmigrated",
@@ -1762,6 +1797,7 @@
       "journey": {
         "reason": "The reader reports balance without quota windows. A journey needs a balance-card assertion."
       },
+      "adapter": "deepseek",
       "reader": "deepseek",
       "scope": "deepseek.account_usage.api_key",
       "status": "unmigrated",
@@ -1817,6 +1853,7 @@
             ] }
         ]
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.api_key",
       "status": "unmigrated",
@@ -1870,6 +1907,7 @@
             ] }
         ]
       },
+      "adapter": "opencodego",
       "reader": "opencodego",
       "scope": "opencodego.account_usage.opencode_store",
       "status": "unmigrated",
@@ -1965,7 +2003,8 @@
           "A pool without a type reads as Usage, not as its display name as in Pulse. Kept: free vendor text is not an identity (#3171 K9).",
           "An expired subscription is named as such, where Pulse reports an unreadable reply. Kept: it tells the user what to act on (#3171 K10).",
           "The CLI is found on the process PATH, in the usual folders or by MODELPLAN_KIRO, not on the login shell's PATH as in CodexBar. Kept: the user's shell start files are not run (#3171 CodexBar C9).",
-          "The shared rhythm uses a five-minute floor and brings a read forward on network return only after a network failure or timeout. Kept: the floor limits CLI launches and a successful reading needs no recovery after a network interruption (#3166, #3219, #3345 K6)."
+          "The shared rhythm uses a five-minute floor and brings a read forward on network return only after a network failure or timeout. Kept: the floor limits CLI launches and a successful reading needs no recovery after a network interruption (#3166, #3219, #3345 K6).",
+          "#3221 C1: keep ACP launch without a vendor HEAD request. The offline sign-in tab was reported for CodexBar's CLI commands. The ACP case remains unverified because kiro-cli is unavailable on the Linux test host."
         ],
         "test": {
           "package": "./internal/quota",

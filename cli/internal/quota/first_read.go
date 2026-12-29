@@ -143,35 +143,22 @@ func pastReading(cache, tool string) bool {
 	return false
 }
 
-// ledgerNames reports a quota-history row of tool, whichever way the ledger groups its rows.
+// Only cycles count as a past success. A daily entry can outlive its cycle.
 func ledgerNames(b []byte, tool string) bool {
-	var v any
-	if json.Unmarshal(b, &v) != nil {
+	var ledger struct {
+		Cycles []struct {
+			Source string `json:"source"`
+		} `json:"cycles"`
+	}
+	if json.Unmarshal(b, &ledger) != nil {
 		return false
 	}
-	var walk func(any) bool
-	walk = func(v any) bool {
-		switch x := v.(type) {
-		case map[string]any:
-			// A row keeps the reading's source, which names a reader and is not the tool id.
-			if source, ok := x["source"].(string); ok && toolid.Canonical(source) == tool {
-				return true
-			}
-			for _, child := range x {
-				if walk(child) {
-					return true
-				}
-			}
-		case []any:
-			for _, child := range x {
-				if walk(child) {
-					return true
-				}
-			}
+	for _, c := range ledger.Cycles {
+		if toolid.Canonical(c.Source) == tool {
+			return true
 		}
-		return false
 	}
-	return walk(v)
+	return false
 }
 
 // resetFirstRead starts the count again after the user switched the tool off or saved a new key.

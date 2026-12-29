@@ -2,8 +2,9 @@
 // Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
 import { pathToFileURL } from 'node:url';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
-import { withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
+import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { withQuotaDisplay } from './quota-display-fixture.mjs';
+import { resetEvent, scene, sub, win } from './quota-states-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
@@ -178,7 +179,29 @@ function afterRemove(clock) {
   return data;
 }
 
+// The current effort falls outside the five detents. The folded chart still uses recommended High.
+function outsideTier(clock, tier) {
+  const data = teEdgeFixture('models-five', clock);
+  const { publishedModels, publication, recentSessions } = data.details;
+  const levels = [
+    ['low', 'Low', 30, 1], ['medium', 'Medium', 40, 2], ['high', 'High', 50, 3],
+    ['xhigh', 'Extra high', 55, 4], ['max', 'Max', 60, 5],
+  ].map(([effort, label, ability, cost]) => ({ effort, label, ability, cost, time: 60, star: effort === 'high' }));
+  const below = tier === 'none';
+  const current = { effort: tier, label: below ? 'None' : 'Extreme',
+    ability: below ? 20 : 65, cost: below ? .5 : 6, time: 15, star: false };
+  if (below) levels.unshift(current);
+  else levels.push(current);
+  for (const model of [publishedModels[0], publication.models[0]]) {
+    model.efforts = levels;
+    model.recommended = 'high';
+  }
+  recentSessions.find(session => session.model === publishedModels[0].id).effort = tier;
+  return withEffortComparisons(data);
+}
+
 export function teEdgeFixture(scenario, clock = edgeClock) {
+  if (scenario === 'models-extreme' || scenario === 'models-none') return outsideTier(clock, scenario.slice(7));
   if (scenario === 'after-remove') return afterRemove(clock);
   const data = mutators.rich(scenes['edge-base']().data);
   const now = Date.parse(clock);
@@ -205,7 +228,29 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (scenario === 'alerts-keychain-busy') {
+  if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
+    // The wire reports 300 of 300 requests used as zero remaining, with full indicating paid extra use.
+    const paid = scenario !== '30d-overage-off';
+    const announced = scenario === '30d-announced-monthly';
+    const month = win('month', { left: 0, full: paid, reset: at(5 * 1440) });
+    const week = win('week', { reset: at(6 * 1440) });
+    const windows = [month];
+    if (scenario === '30d-hard-stop-then-paid') windows.unshift(win('five', { left: 0, reset: at(360) }));
+    if (announced) windows.unshift(week);
+    const plan = sub('copilot', { name: 'Copilot', ref: '0000000000000036', observed: at(-2), windows });
+    const plans = [plan];
+    if (!announced) plans.push(sub('claude', { observed: at(-2), windows: [week] }));
+    const resetEvents = announced ? [{
+      ...resetEvent('announced', at(2 * 1440), { rowId: plan.id }),
+      provider: plan.id, publishedAt: at(-10), expiresAt: at(7 * 1440),
+    }] : [];
+    const quota = scene(plans, { now: clock, resetEvents }).data;
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.resetEvents = resetEvents;
+    data.details.subscriptions = [];
+    withoutLedger(data);
+  } else if (scenario === 'alerts-keychain-busy') {
     const code = 'keychain_temporarily_unavailable';
     const account = row.accounts[0];
     const observedAt = at(-1440);
@@ -225,6 +270,22 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.resetEvents = [];
     data.details.alerts = [];
     withoutLedger(data);
+  } else if (scenario === 'where-unassigned') {
+    const sources = ['codex', 'claude', 'copilot', 'local-cli'];
+    today.sessions = sources.map((source, index) => ({
+      ...makeSession(index, index === 0 ? ref : null), source, running: false, lastObservedAt: at(-10 - index),
+    }));
+    today.sessions[2].title = 'Review the workshop notes and update the release checklist';
+    today.sessionCount = today.sessions.length;
+    today.tokens = tokens(today.sessions.reduce((sum, session) => sum + session.tokens.total, 0));
+    for (const session of today.sessions) session.share = session.tokens.total / today.tokens.total;
+    today.bindings = today.sessions.map(({ source, subscriptionRef, tokens }) => ({
+      source, subscriptionRef, tokens, sessions: 1, pricedTokens: 0, costUsd: null,
+      ...(subscriptionRef ? { state: 'bound' } : { state: 'unbound', reason: 'signed_out_at_read' }),
+    }));
+    today.projects = [{ ...today.projects[0], sources, subscriptionRefs: [ref], tokens: today.tokens,
+      sessions: today.sessionCount, running: false, firstObservedAt: at(-53), lastObservedAt: at(-10) }];
+    data.history.sources = sources;
   } else if (['where-eight', 'where-notices', 'where-other-sessions'].includes(scenario)) {
     const notices = scenario === 'where-notices';
     const capped = scenario === 'where-other-sessions';
@@ -306,7 +367,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
-  } else if (['models-nine', 'models-five', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended', 'models-empty-range', 'models-unscored-range', 'models-no-chart'].includes(scenario)) {
+  } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
+    'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed'].includes(scenario)) {
     const used = scenario === 'models-nine' ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
@@ -334,6 +396,19 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       catalog[2].name = 'GPT-6.2 Sol';
     }
     if (scenario === 'models-nine') catalog.at(-1).efforts.find(level => level.star).ability = 1;
+    if (scenario === 'models-combined-reasons') {
+      Object.assign(catalog[1].efforts[1], { ability: 20, cost: .5, time: 15 });
+    }
+    if (scenario === 'models-wide-gain') {
+      // Model 2 must be the cheapest stronger model, even with a 200% gain.
+      catalog[1].efforts[1].ability = 30;
+    }
+    if (scenario === 'models-no-speed') {
+      for (const model of catalog) for (const effort of model.efforts) effort.time = null;
+      Object.assign(catalog[0].efforts[1], { ability: 100, cost: 3 });
+      Object.assign(catalog[1].efforts[1], { ability: 103, cost: 4 });
+      Object.assign(catalog[2].efforts[1], { ability: 90, cost: 1 });
+    }
     if (scenario === 'models-no-chart') for (const model of catalog) for (const effort of model.efforts) effort.cost = null;
     data.details.publication.models = catalog.slice(0, 3);
     data.details.publishedModels = catalog;
@@ -346,7 +421,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (200 + index).toString(16).padStart(16, '0'),
       subscriptionRef: data.subscriptions[index % data.subscriptions.length].subscriptionRef,
       source: data.projection.rows[index % data.subscriptions.length].id,
-      model: model.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
+      model: model.id, effort: scenario === 'models-current-high' && index === 0 ? 'high' : 'medium',
+      projectLabel: null, lastObservedAt: at(-10), totalTokens: (used - index) * 1000,
     }));
     if (scenario === 'models-empty-range' || scenario === 'models-unscored-range') {
       data.details.publication.models = [];
@@ -368,6 +444,62 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     } else if (scenario === 'models-capped') {
       data.details.effortComparisons.today.find(scope => scope.scope === 'all').otherModels = 1;
     }
+  } else if (scenario === 'models-off-dock') {
+    // A moves from fourth to first. Only B has a session, and neither High observation has a current ladder.
+    const [visible, hidden] = data.projection.rows;
+    hidden.surfaces = ['menu', 'settings'];
+    data.projection.rows = [visible, hidden];
+    data.subscriptions = data.subscriptions.slice(0, 2);
+    const history = data.history.subscriptions.find(entry => entry.subscriptionRef === ref);
+    withoutLedger(data);
+    data.history.sources = [visible.id];
+    data.history.providerHistory = [{ tool: visible.id, availability: 'ok' }];
+    const catalog = ['A', 'B', 'C', 'D'].map((name, index) => ({
+      ...data.details.publication.models[0], id: 'off-dock-' + name, name: 'Model ' + name,
+      recommended: 'medium', efforts: [
+        { effort: 'low', label: 'Low', ability: 10 + index, cost: 1, time: 24, star: false },
+        { effort: 'medium', label: 'Medium', ability: 20 + index, cost: 2, time: 30, star: true },
+        { effort: 'high', label: 'High', ability: 30 + index, cost: 3, time: 42, star: false },
+        { effort: 'xhigh', label: 'Extra high', ability: 35 + index, cost: 4, time: 50, star: false },
+      ],
+    }));
+    data.details.publication.models = catalog.slice(0, 3);
+    data.details.publishedModels = catalog;
+    data.details.subscriptions = data.subscriptions.map(({ subscriptionRef }) => ({
+      subscriptionRef, credits: null, today: [], resetCounts: [],
+      reportedModels: subscriptionRef === ref ? catalog.map(model => model.id) : [],
+    }));
+    const models = catalog.map(({ id }, index) => ({
+      model: id, tokens: [60, 100, 95, 80][index], effort: index < 2 ? 'high' : 'medium',
+      lastObservedAt: at(-5 - index),
+    }));
+    const unbound = { ...models[0], tokens: 90 };
+    const boundTotal = models.reduce((sum, entry) => sum + entry.tokens, 0);
+    const measured = { state: 'measured', tokens: boundTotal, unit: 'total' };
+    data.history.subscriptions = [{ ...history, usage: { today: measured, recent7d: measured, recent30d: measured } }];
+    const binding = (subscriptionRef, count) => ({
+      source: visible.id, subscriptionRef, state: subscriptionRef ? 'bound' : 'unbound',
+      sessions: subscriptionRef ? 1 : 0, tokens: tokens(count), pricedTokens: 0, costUsd: null,
+    });
+    Object.assign(today, {
+      tokens: tokens(boundTotal + unbound.tokens), bindings: [binding(ref, boundTotal), binding(null, unbound.tokens)],
+      unboundModels: [unbound],
+      subscriptionProjects: [{ subscriptionRef: ref, models, projects: [], otherProjects: 0, sessionCount: 1 }],
+    });
+    const { model, effort, lastObservedAt, tokens: totalTokens } = models[1];
+    data.details.recentSessions = [{ model, effort, lastObservedAt, totalTokens, subscriptionRef: ref,
+      source: visible.id, sessionRef: '00000000000001f4', projectLabel: null }];
+    const rank = includeUnbound => models.map(entry => ({ model: entry.model, current: null,
+      tokens: entry.tokens + (includeUnbound && entry.model === unbound.model ? unbound.tokens : 0),
+    })).sort((a, b) => b.tokens - a.tokens);
+    const scopes = [
+      { scope: 'all', models: rank(true), otherModels: 0 },
+      { scope: ref, models: rank(false), otherModels: 0 },
+      { scope: hidden.accounts[0].subscriptionRef, models: [], otherModels: 0 },
+    ];
+    data.details.effortComparisons = { publicationId: data.details.publication.publicationId,
+      today: scopes, recent7d: scopes, recent30d: scopes, ladders: [], fallbackLadders: catalog.map(fallbackLadder),
+      truncated: false };
   } else if (scenario === 'models-mixed') {
     // #3270: one tool's local history is read and the other's waits for permission. Each tool reports its own models.
     const [read, waiting] = data.projection.rows;

@@ -26,7 +26,7 @@ func TestManagedReadStopsSecondStageAfterExternalRevoke(t *testing.T) {
 	record := readertest.NewTransport(readertest.Response{StatusCode: 200}, readertest.Response{StatusCode: 200})
 	valid := true
 	var second error
-	nativeReaders[provider] = &nativeReader{Managed: func(ctx context.Context, _ *http.Client, _ readerContext) readerOutcome {
+	installFixtureReader(t, provider, &nativeReader{Managed: func(ctx context.Context, _ *http.Client, _ readerContext) readerOutcome {
 		client := readers.NewReadClient(consent.ScopeGrokAccountUsageSavedLogin, &http.Client{Transport: record})
 		get := func(path string) error {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://cli-chat-proxy.grok.com"+path, nil)
@@ -45,8 +45,7 @@ func TestManagedReadStopsSecondStageAfterExternalRevoke(t *testing.T) {
 		valid = false // another process commits the saved-login denial
 		second = get("/v1/models")
 		return readerOutcome{Entry: readerEntry{Status: "unavailable"}}
-	}}
-	defer delete(nativeReaders, provider)
+	}})
 	p.ReaderAccess = &ReaderAccess{Grants: map[string]ReaderGrant{provider: {SavedLogin: true, Generation: "grant-A", Profiles: []ReaderProfile{{Root: t.TempDir()}}, StillValid: func() bool { return valid }}}}
 	_ = refreshManaged(context.Background(), p, provider, now)
 	if !errors.Is(second, readers.ErrAdmissionWithdrawn) {

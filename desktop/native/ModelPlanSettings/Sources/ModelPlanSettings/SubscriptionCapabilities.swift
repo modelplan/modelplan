@@ -11,7 +11,7 @@ public enum ReaderCapability: String, CaseIterable, Sendable {
     public var title: SettingsText {
         switch self {
         case .quota: return .init("Quota", "额度")
-        case .history: return .init("Usage history", "用量记录")
+        case .history: return .init("Usage records", "用量记录")
         case .session: return .init("Sessions", "会话")
         }
     }
@@ -24,6 +24,12 @@ public struct CapabilityCell: Equatable, Sendable {
     public let capability: ReaderCapability
     public let mark: CapabilityMark
     public let word: SettingsText
+    /// The table names an unsupported reading separately from the usage page's missing store.
+    var tableWord: SettingsText {
+        if word == SubscriptionCapabilities.notProvided { return .init("Not offered", "不提供") }
+        if word == .init("Unavailable for now", "暂时读不到") { return .init("Unavailable", "暂时读不到") }
+        return word
+    }
     /// A cell that names a problem is drawn a little brighter (never red or amber in Settings, D516).
     public let isProblem: Bool
     /// #2991: the whole sentence behind a short word, for the hover text and for VoiceOver.

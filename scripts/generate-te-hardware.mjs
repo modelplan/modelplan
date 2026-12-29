@@ -29,8 +29,8 @@ function type(node, language) {
     return language === "Swift" ? `[${item}]` : `ReadonlyArray<${item}>`;
   }
   const scalar = {
-    Swift: { string: "String", integer: "Int", boolean: "Bool" },
-    TypeScript: { string: "string", integer: "number", boolean: "boolean" },
+    Swift: { string: "String", integer: "Int", number: "Double", boolean: "Bool" },
+    TypeScript: { string: "string", integer: "number", number: "number", boolean: "boolean" },
   }[language][node.type];
   if (!scalar) throw new Error(`Unsupported ${language} type: ${JSON.stringify(node)}`);
   return scalar;

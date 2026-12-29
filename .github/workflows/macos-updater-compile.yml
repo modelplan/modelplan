@@ -32,6 +32,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
+      # The updater tests the event's merge commit because its check belongs to that pull request event.
       - uses: actions/checkout@v4
       - name: Pin Xcode 26.6 (17F113)
         run: |

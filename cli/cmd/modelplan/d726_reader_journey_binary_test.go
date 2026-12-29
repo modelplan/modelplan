@@ -422,6 +422,10 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 			if tc.Fixture == "claude-statusline" {
 				grant.Deny = []string{consent.ScopeClaudeAccountUsageSavedLogin}
 			}
+			// First run grants both account scopes. The key wins only when present.
+			if tc.Fixture == "kimi-saved-login" || tc.Fixture == "kimi-api-key" {
+				grant.Allow = []string{consent.ScopeKimiLocalHistory, consent.ScopeKimiAccountUsageSavedLogin, consent.ScopeKimiAccountUsageAPIKey}
+			}
 			if tc.Fixture == "claude-file" || tc.RefusedFirst {
 				denied := false
 				for _, scope := range facts.Data.Scopes {
@@ -473,7 +477,15 @@ func TestD726_ReaderRefreshLeavesPublishedFactsUnchanged(t *testing.T) {
 					view.rows(t)
 				}
 			}
-			refresh := p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
+			var refresh any = "automatic"
+			if tc.Fixture == "kimi-api-key" {
+				// Start with the key already allowed. Only the engine may ask for this reading.
+				p.stop(t)
+				p = startQueryBinaryCaps(t, binary, testenv.AppCapabilities(t))
+				view = subscribeJourneyRows(t, p)
+			} else {
+				refresh = p.call("refresh/request", wire.RefreshRequestParams{Scopes: []string{tc.Scope}})
+			}
 			if tc.Fixture == "zcode-signin" {
 				requireOpenQuestionIsNoFailure(t, p, view, tc.Reader)
 			}

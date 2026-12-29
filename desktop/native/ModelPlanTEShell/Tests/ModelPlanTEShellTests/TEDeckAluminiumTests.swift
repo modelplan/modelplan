@@ -15,13 +15,14 @@ struct TEDeckMeasure {
   let slot: [Double]
   let shoulder: [Double]
 
-  init(_ image: TEShellImage, scale: Int, scene: TEShellScene) throws {
+  init(_ image: TEShellImage, scale: Int, scene: TEShellScene, flat: TEShellImage) throws {
     func green(_ x: Int, _ y: Int) -> Double { Double(image.pixel(x, y).g) }
     let key = Self.key, left = (64 + key.x) * scale, top = (64 + key.y) * scale
     let right = left + key.w * scale, bottom = top + key.h * scale
     let midX = (left + right) / 2, midY = (top + bottom) / 2
     /// Mean over 20 pt along the side; depth 0 is the first pixel outside the cap, -1 the first one inside.
-    func profile(_ side: String, _ depth: Int) -> Double {
+    func profile(_ side: String, _ depth: Int, _ other: TEShellImage? = nil) -> Double {
+      func green(_ x: Int, _ y: Int) -> Double { Double((other ?? image).pixel(x, y).g) }
       var sum = 0.0
       for along in -10 * scale..<10 * scale {
         switch side {
@@ -33,18 +34,20 @@ struct TEDeckMeasure {
       }
       return sum / Double(20 * scale)
     }
-    let face = profile("left", -5 * scale)
-    let plate = try XCTUnwrap(scene.uniforms["uRecPlate"])[1] * 255
-    let outer = try XCTUnwrap(scene.params["keySlot.top"]), root = try XCTUnwrap(scene.params["keySlot.root"])
-    let tone = plate * (outer + root) / 2
+    let tone = try XCTUnwrap(scene.uniforms["uSeamLight"])[1]
     slot = Self.sides.map { side in
       // The slot ends inside the first point, so the next pixels show the plate at its mouth.
       let mouth = profile(side, scale)
       return (0..<scale).reduce(0.0) { $0 + (mouth - profile(side, $1)) / (mouth - tone) } / Double(scale)
     }
+    // The approved face itself changes from top to bottom. Measure the bevel against the
+    // matching flat face, including the same grain, so the ramp cannot count as shoulder.
     shoulder = Self.sides.map { side in
       var width = 0
-      while abs(profile(side, -1 - width) - face) > 2 { width += 1 }
+      for depth in 0..<2 * scale {
+        let difference = abs(profile(side, -1 - depth) - profile(side, -1 - depth, flat))
+        if difference > 0.5 { width = depth + 1 }
+      }
       return Double(width) / Double(scale)
     }
     func run(_ from: Int, _ step: Int, _ value: (Int) -> Double) -> Int {
@@ -94,15 +97,16 @@ final class TEDeckAluminiumTests: XCTestCase {
   func testCapPitchSlotAndShoulderAreTheSameOnAllFourSides() throws {
     let r = try renderer()
     for theme in TEShellScene.themes {
-      let lit = try TEShellScene.bundled(theme), width = try XCTUnwrap(lit.params["keySlot.width"])
-      // The key shadow falls to the lower right and must darken those two sides. The slot is measured without it.
-      var uniforms = lit.uniforms
-      uniforms["uFinish820"] = [0] + (try XCTUnwrap(lit.uniforms["uFinish820"])).dropFirst()
-      let scene = TEShellScene(theme: lit.theme, source: lit.source, browser: lit.browser, size: lit.size, pixels: lit.pixels,
-                               dpr: lit.dpr, uniforms: uniforms, params: lit.params)
+      let scene = try TEShellScene.bundled(theme)
+      let width = try XCTUnwrap(scene.params["keySlot.width"])
+      // Isolate geometry from the lower lip, reflected light and the cast shadow.
       for scale in [1, 2] {
         let name = "\(theme) \(scale)x"
-        let measured = try TEDeckMeasure(r.render(scene, dpr: Double(scale)), scale: scale, scene: scene)
+        r.parameterOverrides = ["shadow.key.alpha": 0, "lip.alpha": 0, "seam.bounce": 0]
+        let image = try r.render(scene, dpr: Double(scale))
+        r.parameterOverrides["key.bevelAlpha"] = 0
+        let flat = try r.render(scene, dpr: Double(scale))
+        let measured = try TEDeckMeasure(image, scale: scale, scene: scene, flat: flat)
         XCTAssertEqual(measured.cap.w, 76, name)
         XCTAssertEqual(measured.cap.h, 40, name)
         XCTAssertEqual(measured.pitch, 48, name)
@@ -113,8 +117,38 @@ final class TEDeckAluminiumTests: XCTestCase {
         let spread = try XCTUnwrap(measured.slot.max()) - XCTUnwrap(measured.slot.min())
         print("TESHELL-SLOT \(name) without the key shadow: spread \(String(format: "%.3f", spread)) \(measured.line)")
         XCTAssertLessThan(spread, 0.08, "\(name): one slot width")
-        // The shoulder is 0.8 pt and one soft pixel edge: one whole point at both scales.
+        // The shoulder is 0.7 pt with one soft pixel edge: one whole point at both scales.
         for (side, value) in zip(TEDeckMeasure.sides, measured.shoulder) { XCTAssertEqual(value, 1, "\(name) shoulder \(side)") }
+      }
+    }
+  }
+
+  /// Isolate width from length and the lit wall. Only the five labelled directions gain ink.
+  func testFiveMainTicksAreWiderThanTheMinorTicks() throws {
+    let r = try renderer()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      r.parameterOverrides = ["tick.wall": 0]
+      let actual = try r.render(scene)
+      r.parameterOverrides["tick.major"] = try XCTUnwrap(scene.params["tick.minor"])
+      let thin = try r.render(scene)
+      var extra = Array(repeating: 0, count: 30)
+      for y in -65..<65 {
+        for x in -65..<65 {
+          let dx = Double(x) + 0.5, dy = Double(y) + 0.5
+          guard (58...62).contains(hypot(dx, dy)) else { continue }
+          let index = (Int((atan2(dx, -dy) * 15 / .pi).rounded()) + 30) % 30
+          let a = Int(actual.pixel(1128 + x, 1072 + y).g)
+          let b = Int(thin.pixel(1128 + x, 1072 + y).g)
+          extra[index] += theme == "black" ? a - b : b - a
+        }
+      }
+      for (index, gain) in extra.enumerated() {
+        if [0, 5, 10, 20, 25].contains(index) {
+          XCTAssertGreaterThan(gain, 100, "\(theme) tick \(index)")
+        } else {
+          XCTAssertEqual(gain, 0, "\(theme) tick \(index)")
+        }
       }
     }
   }
@@ -141,8 +175,8 @@ final class TEDeckAluminiumTests: XCTestCase {
             guard hypot(across, max(abs(along) - 4.8, 0)) <= 0.95 else { continue }
             let shade = 255 - Double(p.g)
             weight += shade
-            // Offset from the middle of the pointer, along the direction to the lamp (-.6, -.8).
-            towardsLamp -= shade * (0.6 * (x - 14 * sin(angle)) + 0.8 * (y + 14 * cos(angle)))
+            // Offset from the middle of the pointer, along the direction to the lamp (-.42, -.907).
+            towardsLamp -= shade * (0.42 * (x - 14 * sin(angle)) + 0.907 * (y + 14 * cos(angle)))
           }
         }
         XCTAssertGreaterThan(weight, 20, "\(name): the slot has a shaded wall")
@@ -150,7 +184,7 @@ final class TEDeckAluminiumTests: XCTestCase {
         // The marks belong to the fixed ring: nothing on it moves with the knob.
         if let ring { XCTAssertEqual(outside, ring, name) } else { ring = outside }
         // Top and bottom mark: the wall that looks left, to the lamp, is the lit one.
-        for y in [472 - 31, 472 + 31] {
+        for y in [472 - 31, 472 + 30] {
           let at = (y + 64) * 2
           let left = mean(image, [(499 + 64) * 2, at, 1, 2])[1], right = mean(image, [(500 + 64) * 2 + 1, at, 1, 2])[1]
           XCTAssertGreaterThan(right, left + 3, "\(name): mark at y \(y)")
@@ -194,21 +228,81 @@ final class TEDeckAluminiumTests: XCTestCase {
     }
   }
 
-  /// One lamp at the upper left lights every part: the plate and equal keys get less of it towards the lower right.
-  func testPlateAndKeysLoseTheSameLightTowardsTheLowerRight() throws {
+  /// #4036: faces now take the same local light at every position, with a brighter top bevel.
+  func testEqualKeysShareTheSameLocalLight() throws {
     let r = try renderer()
     for theme in TEShellScene.themes {
       let image = try r.render(TEShellScene.bundled(theme))
-      func plate(_ box: [Int]) -> Double { mean(image, box)[1] }
-      // Plain face at the lower left of a key at x, y (points).
-      func key(_ x: Int, _ y: Int) -> Double { mean(image, [(x + 6 + 64) * 2, (y + 31 + 64) * 2, 20, 8])[1] }
-      XCTAssertLessThan(plate([1240, 1150, 16, 16]), 0.9 * plate([140, 140, 40, 16]), "\(theme) plate")
-      XCTAssertLessThan(key(20, 372), 0.94 * key(20, 52), "\(theme): two grey keys")
-      XCTAssertLessThan(key(272, 420), key(20, 420) - 0.7, "\(theme): the first and the last light key")
+      func key(_ x: Int, _ y: Int, _ offset: Int) -> Double {
+        mean(image, [(x + 6 + 64) * 2, (y + 64) * 2 + offset, 40, 3])[1]
+      }
+      for (x, y) in [(20, 52), (20, 372), (20, 420), (272, 420)] {
+        XCTAssertGreaterThan(key(x, y, 0), key(x, y, 77) + 10, theme)
+      }
+      XCTAssertEqual(key(20, 372, 60), key(20, 52, 60), accuracy: 0.7, theme)
+      XCTAssertEqual(key(272, 420, 60), key(20, 420, 60), accuracy: 0.7, theme)
     }
   }
 
-  /// A key is low: its shadow hugs the foot, still shows two points below the key and is gone 3.5 points below it. The knob
+  /// Compare the production paths at equal fractions of differently sized windows. Remove
+  /// controls and screens so each probe reads exposed metal, including the centre.
+  @MainActor
+  func testOneAluminiumAcrossWindows() throws {
+    let r = try renderer()
+    for theme in TEShellScene.themes {
+      let source = try TEShellScene.bundled(theme)
+      var uniforms = source.uniforms
+      uniforms["uNB"] = [0]; uniforms["uNW"] = [0]; uniforms["uKnob"] = [-10000, -10000, 0, 0]
+      let deck = TEShellScene(theme: theme, source: source.source, browser: source.browser, size: source.size,
+                              pixels: source.pixels, dpr: source.dpr, uniforms: uniforms, params: source.params)
+      let dark = theme == "black"
+      let windows: [(TECompactPlate.Surface, CGSize, CGFloat)] = [
+        (.glance, glancePlate(dark: dark).size, 12),
+        (.widget(dockedTo: nil), widgetPlate(dark: dark, dockedTo: nil).size, 9),
+        (.card, CGSize(width: 240, height: 180), 12),
+      ]
+      var plates = [(try r.render(deck), 128)]
+      for (surface, size, radius) in windows {
+        let request = TECompactPlate.Request(surface: surface, size: size, radius: radius, dark: dark,
+                                             scale: 2, keys: [], glass: nil, cells: [])
+        plates.append((try TECompactPlate.render(request, using: r), 0))
+      }
+      // The bare widget exposes the straight cut that the readout cells cover.
+      // Average depths 0.5 and 1.5 px at mid-height. For f = 0.42, add rollShade
+      // * 0.9*f*exp(-depth/3.4), mix toward cutShade by 0.55*f^0.7*[1,0.6],
+      // then toward cutLit by reflA*f^0.6*[0.5,0]. Grain averages to zero.
+      let widget = plates[2].0
+      XCTAssertEqual(mean(widget, [widget.width - 2, widget.height / 2 - 24, 2, 48])[1],
+                     dark ? 44.26 : 202.52, accuracy: 1.5, "floating cut, \(theme)")
+      for x in [0.18, 0.5, 0.82] {
+        for y in [0.06, 0.5, 0.94] {
+          let samples = plates.map { image, pad in
+            let left = Int((Double(image.width - 2 * pad) * x).rounded()) + pad - 8
+            let top = Int((Double(image.height - 2 * pad) * y).rounded()) + pad - 8
+            return mean(image, [left, top, 16, 16])
+          }
+          for channel in 0..<3 {
+            let values = samples.map { $0[channel] }
+            let spread = try XCTUnwrap(values.max()) - XCTUnwrap(values.min())
+            XCTAssertLessThanOrEqual(spread, 1.5, "\(theme) (\(x), \(y)) channel \(channel): \(values)")
+          }
+        }
+      }
+      let image = plates[0].0
+      let top = mean(image, [140, 140, 40, 16])[1], bottom = mean(image, [1240, 1150, 16, 16])[1]
+      XCTAssertEqual(top - bottom, dark ? 11.3 : 3.95, accuracy: 0.5, theme)
+      // The upper-left lift must not raise the mean. Equal-area grid, clear of the turned edge.
+      var green = 0.0
+      for y in 0..<16 {
+        for x in 0..<16 {
+          green += mean(image, [128 + (2 * x + 1) * 1160 / 32 - 8, 128 + (2 * y + 1) * 1056 / 32 - 8, 16, 16])[1]
+        }
+      }
+      XCTAssertEqual(green / 256, dark ? 49 : 215.25, accuracy: 0.15, theme)
+    }
+  }
+
+  /// A key is low: its shadow hugs the foot, still shows two points below the key and is gone 4 points below it. The knob
   /// cap stands higher and throws a longer one.
   func testKeyShadowIsShortAndTheKnobShadowIsNot() throws {
     let r = try renderer()
@@ -216,10 +310,10 @@ final class TEDeckAluminiumTests: XCTestCase {
       let image = try r.render(TEShellScene.bundled(theme))
       // The plate between two number keys, from the lower edge of the upper one at y 504 (2x).
       let foot = mean(image, [188, 505, 72, 2])[1], two = mean(image, [188, 508, 72, 1])[1]
-      let near = mean(image, [188, 511, 72, 2])[1], open = mean(image, [188, 513, 72, 3])[1]
+      let near = mean(image, [188, 512, 72, 2])[1], open = mean(image, [188, 514, 72, 2])[1]
       XCTAssertLessThan(foot, 0.8 * open, "\(theme): the foot of the key is dark")
       XCTAssertLessThan(two, 0.96 * open, "\(theme): the shadow still shows two points below the key")
-      XCTAssertEqual(near, open, accuracy: 2, "\(theme): the plate is clear 3.5 points below the key")
+      XCTAssertEqual(near, open, accuracy: 2, "\(theme): the plate is clear 4 points below the key")
       let ring = mean(image, [1072, 1104, 16, 16])[1], under = mean(image, [1118, 1120, 16, 6])[1]
       XCTAssertLessThan(under, 0.8 * ring, "\(theme): the ring lies in the shadow of the cap")
     }
@@ -256,27 +350,64 @@ final class TEDeckAluminiumTests: XCTestCase {
           cells: (0..<4).map { CGRect(x: 0, y: 26 + (side + 2) * $0, width: side, height: side) })
   }
 
-  /// Mean colours of Glance and the edge widget at 2x, as the approved material reference draws them. The one patch in a key's
-  /// cast shadow (394, 90) follows the longer shadow of #3291 instead.
+  @MainActor
+  func testWidgetGlassReachesBothEndsOfEachCell() throws {
+    let r = try renderer()
+    for dark in [false, true] {
+      let request = widgetPlate(dark: dark, dockedTo: nil)
+      let image = try TECompactPlate.render(request, using: r)
+      for (index, cell) in request.cells.enumerated() {
+        let glass = mean(image, [20, Int(cell.midY * 2), 60, 1])
+        for y in [Int(cell.minY * 2) + (index == 0 ? 1 : 0), Int(cell.maxY * 2) - (index == request.cells.count - 1 ? 2 : 1)] {
+          XCTAssertEqual(mean(image, [20, y, 60, 1]), glass, "glass at row \(y), dark=\(dark)")
+        }
+      }
+      XCTAssertGreaterThan(mean(image, [20, Int(request.cells[0].minY * 2), 60, 1])[1], 23)
+      XCTAssertGreaterThan(mean(image, [20, Int(request.cells.last!.maxY * 2) - 1, 60, 1])[1], 39)
+    }
+  }
+
+  @MainActor
+  func testWidgetSeparatorsKeepEveryRowOfBareAluminium() throws {
+    let r = try renderer()
+    for dark in [false, true] {
+      let request = widgetPlate(dark: dark, dockedTo: nil)
+      let image = try TECompactPlate.render(request, using: r)
+      let bare = TECompactPlate.Request(surface: request.surface, size: request.size, radius: request.radius,
+                                        dark: dark, scale: request.scale, keys: request.keys, glass: nil, cells: [])
+      let plate = try TECompactPlate.render(bare, using: r)
+      for (above, below) in zip(request.cells, request.cells.dropFirst()) {
+        for y in Int(above.maxY * 2)..<Int(below.minY * 2) {
+          let row = [20, y, 60, 1]
+          // Allow sub-level rounding at the boundary of the antialiasing footprint.
+          for (shown, expected) in zip(mean(image, row), mean(plate, row)) {
+            XCTAssertEqual(shown, expected, accuracy: 0.1, "separator at row \(y), dark=\(dark)")
+          }
+        }
+      }
+    }
+  }
+
+  /// #4036, original 2x patches. CPU references include the new seam, cut and reflected lip.
   @MainActor
   func testGlanceAndTheWidgetMatchTheApprovedMaterial() throws {
     let r = try renderer()
     typealias Patch = (box: [Int], silver: [Double], black: [Double])
     let glance: [Patch] = [
-      ([20, 8, 40, 16], [213.32, 214.34, 215.36], [59.64, 60.69, 62.87]),
-      ([632, 36, 60, 12], [105.68, 106.56, 107.45], [54.60, 55.43, 58.33]),
-      ([394, 90, 80, 4], [176.58, 177.41, 178.24], [42.51, 43.29, 44.85]),
-      ([300, 0, 60, 3], [206.33, 207.30, 208.31], [96.22, 97.96, 101.49]),
-      ([2, 300, 3, 60], [211.98, 213.01, 214.02], [58.18, 59.23, 61.38]),
-      ([729, 300, 3, 60], [193.24, 194.21, 195.13], [37.08, 37.83, 39.13]),
-      ([672, 832, 40, 8], [182.90, 183.79, 184.67], [33.12, 33.76, 34.96]),
+      ([20, 8, 40, 16], [215.33, 217.33, 219.33], [55.57, 56.57, 59.57]),
+      ([632, 36, 60, 12], [108.83, 110.01, 113.33], [66.61, 67.46, 70.92]),
+      ([394, 90, 80, 4], [193.97, 195.66, 197.33], [40.89, 41.67, 44.05]),
+      ([300, 0, 60, 3], [239.64, 240.43, 241.33], [111.24, 112.76, 116.83]),
+      ([2, 300, 3, 60], [216.01, 217.9, 219.83], [55.45, 56.49, 59.56]),
+      ([729, 300, 3, 60], [212.13, 214.13, 216.13], [46.7, 47.7, 50.7]),
+      ([672, 832, 40, 8], [211.73, 213.73, 215.73], [44.82, 45.82, 48.82]),
     ]
     let widget: [Patch] = [
-      ([30, 14, 40, 10], [88.30, 89.31, 90.32], [70.00, 71.03, 75.12]),
-      ([50, 2, 12, 2], [213.58, 214.58, 215.63], [71.58, 73.04, 75.71]),
-      ([20, 165, 60, 2], [207.92, 208.91, 209.91], [55.49, 56.49, 58.56]),
-      ([40, 516, 30, 6], [200.28, 201.24, 202.20], [44.82, 45.65, 47.32]),
-      ([40, 0, 30, 3], [204.69, 205.66, 206.60], [98.13, 99.93, 103.58]),
+      ([30, 14, 40, 10], [89.99, 90.99, 94.99], [78.6, 79.6, 83.6]),
+      ([50, 2, 12, 2], [221.21, 222.92, 224.71], [62.21, 63.21, 66.5]),
+      ([20, 165, 60, 2], [213.62, 215.62, 217.62], [48.99, 49.99, 52.99]),
+      ([40, 516, 30, 6], [211.03, 213.03, 215.03], [44.85, 45.85, 48.85]),
+      ([40, 0, 30, 3], [239.43, 240.23, 241.08], [110.88, 112.39, 116.48]),
     ]
     for dark in [false, true] {
       for (name, request, patches) in [("glance", glancePlate(dark: dark), glance), ("widget", widgetPlate(dark: dark, dockedTo: nil), widget)] {
@@ -308,7 +439,11 @@ final class TEDeckAluminiumTests: XCTestCase {
       let docked = try TECompactPlate.render(widgetPlate(dark: dark, dockedTo: .maxXEdge), using: r)
       let plate = mean(docked, [90, 516, 12, 6])[1]
       XCTAssertEqual(mean(docked, [104, 516, 8, 6])[1], plate, accuracy: 3, "dark \(dark): plain plate up to the screen edge")
-      XCTAssertLessThan(mean(floating, [106, 516, 6, 6])[1], plate - 8, "dark \(dark): a floating body turns down there")
+      // At 2x the 9 pt corner is centred at (94,510). For each pixel centre take
+      // depth = 18 - distance to centre and coverage = clamp(depth + 0.5) (mean 0.574).
+      // Apply the approved roll, cut shade and reflection along the radial normal, mix
+      // in the uncovered rim, then average coverage * green (zero-mean grain).
+      XCTAssertEqual(mean(floating, [106, 516, 6, 6])[1], dark ? 23.02 : 113.26, accuracy: 1.5, "floating corner, dark=\(dark)")
       XCTAssertEqual(mean(docked, [40, 0, 30, 3])[1], mean(floating, [40, 0, 30, 3])[1], accuracy: 1.5, "the free sides stay as they are")
     }
   }

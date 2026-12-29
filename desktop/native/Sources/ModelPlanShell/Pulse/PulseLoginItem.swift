@@ -5,7 +5,7 @@ import Foundation
 import ServiceManagement
 
 public enum PulseLoginState: Equatable, Sendable { case on, off, needsApproval, unavailable }
-public enum PulseLoginOrigin: Sendable { case explicitUserChoice, firstRunCompletion, restoration, systemObservation }
+public enum PulseLoginOrigin: Sendable { case explicitUserChoice, restoration, systemObservation }
 public enum PulseLoginResult: Equatable, Sendable {
     case unchanged(PulseLoginState), performed(PulseLoginState), failed(PulseLoginState), unsupported
 }
@@ -101,7 +101,7 @@ public enum BundleLocation: Equatable, Sendable {
     public func request(enabled: Bool, origin: PulseLoginOrigin) -> PulseLoginResult {
         guard isAppBundle else { return .unsupported }
         let observed = self.observed
-        guard origin == .explicitUserChoice || origin == .firstRunCompletion else { return .unchanged(observed) }
+        guard origin == .explicitUserChoice else { return .unchanged(observed) }
         switch (observed, enabled) {
         case (.off, true), (.on, false), (.needsApproval, false): break
         case (.unavailable, _): return .unsupported
