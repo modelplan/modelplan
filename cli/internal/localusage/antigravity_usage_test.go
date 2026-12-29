@@ -377,6 +377,39 @@ func TestAntigravityUnlinkedStepResponses(t *testing.T) {
 	}
 }
 
+func TestAntigravitySameCountersDifferentModels(t *testing.T) {
+	a := agAccess(t)
+	for i, tc := range []struct {
+		gen, step string
+		want      int
+	}{
+		{"Gemini 3 Pro", "Gemini 3 Flash", 2},
+		{"Gemini 3 Pro", "Gemini 3 Pro", 1},
+		{"Gemini 3 Pro", "", 1},
+		{"", "Gemini 3 Pro", 1},
+	} {
+		t.Run(tc.gen+"/"+tc.step, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", fmt.Sprintf("models-%d.db", i))
+			usage := &agFix{input: 100, totalOut: 20}
+			agWriteDB(t, path, agDB{
+				gens:  map[int64][]byte{1: agGenBlob(tc.gen, usage, agBase(), nil, nil)},
+				steps: map[int64][]byte{7: agStepBlob(tc.step, usage, agBase())},
+			})
+			r := agRead(t, a, path)
+			pro := agFindRow(r, "gemini-3-pro")
+			if len(r.Rows) != tc.want || pro == nil || n64(pro.Input) != 100 {
+				t.Fatalf("got %+v, want %d model rows including one Pro call", r.Rows, tc.want)
+			}
+			if tc.want == 2 {
+				flash := agFindRow(r, "gemini-3.6-flash")
+				if flash == nil || n64(flash.Input) != 100 {
+					t.Fatalf("missing Flash call: %+v", r.Rows)
+				}
+			}
+		})
+	}
+}
+
 func TestAntigravityLegacyUnlinkedMirrorMerges(t *testing.T) {
 	a := agAccess(t)
 	for _, tc := range []struct {

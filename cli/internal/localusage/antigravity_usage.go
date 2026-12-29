@@ -428,8 +428,8 @@ func (r agRecorded) take(u agUsage) bool {
 	return false
 }
 
-// An unlinked mirror may carry an enum on only one side. Match the raw
-// counters before resolving models or applying any timestamp fallback.
+// An unlinked mirror may carry an enum on only one side. Keep the counters
+// independent of the model and compare only names recorded on the attempts.
 func (u agUsage) counters() agUsage {
 	return agUsage{
 		input: u.input, totalOut: u.totalOut, cacheCreate: u.cacheCreate,
@@ -438,8 +438,31 @@ func (u agUsage) counters() agUsage {
 }
 
 type agMirrorKey struct {
-	ts     int64
-	counts agUsage
+	ts       int64
+	counts   agUsage
+	model    string
+	anyModel bool
+}
+
+func (k agMirrorKey) wildcard() agMirrorKey {
+	k.model = ""
+	k.anyModel = true
+	return k
+}
+
+// Never borrow the preceding call's model for matching. An unfamiliar but
+// explicit name still distinguishes calls, even when reporting groups it as unknown.
+func agMirrorModel(name string, rowID uint64, u agUsage, labels map[string]string) string {
+	if name = strings.TrimSpace(name); name != "" {
+		if model := agNormalizePublishedModel(name, labels); model != "" {
+			return model
+		}
+		return strings.ToLower(name)
+	}
+	if model := agModelFromID(u.modelID, labels); model != "" {
+		return model
+	}
+	return agModelFromID(rowID, labels)
 }
 
 type agMirror struct {
@@ -451,16 +474,18 @@ type agMirrors struct {
 	byID           map[string]*agMirror
 	keyed, unkeyed map[agMirrorKey][]*agMirror
 	listed         map[agMirrorKey][]*agMirror
-	counts         map[agUsage]bool // true when a generation without an ID has these counters
+	counts         map[agMirrorKey]bool // true when a generation without an ID has these counters
+	labels         map[string]string
 }
 
-func newAgMirrors() agMirrors {
+func newAgMirrors(labels map[string]string) agMirrors {
 	return agMirrors{
+		labels:  labels,
 		byID:    make(map[string]*agMirror),
 		keyed:   make(map[agMirrorKey][]*agMirror),
 		unkeyed: make(map[agMirrorKey][]*agMirror),
 		listed:  make(map[agMirrorKey][]*agMirror),
-		counts:  make(map[agUsage]bool),
+		counts:  make(map[agMirrorKey]bool),
 	}
 }
 
@@ -468,7 +493,7 @@ func (m agMirrors) add(g *agGeneration, u agUsage) {
 	if !u.tokenBearing() {
 		return
 	}
-	key := agMirrorKey{g.ts, u.counters()}
+	key := agMirrorKey{ts: g.ts, counts: u.counters(), model: agMirrorModel(g.model, g.modelID, u, m.labels)}
 	entry := &agMirror{gen: g}
 	ids := u.identityKeys()
 	for _, id := range ids {
@@ -477,15 +502,27 @@ func (m agMirrors) add(g *agGeneration, u agUsage) {
 	if len(g.stepIdx) > 0 {
 		// A listed answer can also appear under another index. Only a dated
 		// primary without IDs may claim this fallback.
-		m.listed[key] = append(m.listed[key], entry)
+		agQueueMirror(m.listed, key, entry)
 		return
 	}
-	m.counts[key.counts] = m.counts[key.counts] || len(ids) == 0
+	byCount := key
+	byCount.ts = 0
+	m.counts[byCount] = m.counts[byCount] || len(ids) == 0
+	byCount = byCount.wildcard()
+	m.counts[byCount] = m.counts[byCount] || len(ids) == 0
 	if len(ids) == 0 {
-		m.unkeyed[key] = append(m.unkeyed[key], entry)
+		agQueueMirror(m.unkeyed, key, entry)
 		return
 	}
-	m.keyed[key] = append(m.keyed[key], entry)
+	agQueueMirror(m.keyed, key, entry)
+}
+
+// Index each attempt by its own name and for steps that supply no name.
+// Both queues share the same used flag, so an attempt can cover only one step.
+func agQueueMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey, entry *agMirror) {
+	queue[key] = append(queue[key], entry)
+	key = key.wildcard()
+	queue[key] = append(queue[key], entry)
 }
 
 // reserve keeps a generation matched by identity from also matching by counters.
@@ -499,10 +536,22 @@ func (m agMirrors) reserve(u agUsage) {
 }
 
 func agTakeMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey) *agGeneration {
+	if key.model == "" {
+		return agTakeNamedMirror(queue, key.wildcard())
+	}
+	if g := agTakeNamedMirror(queue, key); g != nil {
+		return g
+	}
+	key.model = ""
+	return agTakeNamedMirror(queue, key)
+}
+
+func agTakeNamedMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey) *agGeneration {
 	for len(queue[key]) > 0 {
 		entry := queue[key][0]
 		queue[key] = queue[key][1:]
 		if !entry.used {
+			entry.used = true
 			return entry.gen
 		}
 	}
@@ -511,18 +560,32 @@ func agTakeMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey) *agGenerat
 
 // Two calls with different IDs stay distinct. A trajectory timestamp
 // dates a conversation, so it cannot establish a match between calls.
-func (m agMirrors) take(ts int64, u agUsage) (gen *agGeneration, ambiguous bool) {
-	key := agMirrorKey{ts, u.counters()}
-	if ts == 0 {
-		unkeyed, found := m.counts[key.counts]
-		return nil, unkeyed || (found && len(u.identityKeys()) == 0)
+func (m agMirrors) take(key agMirrorKey, u agUsage) (gen *agGeneration, ambiguous bool) {
+	if key.ts == 0 {
+		return nil, key.mayMatch(func(k agMirrorKey) bool {
+			unkeyed, found := m.counts[k]
+			return unkeyed || (found && len(u.identityKeys()) == 0)
+		})
 	}
 	gen = m.takeCounts(key, u)
 	if gen != nil {
 		return gen, false
 	}
 	key.ts = 0
-	return nil, len(m.unkeyed[key]) > 0 || (len(u.identityKeys()) == 0 && len(m.keyed[key]) > 0)
+	return nil, key.mayMatch(func(k agMirrorKey) bool {
+		return len(m.unkeyed[k]) > 0 || (len(u.identityKeys()) == 0 && len(m.keyed[k]) > 0)
+	})
+}
+
+func (k agMirrorKey) mayMatch(has func(agMirrorKey) bool) bool {
+	if k.model == "" {
+		return has(k.wildcard())
+	}
+	if has(k) {
+		return true
+	}
+	k.model = ""
+	return has(k)
 }
 
 func (m agMirrors) takeCounts(key agMirrorKey, u agUsage) *agGeneration {
@@ -579,9 +642,10 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 			// The step's usage is the attempt that a listed generation kept as a retry.
 			primary = true
 		default:
-			g, unsure := mirrors.take(s.ts, *s.usage)
+			key := agMirrorKey{ts: s.ts, counts: s.usage.counters(), model: agMirrorModel(s.model, s.modelID, *s.usage, labels)}
+			g, unsure := mirrors.take(key, *s.usage)
 			if g == nil && s.ts != 0 && len(s.usage.identityKeys()) == 0 {
-				g = agTakeMirror(mirrors.listed, agMirrorKey{s.ts, s.usage.counters()})
+				g = agTakeMirror(mirrors.listed, key)
 			}
 			if unsure {
 				// Only the primary is left out. Each retry is still judged on its own.
@@ -620,7 +684,8 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 			retries[n] = len(r.identityKeys()) == 0
 		case len(covering) == 0 || ambiguous > 0:
 			// A left-out primary names no generation, so an unlinked one may count this retry.
-			g, unsure := mirrors.take(s.ts, r)
+			key := agMirrorKey{ts: s.ts, counts: r.counters(), model: agMirrorModel(s.model, s.modelID, r, labels)}
+			g, unsure := mirrors.take(key, r)
 			if unsure {
 				ambiguous++
 			}
@@ -1466,7 +1531,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	compactionModels := make(map[uint64]string)
 	links := make(map[int64][]*agGeneration)
 	named := make(map[string]*agGeneration)
-	mirrors := newAgMirrors()
+	mirrors := newAgMirrors(labels)
 	// Reserve listed answers before scanning steps, even if the listed step
 	// comes after an unlinked step with the same counters. A listed retry that
 	// copies the generation's answer takes its one match, too.
