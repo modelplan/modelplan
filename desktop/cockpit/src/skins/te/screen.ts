@@ -153,8 +153,10 @@ export function refresh(c: TE, deliveredAt: number) {
   }
   if (c.modelID !== lit) c.preview = null;
   const key = c.models.find(entry => entry.model.id === c.modelID);
+  if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
+  // A change of real tier invalidates a self-comparison on either side of the refresh.
   if (c.preview && previousKey?.current !== key?.current &&
-      (c.holdingDial || c.preview === previousKey?.current || c.preview === key?.current)) c.preview = null;
+      (c.preview === previousKey?.current || c.preview === key?.current)) c.preview = null;
   if (c.preview && (!key?.ladder?.efforts.includes(c.preview) ||
       (c.preview === key.base && !keepsCurrentPreview(c, key)))) c.preview = null;
   const displayedEffort = paintDial(c, key);
