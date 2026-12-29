@@ -3,7 +3,7 @@ import { teParams } from '../../../generated/te-params.js';
 import { dialAngle, ladderAngles, scaleAngle } from './controls.js';
 import { COCKPIT_RANGES, nextCockpitRange } from '../../range.js';
 import type { CockpitRange } from '../../range.js';
-import { hiddenState } from '../../members.js';
+import { pagesFor } from '../../display/pages.js';
 import { teHardwareWords } from '../../strings/te/hardware.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { consentSources, consentTool, pendingTools } from './overlays/consent.js';
@@ -84,8 +84,9 @@ export function inputOwner(c: TE) {
 }
 
 export function allowsAction(c: TE, action: string | undefined, button?: HTMLElement) {
-  if (!c.active) return false;
   const owner = inputOwner(c);
+  // The native Close key accepts first mouse even while another app is active.
+  if (!c.active) return !!c.hardware && action === 'close' && !owner;
   if (owner === 'tour') {
     // A knob detent and a level on the chart share an action: without a pressed control, the button is the one meant.
     const named = action ? '[data-act="' + CSS.escape(action) + '"]' : '';
@@ -190,7 +191,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     const general = button?.dataset.general !== undefined;
     // With something hidden the list is the answer, so no detected tool's own row is opened instead.
     const first = !c.rows.length && c.scope === 'all' &&
-      !(c.model && hiddenState(c.model.data, c.detected)) ? pendingTools(c)[0] : undefined;
+      !pagesFor(c.model).hidden(c.detected) ? pendingTools(c)[0] : undefined;
     const tool = general ? undefined : consentTool(c)?.id ?? selected?.row.id ?? first?.id;
     if (tool && c.detected.some(item => item.id === tool && item.detected)) c.actions.action('openSettingsRow', tool);
     else c.actions.action('openSettingsSubscriptions');

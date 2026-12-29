@@ -32,7 +32,6 @@ After the upload, on any machine and daily in .github/workflows/macos-publicatio
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
-from http.client import HTTPException
 import importlib.util
 import json
 from pathlib import Path
@@ -44,7 +43,6 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 APP_ID = 'ai.modelplan.app'
@@ -275,35 +273,33 @@ def approved_from_run(run_id, *, gh=_gh):
     return approved
 
 
+def _download(request, **options):
+    release = _release()
+    try:
+        return release.download(request, opener=urlopen, **options)
+    except release.DownloadError as error:
+        if error.code == 404:
+            return None
+        raise PublishError(str(error)) from None
+
+
 def fetch_public(url):
     """The live feed from the host, None for a 404; any other failure refuses. A one-off query string makes the CDN
     miss its cache (Cloudflare ignores a request's Cache-Control: no-cache), so the origin's current copy is read."""
     request = Request(f'{url}?check={secrets.token_hex(8)}', headers={'Cache-Control': 'no-cache', 'User-Agent': 'modelplan-update-check'})
-    try:
-        with urlopen(request, timeout=30) as response:
-            return response.read(4 * 1024 * 1024 + 1)
-    except HTTPError as error:
-        if error.code == 404:
-            return None
-        raise PublishError(f'{url} answered HTTP {error.code}') from None
-    except OSError as error:
-        raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
+    return _download(request, timeout=30, limit=4 * 1024 * 1024 + 1)
 
 
 def live_archive_digest(url):
     """SHA-256 of the archive as users get it (README step 5), None for a 404; any other failure refuses."""
-    digest = hashlib.sha256()
-    try:
-        with urlopen(Request(url, headers={'User-Agent': 'modelplan-update-check'}), timeout=60) as response:
-            for block in iter(lambda: response.read(1 << 20), b''):
-                digest.update(block)
-    except HTTPError as error:
-        if error.code == 404:
-            return None
-        raise PublishError(f'{url} answered HTTP {error.code}') from None
-    except (OSError, HTTPException) as error:  # HTTPException: the connection ended before the whole archive arrived.
-        raise PublishError(f'{url} could not be read ({type(error).__name__})') from None
-    return digest.hexdigest()
+    def digest_response(response):
+        digest = hashlib.sha256()
+        for block in iter(lambda: response.read(1 << 20), b''):
+            digest.update(block)
+        return digest.hexdigest()
+
+    request = Request(url, headers={'User-Agent': 'modelplan-update-check'})
+    return _download(request, read=digest_response)
 
 
 def _time(value):

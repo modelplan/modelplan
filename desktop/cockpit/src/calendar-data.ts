@@ -3,7 +3,7 @@
 // host-side shaping from what the cockpit already receives. Nothing here fetches: peaks are the publication's peak
 // windows (cockpitPeaksV1, #739), announced resets are the publication's reset events, banked resets and the user's own
 // 5 h / weekly resets come from the local quota readings, all inside the `display` data the native host already sends.
-import type {WireCockpitData} from '../generated/wire.js';
+import type {WireCockpitData,WireResetEvent} from '../generated/wire.js';
 import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
 import {memberColours} from './session-binding.js';
@@ -12,6 +12,7 @@ import {exact,record} from './schema.js';
 import {newsLive} from './news-clock.js';
 import {matchesReset,memberArrival,withoutConfirmedAnnouncements} from './reset-events.js';
 import {exactMoment} from './reset-lifecycle.js';
+import {addDays,dayOffset,startOfDay} from './calendar-time.js';
 import {planWidePeakRowID} from './provider-facts.js';
 
 export interface CalendarSub {readonly abbr:string;readonly colour:string;readonly name:{readonly en:string;readonly zh:string}}
@@ -78,11 +79,33 @@ export function abbreviation(rowId:string,vendorKey:string|null,name:string):str
 const peakFeed=(data:WireCockpitData)=>Array.isArray(data.details?.peaks);
 const label=(v:string,fallback:string)=>v.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,64)||fallback.slice(0,64);
 const ms=(v:string|null|undefined)=>{const t=v?Date.parse(v):NaN;return Number.isFinite(t)?t:null;};
+/** A published day can straddle local midnight. A range covering several days keeps its first day and its last. */
+export function announcedDate(schedule:{from:string;through:string;precision:string}|undefined,now?:number){
+ if(schedule?.precision!=='date')return null;
+ const from=ms(schedule.from),through=ms(schedule.through);
+ if(from===null)return null;
+ const range=through!==null&&dayOffset(from,through)>1;
+ const day=startOfDay(range||through===null?from:(from+through)/2);
+ const end=through===null||through===from?addDays(day,1):through;
+ if(range)return {at:day,range,end:undefined};
+ const at=now===undefined?day:now<end?Math.max(day,startOfDay(now)):null;
+ return {at,end,range};
+}
+
+/** Confirmations and banked resets keep their stated day. */
+export function resetDate(event:WireResetEvent,now?:number){
+ if(event.status==='announced'&&event.kind!=='reset_credit')return announcedDate(event.schedule,now);
+ if(event.schedule?.precision!=='date')return null;
+ const from=ms(event.schedule.from),through=ms(event.schedule.through);
+ if(from===null)return null;
+ return {at:startOfDay(from),end:undefined,range:through!==null&&dayOffset(from,through)>0};
+}
+
 /** When an announced reset takes effect: an exact moment as announced; else the middle of its window down to the half hour
  *  (never into the next local day), a date-only schedule at that local day's start, no schedule: unknown. */
 export function effectiveAt(schedule:{from:string;through:string;precision:string}|undefined):number|null {
+ if(schedule?.precision==='date')return announcedDate(schedule)?.at??null;
  if(!schedule)return null;const from=ms(schedule.from),through=ms(schedule.through);if(from===null)return null;
- if(schedule.precision==='date'){const d=new Date(from);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();}
  const exactAt=exactMoment(schedule);if(exactAt!==null)return exactAt;
  const mid=through===null?from:(from+through)/2;// Floor on the local day's own half-hour grid (a zone like Kathmandu, UTC+5:45, has no UTC-aligned half hours).
  const d=new Date(mid),day0=new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();return day0+Math.floor((mid-day0)/1_800_000)*1_800_000;
@@ -149,13 +172,16 @@ export function calendarFromCockpit(data:WireCockpitData,now:number,bounded=true
   const found=members.findIndex(m=>matchesReset(e,m)&&!isAPIAccount(m.account)&&memberArrival(e,m)!=='arrived'),sub=found<0?null:found;
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);
   if(sub===null||published===null||expires===null||expires<=now)continue;
-  const at=effectiveAt(e.schedule);
+  const date=resetDate(e,now);
+  if(date?.at===null)continue;
+  const at=date?.at??effectiveAt(e.schedule);
   // D466 (macrevb-1290-2): the same news clock as the key dot, the reserve "+1" and the alert list. An announcement is
   // drawn while it is news; a timed one also until its time passes. An untimed banked reset leaves with the others.
-  if(!newsLive(e,data,now,members[sub])&&!(at!==null&&at>now))continue;
+  if(date?.end===undefined&&!newsLive(e,data,now,members[sub])&&!(at!==null&&at>now))continue;
   // A banked reset (+1) is placed where the website puts it: the stated time, else the day it was published.
   if(e.kind==='reset_credit'){spans.push({sub,kind:e.status==='confirmed'?'creditConfirmed':'credit',from:at??published,to:at,count:1});continue;}
-  spans.push({sub,kind:e.status==='confirmed'?'confirmed':'announced',from:Math.min(published,now),to:at!==null&&at>=Math.min(published,now)?at:null,count:null});
+  const from=date?.end!==undefined&&at!==null?Math.min(published,now,at):Math.min(published,now);
+  spans.push({sub,kind:e.status==='confirmed'?'confirmed':'announced',from,to:at!==null&&at>=from?at:null,count:null});
  }
  const clip=<T,>(xs:T[],n:number)=>xs.slice(0,n);
  // Peak rules exist for a declared plan, and for a subscription the tool reads itself whose provider publishes plan-wide

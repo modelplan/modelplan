@@ -68,7 +68,7 @@ export interface CautionItem {
  /** TE reader actions use the same cause as the sentence and the last known successful reading. */
  readonly readFailure?:{cause:ReturnType<typeof unreadableCauseKey>; lastSuccessfulAt:number};
  /** #2068: the failure behind a grey row, when the reader named one. A retained reading without one has no cause to show. */
- readonly failure?:{name:Both;code:string;tool:string;/** A kept reading's time: the row's own `at` is the failure's. */lastSuccessfulAt?:number};
+ readonly failure?:{name:Both;code:string;tool:string;reason?:Both;/** A kept reading's time: the row's own `at` is the failure's. */lastSuccessfulAt?:number};
  /** #2068: the banked resets of this row, only when the producer listed every card; `expiresAt` is the soonest. */
  readonly reserve?:{name:Both;count:number;expiresAt:number};
  /** #2068: an announced reset with a published day or time. `relative` is set for a banked or by-deadline one, which keeps
@@ -123,9 +123,10 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  };
  const subscription=(row:{name:{en:string;zh:string}})=>({en:row.name.en,zh:row.name.zh});
  const addUnreadable=(row:WireCockpitData['projection']['rows'][number],key:string,code:string,account:typeof row.accounts[number]|null)=>{
-  const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id});
+  const reason=account?.lastFailure?.text??(row.reason.class&&row.reason.code===code?row.reason.text:undefined);
+  const s=alertSentence({kind:'unreadable',subscription:subscription(row),cause:code,tool:row.id,reason});
   const readFailure={cause:unreadableCauseKey(code,row.id),lastSuccessfulAt:Date.parse(account?.observedAt??'')};
-  grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short,readFailure,failure:{name:subscription(row),code,tool:row.id}});
+  grey.push({id:JSON.stringify(['unread',key,code]),stable:JSON.stringify(['unread',key]),level:'grey',topic:'read',kind:'unreadable',member:key,at:Date.parse(account?.lastFailure?.at??''),settings:true,detail:openSettingsAction(),text:s.text,short:s.short,readFailure,failure:{name:subscription(row),code,tool:row.id,reason}});
  };
  for(const {key,row,account,unstable} of members){
   if(account.valueState!=='current'&&notOpen(account.lastFailure?.code??row.reason.code,row.id))continue; // D943: no reminder for a tool that is not open
@@ -137,7 +138,7 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const code=account.lastFailure?.code;
    const real=code&&(isUnreadable(code)||code==='keychain_temporarily_unavailable')?code:null;
    const short=real&&unreadableCauseKey(real,row.id);
-   const failed=real?{at:Date.parse(account.lastFailure!.at),failure:{name:subscription(row),code:real,tool:row.id,lastSuccessfulAt:at},...(short?{readFailure:{cause:short,lastSuccessfulAt:at}}:{})}:{};
+   const failed=real?{at:Date.parse(account.lastFailure!.at),failure:{name:subscription(row),code:real,tool:row.id,reason:account.lastFailure?.text,lastSuccessfulAt:at},...(short?{readFailure:{cause:short,lastSuccessfulAt:at}}:{})}:{};
    grey.push({id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)})),...failed});
    continue;
   }

@@ -447,6 +447,58 @@ const lifecycle=(mutate)=>{
  return data;
 };
 
+test('#4122 Shanghai: the local day stays on a cached strip until the exclusive end',async t=>{
+ const zone=process.env.TZ;
+ process.env.TZ='Asia/Shanghai';
+ t.after(()=>{process.env.TZ=zone;});
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const {tapeInputs,noticesFor,quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/display/events.js');
+ const {tapeEventTime}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+ const day=local(2026,12,30),end=local(2026,12,30,16);
+ const data=lifecycle(({data,ev})=>{
+  data.details.resetEvents=[ev('a','announced',{
+   publishedAt:'2026-12-29T09:00:00+08:00',expiresAt:'2027-01-04T00:00:00+08:00',
+   schedule:{precision:'date',from:'2026-12-29T16:00:00+08:00',through:'2026-12-30T16:00:00+08:00'}
+  })];
+ });
+ const event=data.details.resetEvents[0],row=data.projection.rows[0];
+ const lane={row,account:row.accounts[0],windows:[],consent:false,display:{readingUsable:true}};
+ const calendar=now=>calendarModel(data,now).items.filter(x=>x.kind==='official');
+ const check=(now,until=null,tape=tapeInputs(data))=>{
+  const [item]=calendar(now);
+  assert.deepEqual([item.at,item.allDay,item.until],[day,true,until]);
+  const span=calendarFromCockpit(data,now).spans.find(x=>x.kind==='announced');
+  assert.equal(span.to,day);
+  const [mark]=noticesFor(tape,lane,now,now+7*86400e3);
+  assert.equal(mark.dateOnly,true);
+  assert.equal(startOfDay(mark.at),day);
+  assert.ok(mark.at>=now);
+  const next=quotaEvents({model:{tape}},[lane],now).ordered.find(x=>x.kind==='announced');
+  assert.equal(next.at,mark.at);
+  assert.equal(tapeEventTime('en',next.at,now,false,next.dateOnly).text,'Wed');
+ };
+ const tape=tapeInputs(data);
+ for(const now of [local(2026,12,29,12),day,day+HOUR,end-1])check(now,null,tape);
+ assert.deepEqual(calendar(end),[]);
+ assert.deepEqual(noticesFor(tape,lane,end,end+HOUR),[]);
+ event.publishedAt=new Date(day+HOUR).toISOString();
+ event.schedule.from='2026-12-29T00:00:00+08:00';
+ event.schedule.through='2026-12-30T06:00:00+08:00';
+ check(day+HOUR);
+ event.schedule.from='2026-12-30T08:00:00+08:00';
+ event.schedule.through='2026-12-30T16:00:00+08:00';
+ check(day+HOUR);
+ event.schedule.through=event.schedule.from;
+ check(end);
+ assert.deepEqual(calendar(local(2026,12,31)),[]);
+ event.schedule.through='2027-01-01T16:00:00+08:00';
+ event.publishedAt='2026-12-29T09:00:00+08:00';
+ check(day-HOUR,Date.parse(event.schedule.through));
+ data.details.resetEvents.push({...event,id:'c',status:'confirmed',confirms:'a',confirmedAt:new Date(day+HOUR).toISOString()});
+ assert.deepEqual(calendar(end).map(x=>x.status),['confirmed']);
+ assert.deepEqual(tapeInputs(data).notices.map(x=>x.confirmed),[true]);
+});
+
 test('12-03 D466: a confirmed direct reset settles on the account answer, independent of the weekly period',async()=>{
  const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
  const confirmed=({ev,iso,account})=>ev('c','confirmed',{confirmedAt:iso(NOW-3600e3),schedule:{from:iso(NOW-3600e3),through:iso(NOW-3600e3),precision:'exact'},
@@ -524,6 +576,19 @@ test('#3493 the calendar keeps the waiting account and records arrival at its ow
  assert.equal(own(a).news,true);
  assert.equal(own(b).news,true);
  assert.equal(stripItems(model(),1).some(x=>x.kind==='official'),true);
+});
+
+test('#3956 #4122: a closed announced day keeps the recorded arrival and draws no further mark',async()=>{
+ const {calendarModel}=await import('../../../cockpit/.tmp/compiled/src/calendar-model.js');
+ const data=lifecycle(({data,account,ev,iso})=>{
+  const from=iso(startOfDay(NOW)-86400e3+12*3600e3);
+  data.details.resetEvents=[ev('d','announced',{publishedAt:iso(NOW-2*86400e3),schedule:{from,through:from,precision:'date'},
+   arrivals:[{subscriptionRef:account.subscriptionRef,state:'arrived',arrivedAt:iso(NOW-600e3)}]})];
+ });
+ const official=calendarModel(data,NOW).items.filter(x=>x.kind==='official');
+ assert.deepEqual(official.map(x=>[x.stage,x.at]),[['observed',NOW-600e3]]);
+ data.details.resetEvents[0].arrivals[0]={subscriptionRef:data.projection.rows[0].accounts[0].subscriptionRef,state:'not_arrived'};
+ assert.equal(calendarModel(data,NOW).items.some(x=>x.kind==='official'),false);
 });
 
 test('12-03 D537: an announcement past its time awaits confirmation, and leaves the calendar 24 h after it',async()=>{

@@ -193,7 +193,7 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: third.id });
   data.history.subscriptions.push({ subscriptionRef: third.id, sources: [], usage: { today: measured, recent7d: measured, recent30d: measured } });
   const rows = [row, other, third];
-  const home = currentDay => renderHomeUsage({ appearance: { locale: 'en' }, range: 'today', rows, models: [],
+  const home = (currentDay, locale = 'en') => renderHomeUsage({ appearance: { locale }, range: 'today', rows, models: [],
     model: { data }, text: key => key }, currentDay, now);
 
   const cell = home(true).column(row);
@@ -201,15 +201,50 @@ test('TE Quota shows the local count, labelled as observed and outside the share
   assert.match(cell, /title="9\.3 K input \+ output tokens · Observed locally"/);
   assert.match(cell, /te-home-line-two">Observed locally</);
   assert.doesNotMatch(home(true).detailRows(row).join(''), /%/);
-  // A measured subscription keeps the share it had without the local count.
-  const share = home(true).detailRows(other).join('');
+  // The same two readings give 50% of measured usage in both ranges.
+  const shares = (en, zh) => {
+    for (const [locale, wording] of [['en', en], ['zh-CN', zh]]) {
+      for (const detail of home(true, locale).detailRows(other)) assert.match(detail, wording);
+    }
+  };
+  const partialShares = () => shares(/50% of measured usage/, /占已统计用量的 50%/);
+  partialShares();
+  const fourth = 'abcdefabcdefabcd';
+  data.subscriptions.push({ ...data.subscriptions[0], subscriptionRef: fourth });
+  rows.push({ ...row, id: fourth, account: { ...row.account, subscriptionRef: fourth } });
+  partialShares();
+  const unassigned = { source: row.row.id, subscriptionRef: null, state: 'unbound', sessions: 1, tokens: { total: 0, output: 0, complete: true } };
+  const window = { bindings: [unassigned] };
+  data.history.usage = { today: window, recent7d: window };
+  partialShares();
+  rows.pop();
+  data.subscriptions.pop();
+  delete data.history.usage;
   data.history.localCounts = [];
-  assert.match(share, /50% of all subscriptions/);
-  assert.equal(share, home(true).detailRows(other).join(''));
+  partialShares();
   assert.match(home(true).column(row), /No record/);
+  const zero = { ...measured, tokens: 0 };
+  data.history.subscriptions.push({ subscriptionRef: row.id, sources: [], usage: { today: zero, recent7d: zero, recent30d: zero } });
+  data.history.usage = { today: window, recent7d: window };
+  assert.match(home(true).column(row), /Unassigned history/);
+  partialShares();
+  // Only the week has unassigned tokens. Today's empty binding is harmless.
+  const empty = { ...unassigned, sessions: 0 };
+  const unlisted = { ...unassigned, source: 'codex' };
+  data.history.usage.today = { bindings: [empty, unlisted] };
+  data.history.usage.recent7d = { bindings: [{ ...empty, tokens: { ...empty.tokens, total: 42 } }] };
+  const [today, week] = home(true).detailRows(other);
+  assert.match(today, /50% of all subscriptions/);
+  assert.match(week, /50% of measured usage/);
+  data.history.usage.today = { bindings: [{ ...empty, tokens: { ...empty.tokens, output: 42 } }] };
+  partialShares();
+  data.history.subscriptions.pop();
+  delete data.history.usage;
   // The only measured subscription has no share to draw.
   rows.splice(2);
   assert.doesNotMatch(home(true).detailRows(other).join(''), /%/);
+  rows.splice(0, 1, third);
+  shares(/50% of all subscriptions/, /占全部订阅的 50%/);
 });
 
 test('after local midnight Usage and Quota keep 7 and 30 day local counts under their date, and clear today', async () => {
@@ -344,7 +379,8 @@ test('#4055 a second account keeps tool-wide counts in All even when only one ac
   assert.doesNotMatch(usage('en', first).top, /all use on this Mac/);
   source.subscriptionRef = null;
   const second = { ...first, id: 'second', account: { ...first.account, subscriptionRef: null } };
-  first.row.accounts.push(second.account);
+  // The Deck's display row omits the account list. Add the hidden account to the original delivery.
+  data.projection.rows.find(row => row.id === first.row.id).accounts.push(second.account);
   for (const selected of [first, second]) {
     assert.deepEqual(localCountWindows(data, [selected], selected, 'today'), []);
     assert.doesNotMatch(usage('en', selected).top, /data-reading-value="42"/);

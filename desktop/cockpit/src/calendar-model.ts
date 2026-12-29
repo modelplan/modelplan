@@ -9,7 +9,7 @@
 import type {WireCockpitData} from '../generated/wire.js';
 import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
-import {calendarFromCockpit,cardFacts} from './calendar-data.js';
+import {calendarFromCockpit,cardFacts,resetDate} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {newsClock,newsMark,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
@@ -88,8 +88,8 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   const reset=ms(window.resetsAt);if(reset!==null&&at>=reset)continue;// b10-owner-152: a run-out at or after the reset is no run-out
   if(!items.some(x=>x.sub===sub&&x.kind==='runout'&&x.at===at))items.push(item({sub,kind:'runout',at}));
  }
- // Announcements for the user's own plans (macrev2-1291-5). An official limit window sits on the day it STARTS (a
- // multi-day window names its range in the words; never its midpoint). A banked reset is a reserve event, not a clock
+ // Announcements for the user's own plans (macrev2-1291-5). A multi-day window names its range from its first day.
+ // A single announced date uses the same local day as the strip. A banked reset is a reserve event, not a clock
  // event: one all-day item on the day it was issued (its stated day, else when it was confirmed or published).
  // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
@@ -99,12 +99,14 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   })).filter(x=>x.state.stage!=='expired');
   const first=targets[0];if(!first)continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
-  const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
+  // A closed date-only window draws no further mark; an account's arrival is still recorded at its own time.
+  const date=resetDate(e,now),closed=date?.at===null;
+  const dated=date?.at??null;
   const credit=e.kind==='reset_credit';
   const timed=!credit&&e.schedule&&e.schedule.precision!=='date'?from:null;
   const day=dated??(credit&&from!==null?startOfDay(from):null)??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
   const at=timed??day;
-  const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
+  const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)&&(!date||date.range)?through:null;
   const sharedNews=targets.filter(x=>credit||x.state.stage!=='observed').length>1;
   // Keep one public announcement when no account answer distinguishes its recipients.
   const shared=!credit&&(!e.arrivals?.length||first.state.stage==='observed')&&
@@ -116,7 +118,7 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
     if(arrival!==null&&arrival<=now)items.push(item({sub,kind:'official',at:arrival,allDay:timed===null,stage:state.stage,note:state.note,...owner}));
     continue;
    }
-   if(at<end)items.push(item({sub,kind:credit?'credit':'official',at,allDay:timed===null,status:e.status,
+   if(!closed&&at<end)items.push(item({sub,kind:credit?'credit':'official',at,allDay:timed===null,status:e.status,
     news:newsClock.isNews(e,now),mark:newsMark(e),until:credit?null:last,stage:state.stage,note:state.note,
     undated:undated(e)&&e.status==='announced',sharedNews,...owner}));
   }

@@ -65,6 +65,11 @@ for (const [locale, words] of languages) {
       data.history.usage.recent30d.subscriptionProjects = [{ subscriptionRef: account, sessionCount: 4, projects: [], otherProjects: 0 }];
       const page = where(data, codex, locale);
       assert.ok(page.top.includes('te-where-unconfirmed'));
+      if (sessions) {
+        // The screen counts visible rows after layout, including when the list scrolls.
+        assert.equal(page.header, undefined);
+        assert.doesNotMatch(page.top, /data-role="te-where-position"/);
+      }
       const line = /data-role="te-where-account"[^>]*>([^<]+)/.exec(page.lower)?.[1];
       const expected = sessions ? (locale === 'en' ? '2 sessions without an account' : '没对上账号 · 2 个会话') : words.records;
       assert.equal(line, expected);

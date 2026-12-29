@@ -2996,6 +2996,104 @@ test.describe('P2-58 Deck forecasts', () => {
   });
 });
 
+for (const [start, end, reduceMotion, restarted, count, weekly = 79, preview = false] of [
+  [7, 100, false, true, 11], [7, 62, false, true, 6], [7, 100, false, false, 0],
+  [0, 100, false, true, 12], [0, 100, true, true, 0],
+  [7, 100, false, true, 11, 0], [40, 100, false, true, 7],
+  [7, 100, false, true, 0, 79, true],
+]) {
+  test(`#3798 refill ${start} to ${end}, restart ${restarted}, reduced motion ${reduceMotion}, weekly ${weekly}%, preview ${preview}`, async ({ page }, testInfo) => {
+    const theme = start ? 'day' : 'night';
+    const { receive } = await open(page, theme, { appearance: { ...appearance, theme, reduceMotion } });
+    const data = readings();
+    const [windowReading, week] = data.projection.rows[0].accounts[0].windows;
+    windowReading.remainingPercent = start;
+    week.remainingPercent = weekly;
+    const show = async () => expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
+    await show();
+    await page.locator('[data-role=te-subscription]').first().press('Enter');
+    const bar = page.locator('[data-reading$=":five"] .te-bar');
+    const dot = page.locator('.te-dot');
+    const oldCells = Math.round(start * 12 / 100);
+    await expect(bar.locator('.lit')).toHaveCount(oldCells);
+    if (preview) {
+      await page.locator('[data-role=te-dial]').press('ArrowLeft');
+      await expect(dot).toHaveAccessibleName(/Preview/);
+    }
+    const effort = await dot.innerHTML();
+    // Hold the actual animations at their start so the frame can be inspected without a wall-clock race.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (this.matches('.te-bar i, .te-dot')) animation.pause();
+        return animation;
+      };
+    });
+    windowReading.remainingPercent = end;
+    if (restarted) windowReading.resetsAt = '2026-11-04T17:00:00Z';
+    await show();
+    const cells = await bar.locator('i').evaluateAll(nodes => nodes.flatMap((node, index) =>
+      node.getAnimations().map(animation => [index, animation.effect.getTiming().delay])));
+    expect(cells).toEqual(Array.from({ length: count }, (_, index) => [oldCells + index, index * 30]));
+    if (weekly === 0) {
+      await expect(page.locator('[data-reading$=":week"]')).toHaveAttribute('data-remaining', '0');
+      await expect(bar.locator('.lit')).toHaveCount(12);
+      await expect(dot).toHaveAccessibleName(/Alpha M$/);
+    }
+    if (!count || end !== 100 || weekly === 0) {
+      expect(await dot.innerHTML()).toBe(effort);
+      if (preview) {
+        await page.keyboard.press('Escape');
+        await show();
+        await expect(dot).toHaveAccessibleName(/Alpha M$/);
+        expect(await bar.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0);
+      }
+      return;
+    }
+    await expect(dot).toHaveAccessibleName('100 FULL');
+    await expect(dot.locator('text')).toHaveText(['Codex', 'FULL']);
+    expect(await dot.locator('text').evaluateAll(nodes => nodes.map(node => [
+      node.getAttribute('x'), node.getAttribute('y'), getComputedStyle(node).fontSize,
+    ]))).toEqual([['5', '13', '10px'], ['5', '56', '10px']]);
+    await expect(dot.locator('.star, .slot, rect.on')).toHaveCount(0);
+    await expect(dot.locator('svg')).toHaveAttribute('viewBox', '0 0 68 80');
+    await expect(dot.locator('text.name')).toHaveCSS('font-weight', '500');
+    await expect(dot.locator('text').last()).toHaveCSS('font-weight', '700');
+    await expect(dot.locator('text').last()).toHaveCSS('font-family', 'monospace');
+    await expect(dot.locator('text.name')).toHaveCSS('fill', 'rgb(240, 240, 236)');
+    await expect(dot.locator('text').last()).toHaveCSS('fill', 'rgb(240, 240, 236)');
+    await expect(dot.locator('circle.on').first()).toHaveCSS('fill', 'rgb(240, 240, 236)');
+    await expect(dot.locator('circle.off').first()).toHaveCSS('fill', 'rgb(30, 30, 29)');
+    await expect(dot.locator('circle.on').first()).toHaveAttribute('r', '1.33');
+    await expect(dot.locator('circle.off').first()).toHaveAttribute('r', '0.86');
+    await dot.screenshot({ path: testInfo.outputPath(`refill-${theme}.png`) });
+    const readGlyphs = () => dot.locator('circle').evaluateAll(circles => {
+      const rows = Array.from({ length: 3 }, () => Array(7).fill(''));
+      for (const circle of circles) {
+        const col = Math.round((circle.cx.baseVal.value - 5.2) / 3.6);
+        const row = Math.round((circle.cy.baseVal.value - 21) / 3.6);
+        if (col % 6 !== 5) rows[Math.floor(col / 6)][row] += circle.classList.contains('on') ? '#' : '.';
+      }
+      return rows.map(lines => lines.join(' '));
+    });
+    const zero = '.###. #...# #..## #.#.# ##..# #...# .###.';
+    expect(await readGlyphs()).toEqual(['..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.', zero, zero]);
+    data.details.recentSessions[0].effort = 'low';
+    await show();
+    await expect(dot.locator('text')).toHaveText(['Codex', 'FULL']);
+    const durations = await dot.evaluate(node => {
+      const animations = node.getAnimations();
+      animations.forEach(animation => animation.finish());
+      return animations.map(animation => animation.effect.getTiming().duration);
+    });
+    expect(durations).toEqual([1000]);
+    await expect(dot).toHaveAccessibleName(/Alpha L$/);
+    await expect(dot.locator('rect.on')).toHaveCount(1);
+    expect((await readGlyphs())[0]).toBe('#.... #.... #.... #.... #.... #.... #####');
+  });
+}
+
 test('TE-INT-018 rolls in both directions and replaces on context changes', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: false } });
   const data = readings();

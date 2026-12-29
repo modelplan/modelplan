@@ -200,7 +200,7 @@ The closed set of codes, with the state and next-step action each one gives:
 | runtime_missing | needs_action | install_runtime |
 | update_required | needs_action | update_cli |
 | key_missing, tool_not_found, not_found, catalogue_retired, http_401, unsupported_login | needs_action | open_settings_consent |
-| saved_key_refused | needs_action (the provider refused the GLM key the user saved in Settings and no other allowed source can be read; "The saved key no longer works", replace or remove it; a detected key keeps http_401, #2986) | open_settings_consent |
+| saved_key_refused | needs_action (the provider refused the GLM key the user saved in Settings and no other allowed source can be read; "Key no longer works", replace or remove it; a detected key keeps http_401, #2986) | open_settings_consent |
 | region_refused | needs_action (the configured address is a third-party relay; nothing to retry) | none |
 | no_plan | needs_action (z.ai's quota service answered that this key has no Coding Plan: a state, not a server error; nothing to retry) | none |
 | codex_custom_provider | needs_action (Codex uses Amazon Bedrock or another custom model provider, read-only from its `config.toml`; there are no ChatGPT plan limits, D232) | none |
@@ -213,7 +213,8 @@ The closed set of codes, with the state and next-step action each one gives:
 | cleanup_pending | off (Settings surface only) | open_settings_consent |
 | never_read | off (row 5a; automatic reading is paused, the user's own refresh still reads; `reason.lastCause` (lastCauseV1) and the sentence name the last failed read, and the sentence asks "No subscription any more?" only for other, closed, rpc_error, http_403, parse_error, no_usage_windows or no failed read) | refresh |
 | file_linked | needs_action (the sign-in or settings file is reached through a link and is refused; retrying cannot change that) | open_settings_consent |
-| file_missing, file_unreadable, parse_error, schema_changed, http_403, http_429, http_5xx, network, timeout, rpc_error, closed | failed (row 6, when there is no value; with a retained value the row is stale and the code lives in `lastFailure`) | refresh |
+| parse_error | failed (row 6, check for updates) | update_cli |
+| file_missing, file_unreadable, schema_changed, http_403, http_429, http_5xx, network, timeout, rpc_error, closed | failed (row 6, when there is no value; with a retained value the row is stale and the code lives in `lastFailure`) | refresh (Kiro schema_changed uses update_cli) |
 | other | failed | refresh |
 
 `policy_pending` intentionally disables an unapproved read path independently of saved user consent. It vetoes retained values, offers no retry or refresh, and Settings explains that the scope is awaiting approval. It is not a reader failure.

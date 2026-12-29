@@ -228,7 +228,25 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
+  if (['date-reset-today', 'date-reset-tomorrow', 'date-reset-today-quiet', 'date-reset-today-30d'].includes(scenario)) {
+    // #4142: 10:00 local. The announced day runs from 16:00 to 16:00 across local midnight.
+    const quiet = scenario === 'date-reset-today-quiet';
+    const start = scenario === 'date-reset-tomorrow' ? 6 * 60 : -18 * 60;
+    const reset = {
+      ...resetEvent('announced', at(start)), publishedAt: at(-5), expiresAt: at(3 * 1440),
+      schedule: { precision: 'date', from: at(start), through: at(start + 1440) },
+    };
+    const plans = [sub('codex', { observed: at(-2), windows: [win('week', { left: 40, reset: at(3 * 1440) })] })];
+    if (!quiet) plans.push(sub('claude', { observed: at(-2), windows: [win('week', { left: 0, reset: at(2 * 1440) })] }));
+    const forecasts = quiet ? {} : { codex: { week: at(360) } };
+    const quota = scene(plans, { now: clock, resetEvents: [reset], forecasts }).data;
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.forecasts = quota.details.forecasts;
+    data.details.resetEvents = quota.details.resetEvents;
+    data.details.subscriptions = [];
+    withoutLedger(data);
+  } else if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
     // The wire reports 300 of 300 requests used as zero remaining, with full indicating paid extra use.
     const paid = scenario !== '30d-overage-off';
     const announced = scenario === '30d-announced-monthly';
@@ -331,7 +349,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.subscriptions[0].accounts[0].account = structuredClone(account);
     if (scenario === 'alerts-unread') data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id,
       subscriptionRef: ref, windowId: weekly.id, severity: 'critical', expiresAt: weekly.validUntil });
-  } else if (scenario === 'deck') {
+  } else if (['deck', 'share-no-record', 'share-local-count', 'share-unassigned'].includes(scenario)) {
     // Every Deck page has data: four subscriptions, one session each, and two published models in use.
     const tools = data.projection.rows.map(tool => ({ source: tool.id, subscriptionRef: tool.accounts[0].subscriptionRef }));
     today.sessions = tools.map(({ source, subscriptionRef }, index) => ({ ...makeSession(index, subscriptionRef), source,
@@ -356,6 +374,45 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
+    if (scenario !== 'deck') {
+      // #3775: two equal readings. The third subscription has no record, a local count, or a measured zero with unassigned history.
+      const { history } = data;
+      const third = tools[2];
+      data.projection.rows.length = data.subscriptions.length = 3;
+      // Two quota windows leave room for both usage rows in the four-slot list.
+      const account = data.projection.rows[0].accounts[0];
+      account.windows = account.windows.slice(0, 2);
+      data.subscriptions[0].accounts[0].account.windows = account.windows;
+      history.sources = tools.slice(0, 3).map(tool => tool.source);
+      history.cost.models = { today: [], recent7d: [], recent30d: [] };
+      history.cost.hourly = history.cost.daily = [];
+      history.subscriptions = history.subscriptions.slice(0, 2);
+      today.sessions = today.sessions.slice(0, 2);
+      today.sessionCount = 2;
+      const measured = { state: 'measured', tokens: 500, unit: 'total' };
+      today.tokens = tokens(2 * measured.tokens);
+      Object.assign(today.projects[0], { sessions: 2, tokens: today.tokens, sources: history.sources.slice(0, 2),
+        subscriptionRefs: tools.slice(0, 2).map(tool => tool.subscriptionRef) });
+      for (const session of today.sessions) session.tokens = tokens(measured.tokens);
+      data.details.recentSessions = data.details.recentSessions.slice(0, 1);
+      data.details.recentSessions[0].totalTokens = measured.tokens;
+      for (const entry of history.subscriptions) entry.usage = { today: measured, recent7d: measured, recent30d: measured };
+      if (scenario === 'share-local-count') {
+        history.localCounts = [countSource(countOnlyTools[1], third.subscriptionRef)];
+      } else if (scenario === 'share-unassigned') {
+        const zero = { ...measured, tokens: 0 };
+        history.subscriptions.push({ subscriptionRef: third.subscriptionRef, sources: [],
+          usage: { today: zero, recent7d: zero, recent30d: zero } });
+        today.bindings = today.sessions.map(({ source, subscriptionRef, tokens }) =>
+          ({ source, subscriptionRef, tokens, state: 'bound', sessions: 1, pricedTokens: 0, costUsd: null }));
+        const unassigned = tokens(4000);
+        today.bindings.push({ source: third.source, subscriptionRef: null, state: 'unbound', reason: 'imported_without_session',
+          sessions: 0, tokens: unassigned, pricedTokens: 0, costUsd: null });
+        today.tokens = tokens(today.tokens.total + unassigned.total);
+      }
+      today.projects[0].share = today.projects[0].tokens.total / today.tokens.total;
+      for (const session of today.sessions) session.share = session.tokens.total / today.tokens.total;
+    }
   } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed'].includes(scenario)) {
     const used = scenario === 'models-nine' ? 9 : 5;
@@ -489,7 +546,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.effortComparisons = { publicationId: data.details.publication.publicationId,
       today: scopes, recent7d: scopes, recent30d: scopes, ladders: [], fallbackLadders: catalog.map(fallbackLadder),
       truncated: false };
-  } else if (scenario === 'models-mixed') {
+  } else if (scenario === 'models-mixed' || scenario === 'models-two-accounts') {
     // #3270: one tool's local history is read and the other's waits for permission. Each tool reports its own models.
     const [read, waiting] = data.projection.rows;
     data.projection.rows = [read, waiting];
@@ -518,6 +575,20 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (300 + index).toString(16).padStart(16, '0'), subscriptionRef: readRef, source: read.id,
       model: entry.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10 - index), totalTokens: (2 - index) * 1000,
     }));
+    if (scenario === 'models-two-accounts') {
+      // Keep the same comparison, but give the second account of the read tool its own model and no history.
+      const other = { ...structuredClone(read.accounts[0]), subscriptionRef: waitingRef, accountLocator: 'fedcba9876543210' };
+      read.accounts.push(other);
+      data.projection.rows = [read];
+      data.subscriptions[1].accounts = [{ tool: read.id, account: structuredClone(other) }];
+      data.history.providerHistory = [{ tool: read.id, availability: 'ok' }];
+      data.history.subscriptions[0].sources[0].bindingBasis = 'session-binding';
+      const [used, , , idle, unknown] = catalog;
+      data.details.publication.models = data.details.publishedModels = [used, idle, unknown];
+      data.details.subscriptions[0].reportedModels = [used.id, idle.id];
+      data.details.subscriptions[1].reportedModels = [unknown.id];
+      data.details.recentSessions = data.details.recentSessions.slice(0, 1);
+    }
     withEffortComparisons(data);
   } else if (scenario === 'deck-waiting') {
     // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).

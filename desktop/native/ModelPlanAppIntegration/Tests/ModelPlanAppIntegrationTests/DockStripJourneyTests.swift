@@ -115,7 +115,9 @@ private actor DockStripEngine: EngineClient {
         rows.removeAll { $0["id"] as? String == "zai" }
         var row = rows[0]
         row["id"] = "zai"; row["order"] = 2; row["name"] = ["en": "Synthetic Gamma", "zh": "合成丙"]; row["vendorKey"] = "zai"
-        row["state"] = state; row["reason"] = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]]
+        // The strip marks a cell by the engine's class, so the reason carries it as the engine sends it.
+        let said = CauseWords.of("zai").first { $0.code == code }!
+        row["state"] = state; row["reason"] = ["code": code, "class": said.class, "text": ["en": said.text.en, "zh": said.text.zh]]
         row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
         row["accounts"] = [["route": "unknown", "plan": ["id": "unknown"], "beta": false, "valueState": "none",
                             "windows": [[String: Any]]()]]
