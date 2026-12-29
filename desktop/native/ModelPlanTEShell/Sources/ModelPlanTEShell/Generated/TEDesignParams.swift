@@ -191,6 +191,24 @@ public enum TEDesignParams {
     public static let whiteFar: [Double] = [255, 255, 245, 0.35, 2.5, 2, 0, 0, 0.45, 0.39, 0.32, 0.26, 0.14, 0.06, 0.02, 0]
     public static let whiteNear: [Double] = [255, 255, 250, 0.95, 2, 0.75, 0, 0, 0.67, 0.43, 0.2, 0.07, 0, 0, 0, 0]
     public static let disabledOpacity: Double = 0.3
+    public static let keyAxis: Double = 68.5
+    public static let dotY: Double = 7.5
+    public static let barEdges: [Double] = [8, 19, 21, 32]
+    public enum ModelsBreath {
+      public static let periodMs: Double = 2400
+      public static let cycles: Double = 3
+      public static let peak: Double = 0.55
+    }
+    public static let keyLens: [Double] = [1.87, 1.5, 0.39, 0.6]
+    public static let silverSeat: [Double] = [54, 54, 54, 0.39]
+    public static let seatFalloff: [Double] = [0.51, 0.78, 1.56, 0.84]
+    public static let orangeCore: [Double] = [0.1, 0.16, 1.6, 1]
+    public static let orangeRamp: [Double] = [255, 244, 236, 0.22, 255, 154, 124, 0.46, 232, 99, 76, 0.78, 201, 80, 60, 1]
+    public static let barGroove: [Double] = [1.24, 0.64, 0.72, 1.13]
+    public static let barShade: [Double] = [0.092, 0.155, 0.46, 0.35]
+    public static let dotGroove: [Double] = [1.5, 0.94, 0.71, 1.1]
+    public static let dotShade: [Double] = [0.115, 0.44, 0.29, 0.3]
+    public static let dotSlope: [Double] = [1.4, 2.8, 0, 0]
     public enum Silver {
       public static let grey: [Double] = [163, 164, 166, 0, 151, 152, 154, 0.7, 151, 152, 154, 1, 0.5, 0.6, 1, 0.55, 0, 0, 0, 0.5, 0.5, 0.35, 0, 0]
       public static let dark: [Double] = [42, 42, 44, 0, 11, 11, 12, 0.7, 11, 11, 12, 1, 0.5, 0.6, 1, 0.8, 0, 0, 0, 0.5, 0.5, 0.1, 0.15, 0]

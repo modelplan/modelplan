@@ -1,10 +1,107 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import Metal
+import ModelPlanShellInterface
 import XCTest
 @testable import ModelPlanTEShell
 
 final class TEShellDynamicRenderTests: XCTestCase {
+  func testPageAndModelLampUniformsUseKeyCoordinatesAndOneSplitSlot() throws {
+    let layout = try deck()
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    let ids = ["key-page-quota-lamp", "key-page-models-lamp", "key-model-1-lamp", "key-model-2-lamp"]
+    animator.setHardwareLamps(ids.map { HardwareLamp(partId: $0, state: $0 == ids[1] ? .orange : .off) },
+                              disabled: ["key-model-1"], blank: ["key-model-2"])
+    clock.advance(1200)
+    let frame = try XCTUnwrap(animator.nextFrame())
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let overlay = TEShellDynamicUniforms(scene: scene, frame: frame, layout: layout, dpr: 2).overlay
+      XCTAssertEqual(overlay[0], 3)
+      XCTAssertEqual(Array(overlay[8..<13]), [88.5, 420, 1.5, 2, 0])
+      XCTAssertEqual(Array(overlay[16..<21]), [340.5, 420, 0.55, 5, 1])
+      XCTAssertEqual(Array(overlay[24..<29]), [88.5, 475.5, 1.5, 3, 0])
+      XCTAssertEqual(overlay[31], 0.30)
+    }
+  }
+
+  func testMetalSingleBarAndRoundKeysUseTheCapForOffAndDisabledInk() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    let ids = ["key-page-quota-lamp", "key-model-1-lamp", "key-sub-1-lamp"]
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let animator = TEShellAnimator(clock: TEManualClock())
+      animator.reduceMotion = true
+      let cap = try renderer.render(scene)
+      animator.setHardwareLamps(ids.map { HardwareLamp(partId: $0, state: .off) }, disabled: [])
+      let off = try renderer.render(scene, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+      let lamps = ids.map { HardwareLamp(partId: $0, state: .orange) }
+      animator.setHardwareLamps(lamps, disabled: [])
+      let lit = try renderer.render(scene, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+      animator.setHardwareLamps(lamps, disabled: ["key-model-1"])
+      let disabled = try renderer.render(scene, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+      func red(_ image: TEShellImage, _ y: Int) -> Double {
+        Double(image.pixel(128 + 176, 128 + y).r)
+      }
+      for y in [860, 880, 900, 951, 215] {
+        XCTAssertLessThan(red(off, y), red(cap, y))
+        XCTAssertEqual(red(lit, y), 255)
+      }
+      XCTAssertEqual(red(disabled, 951), 0.7 * red(cap, 951) + 0.3 * red(lit, 951), accuracy: 1)
+      XCTAssertEqual(red(off, 852), red(cap, 852), "above the single bar")
+      XCTAssertEqual(red(off, 906), red(cap, 906), "below the single bar")
+    }
+  }
+
+  func testMetalModelsBarCrossFadesTheGrooveAtPeakAndAtTheCycleBoundary() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      let clock = TEManualClock()
+      let animator = TEShellAnimator(clock: clock)
+      let lamps = ["key-page-models-lamp": TEShellAnimator.LampColor.orange]
+      func draw() throws -> TEShellImage {
+        try renderer.render(scene, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+      }
+      animator.setLamps(lamps)
+      let start = try draw()
+      clock.advance(1200)
+      let peak = try draw()
+      clock.advance(1200 - 1000.0 / 60)
+      let before = try draw()
+      clock.advance(1000.0 / 60)
+      let boundary = try draw()
+      clock.advance(1000.0 / 60)
+      let after = try draw()
+      animator.setLamps(lamps, models3D: true)
+      let full = try draw()
+      // The device pixel just left of the axis samples the pale core at DPR 2.
+      func sample(_ image: TEShellImage, _ y: Int) -> [Int] {
+        let p = image.pixel(128 + 681 - 1, 128 + 2 * (420 + y))
+        return [Int(p.r), Int(p.g), Int(p.b)]
+      }
+      XCTAssertEqual(sample(start, 13), [255, 244, 236])
+      XCTAssertEqual(sample(peak, 13), sample(start, 13))
+      XCTAssertEqual(sample(full, 26), sample(start, 13))
+      XCTAssertNotEqual(sample(full, 20), sample(full, 26), "two-point break")
+      for y in 22...31 {
+        let off = sample(start, y), on = sample(full, y)
+        XCTAssertEqual(sample(boundary, y), off)
+        for channel in 0..<3 {
+          let expected = Double(off[channel]) * 0.45 + Double(on[channel]) * 0.55
+          XCTAssertEqual(Double(sample(peak, y)[channel]), expected, accuracy: 1)
+          XCTAssertLessThanOrEqual(abs(sample(before, y)[channel] - off[channel]), 1)
+          XCTAssertLessThanOrEqual(abs(sample(after, y)[channel] - off[channel]), 1)
+        }
+      }
+    }
+  }
+
   func testIdleDeckKeepsTheNeedleAtNoonWithoutATier() throws {
     let layout = try deck()
     for theme in TEShellScene.themes {

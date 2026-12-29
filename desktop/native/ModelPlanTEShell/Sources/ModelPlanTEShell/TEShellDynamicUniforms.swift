@@ -13,7 +13,10 @@ struct TEShellDynamicUniforms {
     let tierGeometry = I.tierLitGeometry + I.tierShadeRadii + I.tierShadeCoverage
     let pointer = TEDesignParams.DeckPrint.white + [0.0]
     let tierFinish = I.tierSilverOff + I.tierBlackOff + I.tierEdges + pointer
-    return (glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish).map(Float.init)
+    let lenses = I.barEdges + I.keyLens + I.silverSeat + I.seatFalloff + I.orangeCore + I.orangeRamp
+    let grooves = I.barGroove + I.barShade + I.dotGroove + I.dotShade + I.dotSlope
+    let existing = glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish
+    return (existing + lenses + grooves).map(Float.init)
   }()
 
 
@@ -102,15 +105,22 @@ struct TEShellDynamicUniforms {
       } else if parent.hasPrefix("key-sub-") {
         style = 1
       } else if parent.hasPrefix("key-page-") {
-        style = 2
+        style = parent == "key-page-models" ? 5 : 2
       } else {
         style = parent.hasPrefix("key-model-") ? 3 : 0
       }
       let opacity = frame.disabledLampParents.contains(parent) || frame.disabledLampParents.contains(part.id)
         ? TEDesignParams.LampInk.disabledOpacity : 1
       let start = 8 + index * 8
+      // Page lamps use the key top as their origin. The split bar carries its lower level in place of a radius.
+      var x = rect.x + rect.w / 2, y = rect.y + rect.h / 2, radius = min(rect.w, rect.h) / 2
+      if let key = byID[parent]?.rect, style != 4 {
+        x = key.x + TEDesignParams.LampInk.keyAxis
+        y = key.y + (style == 2 || style == 5 ? 0 : TEDesignParams.LampInk.dotY)
+        if style == 5 { radius = frame.modelsLower }
+      }
       overlay.replaceSubrange(start..<start+8, with: [
-        Float(rect.x + rect.w / 2), Float(rect.y + rect.h / 2), Float(min(rect.w, rect.h) / 2), style,
+        Float(x), Float(y), Float(radius), style,
         Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity * (lamp?.opacity ?? 1)),
       ])
     }

@@ -156,8 +156,10 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       ticker = nil
       return
     }
-    // Breathing alone redraws at the widget lamp's 30 fps.
-    let interval = transitioning ? 1.0 / 60 : 1.0 / 30
+    // The Models bar follows the display cadence. Running status lamps alone use the widget's 30 fps.
+    let interval = breathing && animator.isModelsBreathing
+      ? 1.0 / Double(max(1, preferredFramesPerSecond))
+      : (transitioning ? 1.0 / 60 : 1.0 / 30)
     guard ticker == nil || tickerInterval != interval else { return }
     ticker?.invalidate()
     tickerInterval = interval
