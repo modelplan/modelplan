@@ -33,7 +33,9 @@ import ModelPlanWire
                     }
                 }
                 XCTAssertFalse(visible.isNull, name)
-                XCTAssertGreaterThanOrEqual(max(visible.width, visible.height) / CGFloat(max(image.width, image.height)), 0.92, name)
+                // The raster is only as large as the mark on a 1x display: one edge pixel on either side may round away.
+                XCTAssertGreaterThanOrEqual((max(visible.width, visible.height) + 2) / CGFloat(max(image.width, image.height)), 0.92,
+                                            "\(name): the glyph fills the mark (no file clear space)")
                 XCTAssertNotNil(ProviderMarks.vendorKey(name).flatMap { glyphs[$0] }, "\(name): an unbound row would draw letters")
             }
             XCTAssertNil(glyphs["acme"])
