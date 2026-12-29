@@ -74,7 +74,7 @@ import ModelPlanWire
             let started = ProcessInfo.processInfo.systemUptime
             ignition.highlight(true)
             try await Task.sleep(for: .milliseconds(half))
-            let opens = console.opens.count, closes = console.closes, pose = dock.ignitionPoseForChecks.pose
+            let opens = console.opens.count, closes = console.closes, pose = dock.ignitionPoseForChecks
             try await Task.sleep(for: .milliseconds(half))
             ignition.highlight(false)
             XCTAssertTrue(ignition.sendAction(ignition.action, to: ignition.target), "The ignition's press reaches its target")

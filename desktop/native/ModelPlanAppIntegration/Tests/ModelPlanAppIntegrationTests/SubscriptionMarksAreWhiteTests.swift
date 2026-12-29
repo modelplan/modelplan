@@ -61,59 +61,6 @@ import ModelPlanOfficialDock
         XCTAssertGreaterThan(Double(covered) / Double(xiaomi.width * xiaomi.height), 0.6, "a silhouette is still drawn from its alpha")
     }
 
-    func testSubscriptionRingShowsVendorColoursAndOpenCodeKeepsItsCutout() throws {
-        let now = Date(timeIntervalSince1970: 1_792_506_300)
-        let artwork = try T2BundledArtwork.records().mapValues { DockResourceFile(path: $0.path, sha256: $0.sha256, bytes: $0.bytes) }
-        let official = try DockArtworkStore(root: T2BundledArtwork.rootURL(), manifest: .init(files: artwork))
-        let manifest = try JSONDecoder().decode(DockResourceManifest.self, from: DockThirdPartyResources.manifestData(zaiMarkEnabled: false))
-        let renderer = DockInstrumentRenderer(resources: official, supplementalResources: try DockArtworkStore(root: DockThirdPartyResources.rootURL(), manifest: manifest))
-        let geometry = try T2Geometry.make(subscriptions: [.init(id: "sub")], input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26)))
-        let cases: [(vendor: String?, name: String, expectsColour: Bool)] = [
-            ("antigravity", "Antigravity", true),
-            ("claude", "Claude Code", true),
-            ("kimi", "Kimi Code", true),
-            ("opencode", "OpenCode Go", false),
-            (nil, "Synthetic Tool", false),
-        ]
-        for (vendor, name, expectsColour) in cases {
-            var input = DockInstrumentInput(id: "sub", name: name, windows: [])
-            input.vendorResourceKey = vendor
-            let reading = try DockInstrumentProjection.evaluate(input, now: now)
-            let skin = try T2DockSkin.make(geometry: geometry, rows: [reading], showsPercentages: true)
-            let station = try XCTUnwrap(skin.stations.first { $0.subscriptionID == "sub" })
-            var bare = skin
-            for i in bare.stations.indices {
-                bare.stations[i].glyphs = [:]
-                bare.stations[i].fallbackVendorName = false
-            }
-            let marked = try renderer.render(skin: skin, readings: ["sub": reading], scale: 2)
-            let plain = try renderer.render(skin: bare, readings: ["sub": reading], scale: 2)
-            if vendor == nil {
-                XCTAssertTrue(marked.metrics.contains { $0.text == DockVendorFallback.mark(name) })
-            }
-            let a = try pixels(marked.image), b = try pixels(plain.image)
-            XCTAssertEqual(a.count, b.count)
-            let changed = stride(from: 0, to: min(a.count, b.count), by: 4).filter { a[$0..<($0 + 3)] != b[$0..<($0 + 3)] }
-            XCTAssertFalse(changed.isEmpty, "\(name) draws nothing at the ring's centre")
-            if expectsColour {
-                XCTAssertTrue(changed.contains { at in
-                    let deltas = (0..<3).map { Int(a[at + $0]) - Int(b[at + $0]) }
-                    return deltas.max()! - deltas.min()! > 16
-                }, "\(name) should retain its brand colours")
-            }
-            if vendor == "opencode" {
-                XCTAssertEqual(station.glyphs["opencode"], "logo-opencode-outline")
-                let width = marked.image.width
-                let columns = changed.map { ($0 / 4) % width }
-                let rows = changed.map { ($0 / 4) / width }
-                let x = (try XCTUnwrap(columns.min()) + XCTUnwrap(columns.max())) / 2
-                let y = (try XCTUnwrap(rows.min()) + XCTUnwrap(rows.max())) / 2
-                let centre = (y * width + x) * 4
-                XCTAssertEqual(a[centre..<(centre + 4)], b[centre..<(centre + 4)], "The mark leaves the ring centre transparent")
-            }
-        }
-    }
-
     /// macrev2-1348-2: a card whose subscription has no vendor mark shows the ring's monogram, white, in the standard mark box.
     func testEverySubscriptionCardShowsTheRingsWhiteMonogramWhenThereIsNoMark() throws {
         for name in ["Synthetic Tool", "Grok · 2", "智谱清言"] {

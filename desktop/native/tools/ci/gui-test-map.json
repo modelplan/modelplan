@@ -94,13 +94,15 @@
           "DockExtraWindowLabelTests",
           "DockWidgetStripJourneyTests",
           "HostVerifiedWindowAdapterTests",
+          "ProviderMarkSurfacesTests",
           "QuotaWidgetCardPrototypeTests",
           "ResourceDockBridgeTests",
           "RingCardHostTimingTests",
           "RingCardTimingTests",
           "SurfaceRecoveryTests",
           "TEWidgetCardWordsTests",
-          "WP15WidgetRingCardGUITests"
+          "WP15WidgetRingCardGUITests",
+          "ZaiMarkSwitchTests"
         ]
       }
     },
@@ -129,7 +131,6 @@
           "DockWidgetStripJourneyTests",
           "EngineLifecycleNormalEntryTests",
           "G1CardThemeAndGlowTests",
-          "G3161ResourceRingRefreshTests",
           "HostCardPlacementTests",
           "HostDeadlineDriverTests",
           "P1ExactPlacementTests",
@@ -219,7 +220,6 @@
           "FirstRunLaunchJourneyTests",
           "G1CardThemeAndGlowTests",
           "G1SettingsJourneys",
-          "G3161ResourceRingRefreshTests",
           "G345SettingsToolRowsJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
           "G3SubscriptionsLayoutTests",
@@ -303,7 +303,6 @@
           "FirstRunWindowTests",
           "G1CardThemeAndGlowTests",
           "G1SettingsJourneys",
-          "G3161ResourceRingRefreshTests",
           "G345SettingsToolRowsJourneyTests",
           "G369LoginNotInApplicationsJourneyTests",
           "G3SettingsRowMeasurementTests",
