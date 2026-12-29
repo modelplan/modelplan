@@ -180,7 +180,6 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'endFailedPreview': if(!keys(['atUnixMs'])||!timestamp(m.atUnixMs)) return no('endFailedPreview.fields'); break;
     case 'consentReview': if(!keys(['tool'])||!identity(m.tool)) return no('consentReview.fields'); break;
-    case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
     case 'display': {
       if(!keys(['data']))return no('display.keys');
       if(quarantined?.(m.data))return no('display.quarantined');
