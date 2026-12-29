@@ -142,7 +142,7 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	if definition.Class == consent.Credential && reader.Managed != nil {
 		_, plan.Admitted = readerAllowed(p, definition.Tool)
 	} else {
-		selections, err := SelectionsWithAdmission(p, admission)
+		selections, err := selectionsForProvider(p, admission, definition.Tool)
 		if err != nil {
 			return plan, err
 		}

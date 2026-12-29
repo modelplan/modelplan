@@ -5,6 +5,7 @@ import ModelPlanEngineStore
 import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
+import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
@@ -144,9 +145,14 @@ struct JourneyFigures {
     }
 
     /// The official bundle that `npm run build:official` wrote.
-    static func officialBundle() throws -> VerifiedCockpitBundle {
+    static func officialBundle(skipIfMissing: Bool = false) throws -> VerifiedCockpitBundle {
         let root = repository.appendingPathComponent("desktop/cockpit/.tmp/official")
-        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        let manifest: Data
+        do {
+            manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
+        } catch let error as CocoaError where skipIfMissing && error.code == .fileReadNoSuchFile {
+            throw XCTSkip("Missing desktop/cockpit/.tmp/official/bundle-manifest.json. Run npm run build:official --prefix desktop/cockpit")
+        }
         return try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
     }
 

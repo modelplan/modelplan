@@ -25,6 +25,7 @@ on:
       - cli/internal/swiftwire/**
       - schema/app-cli/app-server.json
       - schema/app-cli/captures/**
+      - schema/app-cli/surfaces/**
       - clients/swift/ModelPlanWire/**
       - .github/workflows/u4-swift-wire.yml
 permissions:
@@ -55,7 +56,7 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
           EVENT: ${{ github.event_name }}
-          QUEUE_PATHS: ^(cli/internal/appserver/wire/.*$|cli/internal/appserver/wireschema/.*$|cli/internal/rows/.*$|cli/internal/resetevents/.*$|cli/internal/swiftwire/.*$|schema/app-cli/app-server\.json$|schema/app-cli/captures/.*$|clients/swift/ModelPlanWire/.*$|\.github/workflows/u4-swift-wire\.yml$)
+          QUEUE_PATHS: ^(cli/internal/appserver/wire/.*$|cli/internal/appserver/wireschema/.*$|cli/internal/rows/.*$|cli/internal/resetevents/.*$|cli/internal/swiftwire/.*$|schema/app-cli/app-server\.json$|schema/app-cli/captures/.*$|schema/app-cli/surfaces/.*$|clients/swift/ModelPlanWire/.*$|\.github/workflows/u4-swift-wire\.yml$)
         run: |
           set -eu
           full_ci=$(node "$GITHUB_WORKSPACE/scripts/ci-ok/producer-scope.mjs")
@@ -127,7 +128,7 @@ jobs:
     uses: ./.github/workflows/mac-tail.yml
     with:
       workflow: .github/workflows/u4-swift-wire.yml
-      paths: ^(cli/internal/appserver/wire/.*$|cli/internal/appserver/wireschema/.*$|cli/internal/rows/.*$|cli/internal/resetevents/.*$|cli/internal/swiftwire/.*$|schema/app-cli/app-server\.json$|schema/app-cli/captures/.*$|clients/swift/ModelPlanWire/.*$|\.github/workflows/u4-swift-wire\.yml$)
+      paths: ^(cli/internal/appserver/wire/.*$|cli/internal/appserver/wireschema/.*$|cli/internal/rows/.*$|cli/internal/resetevents/.*$|cli/internal/swiftwire/.*$|schema/app-cli/app-server\.json$|schema/app-cli/captures/.*$|schema/app-cli/surfaces/.*$|clients/swift/ModelPlanWire/.*$|\.github/workflows/u4-swift-wire\.yml$)
 
   swift-decoder:
     needs: [queue-scope, mac-tail]

@@ -460,7 +460,11 @@ func (s *RefreshScheduler) replanQueued(admission consent.Admission, ticket logi
 
 func stampOfFence(f consent.Fence) Stamp { return Stamp{Epoch: f.StoreEpoch, Generation: f.Generation} }
 func (s *RefreshScheduler) paths(admission consent.Admission, ticket logindex.Ticket) quota.Paths {
-	return s.safePaths(withTicket(s.config.Paths(admission), ticket))
+	p := s.safePaths(withTicket(s.config.Paths(admission), ticket))
+	if excluded, _ := s.exclusions(); len(excluded) != 0 && p.ProjectionHidden == nil {
+		p.ProjectionHidden = s.HiddenMember
+	}
+	return p
 }
 
 // capture takes the withdrawal ticket, then the admission: both fall on the same side of any

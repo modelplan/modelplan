@@ -147,12 +147,14 @@ func cx(s float64, kind, payload string) string {
 
 func TestCodexTierBetweenContextAndUsage(t *testing.T) {
 	p := newCodex()
+	cost := newAccountingParser("codex", "f")
 	for _, line := range []string{
 		cx(0, "event_msg", `{"type":"task_started"}`),
 		cx(1, "turn_context", `{"model":"gpt-6-sol","effort":"high"}`),
 		cx(2, "event_msg", `{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}`),
 		cx(3, "event_msg", `{"type":"thread_settings_applied","thread_settings":{}}`),
-		cx(4, "token_usage_record", `{"usage":{"output_tokens":100}}`),
+		cx(4, "token_usage_record", `{"response_id":"r","usage":{"output_tokens":100}}`),
+		cx(4, "event_msg", `{"type":"token_count","info":{"last_token_usage":{"output_tokens":100}}}`),
 		cx(5, "event_msg", `{"type":"thread_settings_applied","thread_settings":{"service_tier":"default"}}`),
 		cx(6, "event_msg", `{"type":"task_complete"}`),
 		cx(7, "event_msg", `{"type":"task_started"}`),
@@ -161,11 +163,20 @@ func TestCodexTierBetweenContextAndUsage(t *testing.T) {
 		cx(10, "event_msg", `{"type":"task_complete"}`),
 	} {
 		p.line(0, 0, []byte(line))
+		cost.line(0, 0, []byte(line))
 	}
 	turns, _ := p.finish()
 	if len(turns) != 2 || turns[0].out != 100 || turns[0].cfg.speed != "fast" ||
 		turns[1].out != 200 || turns[1].cfg.speed != "" {
 		t.Fatalf("want Fast then standard, got %+v", turns)
+	}
+	if len(cost.records) != len(turns) {
+		t.Fatalf("want one cost record per turn, got %+v", cost.records)
+	}
+	for i, turn := range turns {
+		if got, want := cost.records[i].Tier, storedTier(turn.cfg.speed); got != want {
+			t.Errorf("turn %d: cost tier %q, speed tier %q", i, got, want)
+		}
 	}
 }
 
