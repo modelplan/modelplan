@@ -708,6 +708,11 @@ import CryptoKit
                              colour: style.muted, wraps: value.teWrapBasis)
             if value.teWrapBasis { y = max(y, line.frame.maxY + 6) }
         }
+        if let retry = value.rows.first(where: { $0.id == "te.retryAnswer" }) {
+            let line = field(retry.id, retry.value, x: left, baseline: y + 9, width: right - left,
+                             colour: style.muted, wraps: true)
+            y = line.frame.maxY + 6
+        }
         func drawBar(_ row: DockCardRow, main: Bool, baseline: CGFloat) {
             let rect = main ? CGRect(x: left, y: baseline, width: 212, height: 7)
                 : CGRect(x: 82, y: baseline - 6, width: 62, height: 4)

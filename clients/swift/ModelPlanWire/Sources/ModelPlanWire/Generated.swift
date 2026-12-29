@@ -1352,19 +1352,24 @@ public struct RowsQuotaBalance: Codable, Sendable {
 }
 
 public struct RowsQuotaCell: Codable, Sendable {
+    public let `planWindowId`: String?
     public let `windowId`: String?
     public let `scoped`: Bool?
     private enum CodingKeys: String, CodingKey {
+        case `planWindowId`
         case `windowId`
         case `scoped`
     }
-    public init(`windowId`: String? = nil, `scoped`: Bool? = nil) throws {
+    public init(`planWindowId`: String? = nil, `windowId`: String? = nil, `scoped`: Bool? = nil) throws {
+        self.`planWindowId` = `planWindowId`
         self.`windowId` = `windowId`
         self.`scoped` = `scoped`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`planWindowId`), try c.decodeNil(forKey: .`planWindowId`) { throw WireDecodeError.invalidIdentity }
+        self.`planWindowId` = try? c.decodeIfPresent(String.self, forKey: .`planWindowId`)
         if c.contains(.`windowId`), try c.decodeNil(forKey: .`windowId`) { throw WireDecodeError.invalidIdentity }
         self.`windowId` = try? c.decodeIfPresent(String.self, forKey: .`windowId`)
         if c.contains(.`scoped`), try c.decodeNil(forKey: .`scoped`) { throw WireDecodeError.invalidIdentity }
@@ -1374,6 +1379,7 @@ public struct RowsQuotaCell: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`planWindowId`, forKey: .`planWindowId`)
         try c.encodeIfPresent(`windowId`, forKey: .`windowId`)
         try c.encodeIfPresent(`scoped`, forKey: .`scoped`)
     }
@@ -9407,6 +9413,10 @@ public enum WireSurfaceBasis: Codable, Sendable, Equatable {
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
 public struct WireSurfaceCard: Codable, Sendable {
+    public let `conclusion`: RowsText
+    public let `basis`: RowsText
+    public let `menuLine`: RowsText
+    public let `mainWindowId`: String?
     public let `name`: RowsText
     public let `plan`: RowsText
     public let `windows`: [WireSurfaceWindow]
@@ -9420,6 +9430,10 @@ public struct WireSurfaceCard: Codable, Sendable {
     public let `balance`: RowsText
     public let `resetEvent`: RowsText
     private enum CodingKeys: String, CodingKey {
+        case `conclusion`
+        case `basis`
+        case `menuLine`
+        case `mainWindowId`
         case `name`
         case `plan`
         case `windows`
@@ -9433,7 +9447,11 @@ public struct WireSurfaceCard: Codable, Sendable {
         case `balance`
         case `resetEvent`
     }
-    public init(`name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
+    public init(`conclusion`: RowsText, `basis`: RowsText, `menuLine`: RowsText, `mainWindowId`: String? = nil, `name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
+        self.`conclusion` = `conclusion`
+        self.`basis` = `basis`
+        self.`menuLine` = `menuLine`
+        self.`mainWindowId` = `mainWindowId`
         self.`name` = `name`
         self.`plan` = `plan`
         self.`windows` = `windows`
@@ -9450,6 +9468,11 @@ public struct WireSurfaceCard: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`conclusion` = try c.decode(RowsText.self, forKey: .`conclusion`)
+        self.`basis` = try c.decode(RowsText.self, forKey: .`basis`)
+        self.`menuLine` = try c.decode(RowsText.self, forKey: .`menuLine`)
+        if c.contains(.`mainWindowId`), try c.decodeNil(forKey: .`mainWindowId`) { throw WireDecodeError.invalidIdentity }
+        self.`mainWindowId` = try c.decodeIfPresent(String.self, forKey: .`mainWindowId`)
         self.`name` = try c.decode(RowsText.self, forKey: .`name`)
         self.`plan` = try c.decode(RowsText.self, forKey: .`plan`)
         self.`windows` = try c.decode([WireSurfaceWindow].self, forKey: .`windows`)
@@ -9469,6 +9492,10 @@ public struct WireSurfaceCard: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`conclusion`, forKey: .`conclusion`)
+        try c.encode(`basis`, forKey: .`basis`)
+        try c.encode(`menuLine`, forKey: .`menuLine`)
+        try c.encodeIfPresent(`mainWindowId`, forKey: .`mainWindowId`)
         try c.encode(`name`, forKey: .`name`)
         try c.encode(`plan`, forKey: .`plan`)
         try c.encode(`windows`, forKey: .`windows`)
@@ -10278,6 +10305,7 @@ public enum WireSurfaceTile: Codable, Sendable, Equatable {
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
 public struct WireSurfaceWindow: Codable, Sendable {
+    public let `windowId`: String?
     public let `name`: RowsText
     public let `value`: RowsText
     public let `unit`: RowsText
@@ -10290,6 +10318,7 @@ public struct WireSurfaceWindow: Codable, Sendable {
     public let `bar`: WireSurfaceBar?
     public let `tooltip`: RowsText?
     private enum CodingKeys: String, CodingKey {
+        case `windowId`
         case `name`
         case `value`
         case `unit`
@@ -10302,7 +10331,8 @@ public struct WireSurfaceWindow: Codable, Sendable {
         case `bar`
         case `tooltip`
     }
-    public init(`name`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `period`: RowsText, `pace`: RowsText, `paceBasis`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `tooltip`: RowsText? = nil) throws {
+    public init(`windowId`: String? = nil, `name`: RowsText, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `period`: RowsText, `pace`: RowsText, `paceBasis`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `tooltip`: RowsText? = nil) throws {
+        self.`windowId` = `windowId`
         self.`name` = `name`
         self.`value` = `value`
         self.`unit` = `unit`
@@ -10318,6 +10348,8 @@ public struct WireSurfaceWindow: Codable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`windowId`), try c.decodeNil(forKey: .`windowId`) { throw WireDecodeError.invalidIdentity }
+        self.`windowId` = try c.decodeIfPresent(String.self, forKey: .`windowId`)
         self.`name` = try c.decode(RowsText.self, forKey: .`name`)
         self.`value` = try c.decode(RowsText.self, forKey: .`value`)
         self.`unit` = try c.decode(RowsText.self, forKey: .`unit`)
@@ -10336,6 +10368,7 @@ public struct WireSurfaceWindow: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`windowId`, forKey: .`windowId`)
         try c.encode(`name`, forKey: .`name`)
         try c.encode(`value`, forKey: .`value`)
         try c.encode(`unit`, forKey: .`unit`)

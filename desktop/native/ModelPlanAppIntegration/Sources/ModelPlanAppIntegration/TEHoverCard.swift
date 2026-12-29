@@ -100,7 +100,7 @@ extension StaticDockPreviewHost {
             let suffix = lastOK.map { (english ? " · last ok " : " · 上次成功 ") + $0 } ?? ""
             switch row.cardFailureCode {
             case "network", "timeout", "http_5xx", "parse_error", "schema_changed":
-                let cause = row.cardFailureCode == "network" ? (english ? "Can't reach the service" : "连不上服务") : row.reason
+                let cause = row.failureCause?.reason.value(preferences.language) ?? row.reason
                 if let left = reading.remainingPercent {
                     conclusion = english ? "\(openingName(window)) was \(Int(left.rounded()))%" : "\(quotaName(window))上次剩 \(Int(left.rounded()))%"
                     reason = cause + suffix
@@ -108,28 +108,9 @@ extension StaticDockPreviewHost {
                     conclusion = cause + suffix
                     reason = ""
                 }
-            case "login_expired":
-                let tool = row.cardToolName ?? shown.name
-                conclusion = (english ? "? Sign-in expired" : "? 登录过期") + suffix
-                let card = teSurface(nil).rows.first { $0.memberId == input.id }?.card
-                let step = english ? card?.nextStep.en : card?.nextStep.zh
-                if let step, !step.isEmpty, card?.cause.en == "Sign-in expired" {
-                    reason = step
-                } else {
-                    reason = english ? "Sign in to \(tool) again" : "重新登录 \(tool) 后再读"
-                }
-            case "privacy_blocked", "file_unreadable", "permission_denied":
-                conclusion = english ? "? No permission to read" : "? 没有读取权限"
-                reason = english ? "System Settings › Privacy & Security › Full Disk Access › ModelPlan"
-                    : "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
-                wrapBasis = true
-            case "keychain_unset", "keychain_denied", "keychain_unavailable", "keychain_not_found":
-                conclusion = english ? "? Keychain access needed" : "? 需要钥匙串访问权限"
-                reason = english ? "Review this tool’s Keychain access in Subscriptions." : "在订阅管理中查看该工具的钥匙串访问权限"
-                wrapBasis = true
             default:
-                conclusion = (row.nextStep.isEmpty ? "" : "? ") + row.reason + suffix
-                reason = row.nextStep
+                (conclusion, reason) = teFailureLines(row, observed: observed, now: now, language: preferences.language)
+                wrapBasis = !reason.isEmpty
             }
         } else if row.payAsYouGo {
             let payment = english ? "pay as you go" : "按量付费，没有额度"
@@ -243,9 +224,7 @@ extension StaticDockPreviewHost {
         if loading || awaitingConsent || row.payAsYouGo || row.cardReadingState == .error {
             shown.windows = []
         }
-        let leading = [
-            DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
-        ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
+        let leading = teCardLines(conclusion: conclusion, reason: reason, failureID: failed ? shown.id : nil, language: preferences.language)
         let running = liveReading && live.isWorking && tape == nil
         var content = try DockCardProjection.content(input: shown, selectedWindowID: mainID,
             revision: application?.snapshot.revision ?? 0, plan: row.payAsYouGo ? "API" : row.plan,
@@ -257,6 +236,7 @@ extension StaticDockPreviewHost {
             additionalRows: footer, links: currentCardSourceLinks(shown.id, now),
             enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
             dismissLabel: EngineRowsText.contextClose.value(preferences.language),
+            actionLabel: cardActionLabel(row, failed: failed, language: preferences.language),
             redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
             teTimeMarkers: true, usedUpText: english ? "used" : "用完", neverUsedUp: mayRunOver, at: at)
         content.teDimmed = stale || failed

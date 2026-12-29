@@ -219,7 +219,9 @@ func (b *builder) verdict(timeline []rows.QuotaDisplay) rows.QuotaDisplay {
 
 func (b *builder) facts(m member) member {
 	plan := m.plan()
-	b.leaveOutCount(&m, plan)
+	m.countOnly = len(plan) == 0 && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
+		return mcpCount(w) && m.display(&w) != nil
+	})
 	for _, w := range plan {
 		d := m.display(w)
 		if d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil &&
@@ -381,44 +383,6 @@ func (b *builder) stopsFirst(m member, x, y *rows.Window) int {
 		return w.ResetsAt.UnixMilli()
 	}
 	return cmp.Or(full(x)-full(y), cmp.Compare(horizon(x), horizon(y)), cmp.Compare(*x.RemainingPercent, *y.RemainingPercent), cmp.Compare(back(y), back(x)))
-}
-
-// leaveOutCount takes ZCode's MCP count out of the verdict. The engine counts it as one more limit of the plan; on these
-// forms, as on the web page, it neither is the limiting window nor makes the subscription used up (#2644).
-func (b *builder) leaveOutCount(m *member, plan []*rows.Window) {
-	limited := false
-	counted := slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
-		shown := mcpCount(w) && m.display(&w) != nil
-		limited = limited || shown && w.ID == m.LimitingWindowID
-		return shown
-	})
-	if !counted || !m.known() || m.api() {
-		return
-	}
-	if len(plan) == 0 {
-		// A count alone says nothing about the plan: neither available nor used up.
-		m.countOnly, m.LimitingWindowID, m.Available, m.ReadingUsable = true, "", false, false
-		if m.State == rows.QuotaStateUsedUp || m.State == rows.QuotaStateRunsOut {
-			m.State = rows.QuotaStateNormal
-		}
-		return
-	}
-	first := slices.MinFunc(plan, func(x, y *rows.Window) int { return b.stopsFirst(*m, x, y) })
-	if limited {
-		m.LimitingWindowID = ""
-		if !first.Full {
-			m.LimitingWindowID = first.ID
-		}
-	}
-	state := m.display(first).State
-	if first.Full && m.State != rows.QuotaStateStale {
-		state = rows.QuotaStateNormal
-	}
-	m.State = state
-	spent := slices.ContainsFunc(plan, func(w *rows.Window) bool { return !w.Full && *w.RemainingPercent <= 0 })
-	if !m.Available && m.ReadingUsable && !spent {
-		m.Available, m.AvailabilityNotice = true, nil
-	}
 }
 
 // grant is the one-time grant that stands in while no plan-wide window has a value: the one that lapses first among

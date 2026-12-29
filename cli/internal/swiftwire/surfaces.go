@@ -31,10 +31,11 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 		LabelLong: text, Value: text, Unit: text, Detail: text, Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue,
 		Bar: &wire.SurfaceBar{Lit: 7, Needle: &needle}, Short: &cell, Long: &cell, Tile: wire.SurfaceTileNormal, Reset: &text, NeedsUser: true, SpokenPlain: &text, RunningUntil: &now, Spoken: text, Lane: &lane, Tooltip: &text}
 	reserve := wire.SurfaceReserve{Name: text, Value: text, Expiry: text}
-	window := wire.SurfaceWindow{Name: text, Value: text, Unit: text, Detail: text, Period: text, Pace: text, PaceBasis: text,
+	window := wire.SurfaceWindow{WindowID: "week", Name: text, Value: text, Unit: text, Detail: text, Period: text, Pace: text, PaceBasis: text,
 		Mark: wire.SurfaceMarkWarning, Emphasis: wire.SurfaceEmphasisValue, Bar: cell.Bar, Tooltip: &text}
 	card := wire.SurfaceCard{Name: text, Plan: text, Windows: []wire.SurfaceWindow{window}, Reserve: &reserve, PeakUntil: &now, LastOK: text, Cause: text, NextStep: text, Today: text, SevenDays: text, Balance: text, ResetEvent: text}
 	speech := wire.SurfaceSpeech{Name: text, Tag: text, Window: text, Value: text, State: text, Timing: text, Running: text, LastRead: text, NextStep: text}
+	card.Conclusion, card.Basis, card.MenuLine, card.MainWindowID = text, text, text, window.WindowID
 	row.Card, row.Speech, row.Refill = &card, &speech, &rows.WidgetRefill{WindowID: "week", At: now}
 	single := wire.SurfaceSingle{MemberID: row.MemberID, Plan: text, SpokenRead: &text, Windows: []wire.SurfaceWindow{window}, Reserve: &reserve}
 	strip := wire.SurfaceStripLane{MemberID: row.MemberID, RowID: row.RowID, VendorKey: &vendor, Name: text, Lane: lane}

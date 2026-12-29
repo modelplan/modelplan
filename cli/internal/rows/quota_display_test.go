@@ -134,7 +134,7 @@ func q2Cases() []q2Case {
 			}},
 		{"a tighter scoped window stands in and is marked", scoped(20),
 			func(d QuotaDisplay) bool {
-				return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true} && d.TightestWindowID == "m" && d.LimitingWindowID == "s"
+				return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true, PlanWindowID: "w"} && d.TightestWindowID == "m" && d.LimitingWindowID == "s"
 			}},
 		{"a scoped window that only ties does not", scoped(70), func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{WindowID: "w"} }},
 		{"a group without a plan-wide window stays empty", func(r *Row, a *Account) { scoped(20)(r, a); a.Windows = slices.Delete(a.Windows, 1, 2) },

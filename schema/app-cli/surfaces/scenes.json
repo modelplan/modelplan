@@ -332,6 +332,19 @@
       "rows": [
         {
           "card": {
+            "conclusion": {
+              "en": "Quota available",
+              "zh": "现在有额度可用"
+            },
+            "basis": {
+              "en": "resets in 2h 10m · 04:40",
+              "zh": "2时10分后恢复 · 04:40"
+            },
+            "menuLine": {
+              "en": "Claude Code · 62% · Reading available",
+              "zh": "Claude Code · 62% · 已读到用量"
+            },
+            "mainWindowId": "session:18000:main:main",
             "name": {
               "en": "Claude Code",
               "zh": "Claude Code"
@@ -342,6 +355,7 @@
             },
             "windows": [
               {
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -382,6 +396,7 @@
                 }
               },
               {
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
@@ -545,6 +560,19 @@
         },
         {
           "card": {
+            "conclusion": {
+              "en": "Quota available",
+              "zh": "现在有额度可用"
+            },
+            "basis": {
+              "en": "resets in 1m · 02:31",
+              "zh": "1 分钟后恢复 · 02:31"
+            },
+            "menuLine": {
+              "en": "Codex · 42% · Reading available",
+              "zh": "Codex · 42% · 已读到用量"
+            },
+            "mainWindowId": "session:18000:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -555,6 +583,7 @@
             },
             "windows": [
               {
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
@@ -5293,6 +5322,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -5303,6 +5345,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -5343,6 +5386,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -5506,6 +5550,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 4d 3h · Sat 13:30",
+                  "zh": "4天3时后恢复 · 六 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Reading available",
+                  "zh": "Codex · 64% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -5516,6 +5573,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -5556,6 +5614,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -5734,6 +5793,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~3 days early",
+                  "zh": "! 周额度预计早用完约 3 天"
+                },
+                "basis": {
+                  "en": "Back in 5d 5h",
+                  "zh": "5天5时后恢复"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 56% · Reading available",
+                  "zh": "ZCode / GLM · 56% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -5744,6 +5816,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -5907,6 +5980,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 5d 20h · Mon 06:30",
+                  "zh": "5天20时后恢复 · 一 06:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 88% · Reading available",
+                  "zh": "Antigravity · 88% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -5917,6 +6003,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -6887,6 +6974,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 9d 1h · Dec 24 11:30",
+                  "zh": "9天1时后恢复 · 12/24 11:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 20% · Reading available",
+                  "zh": "Codex · 20% · 已读到用量"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -6897,6 +6997,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -6937,6 +7038,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -6977,6 +7079,7 @@
                     }
                   },
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -8459,6 +8562,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 5d 20h",
+                  "zh": "周额度已用完，5天20时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Claude Code · 0% · Reading available",
+                  "zh": "Claude Code · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -8469,6 +8585,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -8509,6 +8626,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -8668,6 +8786,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 1d 2h",
+                  "zh": "周额度已用完，1天2时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Reading available",
+                  "zh": "Codex · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -8678,6 +8809,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -8718,6 +8850,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -8891,6 +9024,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 5m",
+                  "zh": "周额度已用完，5 分钟后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Antigravity · 0% · Reading available",
+                  "zh": "Antigravity · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -8901,6 +9047,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -9866,6 +10013,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Can't reach the service · last ok 12/14",
+                  "zh": "连不上服务 · 上次成功 12/14"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Can't reach the service",
+                  "zh": "Claude Code · 62% · 连不上服务"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -9876,6 +10036,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -9915,6 +10076,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -10073,6 +10235,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 09:20",
+                  "zh": "? 登录过期 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Sign in to Codex again",
+                  "zh": "重新登录 Codex 后再读"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Sign-in expired · Sign in to Codex again",
+                  "zh": "Codex · 64% · 登录过期 · 重新登录 Codex 后再读"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -10083,6 +10258,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -10122,6 +10298,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -12063,6 +12240,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -12073,6 +12263,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -12113,6 +12304,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -12276,6 +12468,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly was 64%",
+                  "zh": "周额度上次剩 64%"
+                },
+                "basis": {
+                  "en": "read 12 min ago",
+                  "zh": "12 分钟前读到"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Reading available",
+                  "zh": "Codex · 64% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -12286,6 +12491,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -12325,6 +12531,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -15186,6 +15393,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -15196,6 +15416,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -15236,6 +15457,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -15399,6 +15621,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 4d 3h · Sat 13:30",
+                  "zh": "4天3时后恢复 · 六 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Reading available",
+                  "zh": "Codex · 64% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -15409,6 +15644,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -15449,6 +15685,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -15627,6 +15864,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 3d 16h · Sat 02:30",
+                  "zh": "3天16时后恢复 · 六 02:30"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 74% · Reading available",
+                  "zh": "Gemini CLI · 74% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -15637,6 +15887,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -15799,6 +16050,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 1d 16h · Thu 02:30",
+                  "zh": "1天16时后恢复 · 四 02:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 34% · Reading available",
+                  "zh": "Kimi Code · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -15809,6 +16073,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -15972,6 +16237,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~3 days early",
+                  "zh": "! 周额度预计早用完约 3 天"
+                },
+                "basis": {
+                  "en": "Back in 5d 5h",
+                  "zh": "5天5时后恢复"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 56% · Reading available",
+                  "zh": "ZCode / GLM · 56% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -15982,6 +16260,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -16145,6 +16424,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 5d 20h · Mon 06:30",
+                  "zh": "5天20时后恢复 · 一 06:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 88% · Reading available",
+                  "zh": "Antigravity · 88% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -16155,6 +16447,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -16317,6 +16610,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 3h 24m · 13:54",
+                  "zh": "3时24分后恢复 · 13:54"
+                },
+                "menuLine": {
+                  "en": "MiniMax · 80% · Reading available",
+                  "zh": "MiniMax · 80% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "MiniMax",
                   "zh": "MiniMax"
@@ -16327,6 +16633,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -16489,6 +16796,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "$18.46 Wallet balance",
+                  "zh": "$18.46 钱包余额"
+                },
+                "basis": {
+                  "en": "Pay as you go · No reset",
+                  "zh": "按量付费 · 没有重置"
+                },
+                "menuLine": {
+                  "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+                  "zh": "DeepSeek API · 该订阅不提供用量百分比，只显示余额"
+                },
                 "name": {
                   "en": "DeepSeek API",
                   "zh": "DeepSeek API"
@@ -19492,6 +19811,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 4d 3h · Sat 13:30",
+                  "zh": "4天3时后恢复 · 六 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Reading available",
+                  "zh": "Codex · 64% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -19502,6 +19834,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -19542,6 +19875,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -19720,6 +20054,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~3 days early",
+                  "zh": "! 周额度预计早用完约 3 天"
+                },
+                "basis": {
+                  "en": "Back in 5d 5h",
+                  "zh": "5天5时后恢复"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 56% · Reading available",
+                  "zh": "ZCode / GLM · 56% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -19730,6 +20077,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -19893,6 +20241,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 5d 20h · Mon 06:30",
+                  "zh": "5天20时后恢复 · 一 06:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 88% · Reading available",
+                  "zh": "Antigravity · 88% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -19903,6 +20264,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -20065,6 +20427,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -20075,6 +20450,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -20115,6 +20491,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -20278,6 +20655,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 3d 16h · Sat 02:30",
+                  "zh": "3天16时后恢复 · 六 02:30"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 74% · Reading available",
+                  "zh": "Gemini CLI · 74% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -20288,6 +20678,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -20450,6 +20841,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 1d 16h · Thu 02:30",
+                  "zh": "1天16时后恢复 · 四 02:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 34% · Reading available",
+                  "zh": "Kimi Code · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -20460,6 +20864,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -20623,6 +21028,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "$18.46 Wallet balance",
+                  "zh": "$18.46 钱包余额"
+                },
+                "basis": {
+                  "en": "Pay as you go · No reset",
+                  "zh": "按量付费 · 没有重置"
+                },
+                "menuLine": {
+                  "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+                  "zh": "DeepSeek API · 该订阅不提供用量百分比，只显示余额"
+                },
                 "name": {
                   "en": "DeepSeek API",
                   "zh": "DeepSeek API"
@@ -21616,6 +22033,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "! Monthly out ~9 days early",
+                  "zh": "! 月额度预计早用完约 9 天"
+                },
+                "basis": {
+                  "en": "Back in 12d 22h",
+                  "zh": "12天22时后恢复"
+                },
+                "menuLine": {
+                  "en": "Cursor · 18% · Reading available",
+                  "zh": "Cursor · 18% · 已读到用量"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Cursor",
                   "zh": "Cursor"
@@ -21626,6 +22056,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -21789,6 +22220,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Monthly used up, back in 12d",
+                  "zh": "月额度已用完，12天后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Grok Build · 0% · Reading available",
+                  "zh": "Grok Build · 0% · 已读到用量"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Grok Build",
                   "zh": "Grok Build"
@@ -21799,6 +22243,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -23316,6 +23761,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -23326,6 +23784,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -23366,6 +23825,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -23529,6 +23989,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Monthly out ~9 days early",
+                  "zh": "! 月额度预计早用完约 9 天"
+                },
+                "basis": {
+                  "en": "Back in 12d 22h",
+                  "zh": "12天22时后恢复"
+                },
+                "menuLine": {
+                  "en": "Cursor · 18% · Reading available",
+                  "zh": "Cursor · 18% · 已读到用量"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Cursor",
                   "zh": "Cursor"
@@ -23539,6 +24012,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -23702,6 +24176,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 9d 1h · Dec 24 11:30",
+                  "zh": "9天1时后恢复 · 12/24 11:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 20% · Reading available",
+                  "zh": "Kimi Code · 20% · 已读到用量"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -23712,6 +24199,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -23752,6 +24240,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -23792,6 +24281,7 @@
                     }
                   },
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -24785,6 +25275,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -24795,6 +25298,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -24835,6 +25339,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -24998,6 +25503,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Overage · resets in 5d 20h",
+                  "zh": "超额按量 · 5天20时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Cursor · 0% · Reading available",
+                  "zh": "Cursor · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Cursor",
                   "zh": "Cursor"
@@ -25008,6 +25526,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -26819,6 +27338,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -26829,6 +27361,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -26869,6 +27402,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -27037,6 +27571,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 1d 2h",
+                  "zh": "周额度已用完，1天2时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Reading available",
+                  "zh": "Codex · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -27047,6 +27594,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -27087,6 +27635,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -27260,6 +27809,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~3 days early",
+                  "zh": "! 周额度预计早用完约 3 天"
+                },
+                "basis": {
+                  "en": "Back in 5d 5h",
+                  "zh": "5天5时后恢复"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 56% · Reading available",
+                  "zh": "ZCode / GLM · 56% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -27270,6 +27832,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -27437,6 +28000,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 5d 20h · Mon 06:30",
+                  "zh": "5天20时后恢复 · 一 06:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 88% · Reading available",
+                  "zh": "Antigravity · 88% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -27447,6 +28023,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -29227,6 +29804,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour was 62%",
+                  "zh": "5时额上次剩 62%"
+                },
+                "basis": {
+                  "en": "read 12 min ago",
+                  "zh": "12 分钟前读到"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -29237,6 +29827,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -29276,6 +29867,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -29438,6 +30030,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 1d 2h",
+                  "zh": "周额度已用完，1天2时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Reading available",
+                  "zh": "Codex · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -29448,6 +30053,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -29488,6 +30094,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -29661,6 +30268,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~3 days early",
+                  "zh": "! 周额度预计早用完约 3 天"
+                },
+                "basis": {
+                  "en": "Back in 5d 5h",
+                  "zh": "5天5时后恢复"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 56% · Reading available",
+                  "zh": "ZCode / GLM · 56% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -29671,6 +30291,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -29838,6 +30459,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 5d 20h · Mon 06:30",
+                  "zh": "5天20时后恢复 · 一 06:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 88% · Reading available",
+                  "zh": "Antigravity · 88% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -29848,6 +30482,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -32738,6 +33373,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour was 62%",
+                  "zh": "5时额上次剩 62%"
+                },
+                "basis": {
+                  "en": "read 12 min ago",
+                  "zh": "12 分钟前读到"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -32748,6 +33396,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -32787,6 +33436,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -32949,6 +33599,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 1d 2h",
+                  "zh": "周额度已用完，1天2时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Reading available",
+                  "zh": "Codex · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -32959,6 +33622,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -32999,6 +33663,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -33172,6 +33837,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2d · Thu 10:30",
+                  "zh": "2天后恢复 · 四 10:30"
+                },
+                "menuLine": {
+                  "en": "Cursor · 70% · Reading available",
+                  "zh": "Cursor · 70% · 已读到用量"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Cursor",
                   "zh": "Cursor"
@@ -33182,6 +33860,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -33349,6 +34028,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 3d 16h · Sat 02:30",
+                  "zh": "3天16时后恢复 · 六 02:30"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 74% · Reading available",
+                  "zh": "Gemini CLI · 74% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -33359,6 +34051,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -33525,6 +34218,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 1d 16h · Thu 02:30",
+                  "zh": "1天16时后恢复 · 四 02:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 34% · Reading available",
+                  "zh": "Kimi Code · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -33535,6 +34241,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -33702,6 +34409,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~3 days early",
+                  "zh": "! 周额度预计早用完约 3 天"
+                },
+                "basis": {
+                  "en": "Back in 5d 5h",
+                  "zh": "5天5时后恢复"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 56% · Reading available",
+                  "zh": "ZCode / GLM · 56% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -33712,6 +34432,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -33879,6 +34600,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 5d 20h · Mon 06:30",
+                  "zh": "5天20时后恢复 · 一 06:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 88% · Reading available",
+                  "zh": "Antigravity · 88% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -33889,6 +34623,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -34055,6 +34790,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 3h 24m · 13:54",
+                  "zh": "3时24分后恢复 · 13:54"
+                },
+                "menuLine": {
+                  "en": "MiniMax · 80% · Reading available",
+                  "zh": "MiniMax · 80% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "MiniMax",
                   "zh": "MiniMax"
@@ -34065,6 +34813,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -35081,6 +35830,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour was 62%",
+                  "zh": "5时额上次剩 62%"
+                },
+                "basis": {
+                  "en": "read 12 min ago",
+                  "zh": "12 分钟前读到"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -35091,6 +35853,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -35130,6 +35893,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -35292,6 +36056,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 09:20",
+                  "zh": "? 登录过期 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Sign in to Codex again",
+                  "zh": "重新登录 Codex 后再读"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Sign-in expired · Sign in to Codex again",
+                  "zh": "Codex · 64% · 登录过期 · 重新登录 Codex 后再读"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -35302,6 +36079,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -35341,6 +36119,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -36367,6 +37146,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 2h 10m · 12:40",
+                  "zh": "2时10分后恢复 · 12:40"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -36377,6 +37169,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -36417,6 +37210,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -36580,6 +37374,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Today $3.40",
+                  "zh": "今天 $3.40"
+                },
+                "basis": {
+                  "en": "7 days $21",
+                  "zh": "7天 $21"
+                },
+                "menuLine": {
+                  "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+                  "zh": "DeepSeek API · 该订阅不提供用量百分比，只显示余额"
+                },
                 "name": {
                   "en": "DeepSeek API",
                   "zh": "DeepSeek API"
@@ -36699,6 +37505,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "$18.46 Wallet balance",
+                  "zh": "$18.46 钱包余额"
+                },
+                "basis": {
+                  "en": "Pay as you go · No reset",
+                  "zh": "按量付费 · 没有重置"
+                },
+                "menuLine": {
+                  "en": "DeepSeek API · 2 · This plan reports no usage percentage; only the balance is shown",
+                  "zh": "DeepSeek API · 2 · 该订阅不提供用量百分比，只显示余额"
+                },
                 "name": {
                   "en": "DeepSeek API · 2",
                   "zh": "DeepSeek API · 2"
@@ -37540,6 +38358,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 1d 16h · Thu 02:30",
+                  "zh": "1天16时后恢复 · 四 02:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 33% · Reading available",
+                  "zh": "Kimi Code · 33% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -37550,6 +38381,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -37714,6 +38546,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 1d 16h · Thu 02:30",
+                  "zh": "1天16时后恢复 · 四 02:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 2 · 34% · Reading available",
+                  "zh": "Kimi Code · 2 · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Kimi Code · 2",
                   "zh": "Kimi Code · 2"
@@ -37724,6 +38569,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -38304,15 +39150,15 @@
                     "available": true,
                     "payAsYouGo": false,
                     "readingUsable": true,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38336,15 +39182,15 @@
                     "available": true,
                     "payAsYouGo": false,
                     "readingUsable": true,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38368,15 +39214,15 @@
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38412,15 +39258,15 @@
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000060.00",
+                    "limitingWindowId": "weekly:604800:main:main",
+                    "tightestWindowId": "weekly:604800:main:main",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38452,15 +39298,13 @@
                     "available": false,
                     "payAsYouGo": false,
                     "readingUsable": false,
-                    "order": "000000000000000095.00",
-                    "limitingWindowId": "monthly:2592000:mcp:main",
-                    "tightestWindowId": "monthly:2592000:mcp:main",
+                    "order": "000000000000000000.00",
                     "cells": [
                       {
                         "windowId": "session:18000:main:main"
                       },
                       {
-                        "windowId": "monthly:2592000:mcp:main"
+                        "windowId": "weekly:604800:main:main"
                       }
                     ],
                     "windows": [
@@ -38917,6 +39761,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 4d 3h · Sat 13:30",
+                  "zh": "4天3时后恢复 · 六 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Reading available",
+                  "zh": "Codex · 64% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -38927,6 +39784,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -38967,6 +39825,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -39145,6 +40004,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 3d · Fri 10:30",
+                  "zh": "3天后恢复 · 五 10:30"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 40% · Reading available",
+                  "zh": "ZCode / GLM · 40% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -39155,6 +40027,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -39195,6 +40068,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -40250,6 +41124,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -40260,6 +41147,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -40300,6 +41188,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -40463,6 +41352,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~19 h early",
+                  "zh": "! 周额度预计早用完约 19 小时"
+                },
+                "basis": {
+                  "en": "Back in 4d",
+                  "zh": "4天后恢复"
+                },
+                "menuLine": {
+                  "en": "Codex · 34% · Reading available",
+                  "zh": "Codex · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -40473,6 +41375,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -41457,6 +42360,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 3d",
+                  "zh": "周额度已用完，3天后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Claude Code · 0% · Reading available",
+                  "zh": "Claude Code · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -41467,6 +42383,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -41626,6 +42543,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 2d 2h",
+                  "zh": "周额度已用完，2天2时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Reading available",
+                  "zh": "Codex · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -41636,6 +42566,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -42059,6 +42990,18 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "? No permission to read · last ok 12/12",
+                  "zh": "? 没有读取权限 · 上次成功 12/12"
+                },
+                "basis": {
+                  "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+                  "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+                },
+                "menuLine": {
+                  "en": "Codex · No permission to read · System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+                  "zh": "Codex · 没有读取权限 · 系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+                },
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -42666,6 +43609,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 7d · Dec 22 10:30",
+                  "zh": "7天后恢复 · 12/22 10:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 100% · Reading available",
+                  "zh": "Codex · 100% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -42676,6 +43632,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -43517,6 +44474,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 4d 3h · Sat 13:30",
+                  "zh": "4天3时后恢复 · 六 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 64% · Reading available",
+                  "zh": "Codex · 64% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -43527,6 +44497,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -43567,6 +44538,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -44582,6 +45554,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~3 days early",
+                  "zh": "! 周额度预计早用完约 3 天"
+                },
+                "basis": {
+                  "en": "Back in 4d",
+                  "zh": "4天后恢复"
+                },
+                "menuLine": {
+                  "en": "Codex · 34% · Reading available",
+                  "zh": "Codex · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -44592,6 +45577,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -44755,6 +45741,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up, back in 1d 2h",
+                  "zh": "周额度已用完，1天2时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Claude Code · 0% · Reading available",
+                  "zh": "Claude Code · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -44765,6 +45764,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -45416,6 +46416,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 4d 14h · Sun 00:30",
+                  "zh": "4天14时后恢复 · 日 00:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 34% · Reading available",
+                  "zh": "Codex · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -45426,6 +46439,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -45969,6 +46983,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 09:20",
+                  "zh": "? 登录过期 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Sign in to Gemini again",
+                  "zh": "重新登录 Gemini 后再读"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 34% · Sign-in expired · Sign in to Gemini again",
+                  "zh": "Gemini CLI · 34% · 登录过期 · 重新登录 Gemini 后再读"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -45979,6 +47006,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -46406,6 +47434,18 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 12/12",
+                  "zh": "? 登录过期 · 上次成功 12/12"
+                },
+                "basis": {
+                  "en": "Sign in to Gemini again",
+                  "zh": "重新登录 Gemini 后再读"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · Sign-in expired · Sign in to Gemini again",
+                  "zh": "Gemini CLI · 登录过期 · 重新登录 Gemini 后再读"
+                },
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -46905,6 +47945,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Can't reach the service · last ok 09:20",
+                  "zh": "连不上服务 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 34% · Can't reach the service",
+                  "zh": "Codex · 34% · 连不上服务"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -46915,6 +47968,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -47532,6 +48586,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly was 34%",
+                  "zh": "周额度上次剩 34%"
+                },
+                "basis": {
+                  "en": "read 25 min ago",
+                  "zh": "25 分钟前读到"
+                },
+                "menuLine": {
+                  "en": "Codex · 34% · Reading available",
+                  "zh": "Codex · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -47542,6 +48609,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -48166,6 +49234,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Monthly lasts to its reset",
+                  "zh": "月额度够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 12d · Dec 27 10:30",
+                  "zh": "12天后恢复 · 12/27 10:30"
+                },
+                "menuLine": {
+                  "en": "Grok Build · 50% · Reading available",
+                  "zh": "Grok Build · 50% · 已读到用量"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Grok Build",
                   "zh": "Grok Build"
@@ -48176,6 +49257,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -48719,6 +49801,18 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "$18.46 Wallet balance",
+                  "zh": "$18.46 钱包余额"
+                },
+                "basis": {
+                  "en": "Pay as you go · No reset",
+                  "zh": "按量付费 · 没有重置"
+                },
+                "menuLine": {
+                  "en": "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+                  "zh": "DeepSeek API · 该订阅不提供用量百分比，只显示余额"
+                },
                 "name": {
                   "en": "DeepSeek API",
                   "zh": "DeepSeek API"
@@ -49324,6 +50418,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly lasts to its reset",
+                  "zh": "周额度够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 4d · Sat 10:30",
+                  "zh": "4天后恢复 · 六 10:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 34% · Reading available",
+                  "zh": "Codex · 34% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -49334,6 +50441,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -50314,6 +51422,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 62% · Reading available",
+                  "zh": "Kimi Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -50324,6 +51445,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -50364,6 +51486,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -51467,6 +52590,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -51477,6 +52613,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -51517,6 +52654,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -51680,6 +52818,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -51690,6 +52841,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -51730,6 +52882,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -52833,6 +53986,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -52843,6 +54009,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -52883,6 +54050,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -53046,6 +54214,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -53056,6 +54237,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -53096,6 +54278,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -55723,6 +56906,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -55733,6 +56929,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -55773,6 +56970,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -55936,6 +57134,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -55946,6 +57157,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -55986,6 +57198,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -56149,6 +57362,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 62% · Reading available",
+                  "zh": "Gemini CLI · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -56159,6 +57385,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -56199,6 +57426,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -56361,6 +57589,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 62% · Reading available",
+                  "zh": "Kimi Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -56371,6 +57612,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -56411,6 +57653,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -56574,6 +57817,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 62% · Reading available",
+                  "zh": "ZCode / GLM · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -56584,6 +57840,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -56624,6 +57881,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -56787,6 +58045,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 62% · Reading available",
+                  "zh": "Antigravity · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -56797,6 +58068,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -56837,6 +58109,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -59350,6 +60623,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -59360,6 +60646,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -59400,6 +60687,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -59563,6 +60851,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -59573,6 +60874,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -59613,6 +60915,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -59776,6 +61079,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 62% · Reading available",
+                  "zh": "Gemini CLI · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -59786,6 +61102,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -59826,6 +61143,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -59988,6 +61306,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 62% · Reading available",
+                  "zh": "Kimi Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -59998,6 +61329,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -60038,6 +61370,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -60201,6 +61534,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Quota available",
+                  "zh": "现在有额度可用"
+                },
+                "basis": {
+                  "en": "resets in 4d · Sat 10:30",
+                  "zh": "4天后恢复 · 六 10:30"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 71% · Reading available",
+                  "zh": "ZCode / GLM · 71% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -60211,6 +61557,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -60374,6 +61721,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 62% · Reading available",
+                  "zh": "Antigravity · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -60384,6 +61744,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -60424,6 +61785,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -62968,6 +64330,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -62978,6 +64353,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -63018,6 +64394,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -63181,6 +64558,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour was 62%",
+                  "zh": "5时额上次剩 62%"
+                },
+                "basis": {
+                  "en": "last 09:20",
+                  "zh": "上次 09:20"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Showing the last reading",
+                  "zh": "Codex · 62% · 显示的是上次读到的数"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -63191,6 +64581,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -63230,6 +64621,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -63388,6 +64780,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 62% · Reading available",
+                  "zh": "Gemini CLI · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -63398,6 +64803,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -63438,6 +64844,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -63600,6 +65007,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 62% · Reading available",
+                  "zh": "Kimi Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -63610,6 +65030,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -63650,6 +65071,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -63813,6 +65235,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 62% · Reading available",
+                  "zh": "ZCode / GLM · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -63823,6 +65258,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -63863,6 +65299,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -64026,6 +65463,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 62% · Reading available",
+                  "zh": "Antigravity · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -64036,6 +65486,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -64076,6 +65527,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -65108,6 +66560,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -65118,6 +66583,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -65158,6 +66624,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -65321,6 +66788,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Can't reach the service · last ok 09:20",
+                  "zh": "连不上服务 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Can't reach the service",
+                  "zh": "Codex · 62% · 连不上服务"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -65331,6 +66811,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -65370,6 +66851,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -68062,6 +69544,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 12/14",
+                  "zh": "? 登录过期 · 上次成功 12/14"
+                },
+                "basis": {
+                  "en": "Sign in to Claude Code again",
+                  "zh": "重新登录 Claude Code 后再读"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 71% · Sign-in expired · Sign in to Claude Code again",
+                  "zh": "Claude Code · 71% · 登录过期 · 重新登录 Claude Code 后再读"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -68072,6 +69567,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -68230,6 +69726,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -68240,6 +69749,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -68280,6 +69790,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -68443,6 +69954,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 12/5",
+                  "zh": "? 登录过期 · 上次成功 12/5"
+                },
+                "basis": {
+                  "en": "Sign in to Cursor again",
+                  "zh": "重新登录 Cursor 后再读"
+                },
+                "menuLine": {
+                  "en": "Cursor · 40% · Sign-in expired · Sign in to Cursor again",
+                  "zh": "Cursor · 40% · 登录过期 · 重新登录 Cursor 后再读"
+                },
+                "mainWindowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Cursor",
                   "zh": "Cursor"
@@ -68453,6 +69977,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "monthly:2592000:main:main",
                     "name": {
                       "en": "Month",
                       "zh": "月"
@@ -68611,6 +70136,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 62% · Reading available",
+                  "zh": "Gemini CLI · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -68621,6 +70159,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -68661,6 +70200,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -68823,6 +70363,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · 62% · Reading available",
+                  "zh": "Kimi Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -68833,6 +70386,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -68873,6 +70427,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -69036,6 +70591,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 62% · Reading available",
+                  "zh": "ZCode / GLM · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -69046,6 +70614,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -69086,6 +70655,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -69249,6 +70819,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Antigravity · 62% · Reading available",
+                  "zh": "Antigravity · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Antigravity",
                   "zh": "Antigravity"
@@ -69259,6 +70842,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -69299,6 +70883,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -70321,6 +71906,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -70331,6 +71929,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -70371,6 +71970,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -70534,6 +72134,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Keychain access needed · last ok 09:20",
+                  "zh": "? 需要钥匙串访问权限 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "Codex · 62% · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -70544,6 +72157,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -70583,6 +72197,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -71601,6 +73216,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -71611,6 +73239,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -71651,6 +73280,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -71814,6 +73444,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Keychain access needed · last ok 09:20",
+                  "zh": "? 需要钥匙串访问权限 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "Codex · 0% · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -71824,6 +73467,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -71863,6 +73507,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -72882,6 +74527,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -72892,6 +74550,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -72932,6 +74591,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -73095,6 +74755,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Keychain access needed · last ok 09:20",
+                  "zh": "? 需要钥匙串访问权限 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "menuLine": {
+                  "en": "Codex · 71% · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "Codex · 71% · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -73105,6 +74778,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -73144,6 +74818,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -74162,6 +75837,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -74172,6 +75860,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -74212,6 +75901,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -74375,6 +76065,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Keychain access needed · last ok 09:20",
+                  "zh": "? 需要钥匙串访问权限 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "menuLine": {
+                  "en": "Codex · 40% · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "Codex · 40% · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "mainWindowId": "daily:86400:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -74385,6 +76088,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -74424,6 +76128,7 @@
                     }
                   },
                   {
+                    "windowId": "daily:86400:main:main",
                     "name": {
                       "en": "Daily",
                       "zh": "每日"
@@ -75367,6 +77072,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Can't reach the service · last ok 09:20",
+                  "zh": "连不上服务 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Can't reach the service",
+                  "zh": "Claude Code · 62% · 连不上服务"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -75377,6 +77095,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -75416,6 +77135,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -75574,6 +77294,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Can't reach the service · last ok 09:20",
+                  "zh": "连不上服务 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Can't reach the service",
+                  "zh": "Codex · 62% · 连不上服务"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -75584,6 +77317,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -75623,6 +77357,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -76449,6 +78184,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -76459,6 +78207,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -76499,6 +78248,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -76662,6 +78412,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 12/12",
+                  "zh": "? 登录过期 · 上次成功 12/12"
+                },
+                "basis": {
+                  "en": "Sign in to Codex again",
+                  "zh": "重新登录 Codex 后再读"
+                },
+                "menuLine": {
+                  "en": "Codex · Sign-in expired · Sign in to Codex again",
+                  "zh": "Codex · 登录过期 · 重新登录 Codex 后再读"
+                },
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -77533,6 +79295,18 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "? No permission to read · last ok 12/11",
+                  "zh": "? 没有读取权限 · 上次成功 12/11"
+                },
+                "basis": {
+                  "en": "The provider denied the request; check the account's access there",
+                  "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+                },
+                "menuLine": {
+                  "en": "Claude Code · No permission to read · The provider denied the request; check the account's access there",
+                  "zh": "Claude Code · 没有读取权限 · 服务商拒绝了请求，请到服务商处确认账号权限"
+                },
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -77654,6 +79428,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 12/12",
+                  "zh": "? 登录过期 · 上次成功 12/12"
+                },
+                "basis": {
+                  "en": "Sign in to Codex again",
+                  "zh": "重新登录 Codex 后再读"
+                },
+                "menuLine": {
+                  "en": "Codex · Sign-in expired · Sign in to Codex again",
+                  "zh": "Codex · 登录过期 · 重新登录 Codex 后再读"
+                },
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -77775,6 +79561,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Keychain access needed · last ok 12/10",
+                  "zh": "? 需要钥匙串访问权限 · 上次成功 12/10"
+                },
+                "basis": {
+                  "en": "Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+                },
+                "menuLine": {
+                  "en": "Cursor · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+                  "zh": "Cursor · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+                },
                 "name": {
                   "en": "Cursor",
                   "zh": "Cursor"
@@ -77896,6 +79694,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Sign-in expired · last ok 12/12",
+                  "zh": "? 登录过期 · 上次成功 12/12"
+                },
+                "basis": {
+                  "en": "Sign in to Kimi Code again",
+                  "zh": "重新登录 Kimi Code 后再读"
+                },
+                "menuLine": {
+                  "en": "Kimi Code · Sign-in expired · Sign in to Kimi Code again",
+                  "zh": "Kimi Code · 登录过期 · 重新登录 Kimi Code 后再读"
+                },
                 "name": {
                   "en": "Kimi Code",
                   "zh": "Kimi Code"
@@ -78798,6 +80608,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -78808,6 +80631,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -78848,6 +80672,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -79011,6 +80836,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Key no longer works · last ok 09:20",
+                  "zh": "? 密钥已失效 · 上次成功 09:20"
+                },
+                "basis": {
+                  "en": "Replace or remove the key in Settings",
+                  "zh": "在设置中更换或移除密钥"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 40% · Key no longer works · Replace or remove the key in Settings",
+                  "zh": "ZCode / GLM · 40% · 密钥已失效 · 在设置中更换或移除密钥"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -79021,6 +80859,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -79840,6 +81679,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -79850,6 +81702,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -79890,6 +81743,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -80053,6 +81907,18 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "? Key no longer works · last ok 12/12",
+                  "zh": "? 密钥已失效 · 上次成功 12/12"
+                },
+                "basis": {
+                  "en": "Replace or remove the key in Settings",
+                  "zh": "在设置中更换或移除密钥"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · Key no longer works · Replace or remove the key in Settings",
+                  "zh": "ZCode / GLM · 密钥已失效 · 在设置中更换或移除密钥"
+                },
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -80902,6 +82768,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -80912,6 +82791,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -80952,6 +82832,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -81843,6 +83724,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -81853,6 +83747,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -81893,6 +83788,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -83587,6 +85483,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -83597,6 +85506,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -83637,6 +85547,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -83800,6 +85711,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -83810,6 +85734,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -83850,6 +85775,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -84013,6 +85939,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour was 62%",
+                  "zh": "5时额上次剩 62%"
+                },
+                "basis": {
+                  "en": "read 45 min ago",
+                  "zh": "45 分钟前读到"
+                },
+                "menuLine": {
+                  "en": "Gemini CLI · 62% · Showing the last reading",
+                  "zh": "Gemini CLI · 62% · 显示的是上次读到的数"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Gemini CLI",
                   "zh": "Gemini CLI"
@@ -84023,6 +85962,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -84062,6 +86002,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -85129,6 +87070,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -85139,6 +87093,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -85179,6 +87134,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -85342,6 +87298,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour used up",
+                  "zh": "5时额已用完"
+                },
+                "basis": {
+                  "en": "Reset time unknown",
+                  "zh": "恢复时间未知"
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Reading available",
+                  "zh": "Codex · 0% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -85352,6 +87321,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -85392,6 +87362,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -86240,6 +88211,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up",
+                  "zh": "周额度已用完"
+                },
+                "basis": {
+                  "en": "Reset time unknown",
+                  "zh": "恢复时间未知"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 0% · Reading available",
+                  "zh": "Claude Code · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -86250,6 +88234,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -86407,6 +88392,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Weekly used up",
+                  "zh": "周额度已用完"
+                },
+                "basis": {
+                  "en": "Reset time unknown",
+                  "zh": "恢复时间未知"
+                },
+                "menuLine": {
+                  "en": "Codex · 0% · Reading available",
+                  "zh": "Codex · 0% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -86417,6 +88415,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -87392,6 +89391,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -87402,6 +89414,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -87442,6 +89455,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -87605,6 +89619,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "Overage · resets in 2h",
+                  "zh": "超额按量 · 2时后恢复"
+                },
+                "basis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "menuLine": {
+                  "en": "Cursor · 0% · Reading available",
+                  "zh": "Cursor · 0% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Cursor",
                   "zh": "Cursor"
@@ -87615,6 +89642,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -88699,6 +90727,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -88709,6 +90750,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -88749,6 +90791,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -88912,6 +90955,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~5 days early",
+                  "zh": "! 周额度预计早用完约 5 天"
+                },
+                "basis": {
+                  "en": "Back in 6d",
+                  "zh": "6天后恢复"
+                },
+                "menuLine": {
+                  "en": "Codex · 47% · Reading available",
+                  "zh": "Codex · 47% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -88922,6 +90978,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -90052,6 +92109,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -90062,6 +92132,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -90102,6 +92173,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -90265,6 +92337,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -90275,6 +92360,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -90315,6 +92401,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -91445,6 +93532,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -91455,6 +93555,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -91495,6 +93596,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -91658,6 +93760,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -91668,6 +93783,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -91708,6 +93824,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -92871,6 +94988,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~2 days early",
+                  "zh": "! 周额度预计早用完约 2 天"
+                },
+                "basis": {
+                  "en": "Back in 4d",
+                  "zh": "4天后恢复"
+                },
+                "menuLine": {
+                  "en": "Claude Code of the research group · 30% · Reading available",
+                  "zh": "Claude Code of the research group · 30% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Claude Code of the research group",
                   "zh": "Claude Code of the research group"
@@ -92881,6 +95011,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -92921,6 +95052,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -93084,6 +95216,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -93094,6 +95239,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -93134,6 +95280,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -93854,6 +96001,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "! Weekly out ~2 days early",
+                  "zh": "! 周额度预计早用完约 2 天"
+                },
+                "basis": {
+                  "en": "Back in 4d 7h",
+                  "zh": "4天7时后恢复"
+                },
+                "menuLine": {
+                  "en": "Codex · 30% · Reading available",
+                  "zh": "Codex · 30% · 已读到用量"
+                },
+                "mainWindowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -93864,6 +96024,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -95010,6 +97171,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -95020,6 +97194,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -95060,6 +97235,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -95223,6 +97399,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -95233,6 +97422,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -95273,6 +97463,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -96718,6 +98909,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -96728,6 +98932,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -96768,6 +98973,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -96931,6 +99137,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -96941,6 +99160,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -96981,6 +99201,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -97144,6 +99365,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 2 · 62% · Reading available",
+                  "zh": "Codex · 2 · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex · 2",
                   "zh": "Codex · 2"
@@ -97154,6 +99388,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -97194,6 +99429,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -98267,6 +100503,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -98277,6 +100526,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -98317,6 +100567,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -100550,6 +102801,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -100560,6 +102824,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -100600,6 +102865,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -101703,6 +103969,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Claude Code · 62% · Reading available",
+                  "zh": "Claude Code · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Claude Code",
                   "zh": "Claude Code"
@@ -101713,6 +103992,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -101753,6 +104033,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -101916,6 +104197,19 @@
             },
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -101926,6 +104220,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -101966,6 +104261,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -102869,6 +105165,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "Codex · 62% · Reading available",
+                  "zh": "Codex · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "Codex",
                   "zh": "Codex"
@@ -102879,6 +105188,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -102919,6 +105229,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -103822,6 +106133,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 62% · Reading available",
+                  "zh": "ZCode / GLM · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -103832,6 +106156,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -103872,6 +106197,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -104678,6 +107004,19 @@
           "rows": [
             {
               "card": {
+                "conclusion": {
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
+                },
+                "basis": {
+                  "en": "resets in 3h · 13:30",
+                  "zh": "3时后恢复 · 13:30"
+                },
+                "menuLine": {
+                  "en": "ZCode / GLM · 62% · Reading available",
+                  "zh": "ZCode / GLM · 62% · 已读到用量"
+                },
+                "mainWindowId": "session:18000:main:main",
                 "name": {
                   "en": "ZCode / GLM",
                   "zh": "ZCode / GLM"
@@ -104688,6 +107027,7 @@
                 },
                 "windows": [
                   {
+                    "windowId": "weekly:604800:main:main",
                     "name": {
                       "en": "Week",
                       "zh": "周"
@@ -104728,6 +107068,7 @@
                     }
                   },
                   {
+                    "windowId": "session:18000:main:main",
                     "name": {
                       "en": "5h",
                       "zh": "5时"
@@ -105050,6 +107391,18 @@
       "rows": [
         {
           "card": {
+            "conclusion": {
+              "en": "$18.46 Wallet balance",
+              "zh": "$18.46 钱包余额"
+            },
+            "basis": {
+              "en": "last yesterday 03:30",
+              "zh": "上次 昨天 03:30"
+            },
+            "menuLine": {
+              "en": "DeepSeek API · Showing the last reading",
+              "zh": "DeepSeek API · 显示的是上次读到的数"
+            },
             "name": {
               "en": "DeepSeek API",
               "zh": "DeepSeek API"

@@ -477,6 +477,14 @@
       "type": "RowsQuotaCell",
       "optional": [
         {
+          "field": "planWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "windowId",
           "omission": true,
           "null": false,
@@ -4098,6 +4106,14 @@
       "type": "WireSurfaceCard",
       "optional": [
         {
+          "field": "mainWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "reserve",
           "omission": true,
           "null": false,
@@ -4115,6 +4131,9 @@
         }
       ],
       "required": [
+        "conclusion",
+        "basis",
+        "menuLine",
         "name",
         "plan",
         "windows",
@@ -4460,6 +4479,14 @@
       "file": "WireSurfaceWindow.json",
       "type": "WireSurfaceWindow",
       "optional": [
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "bar",
           "omission": true,

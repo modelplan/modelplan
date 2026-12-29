@@ -326,6 +326,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 			own.State = m.display(w).State
 			own.windowState = own.State
 			line := b.windowRow(own, w)
+			line.WindowID = w.ID
 			if kept(w) {
 				line.Detail, line.Bar.Needle, line.Tooltip = rows.Text{}, nil, nil
 				// The account's last read is not this window's while another window is newer.
@@ -349,6 +350,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	} else {
 		_, c.ResetEvent = b.confirmedReset([]member{m})
 	}
+	b.hover(m, c)
 	return c
 }
 

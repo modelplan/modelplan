@@ -48,6 +48,19 @@
   "rows": [
     {
       "card": {
+        "conclusion": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "basis": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "menuLine": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "mainWindowId": "week",
         "name": {
           "en": "Weekly",
           "zh": "周"
@@ -58,6 +71,7 @@
         },
         "windows": [
           {
+            "windowId": "week",
             "name": {
               "en": "Weekly",
               "zh": "周"
@@ -347,6 +361,7 @@
     },
     "windows": [
       {
+        "windowId": "week",
         "name": {
           "en": "Weekly",
           "zh": "周"

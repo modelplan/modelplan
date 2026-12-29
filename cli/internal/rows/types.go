@@ -343,8 +343,10 @@ type QuotaAvailabilityNotice struct {
 // QuotaCell names the window one overview cell shows; absent when the group has no plan-wide window. Scoped marks a
 // model-scoped window standing in because it is strictly tighter.
 type QuotaCell struct {
-	WindowID string `json:"windowId,omitempty" null:"forbidden"`
-	Scoped   bool   `json:"scoped,omitempty" null:"forbidden"`
+	// PlanWindowID names the underlying plan column when the cell highlights a narrower scope.
+	PlanWindowID string `json:"planWindowId,omitempty" null:"forbidden"`
+	WindowID     string `json:"windowId,omitempty" null:"forbidden"`
+	Scoped       bool   `json:"scoped,omitempty" null:"forbidden"`
 }
 
 type QuotaWindowDisplay struct {

@@ -7270,6 +7270,7 @@
        "windowId": "s"
       },
       {
+       "planWindowId": "w",
        "windowId": "m",
        "scoped": true
       }
@@ -7303,6 +7304,7 @@
        "windowId": "s"
       },
       {
+       "planWindowId": "w",
        "windowId": "m",
        "scoped": true
       }
@@ -7336,6 +7338,7 @@
        "windowId": "s"
       },
       {
+       "planWindowId": "w",
        "windowId": "m",
        "scoped": true
       }
@@ -7381,6 +7384,7 @@
        "windowId": "s"
       },
       {
+       "planWindowId": "w",
        "windowId": "m",
        "scoped": true
       }

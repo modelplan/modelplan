@@ -757,6 +757,7 @@ export type WireQuotaBalance = {
 };
 
 export type WireQuotaCell = {
+  readonly "planWindowId"?: string;
   readonly "scoped"?: boolean;
   readonly "windowId"?: string;
 };
@@ -4917,6 +4918,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "QuotaCell": {
     "additionalProperties": false,
     "properties": {
+      "planWindowId": {
+        "type": "string"
+      },
       "scoped": {
         "type": "boolean"
       },

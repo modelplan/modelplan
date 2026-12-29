@@ -5661,6 +5661,9 @@
     "QuotaCell": {
       "additionalProperties": false,
       "properties": {
+        "planWindowId": {
+          "type": "string"
+        },
         "scoped": {
           "type": "boolean"
         },
@@ -8099,10 +8102,22 @@
         "balance": {
           "$ref": "#/$defs/Text"
         },
+        "basis": {
+          "$ref": "#/$defs/Text"
+        },
         "cause": {
           "$ref": "#/$defs/Text"
         },
+        "conclusion": {
+          "$ref": "#/$defs/Text"
+        },
         "lastOk": {
+          "$ref": "#/$defs/Text"
+        },
+        "mainWindowId": {
+          "type": "string"
+        },
+        "menuLine": {
           "$ref": "#/$defs/Text"
         },
         "name": {
@@ -8138,6 +8153,9 @@
         }
       },
       "required": [
+        "conclusion",
+        "basis",
+        "menuLine",
         "name",
         "plan",
         "windows",
@@ -8655,6 +8673,9 @@
         },
         "value": {
           "$ref": "#/$defs/Text"
+        },
+        "windowId": {
+          "type": "string"
         }
       },
       "required": [

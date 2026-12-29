@@ -123,7 +123,8 @@ type SurfaceSingle struct {
 
 // SurfaceWindow is one window's row: its share and bar, the time until something happens to it, its period and pace.
 type SurfaceWindow struct {
-	Name rows.Text `json:"name"`
+	WindowID string    `json:"windowId,omitempty" null:"forbidden"`
+	Name     rows.Text `json:"name"`
 	// Value with a unit is a number; without one it is "used up". Detail is the time.
 	Value  rows.Text `json:"value"`
 	Unit   rows.Text `json:"unit"`
@@ -245,18 +246,23 @@ type SurfaceRow struct {
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
 // SurfaceCard holds the facts of one subscription, including a failure even when its last figures are still valid.
 type SurfaceCard struct {
-	Name       rows.Text       `json:"name"`
-	Plan       rows.Text       `json:"plan"`
-	Windows    []SurfaceWindow `json:"windows"`
-	Reserve    *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
-	PeakUntil  *time.Time      `json:"peakUntil,omitempty" null:"forbidden"`
-	LastOK     rows.Text       `json:"lastOk"`
-	Cause      rows.Text       `json:"cause"`
-	NextStep   rows.Text       `json:"nextStep"`
-	Today      rows.Text       `json:"today"`
-	SevenDays  rows.Text       `json:"sevenDays"`
-	Balance    rows.Text       `json:"balance"`
-	ResetEvent rows.Text       `json:"resetEvent"`
+	// The hover card and menu use the same admitted reading as the tile.
+	Conclusion   rows.Text       `json:"conclusion"`
+	Basis        rows.Text       `json:"basis"`
+	MenuLine     rows.Text       `json:"menuLine"`
+	MainWindowID string          `json:"mainWindowId,omitempty" null:"forbidden"`
+	Name         rows.Text       `json:"name"`
+	Plan         rows.Text       `json:"plan"`
+	Windows      []SurfaceWindow `json:"windows"`
+	Reserve      *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
+	PeakUntil    *time.Time      `json:"peakUntil,omitempty" null:"forbidden"`
+	LastOK       rows.Text       `json:"lastOk"`
+	Cause        rows.Text       `json:"cause"`
+	NextStep     rows.Text       `json:"nextStep"`
+	Today        rows.Text       `json:"today"`
+	SevenDays    rows.Text       `json:"sevenDays"`
+	Balance      rows.Text       `json:"balance"`
+	ResetEvent   rows.Text       `json:"resetEvent"`
 }
 
 // SurfaceSpeech gives the parts in reading order. A hidden percentage can be omitted independently of the state.

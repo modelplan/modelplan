@@ -53,14 +53,15 @@ extension StaticDockPreviewHost {
 
     func teFailureLines(_ row: DockContentRow, observed: Date?, now: Date, language: SettingsLanguage) -> (String, String) {
         let english = language == .english
-        if let observed, let cause = row.failureCause, cause.kind == .userMustAct || cause.kind == .notApplicable {
-            let clock = TEWidgetTime.lastRead(observed, now: now, chinese: !english)
-            let conclusion = "? " + cause.reason.value(language) + (english ? " · last ok " : " · 上次成功 ") + clock
+        if let cause = row.failureCause {
+            var conclusion = (cause.kind == .userMustAct ? "? " : "") + cause.reason.value(language)
+            if let observed, observed <= now {
+                let clock = TEWidgetTime.lastRead(observed, now: now, chinese: !english)
+                conclusion += (english ? " · last ok " : " · 上次成功 ") + clock
+            }
             return (conclusion, row.nextStep)
         }
-        let conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
-        let reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
-        return (conclusion, reason)
+        return (row.reason, row.nextStep)
     }
 
     func teCardLines(conclusion: String, reason: String, failureID: String?, language: SettingsLanguage) -> [DockCardRow] {
