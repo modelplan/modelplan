@@ -982,7 +982,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-sub-status[data-state=signed-out] { align-items:flex-start }
 .te-sub-status[data-wrap-cause] { white-space:normal; overflow-wrap:anywhere }
 .te-sub-status small[role=status] { white-space:nowrap }
-.te-sub-disclosure .te-sub-cause { margin:0 0 6px }
+.te-sub-disclosure .te-sub-step { margin:0 0 6px; overflow-wrap:anywhere }
 .te-sub-status small { display:block }
 .te-sub-status[data-state=reading] { color:var(--te-muted) }
 .te-sub-status i { display:grid; place-items:center; flex:0 0 12px; height:13px; font:700 10px/13px var(--te-font);
