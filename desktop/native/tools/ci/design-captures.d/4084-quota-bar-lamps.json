@@ -5,6 +5,7 @@
   "harnessFiles": [
     "desktop/native/tools/ci/design-capture-pilot/DesignCapture4084.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetTileFaceTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetTileLayoutTests.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WP15WidgetCardStateTests.swift",

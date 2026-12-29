@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: MIT
-import type { Appearance } from '../../bridge.js';
-import type { DeckModel } from '../../deck-model.js';
-import type { CockpitRange } from '../../range.js';
+import type { DisplayContext, DisplayPages } from '../../display/pages.js';
 import { tePageNames } from '../../strings/te/common.js';
 import { providerMarkFile } from '../../provider-marks.js';
 import { brand } from './brand.js';
 import { keptAfterFailure } from '../../display/events.js';
-import type { ModelKey, QuotaRow } from './quota.js';
+import type { QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 
 export type PageId = 'quota' | 'usage' | 'where' | 'models';
 
 /** What a page may read when it draws; the shell owns all of it. */
-export interface PageContext {
-  readonly model: DeckModel | null;
-  readonly now: number;
-  readonly appearance: Appearance;
-  readonly range: CockpitRange;
-  readonly rows: readonly QuotaRow[];
-  readonly visible: readonly QuotaRow[];
-  readonly selected?: QuotaRow;
-  readonly models: readonly ModelKey[];
-  readonly chartModels?: readonly ModelKey[];
-  readonly modelKey?: ModelKey;
+export interface PageContext extends DisplayContext {
+  readonly model: DisplayPages | null;
   /** The effort being previewed, or null while nothing is previewed or the dial is held. */
   readonly preview: string | null;
-  readonly tapeOffset: number;
   readonly showUsed: boolean;
   readonly firstRun: boolean;
   readonly focusedTool: boolean;

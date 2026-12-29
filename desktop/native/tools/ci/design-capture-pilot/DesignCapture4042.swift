@@ -39,9 +39,9 @@ import ModelPlanShell
         context.subscriptions = [
             .init(id: healthy, name: SettingsScopeConsentView.toolName(healthy), plan: "Pro", source: .fresh, tool: healthy),
             .init(id: failed, name: SettingsScopeConsentView.toolName(failed), plan: "Pro", source: .unavailable,
-                  causeCode: "timeout", tool: failed),
+                  cause: .words("timeout", tool: failed), tool: failed),
             .init(id: paused, name: SettingsScopeConsentView.toolName(paused), plan: "Pro", source: .unavailable,
-                  causeCode: "never_read", tool: paused, lastCauseCode: "not_signed_in"),
+                  cause: .words("never_read", tool: paused, lastCause: "not_signed_in"), tool: paused),
         ]
         editor.update(context: context)
         // Use the ready test seam so the detected tool has a real, enabled Add action.
