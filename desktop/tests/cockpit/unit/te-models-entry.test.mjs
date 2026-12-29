@@ -506,6 +506,55 @@ const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = fal
   return { ...page, header: page.header('') };
 };
 
+function pendingPublication() {
+  const from = mixed();
+  const { publication, subscriptions, recentSessions } = from.data.details;
+  const pending = { id: 'old', name: 'Astra 6.2', developerId: 'openai', lineageId: 'astra',
+    lineageStatus: 'older', evaluation: 'pending', recommended: '', efforts: [] };
+  Object.assign(publication.models[0], { lineageId: 'astra', lineageStatus: 'current', name: 'Astra 6.3' });
+  publication.models.push(pending, { ...pending, id: 'other', name: 'Sol 6.1', lineageId: 'sol' });
+  subscriptions[0].reportedModels.push('old', 'other');
+  for (const model of ['old', 'other']) recentSessions.push({ ...recentSessions[0], model, sessionRef: model });
+  return from;
+}
+
+test('#4062 both chart views name used models without a point and link only the published successor', () => {
+  for (const [locale, message] of [['en', 'No score yet; usage still counts'], ['zh-CN', '暂无分数，用量照常统计']]) {
+    for (const threeD of [false, true]) {
+      const from = pendingPublication();
+      const { header, lower, top } = rendered('', { from, locale, threeD, lit: 'old' });
+      assert.match(header, /Astra 6\.2/);
+      assert.match(header, /Sol 6\.1/);
+      assert.ok(lower.includes(message), lower);
+      assert.match(lower, /data-act="chart-model:0"[^>]*>Astra 6\.3/);
+      assert.doesNotMatch(lower, /comparison-value|te-answer|te-verdict|★/);
+      assert.doesNotMatch(top, /data-model-id="(old|other)"/);
+      assert.doesNotMatch(rendered('', { from, locale, threeD, lit: 'other' }).lower, /Astra 6\.3/);
+    }
+  }
+});
+
+test('#4062 former scores stay outside current comparisons and lose precedence to current scores', () => {
+  const from = pendingPublication();
+  const { publication } = from.data.details;
+  const score = { benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }] };
+  publication.formerScores = { old: score, CodexUsed: score };
+  for (const threeD of [false, true]) {
+    const { top, lower } = rendered('', { from, threeD, lit: 'old' });
+    assert.match(top, /stroke-dasharray/);
+    assert.match(top, /Astra 6\.2 · earlier score/);
+    assert.match(lower, /Earlier benchmark, 2026-10-01; not comparable with new scores/);
+    assert.match(lower, /H · Ability 41 · Cost — · Speed —/);
+    assert.match(lower, /Cost, speed, other levels and the former recommendation were not published/);
+    assert.doesNotMatch(lower, /te-verdict|te-answer|comparison-value|★/);
+    assert.doesNotMatch(rendered('', { from, threeD, lit: 'CodexUsed' }).lower, /Earlier benchmark/);
+  }
+  const zh = rendered('', { from, locale: 'zh-CN', lit: 'old' });
+  assert.match(zh.top, /Astra 6\.2 · 旧版分数/);
+  assert.match(zh.lower, /旧版评测，2026-10-01，不能和新分数直接比/);
+  assert.match(zh.lower, /能力 41 · 成本 — · 速度 —/);
+});
+
 test('#4059 All includes an unread subscription even when its only model loses every comparison', () => {
   const from = mixed();
   const { details } = from.data;

@@ -1,15 +1,41 @@
 // SPDX-License-Identifier: MIT
 // #2098: what the entry view of the Models page compares, and the verdict block under its chart.
 import { shortModelName } from '../../../shared/runtime/model-display.js';
-import { comparisonOf, type ModelFacts } from '../../display/model-facts.js';
+import { comparisonOf, type DisplayModel, type ModelFacts } from '../../display/model-facts.js';
 export * from '../../display/model-facts.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
-import { fitName, escapeHTML as html } from './label.js';
+import { fitName, nameHTML, escapeHTML as html } from './label.js';
 import { abilityChange, multiplier } from './overlays/comparison.js';
 import type { ModelKey } from './quota.js';
 
 type Locale = keyof typeof teModelWords;
+
+/** No current point means no comparison. A successor uses the same action as pressing its chart label. */
+export function missingScore(key: DisplayModel, keys: readonly DisplayModel[], locale: Locale) {
+  const words = teModelWords[locale];
+  const next = keys.find(entry => entry.model.id === key.successorID);
+  const link = next ? `<p>${html(words.newerModel)} <button type="button" class="te-outline" data-act="chart-model:${keys.indexOf(next)}">${html(next.fullName)}</button></p>` : '';
+  const { earlier } = key;
+  const name = nameHTML(key.fullName, 'span', 'te-compare-name');
+  if (!earlier) return `<h2>${name}</h2><p data-role="te-no-score">${html(words.noScoreYet)}</p>${link}`;
+  return `<h2>${name} · ${html(words.earlierScore)}</h2>
+    <p>${html(words.earlierBenchmark(earlier.asOf))}</p>
+    <p>${html(effortMark(earlier.effort))} · ${html(words.columns.ability)} ${earlier.ability} · ${html(words.columns.cost)} — · ${html(words.columns.speed)} —</p>
+    <p class="te-muted">${html(words.earlierLimits)}</p>${link}`;
+}
+
+/** Keep earlier measurements off the current cost and speed axes, where a position would invent both values. */
+export function earlierMarks(keys: readonly DisplayModel[], locale: Locale) {
+  const words = teModelWords[locale];
+  const marks = keys.flatMap((key, index) => {
+    if (!key.earlier || key.unused || key.chartExcluded) return [];
+    const caption = html(key.fullName + ' · ' + words.earlierScore);
+    return [`<button type="button" data-act="chart-model:${index}" title="${caption}">
+      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor" stroke="var(--te-glass)" stroke-width="2" stroke-dasharray="3 2"/></svg>${caption}</button>`];
+  });
+  return marks.length ? `<div class="te-earlier-scores">${marks.join('')}</div>` : '';
+}
 
 /**
  * The verdict and the answer table about the lit model, on the Deck's grid (#2098, design review of 83490105). Undefined

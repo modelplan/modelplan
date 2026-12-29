@@ -698,14 +698,17 @@ test('D698: Models includes unbound and unscored session models without attribut
   await expect(page.locator('.te-lower h2')).toHaveText('Unscored Nova');
   await expect(page.locator('.te-lower .te-unlisted')).toHaveText('· Unlisted');
   await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
-  // A model listed in the publication without effort scores keeps all three dash values.
+  // A listed model awaiting a score explains the missing figures. Its usage still counts.
   const listed = { ...models[0], id: 'listed-unscored', name: 'Listed Nova', efforts: [], recommended: '' };
   data.details.publication.models.push(listed);
   data.history.usage.recent30d.subscriptionProjects[0].models[1].model = listed.id;
   expect(await receive('display', { data })).toBe(true);
   await page.getByTitle(listed.name, { exact: true }).click();
   await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText(listed.name);
-  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveText(['—', '—', '—']);
+  await expect(page.locator('.te-lower [data-role=te-no-score]')).toHaveText('No score yet; usage still counts');
+  await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
+  await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
+  await expect(page.locator('[data-role=te-dot] .star')).toHaveCount(0);
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await expect(page.getByTitle('Unscored Nova', { exact: true })).toHaveCount(0);
   await expect(page.getByTitle('Unlisted Foreign', { exact: true })).toHaveCount(0);
@@ -2450,6 +2453,47 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           }
           expect(readFileSync(path).length).toBeGreaterThan(0);
         }
+      }
+    });
+  }
+}
+
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`TE display visual evidence: #4062 pending models ${finish} ${locale}`, async ({ page }, info) => {
+      const data = comparisonFixture(9);
+      for (const [index, name] of [[0, 'GPT-6.2 Astra'], [2, 'GPT-6.1 Sol'], [8, 'Pending Nova']])
+        Object.assign(data.details.publishedModels[index], { name, efforts: [], recommended: '' });
+      withEffortComparisons(data);
+      const receive = await openOwnerModels(page, data, theme);
+      expect(await receive('appearance', { ...appearance, theme, locale, reduceMotion: true })).toBe(true);
+      const models = page.locator('[data-act=page3]');
+      const deck = page.locator('[data-role=te-deck]');
+      const chart = deck.locator('[data-role=te-effort-map]');
+      const message = locale === 'en' ? 'No score yet; usage still counts' : '暂无分数，用量照常统计';
+      await models.press('Enter');
+      for (const scope of ['all', 'one']) {
+        if (scope === 'one') await page.locator('[data-act="0"]').press('Enter');
+        for (const view of ['ladder', 'wireframe']) {
+          if (view === 'wireframe') await models.press('Enter');
+          await page.locator('[data-role=te-model-key]').first().press('Enter');
+          await still(page);
+          await expect(chart).toHaveAttribute('data-view', view);
+          await expect(deck.locator('[data-role=te-no-score]')).toHaveText(message);
+          await expect(deck.locator('.te-map-header')).toContainText('GPT-6.2 Astra');
+          await expect(deck.locator('.te-map-header')).toContainText('GPT-6.1 Sol');
+          await expect(deck.locator('[data-role=te-dial]')).toBeDisabled();
+          await expect(deck.locator('[data-role=te-detent].recommended, [data-role=te-dot] .star')).toHaveCount(0);
+          await expect(chart.locator('[data-model-id="comparison-0"], [data-model-id="comparison-2"]')).toHaveCount(0);
+          const file = `models-4062-${scope}-${view}-${finish}-${locale}-1x.png`;
+          const out = process.env.COCKPIT_TE_VISUAL_OUT;
+          if (out) await mkdir(out, { recursive: true });
+          await deck.screenshot({ path: out ? join(out, file) : info.outputPath(file), animations: 'disabled' });
+          await deck.locator('[data-role=te-model-count]').click();
+          await deck.locator('button[data-act^="extra:"]').filter({ hasText: 'Pending Nova' }).click();
+          await expect(deck.locator('.te-lower h2')).toHaveText('Pending Nova');
+        }
+        await models.press('Enter');
       }
     });
   }

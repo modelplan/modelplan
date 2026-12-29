@@ -912,6 +912,18 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-map-header { display:flex; flex:none; justify-content:flex-end; align-items:baseline;
   gap:8px; padding-left:8px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
+.te-deck .te-screen-title > .te-map-header:has(button) { flex:0 1 auto; min-width:0 }
+.te-deck .te-map-header:has(button) > small { flex:none }
+.te-deck :is(.te-map-header,.te-earlier-scores) button {
+  color:var(--te-ink); background:transparent; font:500 11px/1.2 var(--te-font);
+  padding:4px 0; border:0; cursor:pointer; text-decoration:underline;
+}
+.te-deck .te-map-header button:has([data-role=te-model-count]) { flex:none }
+.te-deck .te-map-header button small { color:inherit }
+.te-deck .te-effort-map:has(+ .te-earlier-scores) { height:168px }
+.te-deck .te-earlier-scores { display:flex; gap:10px; overflow-x:auto; white-space:nowrap }
+.te-deck .te-earlier-scores svg { vertical-align:middle; margin-right:4px }
+.te-deck .te-earlier-scores:has(+ .te-map-waiting) { max-width:calc(100% - 194px) }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }
