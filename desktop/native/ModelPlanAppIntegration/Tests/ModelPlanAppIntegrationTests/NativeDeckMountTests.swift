@@ -96,8 +96,9 @@ extension NativeDeckMountTests {
         let previous = app.appearance
         defer { app.appearance = previous }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let bundle = try JourneyDeckPage.officialBundle()
+        let bundle = try JourneyDeckPage.officialBundle(skipIfMissing: true)
         let capture = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         let data = try WireDecoder.decode(WireCockpitData.self, from: Data(contentsOf: capture))
         let package = root.appendingPathComponent("ModelPlan.app")
