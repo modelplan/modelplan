@@ -2,6 +2,7 @@
 // #2068: the TE Alerts list reads as the signed design does, one line per sentence, in both languages.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -41,16 +42,30 @@ function listFixture() {
   return data;
 }
 
-async function openList(page, data, locale) {
+async function openDeck(page, data, locale, clock, range = '7d', theme = appearance.theme) {
   await page.setViewportSize({ width: 580, height: 528 });
-  await page.clock.setFixedTime(now);
+  await page.clock.setFixedTime(clock);
+  await page.addInitScript(() => {
+    window.posted = [];
+    Object.defineProperty(window, 'webkit', { configurable: true, value: {
+      messageHandlers: { cockpit: { postMessage: raw => window.posted.push(JSON.parse(raw)) } },
+    } });
+  });
   await page.goto('/?skin=te&pageId=' + pageId);
+  await page.waitForFunction(() => window.modelPlanCockpit);
   const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
-  expect(await receive('load', { appearance: { ...appearance, locale }, shell, redBelow: 15 })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, locale, theme }, shell: { ...shell, range }, redBelow: 15 })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
+  expect(await page.evaluate(() => window.posted.map(message => message.type))).toEqual(expect.arrayContaining(['ready', 'rendered']));
+  expect(await page.evaluate(id => window.modelPlanCockpit.state(id), pageId)).toBe('ready');
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
+  return receive;
+}
+
+async function openList(page, data, locale, clock = now) {
+  const receive = await openDeck(page, data, locale, clock);
   await page.locator('[data-role=te-alert]').press('Enter');
   const list = page.locator('[data-role=te-reminder-list]');
   await expect(list).toBeVisible();
@@ -177,6 +192,145 @@ for (const [zone, want] of [['Asia/Shanghai', 'Antigravity announced reset Nov 6
     }
   });
 }
+
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  for (const variant of ['today', 'tomorrow', 'today-quiet', 'today-30d']) {
+    test(`#4142 capture ready: ${variant} ${theme} ${locale}`, async ({ page }) => {
+      const clock = '2026-12-30T10:00:00Z';
+      const range = variant === 'today-30d' ? '30d' : '7d';
+      const data = teEdgeFixture('date-reset-' + variant, clock);
+      await openDeck(page, data, locale, new Date(clock), range, theme);
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+      await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed', 'true');
+      const tape = page.locator('[data-role=quota-tape]');
+      await expect(tape).toHaveAttribute('data-range', range);
+      const mark = tape.locator('.te-tape-announced');
+      const at = variant === 'tomorrow' ? '2026-12-31T00:00:00Z' : clock;
+      await expect(mark).toHaveAttribute('data-tape-event', String(Date.parse(at)));
+      await expect(page.locator('[data-act=tape-previous]')).toBeDisabled();
+      await expect(page.locator('[data-act=tape-next]')).toBeEnabled();
+      if (variant === 'today-quiet') {
+        const heading = page.locator('.te-quota-conclusion');
+        await expect(heading).toContainText('Codex');
+        await expect(heading.locator('[data-announced]')).toHaveText(locale === 'en' ?
+          'announced reset Wed (unconfirmed)' : '官方公告 周三 重置（待确认）');
+        expect(await heading.evaluate(line => line.scrollWidth <= line.clientWidth)).toBe(true);
+        await page.locator('[data-act=tape-next]').click();
+        await expect(page.locator('.te-tape-preview .te-tape-plate')).toContainText('10:00');
+      } else {
+        await expect(page.locator('[data-role=deck-run-out]')).toContainText('16:00');
+      }
+      if (variant === 'today-30d') {
+        await expect(mark.locator('svg path')).toHaveCount(1);
+        await expect.poll(() => mark.evaluate(button => {
+          const lane = button.closest('.te-tape-lane'), box = button.getBoundingClientRect();
+          const line = button.closest('.te-time').querySelector('.te-tape-now').getBoundingClientRect();
+          const bounds = lane.getBoundingClientRect();
+          return box.left >= Math.max(line.right, lane.querySelector('span').getBoundingClientRect().right) &&
+            box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom;
+        })).toBe(true);
+      }
+      if (variant === 'today') {
+        await page.locator('[data-role=te-alert]').press('Enter');
+        const list = page.locator('[data-role=te-reminder-list]');
+        await expect.poll(() => sentences(list)).toContain(locale === 'en' ?
+          'Codex announced reset ~Dec 30' : 'Codex 官方公告约 12月30日 重置');
+      }
+    });
+  }
+}
+
+test('#4142 the next event key passes today and the previous key returns to the date marker', async ({ page }) => {
+  const clock = '2026-12-30T10:00:00Z';
+  const { list } = await openList(page, teEdgeFixture('date-reset-today', clock), 'en', new Date(clock));
+  await expect.poll(() => sentences(list)).toContain('Codex announced reset ~Dec 30');
+  await page.locator('[data-role=te-alert]').press('Enter');
+  const tape = page.locator('[data-role=quota-tape]');
+  await expect(tape).toHaveAttribute('data-range', '7d');
+  const mark = tape.locator('.te-tape-announced');
+  await expect(mark).toHaveAttribute('data-tape-event', String(Date.parse(clock)));
+  await expect(tape.locator('.te-tape-empty-rail')).toHaveCount(1);
+  await expect(page.locator('[data-role=deck-run-out]')).toContainText('16:00');
+  const next = page.locator('[data-act=tape-next]'), previous = page.locator('[data-act=tape-previous]');
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
+  await expect.poll(() => mark.evaluate(button => {
+    const lane = button.closest('.te-tape-lane'), box = button.getBoundingClientRect();
+    const label = lane.querySelector('span').getBoundingClientRect();
+    const line = button.closest('.te-time').querySelector('.te-tape-now').getBoundingClientRect();
+    const bounds = lane.getBoundingClientRect();
+    return box.left >= Math.max(line.right, label.right) && box.right <= bounds.right &&
+      box.top >= bounds.top && box.bottom <= bounds.bottom;
+  })).toBe(true);
+  await next.click();
+  await expect(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('16:00');
+  await expect(previous).toBeEnabled();
+  await previous.click();
+  await expect(page.locator('.te-tape-preview')).toHaveCount(0);
+  await expect(previous).toBeDisabled();
+  await expect(mark).toHaveAttribute('data-tape-event', String(Date.parse(clock)));
+});
+
+test.describe('#4122 Shanghai date announcements', () => {
+  test.use({ timezoneId: 'Asia/Shanghai' });
+  const start = '2026-12-29T16:00:00+08:00', end = '2026-12-30T16:00:00+08:00';
+  for (const [label, clock, from, through, date, until] of [
+    ['tomorrow', '2026-12-29T18:00:00+08:00', start, end, '~Dec 30'],
+    ['today', '2026-12-30T09:00:00+08:00', start, end, '~Dec 30'],
+    ['last minute', '2026-12-30T15:59:00+08:00', start, end, '~Dec 30'],
+    ['through', end, start, end, null],
+    ['past midpoint', '2026-12-30T01:00:00+08:00', '2026-12-29T00:00:00+08:00', '2026-12-30T06:00:00+08:00', '~Dec 30'],
+    ['local midnight to midnight', '2026-12-29T12:00:00+08:00', '2026-12-30T00:00:00+08:00', '2026-12-31T00:00:00+08:00', 'Dec 30'],
+    ['one local day', '2026-12-29T12:00:00+08:00', '2026-12-30T08:00:00+08:00', end, 'Dec 30'],
+    ['several days', '2026-12-28T12:00:00+08:00', start, '2027-01-01T16:00:00+08:00', '~Dec 29', '2027-01-01T16:00:00+08:00'],
+  ]) {
+    test(label, async ({ page }) => {
+      const data = listFixture(), time = new Date(clock);
+      const [codex, , , antigravity] = data.projection.rows;
+      data.projection.rows = [antigravity];
+      const freshUntil = new Date(+time + 3_600_000).toISOString();
+      const observedAt = new Date(+time - 60_000).toISOString();
+      const window = { ...codex.accounts[0].windows[0], validUntil: freshUntil, resetsAt: '2027-01-03T12:00:00+08:00' };
+      Object.assign(antigravity.accounts[0], { observedAt, freshUntil, windows: [window] });
+      data.details.forecasts = [];
+      data.details.subscriptions = [];
+      const event = data.details.resetEvents[0];
+      Object.assign(event, { kind: 'direct_reset', publishedAt: observedAt,
+        expiresAt: '2027-01-04T00:00:00+08:00', schedule: { from, through, precision: 'date' } });
+      const { list } = await openList(page, data, 'en', time);
+      const calendar = await page.evaluate(async data => {
+        const { calendarModel } = await import('/src/calendar-model.js');
+        return calendarModel(data, Date.now()).items.filter(item => item.kind === 'official')
+          .map(item => [new Date(item.at).getDate(), item.allDay, item.until]);
+      }, data);
+      const mark = page.locator('.te-tape-announced');
+      expect(calendar).toEqual(date ? [[until ? 29 : 30, true, until ? Date.parse(until) : null]] : []);
+      if (date) await expect.poll(() => sentences(list)).toContain('Antigravity announced reset ' + date);
+      else await expect(list).not.toContainText('announced reset');
+      await page.locator('[data-role=te-alert]').press('Enter');
+      await expect(page.locator('[data-role=quota-tape]')).toBeAttached();
+      if (!date) return expect(mark).toHaveCount(0);
+      await expect(mark).toHaveAttribute('data-tip', until ? / · Tue · / : / · Wed · /);
+      await expect(mark).not.toHaveAttribute('data-tip', /\d:\d\d/);
+      if (label === 'today') {
+        await expect(mark).toHaveAttribute('data-tape-event', String(+time));
+        await expect(page.locator('[data-act=tape-next]')).toBeDisabled();
+        await expect(page.locator('[data-announced]')).toContainText('Wed');
+      }
+    });
+  }
+
+  for (const [through, want] of [[end, 'Antigravity 官方公告约 12月30日 重置'],
+    ['2026-12-30T00:00:00+08:00', 'Antigravity 官方公告 12月29日 重置']]) {
+    test('#4142 ' + want, async ({ page }) => {
+      const data = listFixture(), time = new Date('2026-12-29T18:00:00+08:00');
+      Object.assign(data.details.resetEvents[0], { kind: 'direct_reset', publishedAt: time.toISOString(),
+        expiresAt: '2027-01-04T00:00:00+08:00', schedule: { from: start, through, precision: 'date' } });
+      const { list } = await openList(page, data, 'zh-CN', time);
+      await expect.poll(() => sentences(list)).toContain(want);
+    });
+  }
+});
 
 // #2988: a name that says 额 already, or is numbered, takes no second one, and a number keeps a space before 约.
 test('#2068: the zh-CN list never doubles 额 in a window name', async ({ page }) => {
