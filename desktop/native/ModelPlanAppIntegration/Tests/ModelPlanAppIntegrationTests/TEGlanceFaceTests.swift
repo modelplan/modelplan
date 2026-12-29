@@ -377,6 +377,33 @@ import XCTest
         return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
     }
 
+    /// The Design-captures scenario `3313-te-cause-words`: a refused saved key beside a kept reading and without one.
+    static func drawSavedKeyScenes(into folder: URL, dark: Bool, locale: String) throws {
+        let now = try fixture().now
+        for (name, scene) in [("kept", "saved_key_kept"), ("no-reading", "saved_key_lost")] {
+            let drawn = try picture(glance(scene).0, now: now, chinese: locale == "zh-CN", dark: dark, file: scene)
+            let file = "glance-cause-saved-key-\(name)-\(dark ? "black" : "silver")-\(locale).png"
+            try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+        }
+    }
+
+    /// #3313: the engine's sentence for a refused saved key is whole, in the plan line of a kept reading and in the cells
+    /// of a row without one. The rows are the engine's own.
+    func testARefusedSavedKeyIsSaidWhole() throws {
+        for (name, kept) in [("saved_key_kept", true), ("saved_key_lost", false)] {
+            let (surface, now) = try Self.glance(name)
+            let row = try XCTUnwrap(surface.rows.first { $0.mark == .question }, name)
+            for chinese in [true, false] {
+                let said = kept ? row.plan : row.value
+                let word = chinese ? said.zh : said.en
+                XCTAssertEqual(word, chinese ? "密钥已失效" : "Key no longer works", name)
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: name)
+                let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, "\(name): \(drawn.lines.map(\.text))")
+                XCTAssertFalse(line.cut, name)
+            }
+        }
+    }
+
     /// Every word the display object holds for the Glance, in one language.
     private func words(_ surface: WireSurface, chinese: Bool) -> Set<String> {
         var all = [surface.title, surface.range, surface.sentence, surface.note]

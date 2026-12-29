@@ -650,9 +650,14 @@ func TestSpeechNamesTheUsedUpWindowItTimes(t *testing.T) {
 func TestTheCardAsksForNoPermissionForALinkedFile(t *testing.T) {
 	// Every window has reset since the last read; the engine's record keeps the place because the user must act.
 	linked := sub{tool: "codex", windows: []rows.WindowInput{week(71, -hour)}, failed: string(rows.CodeFileLinked), age: 3 * day, before: true}
-	card := at(project(linked), now).Widget.Rows[0].Card
-	if card == nil || card.NextStep != rows.Describe(rows.CodeFileLinked).Text || card.NextStep == (rows.Text{}) {
+	row := at(project(linked), now).Widget.Rows[0]
+	// A link is refused whatever access the app has: the step says that, and does not repeat the cause.
+	want := text("登录文件的位置是链接，出于安全没有读取", "The sign-in file is behind a link; not read, for safety")
+	if card := row.Card; card == nil || card.Cause != rows.Describe(rows.CodeFileLinked).Text || card.NextStep != want {
 		t.Errorf("card = %+v", card)
+	}
+	if row.Speech == nil || row.Speech.NextStep != want {
+		t.Errorf("speech = %+v", row.Speech)
 	}
 }
 

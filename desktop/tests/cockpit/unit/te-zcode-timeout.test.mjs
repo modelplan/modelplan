@@ -9,7 +9,7 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 // The fixture's last read and timeout fall on the same UTC day.
 process.env.TZ='UTC';
 linkCompiledStudy();
-const {quotaTimeline}=await import('../quota-display-fixture.mjs');
+const {quotaTimeline,failed}=await import('../quota-display-fixture.mjs');
 const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
 const {quotaRowsHTML,createQuotaPage,conclusions}=await import(compiled+'skins/te/pages/quota.js');
@@ -27,6 +27,7 @@ function scene(change=()=>{},name_=timedOut,count=1){
  const found=table.cases.find(entry=>entry.name===name_);
  assert.ok(found,'Go writes the verdict for this reading');
  const account={...structuredClone(found.account),quotaDisplay:structuredClone(found.display)};
+ if(account.lastFailure)account.lastFailure=failed('zai',account.lastFailure.code,account.lastFailure.at);
  change(account);
  const name={en:'ZCode',zh:'ZCode'};
  const data={projection:{rows:[{...found.row,name,surfaces:['dock'],accounts:[account]}]},subscriptions:[]};
@@ -78,8 +79,8 @@ test('#2592 an old reading with no failed read still says how old it is',()=>{
 });
 
 const said={
- en:{reason:"Can't reach the service",lastOk:'last ok ',greyed:'Greyed numbers are from then',retry:'Retry now',unread:'Nothing can be read now',calm:'No known changes'},
- 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'灰色数字是上次读到的',retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化'},
+ en:{reason:"Can't reach the service",step:'No action needed; it retries on its own',lastOk:'last ok ',greyed:'Greyed numbers are from then',retry:'Retry now',unread:'Nothing can be read now',calm:'No known changes'},
+ 'zh-CN':{reason:'连不上服务',step:'会自动重试，不用处理',lastOk:'上次成功 ',greyed:'灰色数字是上次读到的',retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化'},
 };
 
 // The lower half of the Quota page: of one subscription when one is selected, else of All.
@@ -93,8 +94,8 @@ test('#2592 after a timeout the lower half of one subscription says why and offe
  for(const locale of ['en','zh-CN']){
   const seen=scene(),words=said[locale],selected=seen.rows[0];
   const html=lower(seen,locale,{selected});
-  // The owner's words (#2990): the cause, the last good read and the retry; the user need not act, so there is no "?".
-  assert.equal(html,`<h2>${words.reason}<small>${words.lastOk}${clock(seen.observed)}</small></h2><button type="button" data-primary data-act="retry">${words.retry}</button>`,locale);
+  // The cause, last good read, engine step and retry. The user need not act, so there is no "?".
+  assert.equal(html,`<h2>${words.reason}<small>${words.lastOk}${clock(seen.observed)}</small></h2><p>${words.step}</p><button type="button" data-primary data-act="retry">${words.retry}</button>`,locale);
   assert.ok(!html.includes(words.calm)&&!html.includes('data-role="quota-tape"'),locale+' draws no conclusion line or strip');
   const top=quotaRowsHTML(context(seen,locale),selected,seen.rows,now,true);
   for(const window of ['s','w'])assert.ok(top.includes(`data-reading="zai#api_key_api:${window}"`),locale+' keeps window '+window);
