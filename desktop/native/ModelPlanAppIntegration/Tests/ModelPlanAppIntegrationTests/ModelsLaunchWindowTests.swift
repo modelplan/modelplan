@@ -242,7 +242,9 @@ import XCTest
                 probe.locks.post(name: probe.locked, object: nil)
             }
             XCTAssertFalse(overlay.isVisible || hit.isVisible)
-            XCTAssertEqual(NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0), host.windowNumber)
+            try await waitForAppKit("WindowServer to drop the closed panels") {
+                NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0) == host.windowNumber
+            }
             print("Models probe: closed via \(reason)")
         }
         try await Task.sleep(for: .milliseconds(250))
