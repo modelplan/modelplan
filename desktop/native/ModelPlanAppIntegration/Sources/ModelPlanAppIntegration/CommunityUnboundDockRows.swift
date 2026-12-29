@@ -44,7 +44,12 @@ public struct DockContentRow: Sendable {
     var lastingWindowIDs: Set<String> = []
     /// #2088: an API account pays as it goes; `paidToday` is today's spend at list price when the history has it.
     var payAsYouGo = false
+    /// A wallet can have its own observation, independent of the account's quota windows.
+    var walletObservedAt: Date?
     var paidToday: String?
+    var paidWeek: String?
+    var cardFailureCode: String?
+    var cardToolName: String?
     /// #2392: the confirmed refill of the shown window, as the engine reports it.
     var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it

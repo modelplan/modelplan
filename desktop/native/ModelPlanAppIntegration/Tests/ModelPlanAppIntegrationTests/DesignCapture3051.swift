@@ -259,6 +259,10 @@ struct WidgetTableRow: Decodable {
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
                             let host = app.composition.dock
                             let member = try scene.cardMember()
+                            if scene.name == "lasts" {
+                                try host.setWorkingSignals([.init(subscriptionID: member, bindingVerified: true, fresh: true,
+                                                                  observedOutput: true, expiresAt: self.wall.addingTimeInterval(240))])
+                            }
                             if scene.name == "reset-on-account" {
                                 let card = try XCTUnwrap(host.cardContent(for: member))
                                 let row = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("reset-event:") })
@@ -266,10 +270,20 @@ struct WidgetTableRow: Decodable {
                                 let english = language == .english
                                 let words = english ? state.en : state.zh
                                 let time = EngineResetEventWording(english: english).time(self.wall.addingTimeInterval(-600), now: self.wall)
-                                XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: time))
+                                let cardTime = english ? time.replacingOccurrences(of: " ", with: "\u{00A0}") : time
+                                XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: cardTime))
                             }
                             if scene.name == "peak" { try self.assertPeakRow(host, language: language) }
                             try presentSyntheticHostCard(host, id: member)
+                            if scene.name == "lasts" {
+                                let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "running" : "运行中") })
+                                let surface = try teWidgetScene(WidgetTableRow.scene("card-current"))
+                                let row = try WidgetTableRow.cardRow("card-current", in: surface)
+                                let window = try XCTUnwrap(row.card?.windows.first { $0.emphasis == .value })
+                                let quota = window.value.en
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
+                            }
                             try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -922,6 +936,19 @@ struct WidgetTableRow: Decodable {
     static func cardImage(_ card: NSView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
+        if card.subviews.contains(where: { $0.accessibilityIdentifier() == "dock.card.text.te.conclusion" }) {
+            // #3364: measure the actual text, including fallback runs, at each backing scale.
+            for field in card.subviews.flatMap({ [$0] + $0.subviews }).compactMap({ $0 as? NSTextField }) where !field.stringValue.isEmpty {
+                let rect = field.attributedStringValue.boundingRect(
+                    with: CGSize(width: field.usesSingleLineMode ? 10000 : field.bounds.width - 4, height: 10000),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading])
+                let visible = card.bounds.intersection(card.convert(field.bounds, from: field))
+                for scale: CGFloat in [1, 2] {
+                    XCTAssertGreaterThanOrEqual(floor(visible.height * scale), ceil(rect.height * scale),
+                                                "\(field.stringValue) at \(scale)x")
+                }
+            }
+        }
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
         let pixels = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

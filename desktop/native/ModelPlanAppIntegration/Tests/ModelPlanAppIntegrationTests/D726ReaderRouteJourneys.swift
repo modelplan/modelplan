@@ -591,8 +591,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 XCTAssertTrue(kept.contains(conclusion),
                               name + " must show a kept number as old: " + conclusion + " of \(kept)")
             }
-            XCTAssertNil(shown.card.rows.first { $0.id == "te.basis" }, name + " must give no forecast on an old reading")
-            let plan = shown.card.plan
+            let plan = shown.card.rows.first { $0.id == "te.basis" }?.value ?? ""
+            XCTAssertFalse(plan.contains("resets in"), name + " must give no forecast on an old reading")
             let age = plan.range(of: "read [0-9]+ min ago", options: .regularExpression).map { String(plan[$0]) } ?? ""
             let minutes = age.split(separator: " ").compactMap { Int($0) }.first ?? 0
             XCTAssertGreaterThanOrEqual(minutes, 11, name + " must say when the number was read: " + plan)

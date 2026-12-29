@@ -457,8 +457,8 @@ actor WP15Engine: EngineClient {
             for content in [weeklyCard, sessionCard] {
                 XCTAssertEqual(content.rows.first?.value, resetKnown ? "! Weekly out ~2 days early" : "Est. out in 20m")
                 // Without a reset there is no share of time left to state.
-                XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                               resetKnown ? "Week: 8% left, 35% of the time left" : nil)
+                XCTAssertEqual(content.teLegend?.quota, "quota left 8%")
+                XCTAssertEqual(content.teLegend?.time, resetKnown ? "time left 35%" : nil)
                 XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             }
         }
@@ -488,9 +488,9 @@ actor WP15Engine: EngineClient {
                     let conclusion = "Est. out in \(Int(minutes))m"
                     let content = try card(app, member)
                     XCTAssertEqual(content.rows.first?.value, resetKnown ? "! Weekly out ~2 days early" : conclusion)
-                    // The weekly window limits under either pin, so its figures stand on the second line.
-                    XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                                   resetKnown ? "Week: \(weekly)% left, \(timeLeft)% of the time left" : nil)
+                    // The weekly window limits under either pin, so its figures stand in the legend.
+                    XCTAssertEqual(content.teLegend?.quota, "quota left \(weekly)%")
+                    XCTAssertEqual(content.teLegend?.time, resetKnown ? "time left \(timeLeft)%" : nil)
                     XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
                 }
                 try checkForecast(minutes: 20, remaining: liveValue, weekly: 8, timeLeft: 35)
@@ -561,7 +561,8 @@ actor WP15Engine: EngineClient {
             } else {
                 XCTAssertEqual(content.rows.first?.value, fixture.sessionResetKnown ? "! 5-hour out ~1 h early" : "Est. out in 40m")
                 XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
-                XCTAssertEqual(basis, fixture.sessionResetKnown ? "5h: 9% left, 40% of the time left" : nil)
+                XCTAssertEqual(basis, fixture.sessionResetKnown ? "Back in 2h" : nil)
+                XCTAssertEqual(content.teLegend?.time, fixture.sessionResetKnown ? "time left 40%" : nil)
             }
         }
     }
@@ -614,14 +615,16 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.rows.first?.id, "te.conclusion")
             XCTAssertEqual(content.rows.first?.value, conclusion)
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，本周期时间还剩 40%")
+                           en ? "Back in 2h" : "2时后恢复")
+            XCTAssertEqual(content.teLegend?.quota, en ? "quota left 9%" : "额度剩 9%")
+            XCTAssertEqual(content.teLegend?.time, en ? "time left 40%" : "本周期时间剩 40%")
             XCTAssertEqual(five.value, "9%"); XCTAssertEqual(five.detail, en ? "in 2h" : "2时后")
             XCTAssertEqual(try XCTUnwrap(five.timeLeftFraction), 2.0 / 5, accuracy: 0.0001)
             XCTAssertEqual(five.secondLine, "")
             XCTAssertTrue(five.emphasised, "the tightest row is lit"); XCTAssertEqual(five.tone, .critical)
             let week = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.weekly })
             XCTAssertEqual(week.value, "42%"); XCTAssertEqual(week.detail, en ? "in 2d 10h" : "2天10时后"); XCTAssertFalse(week.emphasised)
-            XCTAssertEqual(week.label, en ? "Week" : "周")
+            XCTAssertEqual(week.label, en ? "Weekly" : "周额")
             XCTAssertEqual(week.secondLine, "")
             XCTAssertNil(content.rows.first { $0.id == "today" })
             XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
@@ -656,7 +659,8 @@ actor WP15Engine: EngineClient {
             let content = try card(app, .tight)
             XCTAssertEqual(content.rows.first?.value, en ? "Quota available" : "现在有额度可用", "no forecast is no claim")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                           en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，本周期时间还剩 40%")
+                           TEWidgetCardWords.reset(base.addingTimeInterval(7200), now: base, chinese: !en))
+            XCTAssertEqual(content.teLegend?.time, en ? "time left 40%" : "本周期时间剩 40%")
             let session = try XCTUnwrap(content.rows.first { $0.id == "quota:" + WP15Rows.session })
             XCTAssertEqual(session.value, "9%")
             XCTAssertEqual(session.detail, en ? "in 2h" : "2时后")
@@ -668,20 +672,20 @@ actor WP15Engine: EngineClient {
     func testKeptCardsShowTheirNumbersAndAgeWithoutBadgeOrAlert() async throws {
         let (app, _) = try await launch([.keptRecent, .keptOld, .keptReset], language: .chinese)
         let recent = try card(app, .keptRecent)
-        XCTAssertEqual(recent.plan, "Pro · 30 分钟前读到", "the header keeps the plan beside the age")
-        XCTAssertTrue(recent.planKeepsWidth, "the name gives way to them")
+        XCTAssertEqual(recent.plan, "Pro")
+        XCTAssertTrue(recent.teDimmed)
         XCTAssertEqual(recent.sourceAndAge, "", "and is said once"); XCTAssertEqual(recent.stateLabel, "")
         let week = try XCTUnwrap(recent.rows.first { $0.id == "quota:" + WP15Rows.weekly })
         XCTAssertEqual(week.value, "63%"); XCTAssertEqual(week.tone, .unknown); XCTAssertEqual(week.detail, "5天5时后")
         XCTAssertEqual(week.secondLine, "", "a kept reading makes no claim on line 2")
         XCTAssertFalse(recent.rows.contains { $0.kind == .alert }, "a kept reading never alerts")
         XCTAssertEqual(recent.rows.first?.value, "周额度上次剩 63%")
-        XCTAssertNil(recent.rows.first { $0.id == "te.basis" })
+        XCTAssertEqual(recent.rows.first { $0.id == "te.basis" }?.value, "30 分钟前读到")
         XCTAssertNil(recent.rows.first { $0.id == "today" }, "no today half: no today row, never -- · -- t/s")
         XCTAssertFalse(recent.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
         XCTAssertEqual(recent.actionLabel, "")
         let old = try card(app, .keptOld)
-        XCTAssertEqual(old.plan, "Pro · 上次 " + TEWidgetTime.lastRead(base.addingTimeInterval(-3 * 3600), now: base, chinese: true),
+        XCTAssertEqual(old.rows.first { $0.id == "te.basis" }?.value, "上次 " + TEWidgetTime.lastRead(base.addingTimeInterval(-3 * 3600), now: base, chinese: true),
                        "a clock time after the first hour")
         XCTAssertEqual(old.sourceAndAge, "")
         let oldWeek = try XCTUnwrap(old.rows.first { $0.id == "quota:" + WP15Rows.weekly })
@@ -701,7 +705,8 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(content.rows.first?.value,
                            language == .english ? "! Weekly out ~3 days early" : "! 周额度预计早用完约 3 天")
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                           language == .english ? "Week: 8% left, 44% of the time left" : "周额度剩 8%，本周期时间还剩 44%")
+                           language == .english ? "Back in 3d 2h" : "3天2时后恢复")
+            XCTAssertEqual(content.teLegend?.time, language == .english ? "time left 44%" : "本周期时间剩 44%")
         }
     }
 
@@ -717,8 +722,9 @@ actor WP15Engine: EngineClient {
                 XCTAssertEqual(content.rows.first?.value, lasts ? (en ? "5-hour lasts to its reset" : "5时额够用到下次重置")
                                : (en ? "Quota available" : "现在有额度可用"))
                 XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                               lasts ? (en ? "quota left 9%, time left 40%" : "额度剩 9%，本周期时间剩 40%")
-                               : (en ? "5h: 9% left, 40% of the time left" : "5时额剩 9%，本周期时间还剩 40%"))
+                               TEWidgetCardWords.reset(base.addingTimeInterval(7200), now: base, chinese: !en))
+                XCTAssertEqual(content.teLegend?.quota, en ? "quota left 9%" : "额度剩 9%")
+                XCTAssertEqual(content.teLegend?.time, en ? "time left 40%" : "本周期时间剩 40%")
             }
         }
     }
@@ -831,7 +837,7 @@ actor WP15Engine: EngineClient {
         }
         let current = try await card(said("Pro lasts to its reset"))
         XCTAssertEqual(current.rows.first?.value, "Pro lasts to its reset")
-        XCTAssertEqual(current.rows.first { $0.id == "te.basis" }?.value.hasPrefix("quota left 20%"), true)
+        XCTAssertEqual(current.teLegend?.quota, "quota left 20%")
         let spent = try await card(said("Pro used up", usedUp: true), remaining: 0)
         XCTAssertEqual(spent.rows.first?.value, "Pro used up, back in 2d 10h")
         // #3631: the sentence and the model row must describe the same instant.
@@ -909,17 +915,16 @@ actor WP15Engine: EngineClient {
             let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro", cardReadingState: .stale)
             let content = try await suppliedCard(row, language: language)
             XCTAssertEqual(content.rows.first?.value, en ? "Weekly was 0%" : "周额度上次剩 0%")
-            XCTAssertNil(content.rows.first { $0.id == "te.basis" }, "nothing is certain about an old reading")
-            XCTAssertEqual(content.plan, en ? "Pro · read 30 min ago" : "Pro · 30 分钟前读到")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "read 30 min ago" : "30 分钟前读到")
+            XCTAssertEqual(content.plan, "Pro")
         }
     }
 
-    /// The header of an old card shows the whole plan and reading time; a long name is what gets cut.
-    func testTECardHeaderCutsTheNameBeforeThePlanAndTheReadingTime() throws {
-        for (plan, keeps) in [("Max · read 25 min ago", true), ("Max · 25 分钟前读到", true), ("Max · read 25 min ago", false)] {
-            var content = DockCardContent(subscriptionID: "kept", name: "A subscription with a very long name", plan: plan,
-                                          rows: [.init(id: "te.conclusion", kind: .event, label: "", value: "Weekly was 0%")])
-            content.planKeepsWidth = keeps
+    func testTECardHeaderKeepsTheRunningLabelAndCutsThePlanFirst() throws {
+        for running in ["running", "运行中"] {
+            let content = DockCardContent(subscriptionID: "kept", name: "A subscription with a very long name",
+                                          plan: "Enterprise Business Unlimited", stateLabel: running,
+                                          rows: [.init(id: "te.conclusion", kind: .event, label: "", value: "Weekly lasts to its reset")])
             let view = DockCardView(frame: .zero)
             var style = DockCardStyle()
             style.width = 240
@@ -930,9 +935,15 @@ actor WP15Engine: EngineClient {
                 return root.subviews.lazy.compactMap { field(id, in: $0) }.first
             }
             let shown = try XCTUnwrap(field("plan", in: view)), name = try XCTUnwrap(field("name", in: view))
-            XCTAssertEqual(shown.frame.width >= shown.fittingSize.width, keeps, "\(plan) \(keeps)")
-            XCTAssertLessThan(name.frame.width, name.fittingSize.width, "the name is what gets cut")
+            let activity = try XCTUnwrap(field("running", in: view))
+            XCTAssertEqual(name.frame.width - 4, 120)
+            XCTAssertEqual(shown.frame.minX - name.frame.minX, 138)
+            XCTAssertLessThan(shown.frame.width, shown.fittingSize.width)
+            XCTAssertLessThan(name.frame.width, name.fittingSize.width)
+            XCTAssertEqual(activity.frame.maxX - 2, 226)
+            XCTAssertLessThan(shown.frame.maxX, activity.frame.minX)
             XCTAssertLessThanOrEqual(name.frame.maxX, shown.frame.minX)
+            XCTAssertEqual(view.bounds.height, 78)
         }
     }
 
@@ -983,21 +994,21 @@ actor WP15Engine: EngineClient {
         }
     }
 
-    func testTECardSaysPayAsYouGoPeakAndMainModelInTheDecidedWords() async throws {
+    func testTECardSaysPayAsYouGoAndPeakInTheDecidedWords() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let en = language == .english
             var input = DockInstrumentInput(id: "paid", name: "Paid", windows: [])
             input.dataState = .fresh
             var row = DockContentRow(input: input, reason: "", nextStep: "")
             row.payAsYouGo = true
-            row.paidToday = "≈$3.4"
+            row.paidToday = "$3.40"
+            row.paidWeek = "$21"
             row.peaks = [DockPeakWindow(from: base.addingTimeInterval(-3600), to: base.addingTimeInterval(3600))]
             let provider = FixedDockContent(.init(snapshot: .init(inputs: [input], subscriptions: [], presentationRows: [input.id: row])))
             let wall = base
             let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
                                              usesTEWidget: true)
             defer { host.close() }
-            host.tePrimaryModel = { _, _ in (value: "Sol 6.2 ★H", partial: false) }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp15-payg-" + UUID().uuidString)
             addTeardownBlock { try? FileManager.default.removeItem(at: root) }
             let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
@@ -1005,19 +1016,50 @@ actor WP15Engine: EngineClient {
             let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
             await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
             let content = try XCTUnwrap(host.cardContent(for: "paid", at: wall))
-            XCTAssertEqual(content.rows.first?.value, en ? "Pay as you go" : "按量付费，没有额度")
-            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "Today ≈$3.4" : "今天 ≈$3.4")
+            XCTAssertEqual(content.rows.first?.value, en ? "Today $3.40" : "今天 $3.40")
+            XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "7 days $21 · pay as you go" : "7天 $21 · 按量付费，没有额度")
+            XCTAssertNil(content.teLegend)
             let peak = try XCTUnwrap(content.rows.first { $0.id == "te.peak" })
             XCTAssertEqual(peak.label, en ? "Peak" : "高峰")
             XCTAssertEqual(peak.value, TEWidgetCardWords.peakNow(until: base.addingTimeInterval(3600), chinese: !en))
-            let model = try XCTUnwrap(content.rows.first { $0.id == "te.primaryModel" })
-            XCTAssertEqual(model.label, en ? "Main model" : "主力型号")
-            XCTAssertEqual(model.value, "Sol 6.2 ★H")
+            XCTAssertNil(content.rows.first { $0.id == "te.primaryModel" })
         }
     }
 
     /// #3143: a subscription whose last read failed keeps its number and its hatched bar, so its card has the Peak line.
     /// Without a kept number there is no bar to hatch, and no line.
+    func testTECardPermissionPathsWrapWithoutRetryOrQuota() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let en = language == .english
+            for code in ["privacy_blocked", "keychain_denied"] {
+                let input = DockInstrumentInput(id: "permission", name: "Tool", windows: [])
+                var row = DockContentRow(input: input, reason: "", nextStep: "", cardReadingState: .error)
+                row.cardFailureCode = code
+                let content = try await suppliedCard(row, language: language)
+                XCTAssertEqual(content.rows.first?.value, code == "privacy_blocked"
+                    ? (en ? "? No permission to read" : "? 没有读取权限")
+                    : (en ? "? Keychain access needed" : "? 需要钥匙串访问权限"))
+                XCTAssertTrue(content.teWrapBasis)
+                XCTAssertNil(content.teLegend)
+                XCTAssertTrue(content.actionLabel.isEmpty)
+                XCTAssertEqual(content.rows.count, 2)
+                let view = DockCardView(frame: .zero)
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                try view.apply(content, style: style)
+                let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first {
+                    $0.accessibilityIdentifier() == "dock.card.text.te.basis"
+                })
+                XCTAssertTrue(field.cell?.wraps == true)
+                XCTAssertTrue(view.bounds.contains(field.frame))
+                XCTAssertEqual(field.stringValue, code == "privacy_blocked"
+                    ? (en ? "System Settings › Privacy & Security › Full Disk Access › ModelPlan" : "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan")
+                    : (en ? "Review this tool’s Keychain access in Subscriptions." : "在订阅管理中查看该工具的钥匙串访问权限"))
+            }
+        }
+    }
+
     func testTECardNamesARunningPeakBesideAKeptReadingOfAFailedRead() async throws {
         let end = base.addingTimeInterval(3600), reset = base.addingTimeInterval(2 * 86_400)
         let time = Calendar.current.dateComponents([.hour, .minute], from: end)
@@ -1105,16 +1147,14 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(refreshes, 0, "Displaying Subscriptions facts does not request a refresh")
     }
 
-    /// The loading conclusion and empty bars distinguish a pending read from an exhausted quota.
-    func testLoadingCardShowsItsStateAndWindowPlaceholders() async throws {
+    func testLoadingCardShowsItsStateWithoutWindows() async throws {
         let (app, _) = try await launch([.loading])
         let content = try card(app, .loading)
         XCTAssertEqual(content.sourceAndAge, "Reading…")
         let rows = content.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
-        XCTAssertFalse(rows.isEmpty)
-        XCTAssertTrue(rows.allSatisfy { $0.value.isEmpty && $0.detail.isEmpty && $0.fillFraction == nil && !$0.label.isEmpty })
+        XCTAssertTrue(rows.isEmpty)
         XCTAssertEqual(content.rows.first?.value, "Reading…")
-        XCTAssertEqual(content.rows.count, rows.count + 1, "the loading state and the window placeholders")
+        XCTAssertEqual(content.rows.count, 1)
         XCTAssertEqual(content.actionLabel, "")
     }
 

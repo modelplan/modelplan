@@ -389,7 +389,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
 - 引擎场景：card_run_out
-- 代码与设计不同处：#3779 (#3816): The early run-out headline and legend lack the approved return and time wording. [differs: native]
 
 ## 33. card-used-up
 
@@ -438,7 +437,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
 - 引擎场景：network_kept
-- 代码与设计不同处：#3820: last successful date needs an observation on the failed account. [differs: native]
 
 ## 37. card-failed-must-act-kept
 
@@ -451,7 +449,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
 - 引擎场景：login_kept
-- 代码与设计不同处：#3779 (#3816): The retained reading shows the failure time and retry action instead of the approved sign-in wording. [differs: native]
 
 ## 38. card-failed-must-act-no-reading
 
@@ -501,7 +498,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：#3779 (#3816): The first line gives advice about what is available now. [differs: native]
 
 ## 42. card-prepaid
 

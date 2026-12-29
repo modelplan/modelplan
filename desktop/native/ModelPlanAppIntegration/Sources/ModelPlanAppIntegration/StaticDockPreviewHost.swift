@@ -202,6 +202,7 @@ struct DockHelpInteraction: Equatable {
     var teWidgetPlacePress: ((CGPoint?) -> Void)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
+    var teDeckFrame: (() -> CGRect?)?
     /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
     /// are, their order and what stands on them. Without an engine's answer, "reading" or "cannot be read".
     var teSurface: @MainActor (Date?) -> WireSurface = { _ in WireOfflineSurfaces.loading.widget }
@@ -1167,7 +1168,7 @@ struct DockHelpInteraction: Equatable {
         return NSImage(cgImage: image, size: bounds.size)
     }()
 
-    private static let teCardRadius: CGFloat = 12
+    private static let teCardRadius: CGFloat = 6
     private static func teWidgetIsDark(_ appearance: SettingsTheme, in view: DockInstrumentView) -> Bool {
         TEAppearanceRule.isDark(appearance, systemIsDark: TEAppearanceRule.systemIsDark(view.effectiveAppearance))
     }
@@ -2077,7 +2078,6 @@ struct DockHelpInteraction: Equatable {
         // The gate samples current geometry and can synchronously switch the displayed edge.
         return !createsNativePanels || view.superview === container
     }
-    var tePrimaryModel: ((String, Date) -> (value: String, partial: Bool)?)?
     func activateTETile(_ id: String) -> Bool {
         let anchor = interactionView.interactionAnchor(id)
         guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
@@ -2931,7 +2931,13 @@ struct DockHelpInteraction: Equatable {
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         }
-        if usesTEWidget { return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english) }
+        if usesTEWidget {
+            projected.working = workingSignals[id] ?? projected.working
+            return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english,
+                                     model: model, teTapePreview: teTapePreview, preferences: preferences,
+                                     application: application, effectiveRedBelow: effectiveRedBelow,
+                                     effectiveYellowBelow: effectiveYellowBelow, currentCardSourceLinks: currentCardSourceLinks)
+        }
         let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
         let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
@@ -2984,248 +2990,6 @@ struct DockHelpInteraction: Equatable {
                                cockpitLabel: content.cockpitLabel, cockpitTarget: content.cockpitTarget)
     }
 
-    private func teCardContent(_ input: DockInstrumentInput, row: DockContentRow, now: Date, english: Bool) throws -> DockCardContent {
-        let live = try DockInstrumentProjection.evaluate(input, now: now)
-        // #3206: with no plan window that has a value, the engine's headline names the window the sentence speaks of.
-        let headline = live.remainingPercent == nil ? input.headline : nil
-        let spokenWindowID = headline?.windowID ?? live.selectedWindowID
-        let age = row.cardObservedAt(selectedWindowID: spokenWindowID).map { now.timeIntervalSince($0) >= 600 } ?? false
-        let stale = age || row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
-        let loading = row.cardReadingState == .loading
-        let failed = row.cardReadingState == .error || row.cardReadingState == .errorLastGood
-        let awaitingConsent = model?.subscriptions.contains { $0.id == input.id && $0.source == .denied } == true
-        let tape = !stale && !loading && !failed && input.dataState == .fresh ? teTapePreview.flatMap { $0 > now ? $0 : nil } : nil
-        let at = tape ?? now
-        var shown = tape.map { TEWidgetTimeline.preview(input, now: now, at: $0) } ?? input
-        for index in shown.windows.indices where shown.windows[index].isGeneral {
-            switch shown.windows[index].period {
-            case .fiveHour: shown.windows[index].label = english ? "5h" : "5时"
-            case .week: shown.windows[index].label = english ? "Week" : "周"
-            case .month: shown.windows[index].label = english ? "Month" : "月"
-            case .day: shown.windows[index].label = english ? "Day" : "日"
-            default: break
-            }
-        }
-        let reading = try DockInstrumentProjection.evaluate(shown, now: at)
-        let window = shown.windows.first { $0.id == reading.selectedWindowID }
-        let paidWindow = shown.windows.first {
-            $0.isGeneral && DockInstrumentProjection.isAtOverageLimit($0, in: shown, now: at)
-        }
-        let hardLimit = reading.widgetHardLimit
-        let blocked = hardLimit?.isExhausted == true
-        // D507: a window that may run over is full at 100%, never used up.
-        let mayRunOver = shown.fullWindowIDs.union(row.fullWindowIDs).union(row.mayRunOverWindowIDs)
-        let usedUp = blocked || (reading.remainingPercent == 0 && !reading.atOverageLimit
-            && !(reading.selectedWindowID.map(mayRunOver.contains) ?? false))
-        let liveReading = !stale && !loading && !failed && !awaitingConsent
-        let runOut = liveReading && !usedUp ? hardLimit?.runOutAt : nil
-        let overage = liveReading && !usedUp && runOut == nil && paidWindow != nil && reading.remainingPercent != nil
-        let reset: Date?
-        if blocked || runOut != nil {
-            reset = hardLimit?.restoresAt
-        } else {
-            reset = overage ? paidWindow?.resetsAt : reading.selectedResetAt
-        }
-        // "Week: 34% left, 61% of the time left": the two figures the verdict above it rests on.
-        func quotaAndTime(_ window: DockQuotaWindowInput?) -> String {
-            window.flatMap {
-                TEWidgetCardWords.quotaAndTime(period: $0.period, label: $0.label,
-                    remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
-                    timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
-                    chinese: !english)
-            } ?? ""
-        }
-        /// The window as a sentence names it, and the same word at the start of an English one.
-        func quotaName(_ window: DockQuotaWindowInput?) -> String {
-            window.map { Self.teQuotaName($0, english: english) } ?? (english ? "quota" : "额度")
-        }
-        func openingName(_ window: DockQuotaWindowInput?) -> String {
-            let name = quotaName(window)
-            return name.prefix(1).uppercased() + name.dropFirst()
-        }
-        let conclusion: String
-        let reason: String
-        if awaitingConsent {
-            conclusion = english ? "Waiting for consent" : "等你同意"
-            reason = english ? "Click to see what would be read" : "点这一格，看要读什么"
-        } else if loading {
-            conclusion = WidgetCardText.reading.value(preferences.language)
-            reason = ""
-        } else if failed {
-            let observed = row.cardReadingState == .errorLastGood && (live.remainingPercent != nil || headline != nil)
-                ? row.cardObservedAt(selectedWindowID: spokenWindowID) : nil
-            (conclusion, reason) = teFailureLines(row, observed: observed, now: now, language: preferences.language)
-        } else if row.payAsYouGo {
-            conclusion = english ? "Pay as you go" : "按量付费，没有额度"
-            reason = row.paidToday.map { english ? "Today \($0)" : "今天 \($0)" } ?? ""
-        } else if overage {
-            conclusion = english ? "Available: \(shown.name) (PAYG)" : "现在能用：\(shown.name)（按量）"
-            reason = TEWidgetOverage.detail(until: paidWindow?.resetsAt, now: at, chinese: !english)
-        } else if stale {
-            // An old reading comes before "used up": the headline is the last value; the header says when it was read.
-            if let remaining = reading.remainingPercent {
-                let left = Int(remaining.rounded())
-                conclusion = english ? "\(openingName(window)) was \(left)%" : "\(quotaName(window))上次剩 \(left)%"
-            } else if let headline, headline.kept {
-                conclusion = headline.text
-            } else {
-                conclusion = english ? "Last reading" : "上次读数"
-            }
-            reason = ""
-        } else if usedUp {
-            // The window that comes back last holds the limit. One without a reset time comes back within its own length,
-            // so it holds the limit only when that can outlast every known reset; it leaves the time unknown either way.
-            let exhausted = shown.windows.filter {
-                $0.isGeneral && !mayRunOver.contains($0.id)
-                    && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) == 0
-            }
-            func latestReturn(_ window: DockQuotaWindowInput) -> Date {
-                window.resetsAt ?? window.durationSeconds.map { at.addingTimeInterval($0) } ?? .distantFuture
-            }
-            let stopping = exhausted.max { latestReturn($0) < latestReturn($1) } ?? window
-            let quota = quotaName(stopping), opening = openingName(stopping)
-            if exhausted.allSatisfy({ $0.resetsAt != nil }),
-               let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
-                conclusion = english ? "\(opening) used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
-                reason = ""
-            } else {
-                conclusion = english ? "\(opening) used up" : "\(quota)已用完"
-                reason = english ? "Reset time unknown" : "恢复时间未知"
-            }
-        } else if let runOut, let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
-            let early = shown.windows.first { $0.isGeneral && $0.runOutAt == runOut && $0.resetsAt == reset } ?? window
-            if let reset, let gap = Self.teEarlyGap(from: runOut, to: reset, english: english) {
-                conclusion = english ? "! \(openingName(early)) out ~\(gap) early" : "! \(quotaName(early))预计早用完约 \(gap)"
-            } else {
-                conclusion = estimate
-            }
-            reason = quotaAndTime(early)
-        } else if reading.remainingPercent != nil {
-            // "Lasts" is said only when the engine says it of every general window; its silence is not that claim.
-            let general = shown.windows.filter(\.isGeneral)
-            let lasts = !general.isEmpty && general.allSatisfy {
-                row.lastingWindowIDs.contains($0.id) && ($0.resetsAt ?? .distantPast) > at
-                    && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) != nil
-            }
-            if lasts {
-                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
-                reason = window.flatMap {
-                    TEWidgetCardWords.quotaLeftAndTimeLeft(
-                        remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
-                        timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
-                        chinese: !english)
-                } ?? ""
-            } else {
-                conclusion = english ? "Quota available" : "现在有额度可用"
-                reason = quotaAndTime(window)
-            }
-        } else if let headline {
-            let subject = shown.windows.first { $0.id == headline.windowID }
-            if headline.usedUp, tape != nil, let subject,
-               DockInstrumentProjection.admittedRemaining(subject, in: shown, now: at) == 100 {
-                // The preview has restored this model's quota and cleared its reset date.
-                conclusion = english ? "\(subject.label) 100% left" : "\(subject.label)剩 100%"
-                reason = ""
-            } else if !headline.usedUp {
-                conclusion = headline.text
-                reason = subject.flatMap {
-                    TEWidgetCardWords.quotaLeftAndTimeLeft(
-                        remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
-                        timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
-                        chinese: !english)
-                } ?? ""
-            } else if let back = TEWidgetTime.duration(until: subject?.resetsAt, now: at, chinese: !english) {
-                conclusion = english ? "\(headline.text), back in \(back)" : "\(headline.text)，\(back)后恢复"
-                reason = ""
-            } else {
-                conclusion = headline.text
-                reason = english ? "Reset time unknown" : "恢复时间未知"
-            }
-        } else {
-            conclusion = english ? "No quota reading" : "还没有额度读数"
-            reason = row.reason
-        }
-        var details = [String: String]()
-        if !loading {
-            for window in shown.windows {
-                // The reported reset is a separate fact from the quota value. In the tape preview
-                // use the simulated cycle, including the deliberate absence of a proven next reset.
-                let deadline = tape == nil ? (row.resetTimes[window.id] ?? window.resetsAt) : window.resetsAt
-                details[window.id] = row.expiryTimes[window.id].map { TEWidgetTime.expires(until: $0, now: at, chinese: !english) }
-                    ?? TEWidgetTime.after(until: deadline, now: at, chinese: !english)
-            }
-        }
-        var footer = row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
-            // The provider admits public reset events independently of the private quota read.
-            ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
-        }
-        // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
-        if !loading, row.cardReadingState != .error, let peak = row.peaks.first(where: {
-            !$0.tentative && $0.from <= at && ($0.to.map { at < $0 } ?? true)
-        }) {
-            footer.append(.init(id: "te.peak", kind: .reserve, label: english ? "Peak" : "高峰",
-                                value: TEWidgetCardWords.peakNow(until: peak.to, chinese: !english)))
-        }
-        if !loading, !failed, let model = tePrimaryModel?(shown.id, now) {
-            let label = model.partial ? (english ? "Main model (partial)" : "主力型号（部分数据）") : (english ? "Main model" : "主力型号")
-            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: label, value: model.value))
-        }
-        let action = cardActionLabel(row, failed: failed, language: preferences.language)
-        let leading = teCardLines(conclusion: conclusion, reason: reason, failureID: failed ? shown.id : nil, language: preferences.language)
-        // An old reading says its age once, beside the plan name in the header.
-        let observed = row.cardObservedAt(selectedWindowID: spokenWindowID)
-        let headerAge = stale && !failed && !loading && !awaitingConsent
-            ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) } : nil
-        var content = try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
-            revision: application?.snapshot.revision ?? 0, plan: [row.plan, headerAge ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
-            sourceAndAge: headerAge != nil ? "" : loading ? WidgetCardText.reading.value(preferences.language)
-                : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: spokenWindowID),
-            windowDetails: details,
-            leadingRows: leading,
-            additionalRows: footer, links: currentCardSourceLinks(for: shown.id, at: now),
-            enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
-            dismissLabel: EngineRowsText.contextClose.value(preferences.language),
-            actionLabel: action,
-            redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
-            teTimeMarkers: true, usedUpText: english ? "used" : "用完", neverUsedUp: mayRunOver, at: at)
-        content.planKeepsWidth = headerAge != nil
-        return loading ? Self.withCardWindowPlaceholders(content) : content
-    }
-
-    /// The window as the hover card's sentences name it.
-    private static func teQuotaName(_ window: DockQuotaWindowInput, english: Bool) -> String {
-        switch window.period {
-        case .week: return english ? "weekly" : "周额度"
-        case .fiveHour: return english ? "5-hour" : "5时额"
-        case .month: return english ? "monthly" : "月额度"
-        case .day: return english ? "daily" : "日额度"
-        case .other: return window.label
-        }
-    }
-
-    /// How far before its reset a window runs out, in the largest whole unit. Nil when it does not run out early.
-    static func teEarlyGap(from runOut: Date, to reset: Date, english: Bool) -> String? {
-        let seconds = reset.timeIntervalSince(runOut)
-        guard seconds.isFinite, seconds > 0, seconds < Double(Int.max / 60) else { return nil }
-        let minutes = max(1, Int((seconds / 60).rounded()))
-        let hours = Int((seconds / 3600).rounded())
-        if minutes < 60 { return english ? "\(minutes) min" : "\(minutes) 分钟" }
-        if hours < 24 { return english ? "\(hours) h" : "\(hours) 小时" }
-        let days = Int((seconds / 86_400).rounded())
-        return english ? "\(days) day\(days == 1 ? "" : "s")" : "\(days) 天"
-    }
-
-    /// "read 25 min ago" under an hour, "last 04:02" after that.
-    static func teReadingAge(observedAt: Date, now: Date, english: Bool) -> String? {
-        let seconds = now.timeIntervalSince(observedAt)
-        guard seconds.isFinite, seconds >= 0 else { return nil }
-        if seconds < 3600 {
-            let minutes = max(1, Int(seconds / 60))
-            return english ? "read \(minutes) min ago" : "\(minutes) 分钟前读到"
-        }
-        let read = TEWidgetTime.lastRead(observedAt, now: now, chinese: !english)
-        return english ? "last \(read)" : "上次 \(read)"
-    }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.
     public var emptyStationReason: (() -> String?)?
@@ -3320,7 +3084,6 @@ struct DockHelpInteraction: Equatable {
                                    sourceAndAge: c.sourceAndAge, stateLabel: c.stateLabel, rows: c.rows, links: c.links,
                                    enterLabel: c.enterLabel, dismissLabel: c.dismissLabel, actionLabel: c.actionLabel,
                                    cockpitLabel: "", cockpitTarget: "")
-        copy.planKeepsWidth = c.planKeepsWidth
         return copy
     }
     private func isPluginCard(_ id: String) -> Bool { model?.inputs.first(where: { $0.id == id })?.pluginRing != nil }
@@ -3444,10 +3207,10 @@ struct DockHelpInteraction: Equatable {
         var style = Self.prototypeCardStyle
         // D37 (11-06): Settings is in the widget's right-click menu.
         style.showsActions = purpose != .production
-        if usesTEWidget {
+        if usesTEWidget && !isPluginCard(id) {
             style = DockCardStyle()
-            // D24 card19HTML: ch6/fc6 shell, a nearly full-bleed pk6 recess and the 208 pt glass.
             style.width = 240; style.showsActions = false
+            style.teHeadlineBaseline = preferences.size == .small ? 41 : preferences.size == .large ? 55 : 48
             applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius)
             style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
             style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
@@ -3455,7 +3218,7 @@ struct DockHelpInteraction: Equatable {
             style.teFont = Self.teWidgetFont
         }
         do {
-            try card.apply(content, style: style, brandImage: cardBrandImage(id), enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,
+            try card.apply(content, style: style, brandImage: style.teFont == nil ? cardBrandImage(id) : nil, enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,
                            cockpitGlyph: CockpitEntryGlyph.image)
         } catch { dismissCard(); return }
         cardSize = card.frame.size
@@ -3487,8 +3250,11 @@ struct DockHelpInteraction: Equatable {
         let view = interactionView
         guard let local = id == Self.emptyCardID ? view.emptyStationAnchor : view.cardRingAnchor(id),
               let window = view.window else { dismissCard(); return }
-        let anchor = window.convertToScreen(view.convert(local, to: nil))
+        var anchor = window.convertToScreen(view.convert(local, to: nil))
         let actualEdge = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
+        if usesTEWidget && (actualEdge == .left || actualEdge == .right) {
+            anchor.origin.y += 6
+        }
         guard let frame = try? DockCardPlacement.frame(anchor: anchor, size: cardSize, edge: actualEdge,
                                                       usable: screen.visibleFrame, gap: 2, alignTop: true) else { dismissCard(); return }
         // #3048: a changed cell moves the open card there; so does a new place for a card already on its way, from
@@ -3514,6 +3280,9 @@ struct DockHelpInteraction: Equatable {
         if cardChrome.bounds.size != frame.size { cardChrome.layer?.mask = nil }
         cardChrome.frame = CGRect(origin: .zero, size: frame.size)
         card.frame = CGRect(origin: .zero, size: frame.size)
+        if usesTEWidget && cardID != Self.emptyCardID {
+            card.setTEDeckOverlap(teDeckFrame?()?.intersects(frame) == true)
+        }
         if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
         cardPanel.setFrame(frame, display: true)
         // In the same step, so the shadow is never at another place or size than the card. A card not on screen yet gets

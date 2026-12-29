@@ -331,7 +331,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
 
     /// The card with its subviews. Its rules and time-left markers are plain views whose colour sits on a layer, which
     /// caching a view leaves out, so those are filled in on top (as DesignCapture3051 does).
-    private func draw(card: NSView) throws -> CGImage {
+    private func draw(card: DockCardView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
@@ -340,6 +340,19 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         pixels.size = size
         card.cacheDisplay(in: card.bounds, to: pixels)
+        let corners = try XCTUnwrap(card.cardCornersForChecks)
+        XCTAssertEqual(corners.outer, 6)
+        XCTAssertEqual(corners.inner, corners.outer - 1.5)
+        // At 2x the diagonal pixel centred at (2.25, 2.25) is inside the rim.
+        // Compare it with the adjacent glass at all four corners, including during the slide.
+        for x in [0, pixels.pixelsWide - 1] {
+            for y in [0, pixels.pixelsHigh - 1] {
+                let dx = x == 0 ? 1 : -1, dy = y == 0 ? 1 : -1
+                let rim = try XCTUnwrap(pixels.colorAt(x: x + 4 * dx, y: y + 4 * dy)?.usingColorSpace(.sRGB))
+                let glass = try XCTUnwrap(pixels.colorAt(x: x + 6 * dx, y: y + 6 * dy)?.usingColorSpace(.sRGB))
+                XCTAssertGreaterThan(rim.blueComponent, glass.blueComponent)
+            }
+        }
         let context = try bitmap(size)
         context.draw(try XCTUnwrap(pixels.cgImage), in: CGRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2))
         context.scaleBy(x: 2, y: 2)

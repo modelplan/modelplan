@@ -97,8 +97,8 @@ private actor V05SyntheticClient: EngineClient {
         XCTAssertEqual(dock.card.bounds.width, 240, accuracy: 0.5)
         func textFields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(textFields) }
         let cases: [(SettingsLanguage, String, String, [String])] = [
-            (.english, "5h", "Reserve", ["unit not reported", "reading available", "check read access in settings"]),
-            (.chinese, "5时", "储备", ["未报告单位", "已读到用量", "在设置检查读取权限"]),
+            (.english, "5-hour", "Reserve", ["unit not reported", "reading available", "check read access in settings"]),
+            (.chinese, "5时额", "储备", ["未报告单位", "已读到用量", "在设置检查读取权限"]),
         ]
         for (language, quotaLabel, reserveLabel, forbidden) in cases {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
@@ -110,8 +110,10 @@ private actor V05SyntheticClient: EngineClient {
             func text(_ field: String) -> String? {
                 visible.first { $0.accessibilityIdentifier() == "dock.card.text." + field }?.stringValue
             }
-            XCTAssertEqual(text("row.quota:" + session + ".label"), quotaLabel)
-            XCTAssertEqual(text("row.quota:" + session + ".value"), "42%")
+            XCTAssertNil(text("row.quota:" + session + ".label"))
+            XCTAssertNil(text("row.quota:" + session + ".value"))
+            XCTAssertEqual(text("legend.quota"), language == .english ? "quota left 42%" : "额度剩 42%")
+            XCTAssertEqual(try dock.cardContent(for: id)?.rows.first { $0.id == "quota:" + session }?.label, quotaLabel)
             XCTAssertEqual(text("row.reserve.label"), reserveLabel)
             XCTAssertEqual(text("row.reserve.value"), "123")
             let texts = visible.map(\.stringValue)
