@@ -220,6 +220,7 @@
                 "en": "synthetic",
                 "zh": "synthetic"
               },
+              "action": "open_settings_consent",
               "nextStep": {
                 "en": "synthetic",
                 "zh": "synthetic"

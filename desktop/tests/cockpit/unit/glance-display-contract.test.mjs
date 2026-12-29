@@ -179,3 +179,23 @@ test('displayEventsV1 takes only live Go candidates from the selected account an
   assert.equal(project([]).ordered.length, 0);
   assert.equal(project(undefined).ordered.length, 2);
 });
+
+test('#4196 displayEventsV1 keeps a date at the left edge until local midnight', () => {
+  const { row, account, display } = table.cases.find(entry => entry.name === 'runs_out over runs_out');
+  const start = new Date(2026, 2, 8);
+  const end = new Date(2026, 2, 9);
+  const notice = { kind: 'announced', status: 'announced', priority: 2, dateOnly: true,
+    at: start.toISOString(), expiresAt: end.toISOString() };
+  const events = (at, candidate = notice) => {
+    const quotaDisplay = [{ ...display[0], events: [candidate] }];
+    const tool = { ...row, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay }] };
+    const rows = quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, +at);
+    return quotaEvents({ model: null }, rows, +at).ordered.map(event => event.at);
+  };
+  for (const at of [start, new Date(2026, 2, 8, 12), new Date(2026, 2, 8, 23, 59)]) {
+    assert.deepEqual(events(at), [+at]);
+  }
+  assert.deepEqual(events(end), []);
+  assert.deepEqual(events(start, { ...notice, dateOnly: false }), []);
+  assert.deepEqual(events(new Date(2026, 2, 8, 12), { ...notice, expiresAt: new Date(2026, 2, 8, 11).toISOString() }), []);
+});

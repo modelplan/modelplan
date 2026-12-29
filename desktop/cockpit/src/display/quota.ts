@@ -14,7 +14,7 @@ export const STALE_MS = 10 * 60_000;
 // never alternative cells, account lists or expired values to the renderer.
 type DisplayAccount = Pick<WireAccount, 'kind' | 'plan' | 'subscriptionRef' | 'valueState' | 'route' | 'nextChangeAt'> & {
   readonly credits?: Pick<NonNullable<WireAccount['credits']>, 'balance' | 'unit' | 'currency'> | null;
-  readonly lastFailure: Pick<NonNullable<WireAccount['lastFailure']>, 'code' | 'class' | 'text' | 'nextStep'> | null;
+  readonly lastFailure: Pick<NonNullable<WireAccount['lastFailure']>, 'code' | 'class' | 'text' | 'nextStep' | 'action'> | null;
   readonly quotaDisplay?: readonly Pick<WireQuotaDisplay, 'from' | 'state'>[];
   readonly unavailable: boolean;
 };
@@ -175,7 +175,7 @@ function displayAccount(account: WireAccount): DisplayAccount {
   return {
     kind, plan, subscriptionRef, valueState, route, nextChangeAt, unavailable: unavailableMember(account),
     credits: credits && { balance: credits.balance, unit: credits.unit, currency: credits.currency },
-    lastFailure: lastFailure && { code: lastFailure.code, class: lastFailure.class, text: lastFailure.text, nextStep: lastFailure.nextStep },
+    lastFailure: lastFailure && { code: lastFailure.code, class: lastFailure.class, action: lastFailure.action, text: lastFailure.text, nextStep: lastFailure.nextStep },
     quotaDisplay: quotaDisplay?.map(({ from, state }) => ({ from, state })),
   };
 }
@@ -211,7 +211,8 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   });
   const { events, ...withoutEvents } = verdict;
   const display = planDisplay(events ? withoutEvents : verdict, windows);
-  const eventCandidates = events?.filter(event => time(event.expiresAt) > now && time(event.at) > now)
+  // A date starts at local midnight and remains live until its projected expiry.
+  const eventCandidates = events?.filter(event => time(event.expiresAt) > now && (event.dateOnly || time(event.at) > now))
     .map(({ kind, status, priority, dateOnly, windowId, at, expiresAt }) =>
       ({ kind, status, priority, dateOnly, windowId, at: time(at), expiresAt: time(expiresAt) }));
   const workingUntil = !account || consent || stale || display.state === 'none' ? null : accountWorkingUntil({

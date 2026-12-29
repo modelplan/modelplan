@@ -141,7 +141,10 @@ export function withQuotaDisplay(value){
   delete row.quotaDisplay;
   if(!row.accounts.length)row.quotaDisplay=quotaTimeline(row,empty);
   for(const account of row.accounts){
-   if(account.lastFailure)account.lastFailure=failed(row.id,account.lastFailure.code,account.lastFailure.at);
+   if(account.lastFailure){
+    const {code,at,action}=account.lastFailure;
+    account.lastFailure={...failed(row.id,code,at),action};
+   }
    const forecasts=(data.details?.forecasts??[]).filter(f=>f.source===row.id&&f.subscriptionRef===account.subscriptionRef);
    // Go's full window fact and its "full" pace are one fact (rows/values.go).
    for(const w of account.windows)if(forecasts.some(f=>f.windowId===w.id&&f.pace==='full'))w.full=true;

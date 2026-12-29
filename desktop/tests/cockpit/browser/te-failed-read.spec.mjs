@@ -311,6 +311,7 @@ for (const locale of ['en', 'zh-CN']) {
     const what = scene([failed, sub('claude')]);
     const row = what.data.projection.rows[0];
     row.reason.class = 'nothing_to_do';
+    row.accounts[0].lastFailure.action = 'update_cli';
     row.nextStep = { action: 'update_cli', text: { en: 'Update ModelPlan', zh: '更新 ModelPlan' } };
     await page.setViewportSize({ width: 580, height: 528 });
     await openDeck(page, what, locale, { expect });
@@ -380,5 +381,22 @@ for (const locale of ['en', 'zh-CN']) {
       await row.locator('[data-sub-action=expand]').click();
       await expect(page.locator('.te-sub-disclosure')).not.toContainText(tool.reasonStep);
     }
+  });
+}
+
+for (const [id, failure] of [['kiro', 'schema_changed'], ['codex', 'parse_error']]) {
+  test('#4196 kept ' + failure + ' uses the account recovery with and without an updater', async ({ page }) => {
+    const kept = sub(id, { name: id === 'kiro' ? 'Kiro' : 'Codex', ref: '0000000000000036', failure, state: 'stale', reason: 'stale_reading' });
+    const what = scene([kept], { scope: id });
+    const row = what.data.projection.rows[0];
+    row.nextStep = { action: 'refresh', text: { en: 'Refresh', zh: '刷新' } };
+    row.accounts[0].lastFailure.action = 'update_cli';
+    const { receive, settings } = await openDeck(page, what, 'en', { expect });
+    const button = page.locator('.te-lower [data-primary]');
+    await expect(button).toHaveAttribute('data-act', 'subscriptions');
+    await receive('appearance', { ...settings, teCanUpdate: true });
+    await expect(button).toHaveAttribute('data-act', 'update');
+    await button.click();
+    expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
   });
 }
