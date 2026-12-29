@@ -881,7 +881,7 @@ extension G1SettingsJourneys {
             let compare = "document.querySelector('[data-role=te-model-comparison]')"
             let usedCount = "document.querySelectorAll('.used-model, [data-role=te-selected-used-point]').length"
             let ringCount = "document.querySelectorAll('.unused-model').length"
-            func js(_ script: String) async throws {
+            @MainActor func js(_ script: String) async throws {
                 _ = try await web.callAsyncJavaScript(script + "; return true", arguments: [:], in: nil, contentWorld: .page)
             }
             // #3008: this scene runs against main's Models page and the entry view of #2855 (#2098). A wait that differs takes
@@ -1016,6 +1016,23 @@ extension G1SettingsJourneys {
             let named = "[...\(chart)?.querySelectorAll('g.answer title') ?? []].some(title => title.textContent.includes('Model 5'))"
             try await waitDOM("!!document.querySelector('[data-role=te-map-waiting]') && !!document.querySelector('[data-role=te-answer][data-model-id=mixed-5]') && \(named)")
             images.append(try await image("deck-models-mixed-history"))
+            fixture = try edgeData("models-two-accounts", clock: clock)
+            coordinator.refresh()
+            let unknown = "document.querySelector('[data-role=te-model-point][data-model-id=mixed-5]')"
+            let legend = locale == "en-US" ? "○ not used" : "○ 没用过"
+            try await waitDOM("""
+                \(usedCount) === 1 && \(ringCount) === 1 &&
+                !!document.querySelector('[data-model-id=mixed-4] .unused-model') &&
+                !!\(unknown)?.querySelector('.unknown-model') &&
+                document.querySelector('[data-role=te-entry-note]')?.textContent === '\(legend)' &&
+                !document.querySelector('[data-role=te-map-waiting]')
+                """)
+            try await js("\(unknown).focus()")
+            try await waitDOM("""
+                \(compare)?.querySelector('.te-compare-name')?.textContent === 'Model 5' &&
+                !\(compare)?.querySelector('.te-compare-unused')
+                """)
+            images.append(try await image("deck-models-two-accounts-one-history"))
             for below in [false, true] {
                 fixture = try tierFixture(clock: clock, below: below)
                 try await press("key-model-1")
