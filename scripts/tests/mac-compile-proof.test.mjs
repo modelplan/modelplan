@@ -74,6 +74,14 @@ test("#4129: reuse and admission require the hosted Deck light v1 result on the 
     }
   };
   await check(macRun(10), good, true);
+  // A green owner status alone supplies no hosted job for this head and comparison.
+  const ownerOnly = { get: async () => ({ workflow_runs: [] }), all: async () => [] };
+  for (const path of [source, tests]) {
+    assert.equal(await reused(ownerOnly, REPO, 7, H, "99", false, "pull_request", "1", mainBase, [path]), null);
+    const prResult = evaluate({ files: [path], runs: [ci], statuses: [status(99)], macBuild: null });
+    assert.equal(prResult.state, R.PENDING);
+    assert.equal(R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult, mergeProof: { ok: true } }], queueRuns }).state, R.FAILURE);
+  }
   const parent = { ...pr().base, ref: "feature/parent", sha: OLD };
   await check(macRun(10), hosted({ base: `parent:${OLD}` }), true, parent);
   await check(macRun(10), good, false, parent);
@@ -126,7 +134,6 @@ test("#4129: reuse and admission require the hosted Deck light v1 result on the 
     assert.equal(R.evaluateGroup({ steps: [{ pr: 7, sha: H, prResult: green, mergeProof: { ok: true } }],
       queueRuns: queueRuns.slice(1) }).state, R.PENDING);
     assert.equal(evaluate({ files: [source], statuses: [], macBuild: { run: macRun(10), job } }).state, R.PENDING);
-    assert.equal(evaluate({ files: [source], runs: [ci], statuses: [status(99)], macBuild: null }).state, R.PENDING);
     assert.equal(evaluate({ files: ["desktop/native/Package.swift"], macBuild: { run, job } }).state, R.SUCCESS);
   }
 });

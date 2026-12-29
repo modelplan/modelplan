@@ -978,7 +978,8 @@ test("a schema change runs the real Deck scenes and shader without invoking Swif
   assert.match(negative.stdout, /skipped\.test\.mjs: skipped tests/);
   assert.match(negative.stdout, /missing\.test\.mjs: no passing tests reported/);
   assert.match(negative.stdout, /not ok \d+ - failing[\s\S]*?mismatch/);
-  assert.match(negative.stdout, /not ok \d+ - unfinished[\s\S]*?testTimeoutFailure/);
+  // Node can cancel the unfinished test when the event loop empties before its timeout.
+  assert.match(negative.stdout, /not ok \d+ - unfinished\n(?:(?!not ok )[^\n]*\n)*?\s*failureType: '(?:testTimeoutFailure|cancelledByParent)'/);
   assert.ok(!existsSync(stamp));
 });
 
