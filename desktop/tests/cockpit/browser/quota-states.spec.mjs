@@ -441,7 +441,7 @@ const STATES = {
     check('where to grant it', async d => {
       await d.open(opened(failed('file_unreadable')));
       await d.reads('.te-lower p', words('no-permission-system', d.locale)[1]);
-    }, en(CHANGE)),
+    }),
     check('the grey numbers', async d => {
       await d.open(opened(failed('file_unreadable')));
       expect(await d.texts('.stale [data-role=reading-number]')).toEqual(['75%', '75%']);
