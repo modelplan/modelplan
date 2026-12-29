@@ -2428,7 +2428,7 @@ func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 	return whamUsageSnapshot(body, now, false)
 }
 
-func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot {
+func whamUsageSnapshot(body []byte, now time.Time, savedLogin bool) *rlSnapshot {
 	var b struct {
 		codexIndividualLimit
 		PlanType  *string        `json:"plan_type"`
@@ -2446,26 +2446,37 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 	}
 	limit := "codex"
 	snap := whamSnapshot(b.RateLimit, limit, now)
-	if snap == nil {
-		if !balanceOnly || b.Credits == nil {
-			return nil
-		}
-		snap = &rlSnapshot{LimitID: &limit}
+	if snap == nil && !savedLogin {
+		return nil
 	}
-	snap.PlanType = b.PlanType
 	// The account's spent markers sit beside rate_limit; they mark its group.
 	var spend struct {
 		codexIndividualLimit
 		Reached json.RawMessage `json:"reached"`
 	}
 	_ = json.Unmarshal(b.SpendControl, &spend) // another shape marks nothing
-	snap.IndividualLimit = b.raw()
-	if snap.IndividualLimit == nil && b.RateLimit != nil {
-		snap.IndividualLimit = b.RateLimit.raw()
+	monthly := b.raw()
+	if monthly == nil && b.RateLimit != nil {
+		monthly = b.RateLimit.raw()
 	}
-	if snap.IndividualLimit == nil {
-		snap.IndividualLimit = spend.raw()
+	if monthly == nil {
+		monthly = spend.raw()
 	}
+	if snap == nil {
+		// A monthly cap can stand alone only when both interval windows are absent.
+		// Keep the existing balance-only path independent of the cap.
+		if b.Credits == nil {
+			if b.RateLimit != nil && (!whamWindowAbsent(b.RateLimit.Primary) || !whamWindowAbsent(b.RateLimit.Secondary)) {
+				return nil
+			}
+			if _, ok := codexMonthlyWindow(monthly, now); !ok {
+				return nil
+			}
+		}
+		snap = &rlSnapshot{LimitID: &limit}
+	}
+	snap.PlanType = b.PlanType
+	snap.IndividualLimit = monthly
 	snap.SpendControlReached, snap.RateLimitReachedType = spend.Reached, b.ReachedType
 	if c := b.Credits; c != nil {
 		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}
@@ -2486,9 +2497,13 @@ func whamSnapshot(rl *whamRateLimit, limit string, now time.Time) *rlSnapshot {
 	return &rlSnapshot{LimitID: &limit, Primary: primary, Secondary: secondary}
 }
 
+func whamWindowAbsent(raw json.RawMessage) bool {
+	return len(raw) == 0 || string(raw) == "null"
+}
+
 // whamWindow reads one wham/usage window: nil, true for an absent window; nil, false for a malformed one.
 func whamWindow(raw json.RawMessage, now time.Time) (*rlWindow, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
+	if whamWindowAbsent(raw) {
 		return nil, true
 	}
 	var w struct {

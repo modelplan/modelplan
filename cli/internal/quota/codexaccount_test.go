@@ -1251,13 +1251,58 @@ func TestCodexRPCRejectsMalformedKeyStyles(t *testing.T) {
 	}
 }
 
+func TestCodexSavedLoginMonthlyOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"root", `{"plan_type":"team","individual_limit":{"limit":200,"used":50,"resets_at":1793987862}}`},
+		{"rate limit", `{"plan_type":"team","rate_limit":{"primary_window":null,"individualLimit":{"limit":"200","remainingPercent":75,"resetsAt":1793987862}}}`},
+		{"spend control", `{"plan_type":"team","rate_limit":{},"spend_control":{"individual_limit":{"limit":200,"remaining_percent":"75","resets_at":1793987862}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := codexUsageLimits([]byte(tc.body), acctNow)
+			if limits == nil {
+				t.Fatal("saved login rejected a monthly-only response")
+			}
+			s := snapFrom(&rlResponse{RateLimitsByLimitID: limits}, acctNow)
+			if s.Plan != "team" || s.UsageRead || s.Usage != nil || len(s.Windows) != 1 {
+				t.Fatalf("unexpected account: %+v", s)
+			}
+			w := s.Windows[0]
+			if w.Kind != "monthly" || w.Limit != "credits" || w.UsedPercent == nil || *w.UsedPercent != 25 ||
+				!w.DurationUnreported || w.WindowMinutes != 0 || w.ResetMode != "fixed" || w.ResetsAt == nil || w.ResetsAt.Unix() != 1793987862 {
+				t.Fatalf("unexpected monthly window: %+v", w)
+			}
+		})
+	}
+}
+
+func TestCodexSavedLoginMonthlyOnlyRejectsInvalidResponses(t *testing.T) {
+	for _, body := range []string{
+		`{"individual_limit":{"limit":0,"used":0}}`,
+		`{"individual_limit":{"limit":100}}`,
+		`{"individual_limit":{"limit":100,"remaining_percent":101}}`,
+		`{"individual_limit":{"limit":100,"used":"NaN"}}`,
+		`{"individual_limit":{"limit":100,"used":25},"rate_limit":{"primary_window":{}}}`,
+		`{"individual_limit":{"limit":100,"used":25},"rate_limit":{"secondary_window":"invalid"}}`,
+		`{"plan_type":"team","rate_limit":{}}`,
+		`{"individual_limit":{"limit":100,"used":25}`,
+	} {
+		if codexUsageLimits([]byte(body), acctNow) != nil {
+			t.Errorf("accepted invalid response: %s", body)
+		}
+	}
+}
+
 func TestCodexMonthlyCreditLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		oauth      bool
+		windows    int
 	}{
-		{"app server", `{"rateLimits":{"individualLimit":{"limit":"200","used":50,"resetsAt":1793987862}},"rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":12}}}}`, false},
-		{"saved login", `{"plan_type":"team","rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":12}},"spend_control":{"individual_limit":{"limit":200,"remaining_percent":"75","resets_at":1793987862}}}`, true},
+		{"app server", `{"rateLimits":{"individualLimit":{"limit":"200","used":50,"resetsAt":1793987862}},"rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":12}}}}`, false, 2},
+		{"saved login", `{"plan_type":"team","rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":12}},"spend_control":{"individual_limit":{"limit":200,"remaining_percent":"75","resets_at":1793987862}}}`, true, 2},
+		{"saved login monthly only", `{"plan_type":"team","individual_limit":{"limit":200,"used":50,"resets_at":1793987862}}`, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateHome(t)
@@ -1279,8 +1324,14 @@ func TestCodexMonthlyCreditLimit(t *testing.T) {
 			applyAccount(&report, cache, acctNow)
 			Evaluate(&report.Accounts[0], acctNow)
 			row := replayRow(t, report, "codex", acctNow)
-			if row == nil || len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != 2 {
-				t.Fatalf("expected session and monthly credit windows, got %+v", row)
+			if row == nil || len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != tc.windows {
+				t.Fatalf("expected %d windows, got %+v", tc.windows, row)
+			}
+			if tc.oauth {
+				s := loadAccount(cache)
+				if s == nil || s.Route != "oauth" || s.Credits == nil || s.Credits.Count != 2 {
+					t.Fatalf("missing saved-login reset credits: %+v", s)
+				}
 			}
 			for _, w := range row.Accounts[0].Windows {
 				if w.Role == rows.RoleMonthly && w.LimitKey == "credits" && w.RemainingPercent != nil && *w.RemainingPercent == 75 && w.ResetsAt != nil && w.ResetsAt.Unix() == 1793987862 {
