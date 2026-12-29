@@ -66,6 +66,28 @@ export function runnerOk(job, kind) {
   return false;
 }
 export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name === leg.hostedFallback.job;
+
+// #4149: a failed step is evidence even if shutdown cancelled the rest of the job.
+function headlessLoss(job) {
+  return job.name === POLICY.legs.find((l) => l.key === "native-headless").job &&
+    job.status === "completed" && runnerOk(job, "owner-nongui") &&
+    ["failure", "cancelled"].includes(job.conclusion) && Array.isArray(job.steps) &&
+    !job.steps.some((step) => step.conclusion === "failure");
+}
+
+// A cancelled workflow can also be a deliberate stop. Only retry its sole gap
+// when GitHub recorded the runner disconnecting or shutting down.
+export async function interruptedHeadless(gh, run, jobs) {
+  if (run.run_attempt !== 1) return null;
+  const gaps = withoutPublisherJob(jobs).filter((j) => j.status !== "completed" || !OK.has(j.conclusion));
+  if (gaps.length !== 1 || !headlessLoss(gaps[0])) return null;
+  const job = gaps[0];
+  if (run.conclusion !== "cancelled") return job;
+  const notes = await gh.get("/check-runs/" + job.id + "/annotations");
+  if (!Array.isArray(notes) || notes.some((a) => /cancelled by|canceled by|manually cancel|concurrency/i.test(a.message))) return null;
+  return notes.some((a) => /runner.*(?:lost communication|lost contact|shut(?:ting)? down|shutdown)/i.test(a.message)) ? job : null;
+}
+
 // What the owner Mac said about a leg in this run: whether it passed it, and a failure that no later owner pass cleared. A
 // job whose runner disappeared records no failed step, and a refusal at admission is no result.
 export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
@@ -110,7 +132,7 @@ const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool|fallback-inventory)
 const OK = new Set(["success", "skipped", "neutral"]);
 
 // --- one train run ---------------------------------------------------------------------------------------------------
-// state: pass | fail | reduced (historical coverage) | deferred | pending | unverified (only capacity misses) | void (no main train).
+// state: pass | fail | reduced (historical coverage) | deferred | pending | unverified (capacity misses or a lost runner) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
 // cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
 // deferred (#2507): the keys of the owner legs that a hosted Mac replaced. The evidence their policy entry lists is owed
@@ -290,6 +312,16 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (!admitted) v.failed.push({ key: leg.key, cls: "infrastructure", why: "passed on " + where(j) + ", not " + runner });
       continue;
     }
+    if (leg.key === "native-headless" && runnerOk(j, "owner-nongui")) {
+      if (headlessLoss(j)) {
+        v.failed.push({ key: leg.key, cls: "infrastructure", notRun: true, why: "owner runner lost before a result" });
+        continue;
+      }
+      if (j.conclusion === "cancelled" && j.steps?.some((s) => s.conclusion === "failure")) {
+        v.failed.push({ key: leg.key, cls: "product", why: "failed on " + where(j) + " before cancellation" });
+        continue;
+      }
+    }
     // A failure on a runner the policy does not accept (a hosted fallback refusing the leg) is not a product result.
     v.failed.push({ key: leg.key, cls: j.conclusion === "failure" && admitted ? "product" : "infrastructure", why: j.conclusion + " on " + where(j), ...(j.shared ? { shared: true, step: j.step } : {}) });
   }
@@ -308,7 +340,8 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   if (!v.reasons.length) {
     if (!v.failed.length) v.state = "pass";
-    else if (v.failed.every((f) => f.cls === "not-acquired")) v.state = "unverified";
+    else if (v.failed.every((f) => f.cls === "not-acquired") ||
+        (v.attempt === 1 && v.failed.length === 1 && v.failed[0].notRun)) v.state = "unverified";
   }
   // #2507: a pass with an owner leg that no Mac is known to have run is its own state. It never authorizes a build or moves green.
   if (v.state === "pass" && v.unproven.length) v.state = "deferred";

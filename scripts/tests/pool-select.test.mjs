@@ -920,7 +920,8 @@ test("#4149: hosted Mac waits include the current run and start counting at thre
   assert.equal((await select()).pool, "hosted");
   jobs = [...running, queued(1), queued(1), queued(1)];
   assert.equal((await select()).pool, "hosted");
-  jobs = [...running, queued(3), queued(4, { labels: ["ubuntu-latest"] }), queued(4, { labels: ["self-hosted", "macos-15"] }),
+  jobs = [...running, queued(3, { created_at: null, started_at: new Date(now - 180_000).toISOString() }),
+    queued(4, { labels: ["ubuntu-latest"] }), queued(4, { labels: ["self-hosted", "macos-15"] }),
     queued(4, { created_at: "invalid" }), queued(4, { status: "waiting" })];
   assert.match((await select()).reason, /1 hosted Mac job/);
   jobs = [...running, queued(4), queued(4), queued(4)];

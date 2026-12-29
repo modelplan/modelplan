@@ -218,7 +218,7 @@ export async function cancelledWithoutJobs(gh, run) {
 export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = true, say = () => {} }) {
   const done = { pending: false };
   // Train code is absent from the evaluator and GUI deferral sparse checkouts.
-  const { matchesRequestedSha, POLICY } = await import("../train/train.mjs");
+  const { matchesRequestedSha, POLICY, interruptedHeadless } = await import("../train/train.mjs");
   const runs = await trainRuns(gh, matchesRequestedSha);
   // Select the newest completed train that produced a job before inspecting its
   // conclusion. Native queue: max lets first attempts wait alongside one outstanding rerun.
@@ -269,6 +269,8 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
   });
   const refused = latest.filter((job) => policyLeg(job) && [...byName.get(job.name).values()].filter(admissionRefused).length === 1);
   eligible.push(...refused);
+  const lost = runs[0]?.id === run.id && await interruptedHeadless(gh, run, latest);
+  if (lost) eligible.push(lost);
   if (!eligible.length) return done;
   // With newer trains waiting, only a single capacity-only failed-jobs retry
   // is allowed. On idle main, an eligible miss can still be retried alone.
@@ -287,13 +289,14 @@ export async function retryTrainAcquisition({ gh, dryRun = false, switchOn = tru
   const fresh = await trainRuns(gh, matchesRequestedSha);
   const current = await latestFinished(fresh);
   if (current?.id !== run.id || current.head_sha !== run.head_sha || current.run_attempt !== run.run_attempt
-      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))) return done;
+      || !canHaveCapacityMiss(current) || rerunOutstanding(fresh) || (!batch && newerWaiting(fresh))
+      || (lost && fresh[0]?.id !== run.id)) return done;
   const path = batch ? `/actions/runs/${run.id}/rerun-failed-jobs` : `/actions/jobs/${jobs[0].id}/rerun`;
   if (dryRun) {
     say({ wouldAutoRetry: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
     return done;
   }
   await gh.post(path, {}, { retry: false });
-  say({ autoRetry: jobs.some((j) => refused.includes(j)) ? "owner Mac refused the job" : "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
+  say({ autoRetry: lost ? "owner Mac lost" : jobs.some((j) => refused.includes(j)) ? "owner Mac refused the job" : "train acquisition miss", run: run.id, attempt: run.run_attempt, jobs: jobs.map((j) => j.id) });
   return { ...done, pending: true };
 }

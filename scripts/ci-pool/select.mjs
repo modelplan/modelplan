@@ -26,7 +26,7 @@ const hostedMac = (j) => (j.labels ?? []).some((l) => /^macos-/i.test(l)) && !(j
 
 // Count the entire hosted queue, including siblings of the selecting job. Only queued jobs are waiting for a runner.
 export async function hostedShortage({ jobs, now = Date.now(), annotated }) {
-  const waiting = jobs.filter((j) => j.status === "queued" && hostedMac(j) && now - Date.parse(j.created_at) >= 3 * 60_000).length;
+  const waiting = jobs.filter((j) => j.status === "queued" && hostedMac(j) && now - Date.parse(j.created_at ?? j.started_at) >= 3 * 60_000).length;
   if (waiting) return `${waiting} hosted Mac job${waiting === 1 ? "" : "s"} waiting at least 3 minutes`;
   const running = jobs.filter((j) => j.status === "in_progress" && hostedMac(j)).length;
   if (running >= HOSTED_MAC_LIMIT) return `all ${HOSTED_MAC_LIMIT} hosted Mac slots are in use`;

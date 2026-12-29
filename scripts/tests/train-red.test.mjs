@@ -370,6 +370,26 @@ test("cancelled push is no longer automatically restarted", async () => {
   assert.deepEqual(w.writes, []);
 });
 
+test("#4149: a cancelled train retries a lost headless Mac, but respects a person's cancellation and a newer train", async () => {
+  const run = trainRun(41, R1, 1, "completed", "cancelled");
+  const jobs = attemptJobs(R1, 1);
+  const headless = jobs.find((j) => j.name.startsWith("train-native-headless /"));
+  headless.conclusion = "cancelled";
+  const check = async (message, newer = []) => {
+    const w = world({ runs: [run, ...newer], jobs: { "41#1": jobs } });
+    const get = w.gh.get;
+    w.gh.get = async (path) => path === `/check-runs/${headless.id}/annotations` ? [{ message }] : get(path);
+    await runRed({ gh: w.gh, incidentOn: true, tools: tools([R1, G]), revertOn: false });
+    return w.writes.map(([, path]) => path);
+  };
+  const loss = "The self-hosted runner lost communication with the server.";
+  assert.deepEqual(await check(loss), ["/actions/runs/41/rerun-failed-jobs"]);
+  assert.deepEqual(await check("The runner is shutting down."), ["/actions/runs/41/rerun-failed-jobs"]);
+  assert.deepEqual(await check("The operation was canceled."), []);
+  assert.deepEqual(await check("The run was canceled by @someone."), []);
+  assert.deepEqual(await check(loss, [trainRun(42, R2, 1, "queued", null)]), []);
+});
+
 test("a cancelled train with a product failure investigates the real failure", async () => {
   const run = trainRun(41, R1, 1, "completed", "cancelled");
   const mixed = attemptJobs(R1, 1, { native: STEP });

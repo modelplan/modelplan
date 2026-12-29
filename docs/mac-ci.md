@@ -98,8 +98,8 @@ the full GUI leg hit its limit on hosted after large merges, so the GUI classes 
 | `desktop.yml` | `native-headless` | pooled | Hosted macos-latest first; an admitted run uses an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Queue coverage and train routing stay as before. |
 | `desktop.yml` | `native-hosted` | hosted | D62 hosted GUI pool (macos-15 has a window server) |
 | `u11-native.yml` | `native` | hosted | 13 of 14 recent hosted runs passed in 18 min median (the one failure was a compile error) |
-| `u4b-engine-client.yml` | `transport` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. Only protected main dispatches qualify (#4149). |
-| `u6-engine-store-core.yml` | `sequences` | pooled | Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs. Only protected main dispatches qualify (#4149). |
+| `u4b-engine-client.yml` | `transport` | pooled | Hosted macos-15 first; only admitted dispatches and standalone pushes on protected main can use an idle non-GUI owner Mac during a confirmed hosted shortage (#4149). Linux still covers PRs. |
+| `u6-engine-store-core.yml` | `sequences` | pooled | Hosted macos-15 first; only admitted dispatches and standalone pushes on protected main can use an idle non-GUI owner Mac during a confirmed hosted shortage (#4149). Linux still covers PRs. |
 
 The pooled jobs use `scripts/ci-pool/select.mjs` with repository-wide occupancy for
 `modelplan-mac-nongui`. They run hosted first, and also when the pool is full, discovery fails or owner
@@ -365,9 +365,9 @@ starts it, and no hosted pass replaces it.
 
 For `native-headless`, only the first train attempt can select the owner Mac. A retry uses hosted macOS even when
 the selector ran again. `retryTrainAcquisition` in `scripts/merge-gates/hosted-retry.mjs` handles the admission refusal.
-An interrupted job without that refusal record can still enter the ordinary red retry in `scripts/train/red.mjs`.
-The train judge needs explicit evidence of runner loss to classify it as work that never ran. The pinned workflow
-checks Xcode 26.6 build 17F113 before building. Free memory, free disk and toolchain admission before checkout
+After ten minutes in the owner queue, the sweep cancels the first train attempt and retries unfinished jobs on the same run, keeping passes.
+If the owner Mac disappears without a failed step, the train counts the leg as not run and retries it once on hosted macOS before publication.
+The pinned workflow checks Xcode 26.6 build 17F113 before building. Free memory, free disk and toolchain admission before checkout
 require the trusted runner hook to refuse the job at `Set up runner` for the existing refusal path to apply.
 
 The `owner-evidence` job of `mac-compile-sweep.yml` (`scripts/train/owner-evidence.mjs`, every ten minutes) follows the

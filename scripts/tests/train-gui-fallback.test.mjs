@@ -927,7 +927,7 @@ test("#2751: a refused headless leg is retried as well", async () => {
   assert.equal(judge({ ...t.run, run_attempt: 2 }, [hosted], t.jobs[0]).state, "pass", "this leg accepts a hosted Mac as full proof, as without a refusal");
 });
 
-test("#4149: a lost headless runner gets one ordinary retry and a hosted pass clears the train", () => {
+test("#4149: a lost headless runner gets one hosted retry before publication", async () => {
   const key = "native-headless";
   const input = parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs[key].with.fallback_attempt;
   const selection = new Function("github", "needs", "return " + input.slice(3, -2).replaceAll("needs.nongui-pool", 'needs["nongui-pool"]'));
@@ -939,6 +939,17 @@ test("#4149: a lost headless runner gets one ordinary retry and a hosted pass cl
   const lost = firstAttempt({ [key]: { conclusion: "cancelled", steps: steps([["Set up runner", "success"], ["Run actions/checkout@v4", "skipped"]]) } });
   const plan = (train) => redPlan({ green: G, records: [{ sha: A, train }], open: [] });
   const first = judge(lost.run, lost.jobs[0]);
+  for (const conclusion of ["failure", "cancelled"]) {
+    const interrupted = firstAttempt({ [key]: { conclusion, steps: steps([["Tests", "cancelled"]]) } });
+    assert.equal(judge(interrupted.run, interrupted.jobs[0]).failed[0].cls, "infrastructure");
+    const gh = github({ trains: [interrupted.run], jobs: { [interrupted.run.id]: interrupted.jobs[0] } });
+    await publish({ gh, app: null, git: line(A, G), now: NOW });
+    assert.equal(gh.writes.find(([, body]) => body.name === "train-ok")[1].conclusion, "neutral");
+    assert.deepEqual(await retryAfter(interrupted), ["all"], conclusion);
+    assert.deepEqual(await retryAfter({ run: interrupted.run, jobs: [interrupted.jobs[0], jobsOf({ ...interrupted.run, run_attempt: 2 }, "owner", {
+      [key]: { ...HOSTED, labels: ["macos-latest"], conclusion: "failure", steps: [] },
+    })] }), [], "the hosted retry is spent");
+  }
   assert.equal(plan(first).rerun, lost.run.id);
   const second = { ...lost.run, run_attempt: 2, conclusion: "success" };
   const hosted = { ...HOSTED, labels: ["macos-latest"] };
@@ -952,6 +963,10 @@ test("#4149: a lost headless runner gets one ordinary retry and a hosted pass cl
   assert.equal(plan(failed).incident.failed[0].cls, "product");
   const tested = firstAttempt({ [key]: TESTED });
   assert.equal(judge(tested.run, tested.jobs[0]).failed[0].cls, "product");
+  assert.deepEqual(await retryAfter(tested), []);
+  const cancelled = firstAttempt({ [key]: { ...TESTED, conclusion: "cancelled" } });
+  assert.equal(judge(cancelled.run, cancelled.jobs[0]).failed[0].cls, "product");
+  assert.deepEqual(await retryAfter(cancelled), []);
 });
 
 test("#3646: a failed owner step survives interruption and a proven hosted retry until an owner pass", () => {
