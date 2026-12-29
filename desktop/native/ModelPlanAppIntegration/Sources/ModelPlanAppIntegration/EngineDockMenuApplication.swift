@@ -1977,31 +1977,49 @@ struct StatusNoticePresentation {
     /// a left click while the cockpit cannot open. Command stays free for dragging the icon.
     func handleStatusClick(_ event: NSEvent) -> Bool {
         // A handled status click is consumed here, so another monitor may never see it.
+        guard event.type == .leftMouseDown || event.type == .leftMouseUp else { return false }
         if event.type == .leftMouseDown { AppDialog.noteClick() }
         let onStatusItem = status?.button?.window.map { $0.windowNumber == event.windowNumber } ?? false
+        func withoutMark(_ reason: StaticString, consumed: Bool = false) -> Bool {
+            let direction = event.type == .leftMouseDown ? "down" : "up"
+            CockpitFailureLog.record("entry=status-item direction=\(direction) guard=\(reason)")
+            return consumed
+        }
+        // The monitor sees every app window. A second status-bar copy or an unresolved window can miss
+        // the button's number. A pending release belongs to the press even when it lands elsewhere.
+        if !onStatusItem, !(event.type == .leftMouseUp && statusPressPending) {
+            guard status != nil, event.window == nil || statusItemWindows().contains(where: { $0.windowNumber == event.windowNumber })
+            else { return false }
+        }
         if event.type == .leftMouseUp {
-            guard statusPressPending else { return false }
+            guard statusPressPending else { return withoutMark("no-press") }
             statusPressPending = false
             let press = statusPress; statusPress = nil
-            if onStatusItem {
-                if setupActive { Task { await reopenSetup() } }
-                else if usesTEMenuBar {
-                    // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
-                    // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
-                    teMarkRect = press?.rect
-                    teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
-                    teMarkRect = nil
-                }
-                else {
-                    // The completed click is the one that names the item; toggleConsole forgets it again on a close.
-                    if let press { statusClickAnchor = press }
-                    toggleConsole()
-                }
+            guard onStatusItem else { return withoutMark("window-number", consumed: true) }
+            if setupActive {
+                Task { await reopenSetup() }
+                return withoutMark("setup-active", consumed: true)
             }
+            guard usesTEMenuBar else {
+                // The completed click is the one that names the item; toggleConsole forgets it again on a close.
+                if let press { statusClickAnchor = press }
+                toggleConsole()
+                return withoutMark("non-te-menu", consumed: true)
+            }
+            // Sol G3: the clicked copy anchors only this click's Glance; any later entry (the context menu,
+            // ⌘↩ in the Deck) reads AppKit's current rect, so a mark moved since then is never missed.
+            teMarkRect = press?.rect
+            teEntry.handle(.markClick, display: teDisplay(at: press?.point), point: press?.point)
+            teMarkRect = nil
             return true
         }
-        guard event.type == .leftMouseDown, onStatusItem, event.modifierFlags.isDisjoint(with: [.control, .command]),
-              !terminating, setupActive || (cockpitEntryEnabled && (!lifecyclePaused || inLaunchPause)) else { return false }
+        guard onStatusItem else { return withoutMark("window-number") }
+        guard event.modifierFlags.isDisjoint(with: [.control, .command]) else { return withoutMark("modifier") }
+        guard !terminating else { return withoutMark("terminating") }
+        if !setupActive {
+            guard cockpitEntryEnabled else { return withoutMark("entry-disabled") }
+            guard !lifecyclePaused || inLaunchPause else { return withoutMark("lifecycle-paused") }
+        }
         statusPressPending = true
         statusPress = status?.button.flatMap { button in
             statusPressLocation(event).flatMap { point in
@@ -2089,7 +2107,7 @@ struct StatusNoticePresentation {
             if let glance = self.teGlance as? TEGlanceWindow, glance.isVisible, glance.panel?.isVisible == true { return }
             // A mark can only show Glance, raise the Deck, close, or do nothing. Never log the selected scope.
             let effect = effects.isEmpty ? "none" : effects.contains(.raiseDeck(scope: nil)) ? "raiseDeck" : "showGlance"
-            DiagnosticsLog.shared.info("cockpit", "entry=markClick deck=\(open.deck) glance=\(open.glance) effects=\(effect)")
+            CockpitFailureLog.record("entry=markClick deck=\(open.deck) glance=\(open.glance) effects=\(effect)")
         }
         performers.closeDeck = { [weak self] in
             self?.placeCue.cancel()

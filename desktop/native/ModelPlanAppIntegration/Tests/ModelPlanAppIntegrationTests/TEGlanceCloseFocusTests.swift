@@ -2,6 +2,7 @@
 import AppKit
 import QuartzCore
 import XCTest
+import ModelPlanCockpitWeb
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanSettings
@@ -122,6 +123,47 @@ private actor WakingEngine: EngineClient {
         return app.handleStatusClick(try event(.leftMouseUp))
     }
     private func post(_ name: Notification.Name, to center: NotificationCenter) { center.post(name: name, object: nil) }
+
+    #if MODELPLAN_TEST_ONLY_SPI
+    func testStatusDiagnosticsDistinguishRejectedEventsFromFailedGlanceAdmission() async throws {
+        let (app, glance) = try await runningApp()
+        let button = try XCTUnwrap(app.statusButtonForTesting)
+        let window = try XCTUnwrap(button.window)
+        var lines: [String] = []
+        let saved = CockpitFailureLog.verificationLine
+        CockpitFailureLog.verificationLine = { lines.append($0) }
+        defer { CockpitFailureLog.verificationLine = saved }
+        @MainActor func send(_ type: NSEvent.EventType, away: Bool = false, flags: NSEvent.ModifierFlags = []) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: away ? 0 : window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            return app.handleStatusClick(event)
+        }
+        XCTAssertFalse(try send(.leftMouseDown, away: true))
+        XCTAssertFalse(try send(.leftMouseDown, flags: .command))
+        XCTAssertFalse(try send(.leftMouseUp))
+        XCTAssertTrue(try send(.leftMouseDown))
+        XCTAssertTrue(try send(.leftMouseUp, away: true), "the pending release is consumed even off the item")
+        XCTAssertEqual(lines, [
+            "entry=status-item direction=down guard=window-number",
+            "entry=status-item direction=down guard=modifier",
+            "entry=status-item direction=up guard=no-press",
+            "entry=status-item direction=up guard=window-number"
+        ])
+        lines.removeAll()
+        XCTAssertTrue(try click(app))
+        await settle(glance, .open)
+        XCTAssertTrue(try click(app))
+        XCTAssertTrue(lines.isEmpty, "the valid pairs open and close without a rejection")
+        await settle(glance, .hidden)
+        glance.environment.visibleFrame = { _ in nil }
+        XCTAssertTrue(try click(app))
+        XCTAssertEqual(lines, ["entry=markClick deck=closed glance=false effects=showGlance"])
+        XCTAssertEqual(glance.phase, .hidden)
+        post(NSWorkspace.willSleepNotification, to: workspace)
+        XCTAssertFalse(try send(.leftMouseDown))
+        XCTAssertEqual(lines.last, "entry=status-item direction=down guard=lifecycle-paused")
+    }
+    #endif
 
     // MARK: sleep and lock
 
