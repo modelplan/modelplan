@@ -295,6 +295,7 @@ public struct EngineMenuRefreshResult {
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
         adapter.surfaceRows = { [weak self] in self?.teSurfaces.dockRows ?? [] }
+        dock.teDockRows = adapter.surfaceRows
         adapter.previewRows = { [weak self] in self?.teSurfaces.previewCards ?? [] }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection

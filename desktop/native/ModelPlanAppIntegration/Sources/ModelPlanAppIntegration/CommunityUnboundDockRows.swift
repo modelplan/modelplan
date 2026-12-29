@@ -304,65 +304,34 @@ typealias CommunityUnboundDockRow = DockContentRow
 
 enum CommunityUnboundDockRows {
     static func make(_ snapshot: JoinedSnapshot, diagnostics: StoreDiagnostics, now: Date,
-                     canonicalConsent: ConsentPreview? = nil, language: SettingsLanguage? = nil) -> [CommunityUnboundDockRow] {
-        /// One language when the caller knows the choice; both at once only for callers that do not (legacy probes).
-        func both(_ english: String, _ chinese: String) -> String {
-            guard let language else { return english + " / " + chinese }
-            return language == .english ? english : chinese
+                     canonicalConsent: ConsentPreview? = nil, language: SettingsLanguage? = nil,
+                     surfaceRows: [WireSurfaceRow] = []) -> [CommunityUnboundDockRow] {
+        let projected = Dictionary(grouping: surfaceRows, by: \.memberId)
+        func words(_ text: RowsText) -> String {
+            guard let language else { return text.en + " / " + text.zh }
+            return language == .english ? text.en : text.zh
         }
         let readable = CommunityReaderReason.isReadable(snapshot, diagnostics: diagnostics, now: now)
         let allowed = Set((canonicalConsent?.mode == .off ? [] : canonicalConsent?.tools ?? []).filter(\.allowed).map { canonical($0.id) })
         let connections = snapshot.personal.connections ?? []
         let sources = snapshot.personal.sources ?? []
-        func guidance(_ provider: String, current: Bool) -> (String, String) {
-            let source = sources.first { $0.source == "native:" + provider }
-            let connection = connections.first { canonical($0.id) == provider }
-            let pendingCodes: Set<String> = ["missing", "no-reading", "not-enabled", "not read yet", "not-read-yet", "not_read_yet", "pending"]
-            let extraCodes: Set<String> = ["consent_required", "keychain_choice_needed", "keychain_denied", "not_detected", "expired", "stale", "unsupported_schema", "reader_error", "parse_error", "timeout", "runtime_missing", "not_found", "rpc_error", "closed", "region_refused", "no_key", "key_missing", "error", "unavailable"]
-            let machineCodes: Set<String> = pendingCodes.union(extraCodes)
-            let reasonCode = (source?.reason).flatMap { machineCodes.contains($0) ? $0 : nil }
-            func next(_ fallback: String) -> String {
-                let nativeRemedy = source.flatMap { value -> String? in
-                    guard ["consent_required", "keychain_choice_needed", "keychain_denied"].contains(value.status),
-                          let reason = value.reason, !machineCodes.contains(reason) else { return nil }
-                    return reason
-                }
-                guard let text = nativeRemedy ?? connection?.quota?.nextStep,
-                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 512,
-                      !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return fallback }
-                return text
-            }
-            // #3313: this feed names a failure by its code only. The engine's rows hold the sentence; here it stays one line.
-            func unavailable() -> (String, String) {
-                (both("Reading unavailable", "读取暂不可用"), next(both("Check reader status in Settings", "在设置检查读取状态")))
-            }
-            if current { return (both("Local account reading", "本地账户读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具"))) }
-            let status = source?.status ?? connection?.quota?.status
-            let nativeFailure = source.map { ["consent_required", "unavailable", "error", "stale", "expired", "unsupported_schema", "keychain_choice_needed", "keychain_denied"].contains($0.status) || reasonCode.map { !pendingCodes.contains($0) } == true } ?? false
-            let code = nativeFailure ? reasonCode ?? source?.status : reasonCode ?? connection?.quota?.reason ?? connection?.quotaAccess?.blocked ?? status
-            // The engine's own failure code (Codex's account snapshot reports `codex-account`) beats a generic status.
-            var causeCode: String? = source?.errorCode
-            if causeCode == nil, provider == "codex" {
-                causeCode = sources.first(where: { $0.source == "codex-account" })?.errorCode
-            }
-            if let causeCode, causeCode != "other" { return unavailable() }
-            if provider == "claude", ["consent_required", "keychain_choice_needed", "keychain_denied"].contains(code ?? "") {
-                return (code == "keychain_denied" ? both("Keychain permission denied", "钥匙串许可被拒绝") : both("Keychain permission required", "需要钥匙串许可"),
-                        next(both("Allow Keychain for Claude Code in Settings", "在设置允许Claude Code使用钥匙串")))
-            }
-            if !nativeFailure, allowed.contains(provider),
-               ["missing", "no-reading", "not-enabled", "not read yet", "not-read-yet", "not_read_yet", "pending"].contains(status ?? "") || ["missing", "not read yet", "not-read-yet", "not_read_yet", "pending"].contains(code ?? "") || code == nil {
-                return (both("Waiting for first reading", "等待首次读取"), next(both("Check this tool in Settings", "在设置检查此工具")))
-            }
-            switch code {
-            case "consent_required": return (both("Reader permission required", "需要读取许可"), next(both("Review consent in Settings", "在设置检查授权")))
-            case "not_detected": return (both("Reader not detected", "未检测到读取组件"), next(both("Sign in to the tool, then check Settings", "登录工具后在设置检查")))
-            case "expired", "stale": return (both("Reading expired", "读数已过期"), next(both("Check this tool in Settings", "在设置检查此工具")))
-            case "unsupported_schema": return (both("Reader update required", "需要更新读取组件"), next(both("Check component updates in Settings", "在设置检查组件更新")))
-            case "not_found", "rpc_error", "closed", "region_refused", "no_key", "key_missing",
-                 "reader_error", "parse_error", "timeout", "runtime_missing", "error", "unavailable": return unavailable()
-            default: return (both("No current reading", "还没有当前读数"), next(both("Check connected tools in Settings", "在设置检查已连接工具")))
-            }
+        // A source name or failure code cannot identify another account's answer.
+        func display(_ id: String, provider: String, windows: [DockQuotaWindowInput], observed: Date?) -> DockContentRow {
+            let matches = projected[id] ?? []
+            let answer = matches.count == 1 && matches.first?.rowId == provider ? matches.first : nil
+            let name = answer.map { words($0.name) } ?? SettingsConnectionTool(rawValue: provider)?.title ?? provider
+            var input = DockInstrumentInput(id: id, name: name, windows: windows)
+            input.vendorResourceKey = ProviderMarks.vendorKey(provider)
+            input.dataState = windows.contains { $0.remainingPercent != nil } ? .fresh : .unavailable
+            // Local window locators are not engine window IDs. A finished card with
+            // quota values needs the engine-backed host's window proof.
+            let card = answer?.card.flatMap { $0.windows.isEmpty && $0.balance.en.isEmpty && $0.balance.zh.isEmpty ? $0 : nil }
+            let reason = card.map { words($0.cause) } ?? ""
+            let step = card.map { words($0.nextStep) } ?? ""
+            var row = DockContentRow(input: input, reason: reason, nextStep: step, originalObservedAt: observed)
+            row.surfaceCard = card
+            row.admittedMenuLine = card.map { words($0.menuLine) }
+            return row
         }
         var result: [CommunityUnboundDockRow] = [], represented = Set<String>(), emitted = Set<String>()
         var used = Set((snapshot.personal.subscriptions ?? []).map(\.subscriptionRef) + (snapshot.personal.accounts ?? []).compactMap { $0.subscription?.subscriptionRef })
@@ -372,25 +341,18 @@ enum CommunityUnboundDockRows {
             let provider = canonical(account.source), windows = account.windows ?? []
             defer { offset += windows.count }
             represented.insert(provider)
-            var current = false
             let values = windows.enumerated().map { wi, window -> DockQuotaWindowInput in
                 let position = offset + wi
                 let quota = snapshot.presentation.quotas.indices.contains(position) ? snapshot.presentation.quotas[position] : nil
                 let bound = account.subscription?.subscriptionRef.isEmpty == false
                 let valid = readable && account.stale != true && quota?.source == account.source && quota?.kind == window.kind && quota?.reason == nil && quota?.observedAt.map { $0 <= now } == true && window.reason == nil && window.unknownReason == nil && (!bound || account.subscription?.status == "verified")
-                current = current || (valid && quota?.remaining != nil)
                 return .init(id: "account.\(index).window.\(wi)", period: .other, label: window.kind, remainingPercent: valid ? quota?.remaining : nil, resetsAt: valid ? window.resetsAt?.date : nil, durationSeconds: nil)
             }
             let id: String
             if let ref = account.subscription?.subscriptionRef, !ref.isEmpty { id = ref }
             else { id = locator("presentation.account.\(index)") }
             guard emitted.insert(id).inserted else { continue }
-            let (reason, next) = guidance(provider, current: current)
-            var input = DockInstrumentInput(id: id, name: title(provider, language), windows: values)
-            input.vendorResourceKey = ProviderMarks.vendorKey(provider)
-            input.dataState = current ? .fresh : .unavailable
-            if !current { input.alias = title(provider, language) + " · " + reason }
-            result.append(.init(input: input, reason: reason, nextStep: next, originalObservedAt: account.observedAt?.date))
+            result.append(display(id, provider: provider, windows: values, observed: account.observedAt?.date))
         }
         var providers: [String] = []
         for tool in canonicalConsent?.tools ?? [] where allowed.contains(canonical(tool.id)) {
@@ -403,10 +365,8 @@ enum CommunityUnboundDockRows {
             let key = canonical(connection.id); if !providers.contains(key) { providers.append(key) }
         }
         for (index, provider) in providers.enumerated() where !represented.contains(provider) {
-            let (reason, next) = guidance(provider, current: false)
-            var input = DockInstrumentInput(id: locator("presentation.connection.\(index)"), name: title(provider, language), windows: [])
-            input.alias = title(provider, language) + " · " + reason; input.dataState = .unavailable
-            result.append(.init(input: input, reason: reason, nextStep: next, originalObservedAt: connections.first { canonical($0.id) == provider }?.quota?.at?.date))
+            result.append(display(locator("presentation.connection.\(index)"), provider: provider, windows: [],
+                                  observed: connections.first { canonical($0.id) == provider }?.quota?.at?.date))
         }
         return result
     }
@@ -414,8 +374,5 @@ enum CommunityUnboundDockRows {
         var id = value.lowercased()
         for prefix in ["native:", "codexbar:"] where id.hasPrefix(prefix) { id = String(id.dropFirst(prefix.count)) }
         return id == "claude-code" ? "claude" : id == "openai" ? "codex" : id
-    }
-    private static func title(_ id: String, _ language: SettingsLanguage?) -> String {
-        SettingsConnectionTool(rawValue: id)?.title ?? (id == "amp" ? "Amp" : (language.map { $0 == .english ? "Reader" : "用量读取" } ?? "Reader / 用量读取"))
     }
 }

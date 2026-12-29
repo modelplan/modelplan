@@ -11,7 +11,7 @@
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityConsentContract.swift": 2,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderFactsBinding.swift": 27,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityReaderReason.swift": 14,
- "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityUnboundDockRows.swift": 7,
+ "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityUnboundDockRows.swift": 3,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/DockMemberRefreshAdapter.swift": 1,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockContentProvider.swift": 6,
  "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/NativeDeckMount.swift": 8,

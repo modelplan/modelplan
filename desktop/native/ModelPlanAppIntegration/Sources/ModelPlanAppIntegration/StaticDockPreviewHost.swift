@@ -206,6 +206,7 @@ struct DockHelpInteraction: Equatable {
     /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
     /// are, their order and what stands on them. Without an engine's answer, "reading" or "cannot be read".
     var teSurface: @MainActor (Date?) -> WireSurface = { _ in WireOfflineSurfaces.loading.widget }
+    var teDockRows: @MainActor () -> [WireSurfaceRow] = { [] }
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -1722,7 +1723,8 @@ struct DockHelpInteraction: Equatable {
         let now = currentDate()
         let facts = CommunityReaderFactsBinding.make(snapshot: snapshot, diagnostics: diagnostics, capabilities: readerCapabilities)
         let content = contentProvider.makeContent(.init(snapshot: snapshot, diagnostics: diagnostics,
-            now: now, readerFacts: facts, canonicalConsent: dockConsent))
+            now: now, readerFacts: facts, canonicalConsent: dockConsent,
+            language: preferences.language, surfaceRows: snapshot == nil ? [] : teDockRows()))
         let next = content.snapshot
         let passPreferences = preferences.withoutUnstableMemberChoices(next.subscriptions)
         contentMenuStatusLines = content.menuStatusLines
