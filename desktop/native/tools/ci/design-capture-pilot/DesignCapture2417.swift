@@ -85,7 +85,7 @@ extension G1SettingsJourneys {
         let window = try await settings(app, pane: pane)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
         XCTAssertEqual(frame.finish, variant.dark ? .black : .silver)
-        XCTAssertEqual(frame.selectedSection, pane == "about" ? "section-about" : "section-diag")
+        XCTAssertEqual(frame.selectedSection, pane == "general" ? "section-general" : pane == "about" ? "section-about" : "section-diag")
         window.appearance = NSAppearance(named: variant.appearanceName)
         window.center()
         return window
@@ -111,7 +111,7 @@ extension G1SettingsJourneys {
             let updater = item.state == .unavailable ? nil : CaptureUpdater()
             let app = try await entry(locale: variant.locale, updateService: updater, automaticUpdates: item.automatic)
             updater?.onStateChange?(item.state, item.state == .available ? captureOffer : nil)
-            let window = try await teSettings(app, pane: "about", variant)
+            let window = try await teSettings(app, pane: "general", variant)
             defer { window.orderOut(nil) }
             let views = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
             let button = try XCTUnwrap(views.compactMap { $0 as? NSButton }.first {
@@ -120,7 +120,7 @@ extension G1SettingsJourneys {
             XCTAssertEqual(button.title, item.button)
             XCTAssertEqual(button.isEnabled, item.enabled)
             XCTAssertTrue(try visibleText(window).contains(item.subtitle), item.id)
-            images.append(try await captureSettled(capture, window, scenario: "about-\(item.id)-\(variant.suffix)",
+            images.append(try await captureSettled(capture, window, scenario: "general-\(item.id)-\(variant.suffix)",
                                                    locale: variant.locale))
         }
 
@@ -271,10 +271,10 @@ extension G1SettingsJourneys {
             try await g1Wait("the native Deck Alerts key to accept input") { mount.input.canUse(deckKey) && !deck.engineBusy }
             XCTAssertTrue(deckKey.accessibilityPerformPress(), "The native Deck Alerts key accepted the press")
         }
-        // The About update row is still there after the reminder was read.
-        let about = try await teSettings(app, pane: "about", variant)
+        // The General update row is still there after the reminder was read.
+        let about = try await teSettings(app, pane: "general", variant)
         XCTAssertTrue(try visibleText(about).contains(variant.words("Version 9.8.7 is available", "新版本 9.8.7 可安装")))
-        images.append(try await captureSettled(capture, about, scenario: "about-after-read-\(variant.suffix)", locale: variant.locale))
+        images.append(try await captureSettled(capture, about, scenario: "general-after-read-\(variant.suffix)", locale: variant.locale))
         about.orderOut(nil)
         coordinator.close()
         try await g1Wait("the Deck to close") { !deckWindow.isVisible }

@@ -16,17 +16,16 @@ final class TEWindowFrameTests: XCTestCase {
   @MainActor
   func testWindowAndControlsUseAppKit() throws {
     let surface = try Self.surface("settings")
-    let titlebar = try XCTUnwrap(surface.parts.first { $0.id == "titlebar" }?.rect.h)
     let frame = TEWindowFrame(surface: surface, finish: .black)
     let window = frame.makeWindow(title: "Settings")
     defer { window.close() }
     XCTAssertFalse(window.styleMask.contains(.fullSizeContentView))
     XCTAssertEqual(window.titleVisibility, .visible)
     XCTAssertTrue(window.isOpaque)
-    XCTAssertEqual(window.appearance?.name, .darkAqua)
-    XCTAssertEqual(frame.bounds.height, CGFloat(surface.height - titlebar))
-    XCTAssertEqual(frame.navigationKeys.count, 9)
-    XCTAssertTrue(frame.navigationKeys.allSatisfy { type(of: $0) == NSButton.self })
+    XCTAssertNil(window.appearance)
+    XCTAssertEqual(window.frame.size, NSSize(width: 640, height: 580))
+    XCTAssertEqual(frame.navigationTable?.numberOfRows, 8)
+    XCTAssertEqual(frame.navigationTable?.style, .sourceList)
     XCTAssertFalse(frame.subviews.contains { $0 is NSImageView })
     XCTAssertTrue(type(of: TEWindowFrame.makeKey("Done", style: .primary, finish: .black)) == NSButton.self)
     XCTAssertTrue(type(of: TEWindowFrame.makePopup(["A", "B"], selected: 1, finish: .black)) == NSPopUpButton.self)
@@ -89,18 +88,16 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertNotNil(window.standardWindowButton(.closeButton))
     XCTAssertNotNil(window.standardWindowButton(.miniaturizeButton))
     XCTAssertEqual(window.standardWindowButton(.zoomButton)?.isEnabled, false)
-    let keys = frame.navigationKeys
-    XCTAssertEqual(keys.count, 9)
-    XCTAssertTrue(window.initialFirstResponder === keys[0])
-    for index in 0..<8 { XCTAssertTrue(keys[index].nextKeyView === keys[index + 1]) }
+    let table = try XCTUnwrap(frame.navigationTable)
+    XCTAssertEqual(table.numberOfRows, 8)
+    XCTAssertTrue(window.initialFirstResponder === table)
 
     frame.layout()
-    XCTAssertEqual(keys.first?.state, .on)
+    XCTAssertEqual(table.selectedRow, 0)
     frame.selectSection("section-about")
     frame.layout()
     XCTAssertEqual(frame.selectedSection, "section-about")
-    XCTAssertEqual(keys.last?.state, .on)
-    XCTAssertEqual(keys.first?.state, .off)
+    XCTAssertEqual(table.selectedRow, 7)
 
     let primary = TEWindowFrame.makeKey("Done", style: .primary, finish: .silver)
     frame.bodyView.addSubview(primary)
@@ -109,7 +106,7 @@ final class TEWindowFrameTests: XCTestCase {
     frame.setDefaultKey(nil)
     XCTAssertNil(window.defaultButtonCell)
     frame.setBodyHeight(435, reduceMotion: true)
-    XCTAssertEqual(frame.bounds.height, 435)
+    XCTAssertEqual(window.frame.height, 580)
     let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
     window.cancelOperation(nil)
     wait(for: [closed], timeout: 1)
@@ -124,11 +121,10 @@ final class TEWindowFrameTests: XCTestCase {
     defer { window.close() }
     frame.maximumContentHeight = 900
     frame.setBodyHeight(507, reduceMotion: true)
-    XCTAssertEqual(window.contentRect(forFrameRect: window.frame).height, 507, accuracy: 0.5)
-    frame.setFrameSize(NSSize(width: 640, height: 522))
+    XCTAssertEqual(window.frame.height, 580, accuracy: 0.5)
     frame.setBodyHeight(522, reduceMotion: true)
-    XCTAssertEqual(window.contentRect(forFrameRect: window.frame).height, 522, accuracy: 0.5)
-    XCTAssertEqual(frame.bounds.height, 522, accuracy: 0.5)
+    XCTAssertEqual(window.frame.height, 580, accuracy: 0.5)
+    XCTAssertEqual(frame.bounds.height, window.contentMinSize.height, accuracy: 0.5)
   }
 
   /// #3151: a page taller than the display keeps the window at the display's height; the right side scrolls as one, and a
@@ -146,10 +142,18 @@ final class TEWindowFrameTests: XCTestCase {
     frame.bodyView.addSubview(page)
     frame.setBodyHeight(1200, reduceMotion: true)
     frame.layoutSubtreeIfNeeded()
-    XCTAssertEqual(window.contentRect(forFrameRect: window.frame).height, 600, accuracy: 0.5)
+    XCTAssertEqual(window.frame.height, 580, accuracy: 0.5)
     XCTAssertEqual(frame.bodyView.frame.height, 1200, accuracy: 0.5)
     let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
     XCTAssertEqual(clip.bounds.minY, 0, accuracy: 0.5, "a page starts at its top")
+    let hint = try XCTUnwrap(clip.enclosingScrollView?.superview?.subviews.first {
+      $0.accessibilityIdentifier() == "settings.continuation"
+    })
+    XCTAssertEqual(hint.isHidden, NSScroller.preferredScrollerStyle != .overlay)
+    XCTAssertNil(hint.hitTest(NSPoint(x: 10, y: 10)))
+    clip.scroll(to: NSPoint(x: 0, y: frame.bodyView.bounds.height - clip.bounds.height))
+    XCTAssertTrue(hint.isHidden)
+    frame.scrollBodyToTop()
     let low = TEWindowFrame.makeKey("Low", style: .grey, finish: .silver)
     low.frame = NSRect(x: 8, y: 20, width: 80, height: 24)  // near the bottom: the document view is not flipped
     page.addSubview(low)
@@ -166,12 +170,12 @@ final class TEWindowFrameTests: XCTestCase {
   func testWindowAppearanceTracksTheSavedThemeAndUsesNativeTrafficLights() throws {
     _ = NSApplication.shared
     let surface = try Self.surface("settings")
-    for (finish, appearance): (TEWindowFrame.Finish, NSAppearance.Name) in [(.silver, .aqua), (.black, .darkAqua)] {
+    for finish in TEWindowFrame.Finish.allCases {
       let frame = TEWindowFrame(surface: surface, finish: finish)
       let window = frame.makeWindow(title: "Settings")
       defer { window.close() }
       frame.layoutSubtreeIfNeeded()
-      XCTAssertEqual(window.appearance?.name, appearance)
+      XCTAssertNil(window.appearance)
       let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
       XCTAssertFalse(close.isDescendant(of: frame))
       XCTAssertTrue(window.styleMask.contains(.titled))
@@ -218,10 +222,10 @@ extension TEWindowFrameTests {
     XCTAssertEqual(frame.statusText, sentence)
     XCTAssertEqual(line.stringValue, sentence)
     XCTAssertFalse(line.isHidden)
-    XCTAssertGreaterThan(window.frame.height, quiet)
+    XCTAssertEqual(window.frame.height, quiet)
     let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView)
-    XCTAssertEqual(scroll.frame.height, 500, accuracy: 0.5, "the page keeps its height")
-    XCTAssertGreaterThanOrEqual(line.frame.minY, scroll.frame.maxY - 0.5)
+    XCTAssertLessThan(scroll.frame.height, frame.bounds.height)
+    XCTAssertGreaterThanOrEqual(line.frame.minY, frame.bounds.height - scroll.frame.height - 0.5)
     XCTAssertLessThanOrEqual(line.frame.maxY, frame.bounds.height)
 
     frame.setStatus(nil)

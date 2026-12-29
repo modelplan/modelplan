@@ -13,6 +13,8 @@ final class TEAboutTests: XCTestCase {
             paneID: "diagnostics", structure: .te)
         XCTAssertFalse(rows.contains { $0.key == .readerDetails })
         XCTAssertEqual(diagnostics.filter { $0.key == .readerDetails }.count, 1)
-        XCTAssertEqual(rows.filter { $0.key == .exportDiagnosticsAbout || $0.key == .exportDiagnostics }.map(\.key), [.exportDiagnosticsAbout])
+        XCTAssertFalse(rows.contains { [.exportDiagnosticsAbout, .exportDiagnostics, .feedback, .updateStatus].contains($0.key) })
+        XCTAssertEqual(diagnostics.filter { [.exportDiagnostics, .feedback].contains($0.key) }.map(\.key), [.exportDiagnostics, .feedback])
+        XCTAssertEqual(diagnostics.first { $0.key == .exportDiagnostics }?.value, .action(nil))
     }
 }

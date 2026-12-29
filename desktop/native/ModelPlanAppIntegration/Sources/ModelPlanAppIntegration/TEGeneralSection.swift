@@ -13,9 +13,9 @@ import ModelPlanTEShell
     private let openSystemSettings: (SettingsSystemPane) -> Void
     private var observer: UUID?
     private var structure = ""
-    private var loginRocker: TEWindowRocker?
+    private var loginRocker: SettingsSwitch?
     private var languagePopup: NSPopUpButton?
-    private var updatesRocker: TEWindowRocker?
+    private var updatesRocker: SettingsSwitch?
     private var channelRocker: TEWindowRocker?
     private var readouts: [ShortcutAction: TEWindowReadout] = [:]
     private var recordKeys: [ShortcutAction: NSButton] = [:]
@@ -55,7 +55,11 @@ import ModelPlanTEShell
         let p = snapshot.preferences
         let capabilities = editor.context.capabilities
         let policy = editor.context.shortcutPolicy(preferences: p)
-        let key = [p.language.rawValue, String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
+        let context = editor.context
+        let key = [p.language.rawValue, String(describing: context.updateState), context.availableUpdateVersion ?? "",
+                   context.updateCheckDateText(language: p.language, automatic: p.automaticUpdates),
+                   String(p.automaticUpdates), p.updateChannel.rawValue,
+                   String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
                    String(capabilities.loginTranslocated), capabilities.loginFailureReason ?? "",
                    String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
                    String(describing: policy.openRegistration), String(describing: policy.dockRegistration),
@@ -70,9 +74,7 @@ import ModelPlanTEShell
     private func build(_ p: SettingsPreferences, capabilities: SettingsCapabilities, policy: ShortcutPolicy) {
         cancelRecording()
         let t = text
-        let loginRocker = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.openAtLogin ? 1 : 0, finish: finish)
-        loginRocker.onSelection = { [weak self] index in self?.commit(.login(index == 1)) }
-        loginRocker.focusView.setAccessibilityLabel(t("开机时启动", "Open at login"))
+        let loginRocker = SettingsSwitch(name: t("开机时启动", "Open at login")) { [weak self] on in self?.commit(.login(on)) }
         self.loginRocker = loginRocker
         let loginAvailable = capabilities.login != .unavailable
         var loginControls: [NSView] = [loginRocker]
@@ -127,10 +129,10 @@ import ModelPlanTEShell
                                   title: t("找到额度条", "Find the Quota Bar"),
                                   note: t("额度条被挡住或拖丢时，把它带回原位", "Brings it back when covered or lost"))
 
-        let updatesAvailable = capabilities.updateServiceAvailable
-        let updates = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.automaticUpdates ? 1 : 0, finish: finish)
-        updates.onSelection = { [weak self] index in self?.commit(.automaticUpdates(index == 1)) }
-        updates.focusView.setAccessibilityLabel(t("自动检查更新", "Check for updates automatically"))
+        let updatesAvailable = capabilities.updateServiceAvailable && editor.context.updateState != .unavailable
+        let updates = SettingsSwitch(name: t("自动检查更新", "Check for updates automatically")) { [weak self] on in
+            self?.commit(.automaticUpdates(on))
+        }
         updatesRocker = updates
         let channel = TEWindowRocker(labels: [t("正式版", "Stable"), t("测试版", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
         channel.onSelection = { [weak self] index in self?.commit(.updateChannel(index == 1 ? .beta : .stable)) }
@@ -182,6 +184,7 @@ import ModelPlanTEShell
                 .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
                       note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems"),
                       controls: [channel], enabled: updatesAvailable),
+                updateStatus(p),
             ]),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
@@ -190,6 +193,55 @@ import ModelPlanTEShell
             ]),
         ])
     }
+
+    enum UpdateRow: Equatable {
+        case latest, notChecked, checking, off, available(String), failed, unavailable
+        static func make(state: SettingsUpdateState, version: String?, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
+            guard serviceAvailable else { return .unavailable }
+            switch state {
+            case .available: return .available(version ?? "")
+            case .checking: return .checking
+            case .failed: return .failed
+            case .current: return .latest
+            case .notChecked: return version.map { .available($0) } ?? (automatic ? .notChecked : .off)
+            case .unavailable: return .unavailable
+            }
+        }
+    }
+
+    private func updateStatus(_ p: SettingsPreferences) -> TESettingsRow {
+        let t = text
+        let context = editor.context
+        let update = UpdateRow.make(state: context.updateState, version: context.availableUpdateVersion,
+                                    automatic: p.automaticUpdates, serviceAvailable: context.capabilities.updateServiceAvailable)
+        let checked = context.updateCheckDateText(language: p.language, automatic: p.automaticUpdates)
+        var note: String
+        var title = t("检查更新", "Check for Updates")
+        switch update {
+        case .available(let version):
+            let shown = TEAboutSection.release(SettingsAbout(appVersion: version).version, t)
+            note = shown == "unknown" ? t("新版本可安装", "An update is available")
+                : t("新版本 \(shown) 可安装", "Version \(shown) is available")
+            title = t("安装…", "Install…")
+        case .checking: note = t("正在检查…", "Checking…")
+        case .off: note = t("自动检查已关", "Automatic checks are off")
+        case .failed: note = t("没能检查更新", "Could not check for updates")
+        case .unavailable: note = t("此版本不能自动更新", "This build cannot update itself")
+        case .latest: note = t("已是最新", "Up to date")
+        case .notChecked: note = checked.isEmpty ? t("尚未检查", "Not checked") : checked
+        }
+        if !checked.isEmpty && (update == .latest || update == .off || (update == .failed && !p.automaticUpdates)) {
+            note += " · " + checked
+        }
+        let button = TEWindowFrame.makeKey(title, style: .grey, finish: finish)
+        button.target = self
+        button.action = #selector(checkForUpdates)
+        button.setAccessibilityLabel(title == t("安装…", "Install…") ? t("安装新版本", "Install the new version") : title)
+        return .init(id: "updateStatus", title: t("更新状态", "Update status"), note: note, controls: [button],
+                     enabled: update != .checking && update != .unavailable, noteStyle: update == .checking ? .checking : .regular)
+    }
+
+    @objc private func checkForUpdates() { try? editor.request(.checkForUpdates) }
 
     private func shortcutRow(_ action: ShortcutAction, chord: ShortcutChord, registration: ShortcutRegistration,
                              title: String, note: String) -> TESettingsRow {
@@ -216,9 +268,9 @@ import ModelPlanTEShell
     }
 
     private func sync(_ p: SettingsPreferences) {
-        loginRocker?.selectDetent(p.openAtLogin ? 1 : 0)
+        loginRocker?.state = p.openAtLogin ? .on : .off
         languagePopup?.selectItem(at: languageIndex(p))
-        updatesRocker?.selectDetent(p.automaticUpdates ? 1 : 0)
+        updatesRocker?.state = p.automaticUpdates ? .on : .off
         channelRocker?.selectDetent(p.updateChannel == .beta ? 1 : 0)
         if recording == nil {
             readouts[.openCockpit]?.setText(Self.label(p.openShortcut, english: text.english), empty: p.openShortcut.isUnassigned)

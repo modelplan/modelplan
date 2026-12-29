@@ -3,7 +3,7 @@
 """D531: the Sparkle feeds for ModelPlan updates (one per channel, R1393-9).
 
 Copies set to stable read the configured feed (appcast.xml); copies set to beta read appcast-beta.xml next to it
-(Settings > About > Update channel; AppUpdateFeed in AppUpdate.swift picks the file). A beta release is written to
+(Settings > General > Update channel; AppUpdateFeed in AppUpdate.swift picks the file). A beta release is written to
 the beta feed only, so publishing it never takes the stable offer away; a stable release is written to both, so beta
 copies are offered it too. Beta items also carry <sparkle:channel>beta</sparkle:channel>, so a stable copy would skip
 one even if it ever read the beta feed. Each feed file holds one release (CR-1796701374): nothing is carried forward.

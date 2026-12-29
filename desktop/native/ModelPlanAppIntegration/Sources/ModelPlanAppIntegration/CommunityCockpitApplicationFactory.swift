@@ -230,7 +230,6 @@ import ModelPlanTEWindowLayout
                 }
                 return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
             }
-            application.settingsHost.makeTEWindow = { await window(.subscriptions) }
             application.settingsHost.makeFirstRunWindow = { await window(.firstRun) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
@@ -252,7 +251,7 @@ import ModelPlanTEWindowLayout
             owner?.publishTEUpdateReminder()
             (application?.teGlanceContent as? TEGlanceNativeContent)?.refresh()
         }
-        owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "about") } }
+        owner.settingsUpdate = { [weak application] in Task { await application?.presentSettings(paneID: "updates") } }
         owner.settingsRow = { [weak application] key in Task { await application?.presentSettingsRow(key) } }
         owner.deckConsent = { [weak application, weak owner] tool, sources in
             guard let application, let owner, let page = owner.currentPage, let window = page.window,
@@ -414,7 +413,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var settings: (() -> Void)?
     /// CKP-SHELL-39: Settings on its Subscriptions pane, for the empty engine screen's button.
     var settingsSubscriptions: (() -> Void)?
-    /// D532 option B: the gear's update lamp opens Settings on About, where the update card lives.
+    /// The gear's update lamp opens the Updates card in General.
     var settingsUpdate: (() -> Void)?
     /// b8-owner-55 (D549): Settings › Subscriptions at a row or section (`supported`, `detected` or a detected tool).
     var settingsRow: ((String) -> Void)?

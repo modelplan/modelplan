@@ -23,6 +23,12 @@ import ModelPlanShellInterface
   private let statusLine = NSTextField(wrappingLabelWithString: "")
   public private(set) var statusText: String?
   private let navigation: [TELayout.Part]
+  private let split = NSSplitView()
+  private let detail = NSView()
+  private let continuation = SettingsContinuation()
+  private var sidebar: SettingsSidebar?
+  public var navigationTable: NSTableView? { sidebar?.table }
+  private var settings: Bool { surface.id == "settings" }
   public private(set) var navigationKeys: [NSButton] = []
 
   public override var isFlipped: Bool { true }
@@ -46,11 +52,39 @@ import ModelPlanShellInterface
     bodyScroll.hasVerticalScroller = true
     bodyScroll.autohidesScrollers = true
     bodyScroll.scrollerStyle = .overlay
-    addSubview(bodyScroll)
+    if settings {
+      let sidebar = SettingsSidebar(parts: navigation, titles: navigationTitles)
+      self.sidebar = sidebar
+      sidebar.select = { [weak self] index in
+        guard let self else { return }
+        let id = navigation[index].id
+        selectedSection = id
+        onSelectSection?(id)
+      }
+      split.isVertical = true
+      split.dividerStyle = .thin
+      split.addArrangedSubview(sidebar)
+      split.addArrangedSubview(detail)
+      split.setHoldingPriority(.required, forSubviewAt: 0)
+      addSubview(split)
+      detail.addSubview(bodyScroll)
+      detail.addSubview(continuation)
+      continuation.setAccessibilityIdentifier("settings.continuation")
+      continuation.setAccessibilityElement(false)
+      NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(updateContinuation),
+                                                         name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+      bodyScroll.contentView.postsBoundsChangedNotifications = true
+      NotificationCenter.default.addObserver(self, selector: #selector(updateContinuation),
+                                             name: NSView.boundsDidChangeNotification, object: bodyScroll.contentView)
+      NotificationCenter.default.addObserver(self, selector: #selector(updateContinuation),
+                                             name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+    } else {
+      addSubview(bodyScroll)
+    }
     statusLine.isHidden = true
     statusLine.setAccessibilityIdentifier("settings.status")
     addSubview(statusLine)
-    for part in navigation {
+    for part in navigation where !settings {
       let button = NSButton(title: navigationTitles[part.id] ?? part.id, target: self, action: #selector(selectKey(_:)))
       button.setButtonType(.pushOnPushOff)
       button.bezelStyle = .recessed
@@ -81,12 +115,17 @@ import ModelPlanShellInterface
   public func install(in window: NSWindow, title: String) {
     window.contentView = self
     window.styleMask = windowStyle
-    window.appearance = palette.appearance
+    window.appearance = settings ? nil : palette.appearance
     window.isReleasedWhenClosed = false
     window.standardWindowButton(.zoomButton)?.isEnabled = false
     window.contentMinSize = minimumContentSize
+    if settings {
+      let outer = NSRect(x: 0, y: 0, width: surface.width, height: surface.height)
+      window.contentMinSize = window.contentRect(forFrameRect: outer).size
+      window.contentMaxSize = window.contentMinSize
+    }
     window.setContentSize(window.contentMinSize)
-    window.initialFirstResponder = navigationKeys.first
+    window.initialFirstResponder = (navigationTable as NSView?) ?? navigationKeys.first
     window.title = title
   }
 
@@ -104,6 +143,7 @@ import ModelPlanShellInterface
     guard let window, height.isFinite, height >= 0 else { return }
     requestedBodyHeight = height
     needsLayout = true
+    guard !settings else { return }
     fitWindow(animate: window.isVisible && !reduceMotion)
     // A height that arrives from inside a layout pass can leave the window behind its content, which cuts the title and
     // the window buttons off at the top; look again once that pass has ended.
@@ -117,12 +157,17 @@ import ModelPlanShellInterface
     statusLine.attributedStringValue = TEWindowDrawing.text(text ?? "", size: WindowDesign.Page.noteSize, color: palette.ink)
     statusLine.isHidden = text == nil
     needsLayout = true
-    fitWindow(animate: false)
-    DispatchQueue.main.async { [weak self] in self?.fitWindow(animate: false) }
+    if !settings {
+      fitWindow(animate: false)
+      DispatchQueue.main.async { [weak self] in self?.fitWindow(animate: false) }
+    }
     if text != nil { NSAccessibility.post(element: statusLine, notification: .valueChanged) }
   }
 
-  private var navigationWidth: CGFloat { navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0 }
+  private var navigationWidth: CGFloat {
+    if settings { return 164 }
+    return navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0
+  }
 
   private var statusSize: NSSize {
     typealias P = WindowDesign.Page
@@ -162,8 +207,9 @@ import ModelPlanShellInterface
   }
 
   public func selectSection(_ id: String) {
-    guard selectedSection != id, navigation.contains(where: { $0.id == id }) else { return }
+    guard selectedSection != id, let index = navigation.firstIndex(where: { $0.id == id }) else { return }
     selectedSection = id
+    navigationTable?.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
     needsLayout = true
   }
 
@@ -178,19 +224,42 @@ import ModelPlanShellInterface
     super.layout()
     let navWidth = navigationWidth
     let room = statusRoom
-    bodyScroll.frame = NSRect(x: navWidth, y: 0, width: max(0, bounds.width - navWidth), height: max(0, bounds.height - room))
+    let height = max(0, bounds.height - room)
+    if let sidebar {
+      split.frame = bounds
+      sidebar.frame = NSRect(x: 0, y: 0, width: navWidth - split.dividerThickness, height: bounds.height)
+      detail.frame = NSRect(x: navWidth, y: 0, width: bounds.width - navWidth, height: bounds.height)
+      bodyScroll.frame = NSRect(x: 0, y: room, width: detail.bounds.width, height: height)
+      continuation.frame = NSRect(x: 0, y: room, width: detail.bounds.width, height: 16)
+    } else {
+      bodyScroll.frame = NSRect(x: navWidth, y: 0, width: max(0, bounds.width - navWidth), height: height)
+    }
     if room > 0 {
       statusLine.frame = NSRect(x: navWidth + CGFloat(WindowDesign.Page.padLeft), y: bounds.height - room,
                                 width: statusSize.width, height: statusSize.height)
     }
     let body = NSSize(width: bodyScroll.frame.width, height: max(bodyScroll.frame.height, requestedBodyHeight ?? 0))
     if bodyView.frame.size != body || bodyView.frame.origin != .zero { bodyView.frame = NSRect(origin: .zero, size: body) }
+    updateContinuation()
     for (key, part) in zip(navigationKeys, navigation) {
       let r = part.rect
       key.frame = NSRect(x: r.x, y: r.y - titlebarHeight, width: r.w, height: r.h)
       key.state = part.id == selectedSection ? .on : .off
       key.setAccessibilityValue(part.id == selectedSection ? 1 : 0)
     }
+  }
+
+  @objc private func updateContinuation() {
+    guard settings else { return }
+    let clip = bodyScroll.contentView
+    continuation.isHidden = NSScroller.preferredScrollerStyle != .overlay || clip.bounds.maxY >= bodyView.bounds.height - 0.5
+    continuation.needsDisplay = true
+  }
+
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    continuation.needsDisplay = true
+    navigationTable?.needsDisplay = true
   }
 
   public static func makeKey(_ title: String, style: KeyStyle, finish: Finish) -> NSButton {
@@ -211,6 +280,109 @@ import ModelPlanShellInterface
   }
 }
 
+@MainActor private final class SettingsSidebar: NSVisualEffectView, NSTableViewDataSource, NSTableViewDelegate {
+  let table = NSTableView()
+  private let parts: [TELayout.Part]
+  private let titles: [String: String]
+  private let symbols = ["gearshape", "circle.lefthalf.filled", "chart.pie", "bell", "creditcard",
+                         "lock.shield", "waveform.path.ecg", "info.circle"]
+  var select: ((Int) -> Void)?
+
+  init(parts: [TELayout.Part], titles: [String: String]) {
+    self.parts = parts
+    self.titles = titles
+    super.init(frame: .zero)
+    material = .sidebar
+    blendingMode = .withinWindow
+    table.style = .sourceList
+    table.headerView = nil
+    table.backgroundColor = .clear
+    table.intercellSpacing = .zero
+    table.allowsEmptySelection = false
+    table.allowsMultipleSelection = false
+    let column = NSTableColumn(identifier: .init("page"))
+    column.width = 163
+    table.addTableColumn(column)
+    table.dataSource = self
+    table.delegate = self
+    addSubview(table)
+    table.reloadData()
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+  override func layout() {
+    super.layout()
+    table.frame = NSRect(x: 0, y: bounds.height - 12 - 249, width: bounds.width, height: 249)
+  }
+
+  func numberOfRows(in tableView: NSTableView) -> Int { parts.count }
+  func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { row == 5 ? 39 : 30 }
+
+  func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+    let view = SettingsSidebarRow()
+    view.setAccessibilityIdentifier(parts[row].id)
+    return view
+  }
+
+  func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+    let name = titles[parts[row].id] ?? parts[row].id
+    let cell = NSTableCellView()
+    let icon = NSImageView(frame: NSRect(x: 19, y: row == 5 ? 16 : 7, width: 16, height: 16))
+    icon.image = NSImage(systemSymbolName: symbols[row], accessibilityDescription: nil)
+    icon.setAccessibilityElement(false)
+    let label = systemLabel(name, size: 13)
+    label.frame = NSRect(x: 42, y: row == 5 ? 15 : 6, width: 114, height: 18)
+    cell.addSubview(icon)
+    cell.addSubview(label)
+    cell.textField = label
+    cell.imageView = icon
+    cell.setAccessibilityLabel(name)
+    return cell
+  }
+
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    if table.selectedRow >= 0 { select?(table.selectedRow) }
+  }
+}
+
+@MainActor private final class SettingsSidebarRow: NSTableRowView {
+  override func drawSelection(in dirtyRect: NSRect) {
+    let active = isEmphasized
+    let color = active ? (NSColor(named: "ModelPlanOrange") ?? .controlAccentColor) : .unemphasizedSelectedContentBackgroundColor
+    color.setFill()
+    NSBezierPath(roundedRect: NSRect(x: 8, y: 1, width: 148, height: 28), xRadius: 7, yRadius: 7).fill()
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard let cell = subviews.first as? NSTableCellView else { return }
+    let color: NSColor = isSelected ? (isEmphasized ? .white : .unemphasizedSelectedTextColor) : .labelColor
+    cell.textField?.textColor = color
+    cell.imageView?.contentTintColor = color
+  }
+}
+
+@MainActor private final class SettingsContinuation: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func draw(_ dirtyRect: NSRect) {
+    let background = NSColor.windowBackgroundColor
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+      background.setFill()
+      bounds.fill()
+    } else {
+      NSGradient(starting: background, ending: background.withAlphaComponent(0))?.draw(in: bounds, angle: 90)
+    }
+    let arrow = NSBezierPath()
+    arrow.move(to: NSPoint(x: bounds.midX - 4, y: 10))
+    arrow.line(to: NSPoint(x: bounds.midX, y: 6))
+    arrow.line(to: NSPoint(x: bounds.midX + 4, y: 10))
+    NSColor.secondaryLabelColor.setStroke()
+    arrow.stroke()
+  }
+}
+
 /// Top-anchored: a page taller than the window starts at its first row.
 private final class TEWindowTopClipView: NSClipView {
   override var isFlipped: Bool { true }
@@ -221,7 +393,7 @@ private final class TEFrameWindow: NSWindow {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     let made = super.makeFirstResponder(responder)
     if made, let view = responder as? NSView, let frame = contentView as? TEWindowFrame, view.isDescendant(of: frame.bodyView) {
-      view.scrollToVisible(view.bounds)
+      view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -16))
     }
     return made
   }

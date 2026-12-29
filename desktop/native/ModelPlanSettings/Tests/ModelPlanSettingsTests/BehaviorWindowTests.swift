@@ -54,9 +54,9 @@ import XCTest
         let controller = SettingsWindowController(editor: editor, environmentProvider: { .init() })
         controller.usesTESettingsContent = true
         await controller.prepare()
-        controller.selectPane("about")
-        XCTAssertEqual(controller.selectedPaneID, "about")
-        XCTAssertNil(controller.choice(key: .updateChannel))
+        controller.selectPane("general")
+        XCTAssertEqual(controller.selectedPaneID, "general")
+        XCTAssertNotNil(controller.choice(key: .updateChannel))
         func verify(_ text: String, enabled: Bool, picture: String) throws {
             XCTAssertTrue(labels(try XCTUnwrap(controller.window?.contentView)).contains(text))
             XCTAssertEqual(try XCTUnwrap(controller.actionControl(key: .updateStatus)).isEnabled, enabled)
@@ -73,7 +73,7 @@ import XCTest
         XCTAssertEqual(controller.actionControl(key: .updateStatus)?.title, "Install update")
         controller.selectPane("general")
         try await choose("false", key: .automaticUpdates, controller: controller)
-        controller.selectPane("about")
+        controller.selectPane("general")
         context.updateState = .notChecked
         context.availableUpdateVersion = nil
         editor.update(context: context)
@@ -92,8 +92,8 @@ import XCTest
         try verify("Cannot check for updates", enabled: false, picture: "about-service-unavailable")
         controller.selectPane("diagnostics")
         XCTAssertEqual(controller.selectedPaneID, "diagnostics")
-        XCTAssertNil(controller.actionControl(key: .exportDiagnostics))
-        XCTAssertTrue(labels(try XCTUnwrap(controller.window?.contentView)).contains("About › Export diagnostics…"))
+        XCTAssertNotNil(controller.actionControl(key: .exportDiagnostics))
+        XCTAssertFalse(labels(try XCTUnwrap(controller.window?.contentView)).contains("About › Export diagnostics…"))
         controller.close()
     }
 
@@ -108,7 +108,7 @@ import XCTest
         controller.usesTESettingsContent = true
         await controller.prepare()
         defer { controller.close() }
-        controller.selectPane("about")
+        controller.selectPane("general")
 
         let calendar = Calendar.current
         let today = try XCTUnwrap(calendar.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))

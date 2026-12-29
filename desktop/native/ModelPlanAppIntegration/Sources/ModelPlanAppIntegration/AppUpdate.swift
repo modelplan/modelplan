@@ -22,7 +22,7 @@ import Sparkle
     func start(automaticChecks: Bool, channel: UpdateChannel)
     /// The saved choices changed (Settings commit). Cheap and idempotent.
     func apply(automaticChecks: Bool, channel: UpdateChannel)
-    /// Settings > About > "Check for updates": a user-initiated check that shows Sparkle's own window.
+    /// Settings > General > "Check for Updates": a user-initiated check that shows Sparkle's own window.
     func checkNow()
 }
 
@@ -81,7 +81,7 @@ public struct AppUpdateOffer: Equatable, Sendable {
     }
 }
 
-/// Maps updater outcomes to the About row. Pure so the rules can be pinned without Sparkle.
+/// Maps updater outcomes to the General update row. Pure so the rules can be pinned without Sparkle.
 public enum AppUpdateOutcome: Equatable, Sendable {
     case found(AppUpdateOffer), noUpdate, unreachable, dismissed
     public var settingsState: (SettingsUpdateState, AppUpdateOffer?)? {
@@ -421,8 +421,8 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     }
 
     // Gentle reminders (Sparkle 2, background apps): a scheduled find never pops a window over the user's work.
-    // The About row shows the version and the gear's blue lamp (D532 option B) is the visible reminder; pressing it
-    // opens About, whose "Check for updates" shows Sparkle's own window.
+    // The General update row shows the version. The gear's lamp opens General, where "Check for Updates"
+    // shows Sparkle's own window.
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
     /// R1393-7: a scheduled find never shows Sparkle's window, in either focus state; the gear lamp is the reminder.

@@ -47,8 +47,8 @@ import ModelPlanWire
     }
 
     private func flip(_ section: TENotificationsSection, _ key: SettingKey, to index: Int) throws {
-        let control = try XCTUnwrap(section.rockers[key]?.focusView as? NSSegmentedControl)
-        control.selectedSegment = index
+        let control = try XCTUnwrap(section.switches[key])
+        control.state = index == 1 ? .on : .off
         _ = control.sendAction(control.action, to: control.target)
     }
 
@@ -60,18 +60,18 @@ import ModelPlanWire
             let section = TENotificationsSection(editor: try await editor(authorization, on: scene.on), finish: .silver)
             section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
             section.page.layoutSubtreeIfNeeded()
-            let fallback = authorization == .denied ? ["notificationSystemSettings"] : []
-            XCTAssertEqual(section.rows.map(\.id), ["notificationConsent"] + fallback + ["reset", "official"], scene.name)
+            XCTAssertEqual(section.rows.map(\.id), ["notificationConsent", "reset", "official"], scene.name)
+            XCTAssertEqual(section.rows.first?.controls.count, authorization == .denied ? 2 : 1, scene.name)
             XCTAssertEqual(section.rows.first?.note, authorization.settingsStatus.english, scene.name)
-            XCTAssertEqual(section.rockers[.notificationConsent]?.selectedSegment, scene.on ? 1 : 0, scene.name)
+            XCTAssertEqual(section.switches[.notificationConsent]?.state, scene.on ? .on : .off, scene.name)
             // With notifications off the kinds are dimmed; the switch and the way to System Settings stay.
             let kinds = ["reset", "official"]
             XCTAssertTrue(section.rows.filter { !kinds.contains($0.id) }.allSatisfy(\.enabled), scene.name)
             for row in section.rows where kinds.contains(row.id) {
                 XCTAssertEqual(row.enabled, scene.on, "\(scene.name) \(row.id)")
             }
-            for key in [SettingKey.reset, .official] where section.rockers[key] != nil {
-                let control = try XCTUnwrap(section.rockers[key]?.focusView as? NSSegmentedControl)
+            for key in [SettingKey.reset, .official] where section.switches[key] != nil {
+                let control = try XCTUnwrap(section.switches[key])
                 XCTAssertEqual(control.isEnabled, scene.on, "\(scene.name) \(key.rawValue)")
             }
             // The policy the app sends in this state asks only for what the page offers.

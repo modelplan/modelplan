@@ -133,7 +133,6 @@ import ModelPlanWire
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
     var refresh: (() -> Void)?
-    var openOriginal: ((String) -> Void)?
     private var observer: UUID?
     private var editorObserver: UUID?
 
@@ -684,8 +683,7 @@ import ModelPlanWire
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else {
-                if let openOriginal { openOriginal(tool) }
-                else { entry.view.setPathDetailsExpanded(true) }
+                entry.view.setPathDetailsExpanded(true)
                 return
             }
             guard window.attachedSheet == nil,
@@ -735,8 +733,7 @@ import ModelPlanWire
             let confirmation = controller.requestToolRevoke(tool)
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "paths":
-            if let openOriginal { openOriginal(tool) }
-            else { entry.view.setPathDetailsExpanded(true) }
+            entry.view.setPathDetailsExpanded(true)
         case "remove":
             // Every consent scope of the tool goes in one confirmation; the sheet below is the only way to confirm it.
             guard window.attachedSheet == nil,

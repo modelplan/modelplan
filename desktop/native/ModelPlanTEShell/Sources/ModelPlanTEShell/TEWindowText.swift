@@ -21,7 +21,8 @@ import AppKit
 
   public init(_ text: String, finish: TEWindowFrame.Finish) {
     self.text = text
-    systemField = systemLabel(text, color: .secondaryLabelColor)
+    systemField = systemLabel(text, size: 12, color: .secondaryLabelColor)
+    systemField.alignment = .right
     super.init(frame: .zero)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)
@@ -45,7 +46,7 @@ import AppKit
   /// the field is added, so the field would stay one label taller than it and its words would sit above the row.
   public override func layout() {
     super.layout()
-    systemField.frame = bounds
+    systemField.frame = systemField.frame(forAlignmentRect: bounds)
   }
   public override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
@@ -53,7 +54,7 @@ import AppKit
   }
   public override var intrinsicContentSize: NSSize {
     // The label's intrinsic size leaves out the inset it draws its words with.
-    let size = systemField.cell?.cellSize ?? systemField.intrinsicContentSize
+    let size = systemField.intrinsicContentSize
     return NSSize(width: text.isEmpty ? 0 : ceil(size.width), height: max(CGFloat(P.nameHeight), ceil(size.height)))
   }
 }
@@ -64,15 +65,21 @@ import AppKit
     super.init(frame: .zero)
     self.title = title
     isBordered = false
-    attributedTitle = NSAttributedString(string: title, attributes: [
-      .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.linkColor,
-      .underlineStyle: NSUnderlineStyle.single.rawValue,
-    ])
+    font = .systemFont(ofSize: 12)
+    contentTintColor = .secondaryLabelColor
     setAccessibilityRole(.link)
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
   public override var acceptsFirstResponder: Bool { isEnabled }
   public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+  public override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+    addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+                                   owner: self, userInfo: nil))
+  }
+  public override func mouseEntered(with event: NSEvent) { contentTintColor = .linkColor }
+  public override func mouseExited(with event: NSEvent) { contentTintColor = .secondaryLabelColor }
 }
 #endif

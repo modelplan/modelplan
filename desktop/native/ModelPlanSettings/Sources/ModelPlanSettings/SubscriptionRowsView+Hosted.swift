@@ -327,7 +327,7 @@ extension SubscriptionRowsView {
         super.init(frame: .zero)
         target = self
         action = #selector(pressed)
-        controlSize = .small
+        controlSize = .regular
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
     @objc private func pressed() {

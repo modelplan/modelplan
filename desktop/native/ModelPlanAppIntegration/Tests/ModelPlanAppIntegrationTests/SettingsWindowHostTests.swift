@@ -30,7 +30,7 @@ import ModelPlanWire
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
                                       activate: {}, makeSurface: { _ in surface })
         var webBuilds = 0
-        host.makeTEWindow = { webBuilds += 1; return nil }
+        host.makeFirstRunWindow = { webBuilds += 1; return nil }
         await host.present(origin: .userInitiated)
         await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: "codex")
         XCTAssertEqual(webBuilds, 0)

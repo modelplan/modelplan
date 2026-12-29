@@ -24,7 +24,7 @@ if len(captures) != len(expected) or {item["scenarioID"] + ".png" for item in ca
     raise SystemExit("Capture manifest does not cover every edge-case scenario exactly once")
 if {path.name for path in output.glob("*.png")} != expected:
     raise SystemExit("Capture directory does not match the registered inventory")
-manual_results = ("about-automatic-off-current-", "about-automatic-off-failed-", "about-automatic-off-available-")
+manual_results = ("general-automatic-off-current-", "general-automatic-off-failed-", "general-automatic-off-available-")
 for item in captures:
     name = item["scenarioID"] + ".png"
     locale = "zh-CN" if name.endswith("zh-CN.png") else "en-US"

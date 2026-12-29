@@ -15,7 +15,7 @@ is the D5 build: no Sparkle, no feed URL, no key; `check_app_architectures.py` r
 - Never `SUAutomaticallyUpdate` or `SUEnableSystemProfiling`: an update is offered, not installed behind the
   user, and the check sends nothing but the request for the feed.
 
-The app checks once a day plus up to an hour of jitter (re-drawn at every launch). Settings > About has
+The app checks once a day plus up to an hour of jitter (re-drawn at every launch). Settings > General has
 "Check for updates" and the update channel (stable or beta).
 
 ## Two feeds, one per channel (R1393-9)
@@ -96,7 +96,7 @@ whose archive does not keep the entry closed (`tools/distribution/README.md`).
 1. Install the owner test package from the private draft: `shasum -a 256 -c SHA256SUMS`, compare with the run summary,
    then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
 2. Release a beta with a higher build number (any later `main` commit) as above and publish its feed.
-3. In the owner test app, Settings > About > "Check for updates" (or wait for the daily check): the gear lamp lights and
+3. In the owner test app, Settings > General > "Check for updates" (or wait for the daily check): the gear lamp lights and
    Sparkle offers the new version. "Later" keeps the owner test app; installing replaces it with the release app
    (cockpit open on beta since D770, closed on stable), which also proves the install path.
 4. The install path on its own: install the previous beta release, update to the new one, check the version, `spctl`
@@ -106,7 +106,7 @@ Owner test builds never update to each other (they are in no feed). Rollback is 
 owner test machine reinstalls the previous owner test draft.
 
 The gear on the cockpit shows a small blue lamp while a found update waits (D532 option B); pressing it opens
-Settings > About, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.
+Settings > General, where "Check for updates" shows Sparkle's window. A scheduled find never opens a window by itself.
 
 ## Publishing a reviewed draft (manual for now, CR-1796701374)
 

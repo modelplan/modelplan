@@ -41,13 +41,10 @@ import ModelPlanTEShell
     func refresh() {
         guard let preferences = editor.snapshot?.preferences else { return }
         let t = TESettingsText(english: preferences.language == .english)
-        let detected = consent?.settingsTools.filter(\.detected) ?? []
         if language != preferences.language {
             language = preferences.language
             build(t)
         }
-        let names = detected.map { SettingsScopeConsentView.toolName($0.tool).value(preferences.language) }.joined(separator: t("、", ", "))
-        page.update(row: "detected", enabled: true, note: names.isEmpty ? t("还没有检测结果", "No tools reported yet") : names)
     }
 
     private func build(_ t: TESettingsText) {
@@ -56,9 +53,7 @@ import ModelPlanTEShell
         manageKey.target = self
         manageKey.action = #selector(openManager)
         page.setGroups([
-            .init(id: "subscriptions", title: t("我的订阅", "MY SUBSCRIPTIONS"), rows: [
-                .init(id: "detected", title: t("本机找到的工具", "Tools found on this Mac")),
-            ], accessory: manageKey),
+            .init(id: "subscriptions", title: t("我的订阅", "MY SUBSCRIPTIONS"), rows: [], accessory: manageKey),
         ] + (content.map { pane in [TESettingsGroup(id: "permissions", content: pane,
                                                     keyViews: { [weak pane] in pane?.keyViews ?? [] })] } ?? []))
     }

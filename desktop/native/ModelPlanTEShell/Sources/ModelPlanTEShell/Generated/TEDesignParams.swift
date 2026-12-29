@@ -291,20 +291,20 @@ public enum TEDesignParams {
       public static let textLift: Double = 0.5
     }
     public enum Page {
-      public static let padLeft: Double = 8
+      public static let padLeft: Double = 20
       public static let padRight: Double = 24
-      public static let padBottom: Double = 20
+      public static let padBottom: Double = 12
       public static let contentLeft: Double = 184
-      public static let groupSize: Double = 10
+      public static let groupSize: Double = 13
       public static let groupWeight: Double = 600
-      public static let groupHeight: Double = 12
+      public static let groupHeight: Double = 16
       public static let groupMarginTop: Double = 12
-      public static let groupPadTop: Double = 12
-      public static let groupPadBottom: Double = 4
-      public static let groupFirstPadTop: Double = 4
-      public static let rowMinHeight: Double = 32
+      public static let groupPadTop: Double = 0
+      public static let groupPadBottom: Double = 7
+      public static let groupFirstPadTop: Double = 9
+      public static let rowMinHeight: Double = 44
       public static let rowPadY: Double = 4
-      public static let rowGap: Double = 16
+      public static let rowGap: Double = 8
       public static let indent: Double = 16
       public static let nameSize: Double = 12
       public static let nameHeight: Double = 16
@@ -312,7 +312,7 @@ public enum TEDesignParams {
       public static let noteHeight: Double = 15
       public static let noteTop: Double = 1
       public static let disabledControlOpacity: Double = 0.45
-      public static let lcdHeight: Double = 24
+      public static let lcdHeight: Double = 22
       public static let lcdMinWidth: Double = 112
       public static let lcdPad: Double = 8
       public static let lcdGap: Double = 8

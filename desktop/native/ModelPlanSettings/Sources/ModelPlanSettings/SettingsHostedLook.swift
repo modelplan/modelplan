@@ -154,7 +154,7 @@ final class SettingsHostedLabel: NSTextField {
             paintSystemWords()
         case .key, .arrow:
             bezelStyle = .rounded
-            controlSize = .small
+            controlSize = .regular
         case .toggle:
             setButtonType(.switch)
             imagePosition = .imageOnly // The row names the switch; the spoken name stays on the button.
@@ -257,17 +257,14 @@ extension SettingsHostedLook {
         (field as? SettingsHostedLabel)?.printsLikeWindow = true
     }
 
-    /// A group heading inside a hosted view: the window's line, then small capitals.
+    /// Match the detail column's headings and seven-point gap.
     func addHeading(_ label: NSTextField, to stack: NSStackView) {
         if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(12, after: last) }
-        let line = SettingsGroupLineView(look: self)
-        stack.addArrangedSubview(line)
-        line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        stack.setCustomSpacing(12, after: line)
         label.attributedStringValue = NSAttributedString(string: label.stringValue.uppercased(), attributes: [
             .font: font(.heading), .foregroundColor: color(.heading), .kern: 0.8,
         ])
         stack.addArrangedSubview(label)
+        stack.setCustomSpacing(7, after: label)
         label.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 }

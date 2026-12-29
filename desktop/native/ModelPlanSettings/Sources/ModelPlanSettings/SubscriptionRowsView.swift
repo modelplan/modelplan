@@ -164,8 +164,8 @@ import AppKit
         let showAvailable = configuration.look == nil || configuration.availableExpanded || configuration.management.isEmpty
         // In the new window "My subscriptions" is the page group's own title.
         if configuration.look == nil { heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading") }
-        note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
-                   "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
+        note(.init("The Quota Bar, Glance and Deck share this order. Aliases only change display names.",
+                   "额度条、速览和完整面板共用此顺序。别名只改变显示名。"), id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             let message: SettingsText = showAvailable && !model.detected.isEmpty
@@ -487,7 +487,7 @@ import AppKit
         for (step, symbol) in [(up, "arrow.up"), (down, "arrow.down")] {
             // A picture, not a letter: a 26 pt column cannot hold a bordered text button without clipping it.
             step.title = ""; step.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            step.imagePosition = .imageOnly; step.bezelStyle = .smallSquare; step.controlSize = .small
+            step.imagePosition = .imageOnly; step.bezelStyle = .smallSquare; step.controlSize = .regular
             step.translatesAutoresizingMaskIntoConstraints = false
             step.widthAnchor.constraint(equalToConstant: SettingsGrid.step).isActive = true
         }

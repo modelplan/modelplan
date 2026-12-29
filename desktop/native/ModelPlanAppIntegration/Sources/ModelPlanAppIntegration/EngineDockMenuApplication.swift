@@ -713,7 +713,7 @@ struct StatusNoticePresentation {
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
             .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .init("Hidden · reading paused", "已隐藏 · 不读取")) }
         let allReaders = readers + hiddenReaders
-        // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
+        // G3-67: Diagnostics uses the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
         let snapshot = composition.store.snapshot
         var about = settings.editor.context.about

@@ -721,17 +721,18 @@ import ModelPlanWire
         case .cleanupPending: label(Self.cleanupPendingLine)
         }
         let inspect = button(.init("Check current permissions", "检查当前权限"), id: "scope.inspect", enabled: controller.canInspect) { [weak self] in await self?.controller.inspectConsent() }
-        let diagnostics = button(.init("Request sanitized diagnostics", "获取脱敏诊断"), id: "scope.diagnostics", enabled: controller.canRequestDiagnostics) { [weak self] in await self?.controller.requestDiagnostics() }
         if rowsMode {
-            settingsRow(.init("Reading permissions", "读取权限"), note: Self.activityDisclosure, buttons: [inspect, diagnostics], id: "scope.row.permissions")
+            settingsRow(.init("Reading permissions", "读取权限"), note: Self.activityDisclosure, buttons: [inspect], id: "scope.row.permissions")
             if controller.needsKeychainAccess {
                 label(.init("Keychain access needed to read Claude Code", "需要允许读取钥匙串"))
                 arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.needed")
                 line([keychainAllowButton()])
             }
-        } else { line([inspect, diagnostics]) }
-        if let report = controller.diagnosticsPresentation { label(report, secondary: true) }
-        // SET-9-20: Copy diagnostics belongs to About, not this consent surface.
+        } else {
+            let diagnostics = button(.init("Request sanitized diagnostics", "获取脱敏诊断"), id: "scope.diagnostics", enabled: controller.canRequestDiagnostics) { [weak self] in await self?.controller.requestDiagnostics() }
+            line([inspect, diagnostics])
+            if let report = controller.diagnosticsPresentation { label(report, secondary: true) }
+        }
         let installTitle: SettingsText = SettingsText("Install…", "安装…")
         let codexTitle: SettingsText = rowsMode ? installTitle : SettingsText("Install Codex plugin…", "安装 Codex 插件…")
         let claudeTitle: SettingsText = rowsMode ? installTitle : SettingsText("Install Claude Code plugin…", "安装 Claude Code 插件…")

@@ -14,7 +14,7 @@ import ModelPlanTEShell
     private let openSystemSettings: (SettingsSystemPane) -> Void
     private var observer: UUID?
     private var structure = ""
-    private(set) var rockers: [SettingKey: TEWindowRocker] = [:]
+    private(set) var switches: [SettingKey: SettingsSwitch] = [:]
     /// What the page draws, row by row.
     private(set) var rows: [TESettingsRow] = []
 
@@ -47,7 +47,7 @@ import ModelPlanTEShell
             build(catalogue, language: p.language, authorization: authorization)
         }
         for row in catalogue {
-            if case .toggle(let on) = row.value { rockers[row.key]?.selectDetent(on ? 1 : 0) }
+            if case .toggle(let on) = row.value { switches[row.key]?.state = on ? .on : .off }
         }
         // With notifications off, the kinds below the switch are dimmed. The rows keep their controls, so focus stays.
         for index in rows.indices {
@@ -59,27 +59,28 @@ import ModelPlanTEShell
 
     private func build(_ catalogue: [SettingsRow], language: SettingsLanguage, authorization: NotificationAuthorization) {
         let t = TESettingsText(english: language == .english)
-        rockers = [:]
-        rows = catalogue.map { row in
+        switches = [:]
+        let system = catalogue.first { $0.key == .notificationSystemSettings }
+        rows = catalogue.filter { $0.key != .notificationSystemSettings }.map { row in
             let title = row.title.value(language)
             let unavailable = editor.context.unavailableControls[row.key] != nil
-            if row.key == .notificationSystemSettings {
+            let toggle = SettingsSwitch(name: title) { [weak self] on in self?.set(row.key, on) }
+            switches[row.key] = toggle
+            var controls: [NSView] = [toggle]
+            if row.key == .notificationConsent, let system {
                 let open = TEWindowFrame.makeKey(t("打开系统设置", "Open System Settings"), style: .grey, finish: finish)
                 open.target = self
                 open.action = #selector(openNotificationSettings)
-                open.setAccessibilityLabel(title)
-                return TESettingsRow(id: row.key.rawValue, title: title, note: row.subtitle.value(language), controls: [open])
+                open.setAccessibilityLabel(system.title.value(language))
+                controls.insert(open, at: 0)
             }
-            let rocker = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: 0, finish: finish)
-            rocker.focusView.setAccessibilityLabel(title)
-            rocker.onSelection = { [weak self] index in self?.set(row.key, index == 1) }
-            rockers[row.key] = rocker
             // The opt-in says what macOS answered; a copy that cannot notify says why instead.
             let note = row.key == .notificationConsent && !unavailable
                 ? authorization.settingsStatus.value(language) : row.subtitle.value(language)
-            return TESettingsRow(id: row.key.rawValue, title: title, note: note, controls: [rocker], enabled: !unavailable)
+            return TESettingsRow(id: row.key.rawValue, title: title, note: note, controls: controls, enabled: !unavailable)
         }
-        page.setGroups([.init(id: "notifications", title: t("通知", "NOTIFICATIONS"), rows: rows)])
+        page.setGroups([.init(id: "notifications", title: "", rows: Array(rows.prefix(1))),
+                        .init(id: "resets", title: "", rows: Array(rows.dropFirst()))])
     }
 
     /// Saves one edit. The page re-reads the saved snapshot afterwards, so a refused edit puts the control back.

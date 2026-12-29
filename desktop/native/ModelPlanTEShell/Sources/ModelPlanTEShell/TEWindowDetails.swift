@@ -6,6 +6,7 @@ private typealias D = WindowDesign.Details
 private typealias P = WindowDesign.Page
 
 @MainActor public final class TEWindowIdentity: NSView {
+  private let icon = NSImageView()
   private var systemLines: [NSTextField] = []
   public override var isFlipped: Bool { true }
   public init(version: String, summary: String, finish: TEWindowFrame.Finish) {
@@ -13,22 +14,27 @@ private typealias P = WindowDesign.Page
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(["ModelPlan", version, summary].joined(separator: ", "))
+    icon.image = NSApp.applicationIconImage
+    icon.setAccessibilityElement(false)
+    addSubview(icon)
     systemLines = [systemLabel("ModelPlan", size: D.productSize, weight: .semibold),
-                   systemLabel(version, color: .secondaryLabelColor), systemLabel(summary, color: .secondaryLabelColor)]
+                   systemLabel(version, size: 12, color: .secondaryLabelColor),
+                   systemLabel(summary, size: 11, color: .secondaryLabelColor)]
     for line in systemLines { addSubview(line) }
   }
   public override func layout() {
     super.layout()
-    var y: CGFloat = 0
+    icon.frame = NSRect(x: -6, y: 0, width: 64, height: 64)
+    var y: CGFloat = 5
     for (index, line) in systemLines.enumerated() {
       let height = CGFloat(index == 0 ? D.productLine : P.nameHeight)
-      line.frame = NSRect(x: 0, y: y, width: bounds.width, height: height)
+      line.frame = line.frame(forAlignmentRect: NSRect(x: 66, y: y, width: bounds.width - 66, height: height))
       y += height
     }
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
   public override var intrinsicContentSize: NSSize {
-    NSSize(width: NSView.noIntrinsicMetric, height: D.productLine + 2 * P.nameHeight + P.groupMarginTop)
+    NSSize(width: NSView.noIntrinsicMetric, height: 64)
   }
 }
 
@@ -48,7 +54,7 @@ private typealias P = WindowDesign.Page
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
   public override func layout() {
     super.layout()
-    systemLine.frame = bounds.divided(atDistance: P.groupMarginTop, from: .minYEdge).remainder
+    systemLine.frame = systemLine.frame(forAlignmentRect: bounds.divided(atDistance: P.groupMarginTop, from: .minYEdge).remainder)
   }
   public override var intrinsicContentSize: NSSize {
     NSSize(width: NSView.noIntrinsicMetric, height: P.groupMarginTop + (fine ? D.fineLine : P.noteHeight))
@@ -106,7 +112,7 @@ private typealias P = WindowDesign.Page
   private func addSystemText() {
     header.addSubview(systemLabel(detail.isEmpty ? heading : heading + "  " + detail, weight: .semibold))
     for (row, line) in zip(rows, lines) {
-      let color: NSColor = row.muted ? .secondaryLabelColor : .labelColor
+      let color: NSColor = row.failure ? .systemRed : row.muted ? .secondaryLabelColor : .labelColor
       let status = systemLabel(row.failure ? "? " + row.status : row.status, size: NSFont.smallSystemFontSize, color: color)
       status.toolTip = row.status
       let time = systemLabel(row.time, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
@@ -128,19 +134,19 @@ private typealias P = WindowDesign.Page
   /// Give each column enough width for the longest label.
   private func placeSystemText() {
     header.subviews.first?.frame = header.bounds
-    let designed = (history ? [D.historyTimeWidth, D.nameWidth] : [D.brandSize, D.nameWidth, D.routeWidth]).map { CGFloat($0) }
+    let designed = (history ? [D.historyTimeWidth, D.nameWidth] : [D.brandSize, 145, 104]).map { CGFloat($0) }
     func longest(_ column: Int) -> CGFloat {
       ceil(lines.compactMap { ($0.subviews[column] as? NSTextField)?.cell?.cellSize.width }.max() ?? 0)
     }
     let widths = designed.enumerated().map { max($0.element, longest($0.offset)) }
     let time = history ? 0 : max(CGFloat(D.timeWidth), longest(widths.count + 1))
     for line in lines {
-      var x = CGFloat(D.rowPad)
-      let end = line.bounds.width - CGFloat(D.rowPad)
+      var x: CGFloat = 0
+      let end = line.bounds.width
       let height = NSFont.smallSystemFontSize + CGFloat(D.rowPad) / 2
       let y = (line.bounds.height - height) / 2
       for (view, width) in zip(line.subviews, widths) {
-        view.frame = NSRect(x: x, y: y, width: width, height: height)
+        view.frame = view.frame(forAlignmentRect: NSRect(x: x, y: y, width: width, height: height))
         x += width + CGFloat(P.controlGap)
       }
       let rest = line.subviews.dropFirst(widths.count)
@@ -148,7 +154,7 @@ private typealias P = WindowDesign.Page
         rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - x), height: height)
       } else {
         rest.first?.frame = NSRect(x: x, y: y, width: max(0, end - time - CGFloat(P.controlGap) - x), height: height)
-        rest.last?.frame = NSRect(x: end - time, y: y, width: time, height: height)
+        rest.last?.frame = rest.last?.frame(forAlignmentRect: NSRect(x: end - time, y: y, width: time, height: height)) ?? .zero
       }
     }
   }
@@ -159,7 +165,7 @@ private typealias P = WindowDesign.Page
   }
   // The following group supplies the bottom margin. History has one more inset below the last row.
   private var rim: NSRect { bounds.divided(atDistance: D.glassGap, from: .minYEdge).remainder }
-  private var glass: NSRect { rim.insetBy(dx: D.glassPad, dy: D.glassPad) }
+  private var glass: NSRect { rim.insetBy(dx: 0, dy: D.glassPad) }
   public override func layout() {
     super.layout()
     header.frame = NSRect(x: glass.minX, y: glass.minY, width: glass.width, height: D.headerHeight)

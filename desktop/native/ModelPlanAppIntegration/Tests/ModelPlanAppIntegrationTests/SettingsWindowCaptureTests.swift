@@ -65,7 +65,7 @@ private actor SettingsSceneEngine: EngineClient {
 /// each state of the engine's scenes, silver and black, English and Chinese, Subscriptions once with nine
 /// subscriptions, and with the DeepSeek row: its open key field (#3135), its never-detected reading path and its row
 /// after Remove (#3404), and the GLM row after its last key is removed (#3975). The window has one width and
-/// grows with its page, so each picture shows the whole page at that width, also where a smaller display would scroll it.
+/// stays at 640 × 580, so each picture shows the page at its current scroll position.
 /// Both editions use the system window. Every account, name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
@@ -74,7 +74,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The sections other than notifications, by pane and by the key the window selects.
     private static let sections = [("general", "section-general"), ("appearance", "section-appearance"),
-                                   ("dock", "section-widget"), ("subscriptions", "section-subs"), ("models", "section-models"),
+                                   ("dock", "section-widget"), ("subscriptions", "section-subs"),
                                    ("privacy", "section-privacy"), ("diagnostics", "section-diag"), ("about", "section-about")]
 
     private func schema(_ path: String) throws -> [String: Any] {
@@ -320,13 +320,13 @@ private actor SettingsSceneEngine: EngineClient {
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
-        XCTAssertEqual(window.appearance?.name, frame.finish == .black ? .darkAqua : .aqua, file)
+        XCTAssertNil(window.appearance, file)
+        XCTAssertEqual(window.frame.size, NSSize(width: 640, height: 580), file)
         XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
         // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
         try await Task.sleep(for: .milliseconds(500))
         try await prepare?(frame)
         // The whole page in one picture, whatever the size of the display that draws it.
-        frame.maximumContentHeight = 4000
         frame.layoutSubtreeIfNeeded()
         if let page = frame.bodyView.subviews.first as? TESettingsPage {
             frame.setBodyHeight(page.contentHeight, reduceMotion: true)

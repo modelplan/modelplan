@@ -200,10 +200,10 @@ extension G1SettingsJourneys {
         try await editor.commit(TESurfaceEdit.appearance(dark ? .night : .day))
         app.settingsHost.opensNewWindow = true
         defer { app.settingsHost.suspend() }
-        await app.settingsHost.present(paneID: "about", origin: .userInitiated)
+        await app.settingsHost.present(paneID: "general", origin: .userInitiated)
         let window = try XCTUnwrap(app.settingsHost.window)
         let about = try XCTUnwrap(window.contentView as? TEWindowFrame)
-        XCTAssertEqual(about.selectedSection, "section-about")
+        XCTAssertEqual(about.selectedSection, "section-general")
         XCTAssertEqual(about.finish, dark ? .black : .silver)
         window.center()
         let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
@@ -217,7 +217,7 @@ extension G1SettingsJourneys {
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
             XCTAssertTrue(flatten(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
-            let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
+            let scenario = "general-automatic-off-\(state.rawValue)-\(suffix)"
             images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
         }
         await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)

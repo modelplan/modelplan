@@ -159,8 +159,8 @@ private actor IdleEngineClient: EngineClient {
         let window = SettingsWindowController(editor: editor, environmentProvider: { .init() })
         window.usesTESettingsContent = true
         defer { window.close() }
-        window.selectPane("about")
-        let section = TEAboutSection(editor: editor, finish: .silver)
+        window.selectPane("general")
+        let section = TEGeneralSection(editor: editor, finish: .silver)
         // The standalone page has no host to size it. Its layout creates the note labels after each rebuild.
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         func aboutNotes() -> [String] {

@@ -35,12 +35,12 @@ body:
     id: app
     attributes:
       label: App version / 应用版本
-      description: The version in About or the `app` value in Copy diagnostics. 请填写「关于」中的版本号或诊断信息中的 `app` 值。
+      description: Use the version in About. 请填写「关于」中的版本号。
   - type: input
     id: cli
     attributes:
       label: CLI version / 命令行版本
-      description: Use `modelplan version` or the `cli` value in Copy diagnostics. 请填写 `modelplan version` 的输出或诊断信息中的 `cli` 值。
+      description: Use the CLI version in About or run `modelplan version`. 请填写「关于」中的 CLI 版本或 `modelplan version` 的输出。
   - type: input
     id: agent
     attributes:
@@ -50,7 +50,7 @@ body:
     id: macos
     attributes:
       label: macOS version / macOS 版本
-      description: See About This Mac or the `macOS` value in Copy diagnostics. 请查看「关于本机」或诊断信息中的 `macOS` 值。
+      description: See About This Mac. 请查看「关于本机」。
   - type: textarea
     id: readers
     attributes:
@@ -61,6 +61,6 @@ body:
     attributes:
       label: Diagnostics / 诊断信息
       description: |
-        In the app, choose Settings → About → Copy diagnostics, or run `modelplan diagnostics --share`. Review the output before sharing.
-        在应用中选择「设置 → 关于 → 复制诊断信息」，或运行 `modelplan diagnostics --share`。分享前请检查输出。
+        Choose Settings → Diagnostics → Export Diagnostics Bundle… and review the file before attaching it. You can also run `modelplan diagnostics --share` and paste the reviewed text.
+        在应用中选择「设置 → 诊断 → 导出诊断包…」，检查文件后再添加附件。也可以运行 `modelplan diagnostics --share`，检查输出后粘贴文本。
       render: text
