@@ -1309,11 +1309,51 @@ func save(cache string, s *accountSnap) error {
 	return writeAtomic(p, b)
 }
 
+// CodexBar 51d986f22 UsageFetcher.swift:decodeResult accepts both RPC key styles.
+// Decode the original object first, then apply only the supported aliases at
+// this level. Never rewrite bucket keys or re-encode raw provider values.
+type codexRPCField struct {
+	snake, camel string
+	target       any
+}
+
+func decodeCodexRPCFields(raw []byte, target any, aliases ...codexRPCField) error {
+	if err := json.Unmarshal(raw, target); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for _, alias := range aliases {
+		value, ok := fields[alias.snake]
+		if !ok {
+			continue
+		}
+		if _, exists := fields[alias.camel]; exists {
+			return errors.New("ambiguous Codex RPC field")
+		}
+		if err := json.Unmarshal(value, alias.target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Wire types: the part of account/rateLimits/read this client uses (Codex app-server v2).
 type rlWindow struct {
 	UsedPercent        *float64 `json:"usedPercent"`
 	WindowDurationMins *int     `json:"windowDurationMins"`
 	ResetsAt           *int64   `json:"resetsAt"`
+}
+
+func (w *rlWindow) UnmarshalJSON(raw []byte) error {
+	type wire rlWindow
+	return decodeCodexRPCFields(raw, (*wire)(w),
+		codexRPCField{"used_percent", "usedPercent", &w.UsedPercent},
+		codexRPCField{"window_duration_mins", "windowDurationMins", &w.WindowDurationMins},
+		codexRPCField{"resets_at", "resetsAt", &w.ResetsAt},
+	)
 }
 
 // CodexBar a26ca57b UsageFetcher.swift:codexCreditLimit and CodexOAuthUsageFetcher.swift:
@@ -1396,7 +1436,18 @@ type rlSnapshot struct {
 	RateLimitReachedType json.RawMessage `json:"rateLimitReachedType"`
 }
 
-// rlCredits is a snapshot's usage-credit wallet; the flag is camelCase on the app-server and snake_case on wham/usage.
+func (s *rlSnapshot) UnmarshalJSON(raw []byte) error {
+	type wire rlSnapshot
+	return decodeCodexRPCFields(raw, (*wire)(s),
+		codexRPCField{"limit_id", "limitId", &s.LimitID},
+		codexRPCField{"limit_name", "limitName", &s.LimitName},
+		codexRPCField{"plan_type", "planType", &s.PlanType},
+		codexRPCField{"spend_control_reached", "spendControlReached", &s.SpendControlReached},
+		codexRPCField{"rate_limit_reached_type", "rateLimitReachedType", &s.RateLimitReachedType},
+	)
+}
+
+// rlCredits is a snapshot's usage-credit wallet. Both routes can report has_credits.
 type rlCredits struct {
 	HasCredits bool            `json:"hasCredits"`
 	HasSnake   bool            `json:"has_credits"`
@@ -1416,15 +1467,35 @@ type rlResponse struct {
 	OrdinaryUsageAllowed json.RawMessage        `json:"ordinaryUsageAllowed"`
 }
 
+func (r *rlResponse) UnmarshalJSON(raw []byte) error {
+	type wire rlResponse
+	return decodeCodexRPCFields(raw, (*wire)(r),
+		codexRPCField{"rate_limits", "rateLimits", &r.RateLimits},
+		codexRPCField{"rate_limits_by_limit_id", "rateLimitsByLimitId", &r.RateLimitsByLimitID},
+		codexRPCField{"rate_limit_reset_credits", "rateLimitResetCredits", &r.RateLimitResetCredit},
+		codexRPCField{"ordinary_usage_allowed", "ordinaryUsageAllowed", &r.OrdinaryUsageAllowed},
+	)
+}
+
 type rlResetCredits struct {
 	AvailableCount *int64          `json:"availableCount"`
 	Credits        []rlResetCredit `json:"credits"`
+}
+
+func (c *rlResetCredits) UnmarshalJSON(raw []byte) error {
+	type wire rlResetCredits
+	return decodeCodexRPCFields(raw, (*wire)(c), codexRPCField{"available_count", "availableCount", &c.AvailableCount})
 }
 
 type rlResetCredit struct {
 	ID        string `json:"id"`
 	Status    string `json:"status"`
 	ExpiresAt *int64 `json:"expiresAt"`
+}
+
+func (c *rlResetCredit) UnmarshalJSON(raw []byte) error {
+	type wire rlResetCredit
+	return decodeCodexRPCFields(raw, (*wire)(c), codexRPCField{"expires_at", "expiresAt", &c.ExpiresAt})
 }
 
 func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
