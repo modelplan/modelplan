@@ -966,6 +966,13 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(conclusion).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(screen.locator('[data-back]')).toBeVisible();
+    // The list of this subscription scrolls: its quota readings come first, then Today and 7 days.
+    const readingRows = screen.locator('[data-reading-row]');
+    await expect(readingRows).not.toHaveCount(0);
+    for (const row of await readingRows.all()) {
+      await page.keyboard.press('ArrowDown');
+      await expect(row).toBeFocused();
+    }
     for (const range of ['today', '7d']) {
       await page.keyboard.press('ArrowDown');
       await expect(screen.locator(`[data-role=quota-home-single-usage][data-range="${range}"]`)).toBeFocused();
