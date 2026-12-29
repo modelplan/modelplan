@@ -619,6 +619,7 @@ extension NativeDeckMountTests {
         case .retryReadings: return "retryReadings"
         case .refreshMember(let member): return "refreshMember " + member
         case .teCheckUpdates: return "teCheckUpdates"
+        case .teAcknowledgeUpdate(let id): return "teAcknowledgeUpdate " + id.uuidString.lowercased()
         case .historyConsent(let tool): return "historyConsent " + tool
         case .deckConsent(let tool, let sources): return (["deckConsent", tool] + sources.sorted()).joined(separator: " ")
         default: return "\(intent)"
@@ -701,6 +702,10 @@ extension NativeDeckMountTests {
                 settingsStore: try SettingsStore(url: directory.appendingPathComponent(state + ".json")))
             owner.appearance = .init(theme: .day, locale: .en, profile: .full, reduceMotion: true, skin: .teSilver, teCanUpdate: true)
             owner.hasSubscriptions = { true }
+            if state == "update" {
+                let id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000123"))
+                owner.teUpdateAlert = { TEUpdateAlert(id: id, read: false) }
+            }
             let page = owner.makePage(context: try CockpitEngineContext(sessionID: UUID(), storeEpoch: "test", generation: 1), verified: bundle)
             defer { page.discard() }
             page.verificationIgnoreDesktopOcclusion = true
@@ -821,7 +826,7 @@ extension NativeDeckMountTests {
             }
 
             _ = try await wait("first page with data", seconds: 30) { glass in
-                rendered && glass.shown["lamp:key-page-quota"] == "orange" && (state == "empty" || !glass.targets.isEmpty)
+                rendered && glass.shown["lamp:key-page-quota"] == "orange" && (state == "empty" || state == "update" || !glass.targets.isEmpty)
             }
             let link = try XCTUnwrap(deck.onInput)
             var sent = [HardwareInputEvent]()

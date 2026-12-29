@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../../shared/runtime/model-display.js';
-import { lastColumnHTML, modelNameHTML, nameHTML } from './label.js';
+import { lastColumnHTML, leadName, leadRow, modelNameHTML, nameHTML } from './label.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../../generated/wire.js';
 import type { Appearance } from '../../bridge.js';
@@ -59,29 +59,10 @@ export function scrollWhere(top: HTMLElement, key: string, target: Element) {
   return true;
 }
 
-/** Bind the rendered list to its title indicator, including after a repaint. */
-export function updateWhereIndicator(top: HTMLElement) {
-  const list = top.querySelector<HTMLElement>(listSelector);
-  const indicator = top.querySelector<HTMLElement>('[data-role=te-where-position]');
-  if (!list || !indicator) return;
-  const update = () => {
-    const rows = [...list.querySelectorAll<HTMLElement>('.te-where-session')];
-    // The session rows really in view: the unconfirmed group's heading takes a row's place and counts for none.
-    const box = list.getBoundingClientRect();
-    const shown = rows.flatMap((row, index) => {
-      const { top, bottom } = row.getBoundingClientRect();
-      const middle = (top + bottom) / 2;
-      return middle > box.top && middle < box.bottom ? [index + 1] : [];
-    });
-    if (shown.length) indicator.textContent = `${shown[0]}–${shown.at(-1)} / ${rows.length}`;
-  };
-  list.addEventListener('scroll', update);
-  update();
-}
-
 export function whereHTML(data: WireCockpitData | undefined, rows: readonly QuotaRow[], visible: readonly QuotaRow[],
   selected: QuotaRow | undefined, range: CockpitRange, appearance: Appearance, now: number,
-  deliveredAt: number, brand: (row: QuotaRow) => string, detected: Parameters<typeof historyWaiting>[3] = []) {
+  deliveredAt: number, brand: (row: QuotaRow) => string, detected: Parameters<typeof historyWaiting>[3] = [],
+  modelIDs: ReadonlySet<string> = new Set()) {
   const words = teWhereWords[appearance.locale];
   const pagedAll = !selected && rows.length > PAGE_SIZE;
   const visibleRefs = new Set(visible.map(row => row.id));
@@ -181,12 +162,17 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     const observed = observedModelName(published ? published.name : null, session.modelDisplay);
     const mark = effortMark(session.effort);
     const recommended = published && session.effort && session.effort === published.recommended;
-    const model = (observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
+    const member = !selected && row && !row.consent ? row.id : undefined;
+    // An unconfirmed session of a scoped list is not this subscription's: it opens nothing.
+    const modelID = selected && row && session.model && modelIDs.has(session.model) ? session.model : undefined;
+    const model = (observed.kind === 'published' ? leadName(modelNameHTML(observed.name, modelNames), !!modelID) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
       nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort || !published ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${html(mark)}</span>`);
-    return `<div class="te-where-session" role="row"><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
-      <small class="te-where-tool">${nameHTML(tool)}</small></span>
+    const link = leadRow(session.sessionRef, member, modelID);
+    const attributes = link || ` data-session="${html(session.sessionRef)}" tabindex="-1"`;
+    return `<div class="te-where-session" role="row"${attributes}><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
+      <small class="te-where-tool">${leadName(nameHTML(tool), !!member)}</small></span>
       <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + '<i aria-hidden="true"></i>' +
         (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : ''}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
@@ -316,8 +302,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
   const full = drawnRows >= rowsInView;
   const fixedNotice = full ? (group ? sessionNotice : listClause) : '';
   const listNotice = full ? '' : sessionNotice;
-  // At the top of the list the group's heading may hold one of the row places.
-  const shownAtTop = Math.min(listed, group && listedRows.length < rowsInView ? rowsInView - 1 : rowsInView);
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
@@ -331,7 +315,6 @@ export function whereHTML(data: WireCockpitData | undefined, rows: readonly Quot
     waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
   ].join('');
   return {
-    header: overflow ? (marker: string) => `<span class="te-where-title-markers"><small data-role="te-where-position">1–${shownAtTop} / ${listed}</small>${marker}</span>` : undefined,
     scopeLabel: pagedAll ? words.allCount.replace('{count}', String(rows.length)) : undefined,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
       ${listNotice || (!sessions && !group) ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(

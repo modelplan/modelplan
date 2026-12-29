@@ -354,11 +354,12 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 			break
 		}
 	}
-	_, c.ResetEvent = b.confirmedReset([]member{m})
-	if _, next := b.nextAnnouncement([]member{m}); c.ResetEvent == (rows.Text{}) && !next.at.IsZero() {
+	if _, next := b.nextAnnouncement([]member{m}); !next.at.IsZero() {
 		when := b.announcedTime(next)
 		when.ZH = strings.TrimPrefix(when.ZH, "周")
 		c.ResetEvent = wordf("官宣 %s 重置（待确认）", "announced reset %s (unconfirmed)", when)
+	} else {
+		_, c.ResetEvent = b.confirmedReset([]member{m})
 	}
 	return c
 }

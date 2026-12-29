@@ -110,21 +110,12 @@ import ModelPlanTEShell
             let logo = CGRect(x: layout.topKey.midX - 6.5, y: layout.topKey.midY - 6.5, width: 13, height: 13)
             topMark?.draw(in: logo, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
-        (deckOpen ? accent : light).setFill()
-        NSGraphicsContext.saveGraphicsState()
-        if deckOpen || unread {
-            // Unread blooms like the web --te-white-glow; the open Deck keeps its orange bloom.
-            let glow = NSShadow()
-            glow.shadowColor = deckOpen ? accent.withAlphaComponent(dark ? 0.50 : 0.38) : light.withAlphaComponent(0.66)
-            glow.shadowBlurRadius = deckOpen ? (dark ? 6 : 5) : (dark ? 5 : 4)
-            glow.set()
-        }
         let key = layout.topKey
         let horizontal = layout.dragStrip.height > layout.dragStrip.width
         let lamp = horizontal ? CGRect(x: key.minX + 7.5, y: key.maxY - 9, width: 3, height: 3)
                               : CGRect(x: key.maxX - 9, y: key.minY + 7.5, width: 3, height: 3)
-        if deckOpen || unread { NSBezierPath(ovalIn: lamp).fill() } else { drawUnlitLens(lamp) }
-        NSGraphicsContext.restoreGraphicsState()
+        TECompactPlate.drawLamp(at: CGPoint(x: lamp.midX, y: lamp.midY),
+                                color: deckOpen ? .orange : unread ? .white : nil, dark: dark)
         for (index, (fact, tile)) in zip(tiles.facts, layout.tiles).enumerated() {
             if aluminium == nil {
                 metal.glass.setFill()
@@ -158,14 +149,6 @@ import ModelPlanTEShell
         }
     }
 
-    /// The rocket key stays dark on either body. Use the Deck's black key highlight and a faint lower lip.
-    private func drawUnlitLens(_ lamp: CGRect) {
-        metal.lip.withAlphaComponent(metal.lip.alphaComponent * 0.12).setFill()
-        NSBezierPath(ovalIn: lamp.offsetBy(dx: 0, dy: 0.5)).fill()
-        metal.blackLit.setFill()
-        NSBezierPath(ovalIn: lamp).fill()
-    }
-
     var markedSubscriptionID: String? {
         TEWidgetLayout.markedSubscriptionID(deckShowing: deckShowing, deckSubscriptionID: deckSubscriptionID, cardID: hoveredID)
     }
@@ -175,7 +158,8 @@ import ModelPlanTEShell
         guard !reduceMotion, !steadyLamp else { return [] }
         return zip(tiles.facts, layout.tiles).compactMap { fact, tile in
             guard case .subscription(let id) = fact.tile, showsActivity(id, readings) else { return nil }
-            return tiles.lamp(tile).insetBy(dx: -5, dy: -5).intersection(tile)
+            let reach = CGFloat(TEDesignParams.LampInk.radii.last ?? 8)
+            return tiles.lamp(tile).insetBy(dx: -reach, dy: -reach).intersection(tile)
         }
     }
 
