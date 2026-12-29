@@ -97,18 +97,32 @@ extension NativeDeckMountTests {
         defer { app.appearance = previous }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let bundle = try deckBundle(at: root)
-        let cases: [(CockpitAppearance.Skin, NSAppearance.Name, String)] = [
-            (.teSilver, .darkAqua, "silver"), (.teBlack, .aqua, "black"),
-            (.teSystem, .aqua, "silver"), (.teSystem, .darkAqua, "black")
+        let bundle = try JourneyDeckPage.officialBundle()
+        let capture = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
+        let data = try WireDecoder.decode(WireCockpitData.self, from: Data(contentsOf: capture))
+        let package = root.appendingPathComponent("ModelPlan.app")
+        let contents = package.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: [CommunityConsentBundleIdentity.ownerTestKey: true],
+                                           format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+
+        let cases: [(SettingsTheme, CockpitAppearance.Skin, NSAppearance.Name, String)] = [
+            (.day, .teSilver, .darkAqua, "silver"), (.night, .teBlack, .aqua, "black"),
+            (.system, .teSystem, .aqua, "silver"), (.system, .teSystem, .darkAqua, "black")
         ]
-        for (skin, system, expected) in cases {
+        for (saved, skin, system, expected) in cases {
             app.appearance = try XCTUnwrap(NSAppearance(named: system))
             XCTAssertEqual(app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), system)
-            let store = try SettingsStore(url: root.appendingPathComponent("settings.json"))
-            let owner = CockpitConsoleOwner(bundle: root, settingsStore: store)
+            let url = root.appendingPathComponent("settings.json")
+            let writer = try SettingsStore(url: url)
+            try await writer.update { $0.te.appearance = saved; $0.motion = .off }
+            let store = try SettingsStore(url: url)
+            let owner = CockpitConsoleOwner(bundle: package, settingsStore: store)
+            owner.hasSubscriptions = { true }
+            owner.adoptAppearance(await store.snapshot(), applied: nil)
             // adoptAppearance pins the incoming theme to night even when the saved skin is silver.
-            owner.appearance = .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: skin)
+            XCTAssertEqual(owner.appearance.skin, skin)
+            XCTAssertEqual(owner.appearance.theme, .night)
             let coordinator = EngineCockpitCoordinator { context in
                 let page = owner.makePage(context: context, verified: bundle)
                 #if MODELPLAN_TEST_ONLY_SPI
@@ -117,21 +131,106 @@ extension NativeDeckMountTests {
                 return page
             }
             let client = RouteClient()
-            defer { withExtendedLifetime(client) { coordinator.close() } }
+            await client.suspendCockpit()
+            owner.coordinator = coordinator
+            defer {
+                coordinator.close()
+                owner.coordinator = nil
+                Task { await client.failCockpit() }
+            }
             coordinator.bind(client: client)
             let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
                                                  floor: .init(storeEpoch: "test", generation: 1), revision: 1)
             await coordinator.consume(.context(delivery))
+            coordinator.updateAppearance(owner.appearance)
+            var renders = 0
+            coordinator.onRenderVerified = { renders += 1 }
             XCTAssertFalse(coordinator.prewarmEnabled)
             XCTAssertNil(owner.currentPage)
-            coordinator.open()
-            let window = try XCTUnwrap(owner.currentPage?.window)
-            let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
-            // Stay in the open turn, before a page reply can correct a wrongly mounted scene.
-            XCTAssertEqual(deck.metal.scene.theme, expected, "\(skin) under \(system)")
-            if deck.metal.drawCount == 0 { deck.metal.draw() }
-            XCTAssertGreaterThan(deck.metal.drawCount, 0)
-            XCTAssertEqual(deck.metal.scene.theme, expected)
+
+            func open() throws -> (CockpitWindowController, NativeDeckMount) {
+                coordinator.open()
+                let page = try XCTUnwrap(owner.currentPage)
+                let window = try XCTUnwrap(page.window)
+                let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
+                // Stay in the open turn, before a page reply can correct a wrongly mounted scene.
+                XCTAssertEqual(deck.metal.scene.theme, expected, "\(skin) under \(system)")
+                if deck.metal.drawCount == 0 { deck.metal.draw() }
+                XCTAssertGreaterThan(deck.metal.drawCount, 0)
+                XCTAssertEqual(deck.metal.scene.theme, expected)
+                return (page, deck)
+            }
+
+            func waitFor(_ event: String, _ ready: () async -> Bool) async throws {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+                while !(await ready()) {
+                    guard ContinuousClock.now < deadline else {
+                        XCTFail("Missing \(event) for \(skin) under \(system)")
+                        throw CancellationError()
+                    }
+                    await Task.yield()
+                }
+            }
+
+            func checkRendered(_ page: CockpitWindowController, _ deck: NativeDeckMount, after count: Int) async throws {
+                try await waitFor("rendered content and layout") {
+                    renders > count && deck.lastFrame != nil && page.layout != nil
+                }
+                XCTAssertTrue(coordinator.presentedPageRendered)
+                XCTAssertTrue(owner.currentPage === page)
+                XCTAssertTrue(deck.window === page.window)
+                XCTAssertTrue((page.deck as? NativeDeckMount) === deck)
+                XCTAssertFalse(deck.frame.isEmpty)
+                XCTAssertEqual(deck.metal.scene.theme, expected)
+            }
+
+            func answerQuery(_ page: CockpitWindowController, _ deck: NativeDeckMount) async throws {
+                try await waitFor("visible cockpit query") {
+                    guard page.visibilityFence.isConfirmedVisible else { return false }
+                    return await client.cockpitPending
+                }
+                let count = renders
+                let envelope = try WireEnvelope(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
+                                                consentGeneration: delivery.floor.generation, data: data)
+                await coordinator.consume(.response(requestID: .string(UUID().uuidString),
+                                                    .cockpit(.init(envelope: envelope, delivery: delivery))))
+                // RouteClient holds the call until the test releases it. The reply travels through consume().
+                await client.failCockpit()
+                try await checkRendered(page, deck, after: count)
+            }
+
+            let (first, deck) = try open()
+            try await answerQuery(first, deck)
+            coordinator.refresh()
+            try await answerQuery(first, deck)
+
+            func hideForReopen() async throws {
+                first.keepClearedPageAfterClose = true
+                coordinator.requestClose()
+                try await waitFor("hidden page") { !coordinator.presented }
+                XCTAssertTrue(owner.currentPage === first)
+                XCTAssertFalse(try XCTUnwrap(first.window).isVisible)
+            }
+
+            // Exercise both the retained window and the next open after releasing it.
+            try await hideForReopen()
+            let retainedCount = renders
+            let (retained, retainedDeck) = try open()
+            XCTAssertTrue(retained === first)
+            XCTAssertTrue(retainedDeck === deck)
+            try await checkRendered(retained, retainedDeck, after: retainedCount)
+            try await answerQuery(retained, retainedDeck)
+
+            try await hideForReopen()
+            coordinator.releaseWarmPage()
+            XCTAssertNil(first.window)
+            XCTAssertFalse(coordinator.prewarmEnabled)
+            let count = renders
+            let (reopened, replacement) = try open()
+            XCTAssertFalse(reopened === first)
+            XCTAssertFalse(replacement === deck)
+            try await checkRendered(reopened, replacement, after: count)
+            try await answerQuery(reopened, replacement)
         }
     }
 
