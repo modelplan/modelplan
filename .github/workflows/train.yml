@@ -91,6 +91,8 @@ jobs:
       actions: read
       checks: read
     uses: ./.github/workflows/nongui-pool.yml
+    secrets:
+      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}
 
   native-headless:
     name: train-native-headless
@@ -100,7 +102,8 @@ jobs:
     with:
       task: native-headless
       os: macos-latest
-      fallback_attempt: ${{ needs.nongui-pool.result == 'success' && needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt || '' }}
+      # A retry uses hosted macOS even if a full rerun refreshed the pool selection.
+      fallback_attempt: ${{ github.run_attempt == 1 && needs.nongui-pool.result == 'success' && needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt || '' }}
 
   perf:
     name: train-perf

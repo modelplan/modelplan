@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { effectiveAt } from '../../../calendar-data.js';
+import { announcedDate, effectiveAt } from '../../../calendar-data.js';
+import { dayOffset } from '../../../calendar-time.js';
 import type { CautionItem } from '../../../caution.js';
 import { pagesFor } from '../../../display/pages.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
@@ -103,18 +104,17 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
       const { name: subscription, schedule, relative } = item.announced;
       // A quoted time is the published one. Only the middle of a range is rounded, as the tape and the calendar round it;
       // that, and a time published as approximate, is marked. A date-only schedule has no time to show; it may name
-      // several days (the last one counts whole), and the row shows the first, so more than one is marked too.
-      const from = Date.parse(schedule.from), point = Date.parse(schedule.through) === from;
-      const dated = schedule.precision === 'date';
-      const at = point && !dated ? from : relative?.middle ?? effectiveAt(schedule)!;
-      const about = dated ? new Date(from).toDateString() !== new Date(schedule.through).toDateString() :
-        !point || schedule.precision === 'approximate';
+      // the date is approximate when the window covers more than one local day. Its end is exclusive.
+      const from = Date.parse(schedule.from), through = Date.parse(schedule.through), point = through === from;
+      const date = announcedDate(schedule, now);
+      const at = date?.at ?? (point ? from : relative?.middle ?? effectiveAt(schedule)!);
+      const about = date ? through > from && dayOffset(from, through - 1) > 0 : !point || schedule.precision === 'approximate';
       if (relative) {
         const time = relativeMoment(at, { now, lang: locale });
         sentence = String(tables[locale][relative.key]).replace('{s}', subscription[lang])
           .replace('{at}', about ? words.about.replace('{time}', time) : time);
       } else {
-        const when = dated ? teEventMonthDay[locale](new Date(at)) : moment(at);
+        const when = date ? teEventMonthDay[locale](new Date(at)) : moment(at);
         sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
       }
     } else if (name && item.quota) {

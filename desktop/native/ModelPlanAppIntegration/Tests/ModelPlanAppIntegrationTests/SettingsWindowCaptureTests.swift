@@ -289,7 +289,15 @@ private actor SettingsSceneEngine: EngineClient {
         let provider = ReaderKeyProvider.zai
         let tool = provider.rawValue
         let entryID = "readerkey." + tool
+        let editor = app.settingsHost.application.editor
         let removeID = entryID + ".remove"
+        // A saved key on an added subscription is inside its row details.
+        if control(removeID, in: frame) == nil {
+            let subscription = try XCTUnwrap(editor.context.subscriptions.first { $0.tool == tool })
+            let detailsID = "subscriptions.details." + subscription.id
+            try XCTUnwrap(control(detailsID, in: frame) as? NSButton, detailsID).performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+        }
         try await wait(removeID) { (control(removeID, in: frame) as? NSButton)?.isEnabled == true }
         try XCTUnwrap(control(removeID, in: frame) as? NSButton).performClick(nil)
         let expected = ReaderKeyOutcome.removed.message.value(app.settingsHost.application.editor.snapshot?.preferences.language ?? .fallback)
@@ -299,7 +307,6 @@ private actor SettingsSceneEngine: EngineClient {
 
         let facts = try facts(tools: scenes.tools.filter { $0 != tool }, keyProvider: provider)
         app.scopeConsentEntry.controller.receiveAcceptedFacts(facts)
-        let editor = app.settingsHost.application.editor
         var context = editor.context
         context.subscriptions.removeAll { $0.tool == tool }
         editor.update(context: context)

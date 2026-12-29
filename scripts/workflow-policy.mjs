@@ -1427,24 +1427,80 @@ function runsOnBlocks(text) {
   return out;
 }
 
-// #2430: the runner inventory token. Only runner-inventory.yml names it or its environment: once, in the one step that runs
-// main's inventory.mjs, in a job that only main reaches. Everything else gets the sanitized counts and seed-slot runner IDs.
+// #4149: GitHub supplies the environment secret only when every call declares and passes it.
 export const RUNNER_INVENTORY_PATH = ".github/workflows/runner-inventory.yml";
+const NONGUI_POOL_PATH = ".github/workflows/nongui-pool.yml";
+const INVENTORY_CALLS = new Map([
+  [".github/workflows/train.yml", ["nongui-pool", NONGUI_POOL_PATH]],
+  [NONGUI_POOL_PATH, ["inventory", RUNNER_INVENTORY_PATH]],
+  [".github/workflows/runner-inventory-proof.yml", ["read", RUNNER_INVENTORY_PATH]],
+]);
+const INVENTORY_VALUE = "${{ secrets.RUNNER_INVENTORY_TOKEN }}";
+const INVENTORY_BINDING = "RUNNER_INVENTORY_TOKEN: " + INVENTORY_VALUE;
+
 export function runnerInventoryProblems(text, path) {
   const live = [text, decodedVariant(text)].map((t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"));
-  if (path !== RUNNER_INVENTORY_PATH) {
-    return live.some((t) => /RUNNER_INVENTORY_TOKEN|environment\s*:[^\n]*runner-inventory|^\s*name\s*:\s*["']?runner-inventory\b/im.test(t))
-      ? ["the runner inventory token and environment belong to runner-inventory.yml only"] : [];
-  }
+  const reader = path === RUNNER_INVENTORY_PATH;
+  const declares = reader || path === NONGUI_POOL_PATH;
+  const call = INVENTORY_CALLS.get(path);
   const problems = [];
-  const jobs = jobBlocks(text), holders = jobs.filter((j) => j.lines.some((l) => l.includes("secrets.") || /^    environment:/.test(l)));
-  if (live.some((t) => (t.match(/\bsecrets\b/g) ?? []).length !== 1) || !text.includes("RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}")) problems.push("runner-inventory.yml names one secret, RUNNER_INVENTORY_TOKEN, once");
+  if (!reader && live.some((t) => /environment\s*:[^\n]*runner-inventory|^\s*name\s*:\s*["']?runner-inventory\b/im.test(t)))
+    problems.push("the runner inventory environment belongs to runner-inventory.yml only");
+
+  const jobs = jobBlocks(text);
+  if (declares) {
+    const declaration = "  workflow_call:\n    secrets:\n      RUNNER_INVENTORY_TOKEN:\n        required: false\n";
+    if (!topLevelBlock(text, "on")?.includes("\n" + declaration))
+      problems.push("workflow_call must declare only the optional RUNNER_INVENTORY_TOKEN");
+  }
+  if (call) {
+    const [name, target] = call;
+    const lines = jobs.find((j) => j.name === name)?.lines ?? [];
+    const pass = ["    uses: ./" + target, "    secrets:", "      " + INVENTORY_BINDING];
+    if (!("\n" + lines.join("\n") + "\n").includes("\n" + pass.join("\n") + "\n"))
+      problems.push(name + " must pass RUNNER_INVENTORY_TOKEN by name to " + target);
+  }
+
+  // Count both the binding key and its expression, including case variants and escaped spellings.
+  const mentions = Number(declares) + (reader || call ? 2 : 0);
+  if (live.some((t) => (t.match(/RUNNER_INVENTORY_TOKEN/gi) ?? []).length !== mentions))
+    problems.push("RUNNER_INVENTORY_TOKEN is allowed only in the inventory declaration, approved calls and read step");
+  if (live.some((t) => INHERIT_SECRETS.test(t))) problems.push("secrets: inherit is refused");
+  if (!reader && !call) return problems;
+
+  const secretWords = Number(declares) + (call ? 2 : 1);
+  if (live.some((t) => (t.match(/\bsecrets\b/gi) ?? []).length !== secretWords))
+    problems.push("only the inventory credential may be declared, passed or read here");
+  // Check the YAML paths too, so a block scalar or a nested mapping cannot impersonate an approved binding.
+  const { doc, error } = parseWorkflowYaml(text);
+  if (error) problems.push("invalid inventory workflow YAML");
+  if (doc) {
+    const declaration = doc.on?.workflow_call?.secrets;
+    if (declares && (Object.keys(declaration ?? {}).length !== 1 || declaration?.RUNNER_INVENTORY_TOKEN?.required !== false))
+      problems.push("only RUNNER_INVENTORY_TOKEN may be declared under workflow_call.secrets");
+    if (call) {
+      const job = doc.jobs?.[call[0]];
+      if (job?.uses !== "./" + call[1] || Object.keys(job?.secrets ?? {}).length !== 1 || job?.secrets?.RUNNER_INVENTORY_TOKEN !== INVENTORY_VALUE)
+        problems.push("only the approved call may pass RUNNER_INVENTORY_TOKEN");
+    }
+    if (reader) {
+      const step = doc.jobs?.read?.steps?.[1];
+      if (step?.run !== "node scripts/ci-pool/inventory.mjs" || step?.env?.RUNNER_INVENTORY_TOKEN !== INVENTORY_VALUE)
+        problems.push("the inventory credential belongs in the read step's env");
+    }
+  }
+  if (!reader) return problems;
+
+  const holders = jobs.filter((j) => j.lines.some((l) => l.includes("secrets.") || /^    environment:/.test(l)));
   if (live.some((t) => /\b(?:pull_request|merge_group)\b|\bwrite\b/.test(t))) problems.push("runner-inventory.yml has no pull request or merge group path and no write permission");
   const body = holders[0]?.lines ?? [], gate = body.find((l) => /^    if:/.test(l)) ?? "";
   if (holders.length !== 1 || !body.includes("    environment: runner-inventory")
     || !gate.startsWith("    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (")) problems.push("one main-only job reads the runner inventory in its environment");
   const steps = stepBlocks(body), commands = steps.flat().filter((l) => /^\s*(?:-\s+)?(?:run|uses):/.test(l)).map((l) => l.trim().replace(/^-\s+/, ""));
   if (commands.length !== 2 || !/^uses: actions\/checkout@[0-9a-f]{40}\b/.test(commands[0]) || commands[1] !== "run: node scripts/ci-pool/inventory.mjs") problems.push("the token's job only checks out and runs scripts/ci-pool/inventory.mjs");
+  const read = steps.find((step) => step.includes("        run: node scripts/ci-pool/inventory.mjs"));
+  if (holders[0]?.name !== "read" || !read?.includes("          " + INVENTORY_BINDING) || !read.includes("        env:"))
+    problems.push("only the inventory.mjs step may bind RUNNER_INVENTORY_TOKEN");
   const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
   if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("runner-inventory.yml checks out main only, without credentials");
   return problems;

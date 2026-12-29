@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QUEUE_WORKFLOWS, ciState, FAILURE } from "../merge-gates/rules.mjs";
+import { watchedBy } from "../merge-gates/mac-tail.mjs";
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, TRAIN_OWN_SKIP } from "../merge-gates/hosted.mjs";
 
@@ -317,6 +318,24 @@ test("scope steps: watched and producer policy diffs run, unwatched diffs skip, 
     assert.equal(unwatched.status, 0, `${f}: unwatched diff succeeds`);
     assert.match(unwatched.out, /(run|hosted)=false/, `${f}: unwatched diff skips`);
     assert.doesNotMatch(unwatched.out, /(run|hosted)=true/, `${f}: unwatched diff does not run`);
+    if (f === "u4-swift-wire.yml") {
+      const scene = "schema/app-cli/surfaces/scenes.json";
+      assert.ok(paths.includes("schema/app-cli/surfaces/**"), "push watches the scene directory");
+      const tail = /^ {6}paths: (.+)$/m.exec(text)[1];
+      const watches = watchedBy(tail, ".github/workflows/u4-swift-wire.yml");
+      for (const file of [scene, "schema/app-cli/surfaces/nested/scene.json"]) {
+        assert.match(file, new RegExp(qp));
+        assert.ok(watches([file]), file);
+      }
+      assert.equal(watches(["schema/app-cli/surfaces-other/scenes.json"]), false);
+      commit(scene);
+      for (const event of ["pull_request", "merge_group"]) {
+        const result = run(base, event);
+        assert.equal(result.status, 0, event);
+        assert.match(result.out, /run=true/, event);
+      }
+      sh(repo, "git", "reset", "--hard", base);
+    }
     commit(sample(paths[0]));
     const watched = run(base);
     assert.equal(watched.status, 0, `${f}: watched diff succeeds`);

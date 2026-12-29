@@ -12,15 +12,18 @@ from pathlib import Path
 import plistlib
 import re
 import secrets
+import signal
 import stat
 import tarfile
 import zipfile
 import posixpath
 import subprocess
 import tempfile
-from urllib.parse import unquote, urlparse
+import time
+from http.client import HTTPException, IncompleteRead
+from urllib.parse import quote, unquote, urlparse, urlsplit
 from urllib.request import urlopen
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 import xml.etree.ElementTree as ET
 
 SIGNING = ('MACOS_CERTIFICATE_P12_BASE64', 'MACOS_CERTIFICATE_PASSWORD',
@@ -119,6 +122,71 @@ def run(*args, input=None):
     return result.stdout
 
 
+class DownloadError(ValueError):
+    """Only the original public endpoint and a safe failure category may reach stage logs."""
+
+    def __init__(self, endpoint, status, code=None):
+        super().__init__(f'{endpoint}: {status}')
+        self.code = code
+
+
+class _DownloadDeadline(Exception):
+    pass
+
+
+def _expire_download(signum, frame):
+    raise _DownloadDeadline
+
+
+def download(request, *, limit=None, read=None, timeout=60, opener=None):
+    """Read a fresh response per attempt. Keep validation and all writes outside the retry loop."""
+    url = request if isinstance(request, str) else request.full_url
+    parts = urlsplit(url)
+    endpoint = quote((parts.hostname or 'unknown') + (parts.path or '/'), safe='/%._-:[]')
+    opener = opener or urlopen
+    deadline = time.monotonic() + 120
+    # These POSIX command-line stages run on the main thread. A socket timeout alone
+    # resets on each read and cannot bound DNS, redirects or a slow trickle of bytes.
+    if any(signal.getitimer(signal.ITIMER_REAL)):
+        raise DownloadError(endpoint, 'another deadline is active')
+    previous = signal.signal(signal.SIGALRM, _expire_download)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 120)
+        for attempt in range(5):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise _DownloadDeadline
+            try:
+                with opener(request, timeout=min(timeout, remaining)) as response:
+                    result = read(response) if read else response.read(limit)
+                    # A capped read can legitimately leave bytes for the caller's
+                    # size check. A short read with bytes still owed is a disconnect.
+                    if getattr(response, 'length', None) and (limit is None or len(result) < limit):
+                        raise IncompleteRead(b'')
+                if time.monotonic() >= deadline:
+                    raise _DownloadDeadline
+                return result
+            except HTTPError as error:
+                error.close()
+                failure = DownloadError(endpoint, f'HTTP {error.code}', error.code)
+                transient = error.code in (429, 500, 502, 503, 504)
+            except (OSError, HTTPException) as error:
+                reason = error.reason if isinstance(error, URLError) and isinstance(error.reason, Exception) else error
+                transient = isinstance(reason, (TimeoutError, ConnectionError, IncompleteRead))
+                failure = DownloadError(endpoint, f'read failed ({type(reason).__name__})')
+            if not transient or attempt == 4:
+                raise failure from None
+            delay = 2 ** attempt
+            if time.monotonic() + delay >= deadline:
+                raise failure from None
+            time.sleep(delay)
+    except _DownloadDeadline:
+        raise DownloadError(endpoint, 'download timed out after 120 seconds') from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def fetch_cli(pin_path, output):
     pin = json.loads(Path(pin_path).read_text())
     version = pin['version']
@@ -127,18 +195,25 @@ def fetch_cli(pin_path, output):
     expected_base = f'https://github.com/modelplan/modelplan/releases/download/v{version}'
     if pin['release'] != expected_base:
         raise ValueError('Unexpected CLI release source')
-    output = Path(output); output.mkdir(parents=True, exist_ok=False)
+    output = Path(output)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    archives = {}
     lines = []
     for arch in ('arm64', 'amd64'):
         name = f'modelplan_darwin_{arch}.tar.gz'
         expected = pin['sha256'][f'darwin_{arch}']
         if not re.fullmatch('[0-9a-f]{64}', expected):
             raise ValueError('Invalid pinned CLI checksum')
-        with urlopen(f'{expected_base}/{name}', timeout=60) as response:
-            data = response.read(64 * 1024 * 1024 + 1)
+        data = download(f'{expected_base}/{name}', limit=64 * 1024 * 1024 + 1)
         if len(data) > 64 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != expected:
             raise ValueError('CLI download checksum/size mismatch')
-        (output / name).write_bytes(data); lines.append(f'{expected}  {name}\n')
+        archives[name] = data
+        lines.append(f'{expected}  {name}\n')
+    # Publish the pair only after both downloads have passed their pins.
+    output.mkdir(parents=True, exist_ok=False)
+    for name, data in archives.items():
+        (output / name).write_bytes(data)
     (output / 'checksums.txt').write_text(''.join(lines))
 
 
@@ -170,11 +245,12 @@ def fetch_sparkle(output):
         raise ValueError('Use a reviewed, immutable Sparkle release tar.xz URL')
     expected = env['SPARKLE_TOOLS_SHA256']
     if not re.fullmatch('[0-9a-f]{64}', expected): raise ValueError('Missing tool archive SHA256')
-    output = Path(output); output.mkdir(parents=True, exist_ok=False)
+    output = Path(output)
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
     with tempfile.TemporaryDirectory(prefix='modelplan-sparkle-', dir=env['RUNNER_TEMP']) as directory:
         archive = Path(directory) / 'tools.tar.xz'
-        with urlopen(url, timeout=60) as response:
-            data = response.read(128 * 1024 * 1024 + 1)
+        data = download(url, limit=128 * 1024 * 1024 + 1)
         if len(data) > 128 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != expected:
             raise ValueError('Sparkle tool archive checksum/size mismatch')
         archive.write_bytes(data)
@@ -182,7 +258,9 @@ def fetch_sparkle(output):
             members = [m for m in package.getmembers() if m.name.removeprefix('./') == 'bin/sign_update' and m.isfile()]
             if len(members) != 1 or members[0].size > 32 * 1024 * 1024:
                 raise ValueError('Expected one reviewed standalone sign_update tool')
-            tool = output / 'sign_update'; tool.write_bytes(package.extractfile(members[0]).read()); tool.chmod(0o700)
+            data = package.extractfile(members[0]).read()
+            output.mkdir(parents=True, exist_ok=False)
+            tool = output / 'sign_update'; tool.write_bytes(data); tool.chmod(0o700)
 
 
 def validate_candidate(app, source, bundle_id, team_id, *, feed=None):
@@ -351,11 +429,10 @@ def fetch_beta_history(output, *, bootstrap=False):
     """Only a confirmed 404 may initialize a feed, with explicit first-release opt-in."""
     feed = beta_feed_url(os.environ)
     try:
-        with urlopen(feed, timeout=60) as response:
-            previous = response.read(4 * 1024 * 1024 + 1)
-    except HTTPError as error:
+        previous = download(feed, limit=4 * 1024 * 1024 + 1)
+    except DownloadError as error:
         if error.code != 404 or not bootstrap:
-            raise ValueError('Cannot read beta history; only an explicit bootstrap permits HTTP 404') from None
+            raise
         previous = None
     if previous is not None and len(previous) > 4 * 1024 * 1024:
         raise ValueError('Beta feed exceeds size limit')
@@ -645,7 +722,7 @@ def main():
 
 if __name__ == '__main__':
     try: main()
-    except ConfigurationError as error:
+    except (ConfigurationError, DownloadError) as error:
         raise SystemExit(str(error)) from None
     except Exception as error:
         # Never include key-tool stdout, environment values or command arguments in errors.
