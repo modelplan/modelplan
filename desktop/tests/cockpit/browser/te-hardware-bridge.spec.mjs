@@ -5,10 +5,11 @@ import { appearance, capture, commands, pageId, sessionId, shell } from '../fixt
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { withEffortComparisons, withFiveEffortSessions } from '../te-comparison-fixture.mjs';
+import { teEdgeFixture, verifyQuotaComparison } from '../te-edge-fixture.mjs';
 
 const CONTEXT = [pageId, sessionId, '41', 'epoch-z'].join('/');
 
-async function load(page, query) {
+async function load(page, query, presentation = { theme: 'day' }) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.addInitScript(() => {
     window.posted = [];
@@ -18,13 +19,56 @@ async function load(page, query) {
   await page.waitForFunction(() => window.modelPlanCockpit);
   const send = commands();
   const receive = raw => page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), raw);
-  expect(await receive(send('load', { appearance: { ...appearance, theme: 'day' }, shell }))).toBe(true);
+  expect(await receive(send('load', { appearance: { ...appearance, ...presentation }, shell }))).toBe(true);
   const window_ = { visible: true, occluded: false, key: true };
   const input = (event, { head = {}, ...view } = {}) => send('hardware', { ...window_, ...head, input: { context: CONTEXT, viewRevision: 3, ...view, event } });
   return { send, receive, input, frames: () => page.evaluate(() => window.posted.filter(message => message.type === 'hardwareFrame')) };
 }
 const commit = (partId, pointerGen) => ({ kind: 'commit', partId, pointerGen });
 const lit = message => message.frame.lamps.filter(lamp => lamp.state === 'orange').map(lamp => lamp.partId);
+
+for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`#4136: released Quota comparison fits in ${finish}, ${locale}`, async ({ page }) => {
+      await page.clock.setFixedTime(Date.parse(NOW));
+      const { send, receive, input, frames } = await load(page, '&hardware=native', { locale, theme, reduceMotion: true });
+      expect(await receive(send('visibility', { visible: true, occluded: false, key: true }))).toBe(true);
+      expect(await receive(send('display', { data: teEdgeFixture('models-current-high', NOW) }))).toBe(true);
+      const drag = async (phase, tier) => {
+        const event = { kind: 'knobDrag', partId: 'knob', pointerGen: 1, mode: 'capCentre', phase, ...(tier ? { tier } : {}) };
+        expect(await receive(input(event))).toBe(true);
+      };
+      await drag('began');
+      await drag('changed', 'XH');
+      expect((await frames()).at(-1).frame.previewTier).toBe('XH');
+      await drag('changed', 'H');
+      await drag('ended');
+      const released = (await frames()).at(-1);
+      expect(lit(released)).toContain('key-page-quota-lamp');
+      expect(released.frame).toMatchObject({ currentTier: 'H', recommendedTier: 'M', previewTier: 'H' });
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      await page.evaluate(() => document.fonts.ready);
+      const verify = async () => {
+        const errors = await page.evaluate(verifyQuotaComparison);
+        for (const error of errors) console.log(finish, locale, error);
+        return errors;
+      };
+      expect(await verify()).toEqual([]);
+
+      const captions = page.locator('.te-lower .te-comparison > div > small');
+      await captions.nth(1).evaluate(node => { node.textContent = node.textContent.repeat(12); });
+      const clipped = await verify();
+      expect(clipped).toHaveLength(1);
+      expect(clipped[0]).toMatch(/^column 1 caption: .*outside column.*clipped by element/);
+
+      await captions.nth(1).evaluate(node => { node.textContent = node.title; });
+      await captions.nth(2).evaluate(node => { node.style.top = '61px'; });
+      const overlap = await verify();
+      expect(overlap).toHaveLength(1);
+      expect(overlap[0]).toMatch(/^column 2 caption: .*overlaps marker/);
+    });
+  }
+}
 
 test('#4136: Quota echoes the current preview through release and refresh until the native exit', async ({ page }) => {
   const data = withEffortComparisons(withFiveEffortSessions(FIXTURES.normal.skin.mut(acceptanceFixture().data)));

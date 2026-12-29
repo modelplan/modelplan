@@ -34,7 +34,7 @@ extension G1SettingsJourneys {
         let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest),
                                                allowOfficial: true)
-        let fixture = try knobFixture(root, name: name)
+        let fixture = try WireDecoder.decode(WireCockpitData.self, from: knobAsset(root, name: name))
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -55,7 +55,7 @@ extension G1SettingsJourneys {
     }
 
     // Both fixtures have five tiers. Usage starts at M and Quota at H with M recommended.
-    private func knobFixture(_ root: URL, name: String) throws -> WireCockpitData {
+    private func knobAsset(_ root: URL, name: String) throws -> Data {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -66,7 +66,7 @@ extension G1SettingsJourneys {
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
-        return try WireDecoder.decode(WireCockpitData.self, from: bytes)
+        return bytes
     }
 
     private func knobPictures(_ capture: HostedDesignCapture, bundle: VerifiedCockpitBundle,
@@ -120,6 +120,8 @@ extension G1SettingsJourneys {
     private func captureQuotaReturn(_ capture: HostedDesignCapture, mount: NativeDeckMount, window: NSWindow,
                                     web: WKWebView, knob: DeckPartView, suffix: String,
                                     locale: String) async throws -> [String: Any] {
+        let root = CommunityCockpitEntryTests.repoRoot()
+        let script = String(decoding: try knobAsset(root, name: "quota-comparison-verifier"), as: UTF8.self)
         let input = mount.input
         try await g1Wait("Quota with a recorded H and recommended M in \(suffix)", seconds: 30) {
             guard let frame = mount.lastFrame, input.canUse(knob), frame.currentTier == .h,
@@ -141,56 +143,15 @@ extension G1SettingsJourneys {
             mount.lastFrame?.currentTier == .h && mount.lastFrame?.previewTier == .h &&
                 input.knob.previewActive && !input.knob.dragging
         }
-        try await verifyQuotaComparison(web, locale: locale)
+        let result = try await web.evaluateJavaScript(script)
+        let errors = try XCTUnwrap(result as? [String])
+        XCTAssertTrue(errors.isEmpty, "\(suffix): \(errors)")
         let image = try await capture.capture(window, scenario: "deck-quota-return-\(suffix)",
                                               locale: locale, scale: 1)
         XCTAssertEqual(mount.lastFrame?.currentTier, .h)
         XCTAssertEqual(mount.lastFrame?.previewTier, .h)
         XCTAssertTrue(input.knob.previewActive, "The capture must finish inside the release window")
         return image
-    }
-
-    private func verifyQuotaComparison(_ web: WKWebView, locale: String) async throws {
-        let script = #"""
-        (() => {
-          const zh = document.documentElement.lang.startsWith('zh');
-          const lower = document.querySelector('.te-lower');
-          const head = lower.querySelector('.te-compare-head');
-          const columns = [...lower.querySelectorAll('.te-comparison > div')];
-          const dot = document.querySelector('[data-role=te-dot] svg.preview');
-          const errors = [];
-          const rect = node => node.getBoundingClientRect();
-          const fits = node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth;
-          if (!head || head.querySelector('.te-badge')?.textContent !== (zh ? '预演 H' : 'Preview H') ||
-              ![...head.children].every(fits)) errors.push('comparison heading');
-          if (columns.length !== 3) errors.push('comparison columns');
-          columns.forEach((column, index) => {
-            const value = column.querySelector('[data-role=comparison-value]');
-            const marker = column.querySelector('[data-role=comparison-now]');
-            const caption = column.querySelector('small');
-            const needle = column.querySelector('.te-bar .needle');
-            if (value?.textContent !== ['±0%', '×1.0', '×1.0'][index] ||
-                marker?.textContent !== (zh ? '当前 H' : 'now H') || !needle?.classList.contains('lit')) {
-              errors.push('value or current marker ' + index);
-              return;
-            }
-            const rows = [column.querySelector('span'), value, column.querySelector('.te-bar'), marker, caption];
-            if (!rows.every(fits) || rows.some((row, i) => i && rect(rows[i - 1]).bottom > rect(row).top) ||
-                rect(caption).bottom > rect(lower).bottom || rect(caption).right > rect(lower).right ||
-                rect(marker).left < rect(column).left || rect(marker).right > rect(column).right) {
-              errors.push('clipped or overlapping column ' + index);
-            }
-          });
-          const labels = dot?.querySelectorAll('text[y="13"]');
-          if (dot?.querySelectorAll('.cur').length !== 1 || labels?.length !== 2 ||
-              labels[0].textContent !== (zh ? '预演' : 'Try') || labels[1].textContent !== (zh ? '当前 H' : 'now H') ||
-              rect(labels[0]).right >= rect(labels[1]).left) errors.push('small display');
-          return errors;
-        })()
-        """#
-        let result = try await web.evaluateJavaScript(script)
-        let errors = try XCTUnwrap(result as? [String])
-        XCTAssertTrue(errors.isEmpty, "\(locale): \(errors)")
     }
 
     private func captureKnob(_ capture: HostedDesignCapture, mount: NativeDeckMount, window: NSWindow,
