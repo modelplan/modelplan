@@ -161,7 +161,9 @@ import XCTest
             XCTAssertGreaterThan(try pixel(view, bloom).greenComponent, bare + 0.02,
                                  "unread glows on the cap, dark=\(dark)")
             view.setTEWidgetDeckOpen(true)
-            XCTAssertLessThan(try pixel(view, lamp).greenComponent, 0.6, "the open Deck stays orange, dark=\(dark)")
+            // The hot core is almost white in both colours; the light round it carries the colour.
+            let glow = try pixel(view, bloom)
+            XCTAssertGreaterThan(glow.redComponent, glow.greenComponent + 0.08, "the open Deck stays orange, dark=\(dark)")
         }
     }
 
