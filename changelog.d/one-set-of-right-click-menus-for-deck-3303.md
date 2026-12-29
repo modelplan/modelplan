@@ -1,1 +1,1 @@
-The Deck, Quota Bar and menu bar icon now share one set of right-click commands. Drag the Deck to move it and use Put back under the menu bar to return it. Change size or hide the Quota Bar from its own menu.
+The Deck, Quota Bar and menu bar icon have new right-click menus. Drag the Deck to move it; to return it, right-click it and choose Put back under the menu bar. Change the size of the Quota Bar or hide it from its own right-click menu.

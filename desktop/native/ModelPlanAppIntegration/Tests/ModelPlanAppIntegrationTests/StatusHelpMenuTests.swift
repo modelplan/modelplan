@@ -3,6 +3,7 @@ import AppKit
 import XCTest
 import ModelPlanSettings
 import ModelPlanEngineClient
+import ModelPlanInstruments
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
@@ -119,6 +120,60 @@ import ModelPlanEngineClient
         XCTAssertFalse(drag.backgroundCanDrag(local: CGPoint(x: tile.midX, y: tile.midY)))
         XCTAssertFalse(drag.backgroundCanDrag(local: CGPoint(x: layout.topKey.midX, y: layout.topKey.midY)))
         XCTAssertFalse(drag.backgroundCanDrag(local: CGPoint(x: -1, y: gap.y)))
+    }
+
+    func testHelpMapBesideTheMenuBarWithTheQuotaBarShown() async throws {
+        try await Self.checkMenuBarCaptions(output: nil)
+    }
+
+    static func checkMenuBarCaptions(output: URL?) async throws {
+        _ = NSApplication.shared
+        for (locale, suffix, caption) in [
+            ("en", "en", "Right-click the menu bar icon to show or hide the Quota Bar."),
+            ("zh-CN", "zh", "右键点菜单栏图标，可显示或隐藏额度条。")
+        ] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: [locale])
+            _ = try await store.update { $0.showDock = true; $0.dockEdge = .left }
+            let app = EngineRowsEntry.make(
+                configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+                    applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+                settingsStore: store, createsNativePanels: true, cockpitEntryEnabled: false, activateSettings: {})
+            await app.prepare()
+            app.installStatusItem()
+            app.allowDockPresentation()
+            app.renderMenu()
+            do {
+                let dock = app.composition.dock
+                try await g1Wait("the expanded Quota Bar and the status icon") {
+                    dock.currentDockHelpSurface?.visible == true &&
+                    app.statusButtonForTesting?.window?.occlusionState.contains(.visible) == true
+                }
+                let status = try XCTUnwrap(app.liveStatusMenu)
+                XCTAssertEqual(status.item(withTitle: locale == "en" ? "Show Quota Bar" : "显示额度条")?.state, .on)
+                let menu = dock.menu()
+                let help = try XCTUnwrap(menu.item(withTitle: locale == "en" ? "Help…" : "帮助…"))
+                XCTAssertTrue(help.isEnabled)
+                menu.performActionForItem(at: menu.index(of: help))
+                try await g1Wait("the requested Help map") { dock.helpMapHold }
+                let panel = try XCTUnwrap(NSApp.windows.first { $0 is HelpOverlayPanel && $0.isVisible })
+                let layer = try XCTUnwrap(panel.contentView as? HelpUILayerView)
+                let label = try XCTUnwrap(layer.presentation?.mapLabels.first { $0.anchorID == "status.menu" })
+                XCTAssertEqual(label.text, caption)
+                if let output {
+                    try await g1Wait("the Help overlay to be visible") { panel.occlusionState.contains(.visible) }
+                    let image = try await captureSingleWindow(panel, scale: 1)
+                    try DesignCapture3051.writePNG(image, to: output.appendingPathComponent("help-map-menu-bar-\(suffix).png"))
+                }
+            } catch {
+                app.removeStatusItem()
+                await app.prepareForTermination()
+                throw error
+            }
+            app.removeStatusItem()
+            await app.prepareForTermination()
+        }
     }
 
     /// G3-12 (owner: Help missing or inactive). Help is chosen from the menu bar while the

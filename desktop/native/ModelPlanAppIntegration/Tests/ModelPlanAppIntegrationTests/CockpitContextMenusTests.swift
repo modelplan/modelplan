@@ -12,8 +12,7 @@ import ModelPlanDock
     override func setUp() { super.setUp(); _ = NSApplication.shared }
     private func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "—" : $0.title } }
 
-    func testCockpitMenuItemsFollowTheAppLanguage() throws {
-        let rows: [(SurfaceMenu, [String], [String])] = [
+    private static let rows: [(SurfaceMenu, [String], [String])] = [
             (.dockIcon(deckOpen: false), [], []),
             (.dockIcon(deckOpen: true), ["Close Deck"], ["收起大面板"]),
             (.application, ["About ModelPlan", "Settings…", "Close", "—", "Quit ModelPlan"],
@@ -30,8 +29,10 @@ import ModelPlanDock
             (.status(hasUpdate: true),
              ["New Version 1.0 Available…", "—", "Open Deck", "Open Glance", "Show Quota Bar", "—", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan"],
              ["新版本 1.0 可安装…", "—", "打开完整面板", "打开速览", "显示额度条", "—", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "—", "退出 ModelPlan"])
-        ]
-        for (surface, english, chinese) in rows {
+    ]
+
+    func testCockpitMenuItemsFollowTheAppLanguage() throws {
+        for (surface, english, chinese) in Self.rows {
             for (language, expected) in [(SettingsLanguage.english, english), (.chinese, chinese)] {
                 let component = DockSliverMenu(labels: [:], handlers: [:])
                 let update = DockMenuPresentationItem(title: expected.first)
@@ -47,6 +48,43 @@ import ModelPlanDock
                 XCTAssertTrue(component.menu.items.allSatisfy { $0.keyEquivalent.isEmpty })
             }
         }
+    }
+
+    /// Check the same live rows that go into the review files, including disabled commands.
+    static func checkedRows(_ menu: NSMenu, surface: SurfaceMenu, language: SettingsLanguage,
+                            disabled: Set<SurfaceMenu.Key> = [], tick: SurfaceMenu.Key? = nil) throws -> String {
+        let chinese = language == .chinese
+        let ordinary = surface.keys.filter { $0 != .recovery && $0 != .refresh }
+        let table = try XCTUnwrap(rows.first { $0.0.keys == ordinary })
+        var expected = chinese ? table.2 : table.1
+        if case .status(_, let recovery?) = surface {
+            expected = [recovery.value(language), chinese ? "刷新" : "Refresh", "—"] + expected
+        }
+        XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, expected)
+        for (key, item) in zip(surface.keys, menu.items) where key != .separator {
+            XCTAssertEqual(item.isEnabled, !disabled.contains(key), item.title)
+            XCTAssertEqual(item.state, key == tick ? .on : .off, item.title)
+            if disabled.contains(key) { XCTAssertNil(item.action, item.title) }
+            if key == .size && !disabled.contains(key) {
+                let sizes = try XCTUnwrap(item.submenu).items
+                XCTAssertEqual(sizes.map(\.title), chinese ? ["小", "中", "大"] : ["Small", "Medium", "Large"])
+                XCTAssertEqual(sizes.map(\.state), [.off, .on, .off])
+                XCTAssertTrue(sizes.allSatisfy { $0.isEnabled })
+            } else {
+                XCTAssertNil(item.submenu, item.title)
+            }
+        }
+        return text(menu)
+    }
+
+    private static func text(_ menu: NSMenu, indent: String = "") -> String {
+        menu.items.map { item in
+            if item.isSeparatorItem { return indent + "—\n" }
+            let tick = item.state == .on ? "✓" : " "
+            let state = item.isEnabled ? "enabled" : "disabled"
+            let children = item.submenu.map { text($0, indent: indent + "  ") } ?? ""
+            return "\(indent)\(tick) [\(state)] \(item.title)\n" + children
+        }.joined()
     }
 
     func testSizeMenuItemsCarryStableAccessibilityIdentifiers() throws {
@@ -71,6 +109,9 @@ import ModelPlanDock
         value.performActionForItem(at: 2)
         value.performActionForItem(at: 5)
         let sizes = try XCTUnwrap(value.items[0].submenu)
+        let recorded = try Self.checkedRows(value, surface: .widget, language: .english, disabled: [.autoCollapse])
+        XCTAssertTrue(recorded.contains("  ✓ [enabled] Medium\n"))
+        XCTAssertTrue(recorded.contains("  [disabled] Auto-collapse\n"))
         XCTAssertEqual(sizes.items.filter { $0.state == .on }.count, 1)
         sizes.performActionForItem(at: 0)
         sizes.performActionForItem(at: 2)

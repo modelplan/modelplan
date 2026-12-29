@@ -252,7 +252,7 @@ struct DockStatusHelpDismissal {
         var anchors = surface.mapAnchors.map { DockRequestedHelpAnchor(id: $0.id, region: $0.region, rect: local($0.rect), visible: $0.visible, caption: $0.caption) }
         if let status = statusAnchor(), viewport.contains(status.frame) {
             mapStatusFrame = status.frame
-            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「显示额度条」。" : "Right-click the menu bar icon and choose Show Quota Bar."
+            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，可显示或隐藏额度条。" : "Right-click the menu bar icon to show or hide the Quota Bar."
             anchors.append(.init(id: "status.menu", region: .sliver, rect: local(status.frame), visible: true, caption: caption))
         } else { mapStatusFrame = nil }
         let blockers = (dock?.dockHelpMapBlockingRects(surface) ?? []).map(local)

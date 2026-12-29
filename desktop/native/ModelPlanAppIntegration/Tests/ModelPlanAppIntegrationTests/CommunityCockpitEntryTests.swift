@@ -294,7 +294,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
       XCTAssertTrue(window.frame.contains(anchor.frame))
     }
     #endif
-    @MainActor private func shellFixture() throws -> (CockpitConsoleOwner, VerifiedCockpitBundle, CockpitEngineContext, CGRect) {
+    @MainActor func shellFixture() throws -> (CockpitConsoleOwner, VerifiedCockpitBundle, CockpitEngineContext, CGRect) {
         guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true", let screen=NSScreen.main,
               screen.visibleFrame.height > 706, screen.visibleFrame.width > 700 else {
             throw XCTSkip("Requires the CI graphical session and a display large enough for the shell")
