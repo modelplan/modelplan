@@ -2083,6 +2083,14 @@ struct StatusNoticePresentation {
     }
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = placePerformers()
+        performers.markResult = { [weak self] open, effects in
+            guard let self, !effects.contains(.closeDeck), !effects.contains(.closeGlance),
+                  self.console?.isVisibleToUser != true else { return }
+            if let glance = self.teGlance as? TEGlanceWindow, glance.isVisible, glance.panel?.isVisible == true { return }
+            // A mark can only show Glance, raise the Deck, close, or do nothing. Never log the selected scope.
+            let effect = effects.isEmpty ? "none" : effects.contains(.raiseDeck(scope: nil)) ? "raiseDeck" : "showGlance"
+            DiagnosticsLog.shared.info("cockpit", "entry=markClick deck=\(open.deck) glance=\(open.glance) effects=\(effect)")
+        }
         performers.closeDeck = { [weak self] in
             self?.placeCue.cancel()
             self?.setDeckArrival?(nil)

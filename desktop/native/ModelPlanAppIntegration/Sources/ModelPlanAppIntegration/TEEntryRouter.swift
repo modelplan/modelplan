@@ -244,6 +244,8 @@ enum TESurfaceRule {
     }
     /// One closure per effect; `display` is the entry's display (nil when unknown), `point` the press point.
     struct Performers {
+        /// #4181: the exact state used for the mark decision, before any performer changes it.
+        var markResult: @MainActor (TEOpenSurfaces, [TEEntryEffect]) -> Void = { _, _ in }
         var showGlance: @MainActor (_ offersDeck: Bool, _ display: CGRect?) -> Void = { _, _ in }
         var closeGlance: @MainActor () -> Void = {}
         /// #3188: the Deck is asked for (or came up by itself). Told whether or not the Glance counts as open here: one
@@ -330,7 +332,10 @@ enum TESurfaceRule {
     func handle(_ entry: TEEntry, display: CGRect? = nil, point: CGPoint? = nil) -> [TEEntryEffect] {
         if entry.isToggle {
             let at = now()
-            if isRepeat(entry, display: display, at: at) { return [] }
+            if isRepeat(entry, display: display, at: at) {
+                if entry == .markClick { performers.markResult(surfaces(display: display), []) }
+                return []
+            }
             lastToggle = (entry, display, at)
         }
         if running { queued.append((entry, display, point)); return [] }
@@ -355,7 +360,8 @@ enum TESurfaceRule {
     }
 
     private func run(_ entry: TEEntry, display: CGRect?, point: CGPoint?) -> [TEEntryEffect] {
-        let effects = available(TESurfaceRule.effects(entry, open: surfaces(display: display)))
+        let open = surfaces(display: display)
+        let effects = available(TESurfaceRule.effects(entry, open: open))
         // The intent first, so a re-entrant entry (queued above) sees where this one is going.
         for effect in effects {
             switch effect {
@@ -380,6 +386,7 @@ enum TESurfaceRule {
             case .closeDeck: performers.closeDeck()
             }
         }
+        if entry == .markClick { performers.markResult(open, effects) }
         return effects
     }
 }
