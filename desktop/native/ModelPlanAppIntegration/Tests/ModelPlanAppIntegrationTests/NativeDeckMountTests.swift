@@ -80,7 +80,6 @@ import ModelPlanSettings
 import ModelPlanShellInterface
 
 extension NativeDeckMountTests {
-    #if MODELPLAN_TEST_ONLY_SPI
     private func deckBundle(at root: URL) throws -> VerifiedCockpitBundle {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let html = Data("<!doctype html><title>deck</title>".utf8)
@@ -112,7 +111,9 @@ extension NativeDeckMountTests {
             owner.appearance = .init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: skin)
             let coordinator = EngineCockpitCoordinator { context in
                 let page = owner.makePage(context: context, verified: bundle)
+                #if MODELPLAN_TEST_ONLY_SPI
                 page.verificationIgnoreDesktopOcclusion = true
+                #endif
                 return page
             }
             let client = RouteClient()
@@ -134,6 +135,7 @@ extension NativeDeckMountTests {
         }
     }
 
+    #if MODELPLAN_TEST_ONLY_SPI
     func testReleaseDuringCloseCannotCommitAndReversalStartsClean() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
