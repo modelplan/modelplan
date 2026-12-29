@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { nameHTML } from '../label.js';
+import { leadName, leadRow, nameHTML } from '../label.js';
 import { cardFacts } from '../../../calendar-data.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
@@ -315,7 +315,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
     ` data-unpaged="${html(events.announcedShort(''))}" data-brief="${html(events.announcedBrief)}"` : '');
   const eventHTML = event && eventText ? `<i class="te-tape-event-mark" data-mark="${tapeEventMark(event.kind)}" aria-hidden="true"></i>${
     pace ? `<small data-role="pace-lead">${html(pace)}</small>` : ''}${
-    selected ? '' : `<button type="button" class="te-tape-event-name" data-act="tape-member" data-member="${html(event.row.id)}" title="${html(eventName)}">${html(eventName)}</button> `
+    selected ? '' : `${leadName(nameHTML(eventName!, 'span', 'te-tape-event-name'), true)} `
   }<span${compact ? `${event.kind === 'forecast' ? ' data-role="deck-run-out"' : ''} data-compact="${html(lead(compact))}"${tight ? ` data-tight="${html(lead(tight))}"` : ''} title="${html(eventText)}"` : ''}${announced} data-estimate="${isTapeEstimate(event)}">${html(eventText)}</span>` : '';
   const previewAt = c.tapeOffset ? new Date(now + plateOffset(c)) : null;
   // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
@@ -334,7 +334,9 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // #2708: names that do not fit the line give way to their number (fitQuotaConclusion); the title keeps them.
   const headingHTML = named && heading === noticeHeading ?
     `<span data-compact="${html(events.expiredCount(old.length))}" title="${html(heading)}">${html(heading)}</span>` : html(heading);
-  const factHTML = previewAt ? stampHTML + (eventHTML ? ' · ' + eventHTML : '') : eventHTML || headingHTML;
+  // The event mark separates the plate from the linked name. Keep the space for the chevron on the preview line.
+  const separator = selected ? ' · ' : ' ';
+  const factHTML = previewAt ? stampHTML + (eventHTML ? separator + eventHTML : '') : eventHTML || headingHTML;
   const more = note ? `<span class="te-tape-note">${html(note)}</span>` : !previewAt && !event && noticeDetail ? `<span>${html(noticeDetail)}</span>` : '';
   const lineHTML = factHTML + (more ? `<small class="te-conclusion-more"> · ${more}</small>` : '');
   const shape = note || previewAt ? '' : event?.kind === 'forecast' ? ' te-run-out-conclusion' : more ? ' te-notice-conclusion' : '';
@@ -342,7 +344,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
       ${previewAt ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
-  return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}">${lineHTML}</h2>${navigation}` +
+  const link = !selected && event && eventText ? leadRow('conclusion', event.row.id) + ' data-act="tape-member"' : '';
+  return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}"${link}>${lineHTML}</h2>${navigation}` +
     (c.model ? tapeHTML(c.model.data, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }
 
@@ -431,18 +434,20 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
     const statusHTML = !selected && compact ?
       `<small class="te-name" title="${html(status)}" data-compact="${html(compact)}"${fallback}>${html(status)}</small>` : nameHTML(status, 'small');
     const summary = `<strong>${rowBrand(c, row)}<span>
-        ${nameHTML(name, 'span', 'te-reading-name')}
+        ${leadName(nameHTML(name, 'span', 'te-reading-name'), !selected && !row.consent)}
         ${statusHTML}</span></strong>`;
     const readingClass = 'te-reading' + (row.stale ? ' stale' : '');
     if (selected && lostReading(row)) return `<div class="te-reading" role="row">${summary}</div>`;
     if (selected && !row.consent) {
       if (!usage) return `<div class="${readingClass} te-window-list" role="rowgroup">
         <div role="row">${summary}</div>${row.windows.map(window => windowRow(c, window, row, now)).join('')}</div>`;
-      const windows = singleWindows(c, row, now, reserve);
       const usageRows = usage.detailRows(row);
+      const all = singleWindows(c, row, now, reserve), scrolls = all.length + usageRows.length > 4;
+      // A list that scrolls is walked by keyboard, so each reading in it can take the focus.
+      const windows = scrolls ? all.map((window, index) => window.replace('role="row"', `role="row" data-reading-row="window:${index}" tabindex="-1"`)) : all;
       return `<div class="te-home-single te-home-window-scroll${row.stale ? ' stale' : ''}" role="rowgroup"
         data-role="quota-home-window-scroll" data-scope="${html(row.id)}" aria-label="${html(teHomeQuotaWords[c.appearance.locale].windows)}"
-        ${windows.length + usageRows.length > 4 ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
+        ${scrolls ? ' tabindex="0"' : ''}>${windows.join('')}${usageRows.join('')}</div>`;
     }
     const api = row.account?.kind === 'api' && !!row.account.credits;
     const payg = api ? [paygValue(moneyText(row.account?.credits ?? null, c.appearance.locale), c.text('walletBalance')),
@@ -463,7 +468,7 @@ export function quotaRowsHTML(c: TE, selected: QuotaRow | undefined, visible: re
       const shown = planSlot(row, window, index);
       return shown === window && window === extra && window && !planWide(window) ? undefined : shown;
     });
-    const key = selected ? '' : ` data-lcd-key="${index}"`;
+    const key = selected ? '' : ` data-lcd-key="${index}"${row.consent ? '' : leadRow(row.id, row.id)}`;
     return `<div role="row" class="${readingClass}${usage ? ' te-quota-home-row' : ''}"${key}>${key ? '<i class="te-home-tick" data-role="quota-home-tick" aria-hidden="true"></i>' : ''}${summary}
         ${row.consent ? `<button type="button" class="te-consent-link"
           data-act="consent-review:${html(row.row.id)}">${c.text('consentHint')}

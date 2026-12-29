@@ -8,7 +8,8 @@
   // What the page itself, HTML or the pointer's shape presents as clickable. An element needs no data-act to be found.
   const markup = 'button, a[href], input, select, textarea, summary, label, [role=button], [role=link], [role=tab], [role=switch], ' +
     '[role=checkbox], [role=menuitem], [onclick], [data-act], [data-lcd-key], [data-role=quota-tape]:not([data-read-only])';
-  const clickable = element => !element.disabled && element.getAttribute('aria-disabled') !== 'true' &&
+  // A spoken name activates its enclosing row, which already owns the pointer target.
+  const clickable = element => !element.hasAttribute('data-lead-action') && !element.disabled && element.getAttribute('aria-disabled') !== 'true' &&
     (element.matches(markup) || getComputedStyle(element).cursor === 'pointer' &&
       getComputedStyle(element.parentElement).cursor !== 'pointer');
   const owner = element => { while (element && !clickable(element)) element = element.parentElement; return element; };

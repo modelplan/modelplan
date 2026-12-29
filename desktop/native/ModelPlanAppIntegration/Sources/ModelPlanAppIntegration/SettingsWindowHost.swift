@@ -260,7 +260,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     }
 
     public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic,
-                        teSubscriptionsAllowed: Bool = true, subscriptionFocus: String? = nil) async {
+                        teSubscriptionsAllowed: Bool = false, subscriptionFocus: String? = nil) async {
         request &+= 1
         let current = request
         guard canPresent() else { return }
@@ -321,6 +321,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                     self.application.update(environment: self.environment())
                 }
                 framePreview?.onDiagnosticsShown = { [weak self] in self?.onDiagnosticsShown?() }
+                framePreview?.checkForUpdates = checkTEUpdates
                 framePreview?.onManageSubscriptions = { [weak self] focus in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }

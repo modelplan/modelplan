@@ -25,6 +25,9 @@ import ModelPlanTEWindowLayout
     private var displayObserver: NSObjectProtocol?
     /// Kept for the window's life: the consent view's rows hold this pane's alias fields.
     private var subscriptionsPane: SettingsSubscriptionsPane?
+    var management: TEManagedSubscriptions?
+    var checkForUpdates: (() -> Void)?
+    private var selectedPage: String?
     private var cockpitPlugins: CockpitPluginSettingsModel?
     /// The hosted views' faces, one per finish.
     private var hostedLook: TEHostedLook?
@@ -84,6 +87,7 @@ import ModelPlanTEWindowLayout
     init(editor: SettingsEditor, presence: PulseDockPresence, consentEntry: ScopeConsentEntry? = nil,
          cockpitPlugins: CockpitPluginSettingsModel? = nil,
          replacing previousFrame: CGRect? = nil,
+         windowForChecks: NSWindow? = nil,
          measureCache: @escaping @Sendable () -> Int64? = { EngineAppCache.currentAppSize() }) throws {
         guard let url = TEWindowLayoutResource.url,
               let surface = try TELayout.decode(Data(contentsOf: url)).surfaces.first(where: { $0.id == "settings" }) else {
@@ -91,7 +95,12 @@ import ModelPlanTEWindowLayout
         }
         let english = (editor.snapshot?.preferences ?? SettingsPreferences()).language == .english
         let frame = TEWindowFrame(surface: surface, finish: Self.finish(editor), navigationTitles: Self.names(english: english))
-        window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
+        if let windowForChecks {
+            frame.install(in: windowForChecks, title: english ? "Settings" : "设置")
+            window = windowForChecks
+        } else {
+            window = frame.makeWindow(title: english ? "Settings" : "设置", above: CockpitWindowController.widgetLevel)
+        }
         titleHeight = surface.parts.first { $0.id == "titlebar" }?.rect.h ?? 0
         self.frame = frame
         self.surface = surface
@@ -152,11 +161,14 @@ import ModelPlanTEWindowLayout
         next.onSelectSection = { [weak self] id in self?.select(id) }
         next.selectSection(selected)
         next.setBodyHeight(bodyHeight, reduceMotion: true)
+        selectedPage = nil
         select(selected)
     }
 
     /// P2-40 builds the pages one by one; a section without a page yet stays empty.
     func select(_ id: String) {
+        guard selectedPage != id else { return }
+        selectedPage = id
         window.title = Self.names(english: english)[id] ?? window.title
         frame.layoutSubtreeIfNeeded()
         section = nil
@@ -181,7 +193,10 @@ import ModelPlanTEWindowLayout
         case "section-subs":
             page = TESubscriptionsSection(editor: editor, finish: frame.finish, consent: consentEntry?.controller,
                                           content: subscriptionsContent(),
-                                          manage: { [weak self] focus in self?.onManageSubscriptions?(focus) })
+                                          manage: { [weak self] focus in
+                                              if let focus { self?.reveal(focus) }
+                                              else { self?.subscriptionsPane?.toggleAvailableTools() }
+                                          })
         case "section-models":
             page = TEModelsSection(editor: editor, finish: frame.finish)
         case "section-diag":
@@ -231,6 +246,12 @@ import ModelPlanTEWindowLayout
         guard let consentEntry else { return nil }
         let pane = subscriptionsPane ?? SettingsSubscriptionsPane(editor: editor, entry: consentEntry)
         subscriptionsPane = pane
+        if management == nil {
+            let manager = TEManagedSubscriptions(entry: consentEntry, editor: editor, focus: nil)
+            management = manager
+        }
+        management?.checkForUpdates = checkForUpdates
+        management?.attachToSettings()
         _ = dressed(pane)
         if let cockpitPlugins { pane.attachCockpitPlugins(cockpitPlugins) }
         pane.refresh()
@@ -252,8 +273,12 @@ import ModelPlanTEWindowLayout
 
     /// A link to one tool or list on the Subscriptions page.
     func reveal(_ key: String) {
+        guard selectedPage == "section-subs" else { return }
         frame.layoutSubtreeIfNeeded()
         subscriptionsPane?.reveal(key)
+        section?.page.invalidateRowSizes()
+        section?.page.layoutSubtreeIfNeeded()
+        frame.layoutSubtreeIfNeeded()
     }
 
     /// The plugin choices changed, or the app attached its plugin store after the window was built.
@@ -275,6 +300,7 @@ import ModelPlanTEWindowLayout
     }
 
     func show(paneID: String? = nil) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
         if let paneID, let key = Self.section(for: paneID) {
             frame.selectSection(key)
             select(key)

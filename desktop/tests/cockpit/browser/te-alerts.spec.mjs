@@ -49,7 +49,104 @@ async function openReminders(page, data) {
 const reminderKey = page => page.locator('[data-role=te-alert]');
 const acks = page => page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck'));
 
-test('TE reminders open in the lower screen and only the second Alerts press acknowledges the current quota cycle', async ({ page }) => {
+for (const locale of ['en', 'zh-CN']) {
+  test(`#3295 an alert leads to the subscription and returns to its row in ${locale}`, async ({ page }, info) => {
+    const receive = await openReminders(page, reminderFixture());
+    const theme = locale === 'en' ? 'day' : 'night';
+    expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+    const key = reminderKey(page), alert = page.locator('[data-unread-id="' + weeklyID + '"]');
+    const title = page.locator('.te-screen-title b'), overview = await title.innerText();
+    await key.press('Enter');
+    await expect(alert).toContainText('Codex');
+    await expect(alert.locator('.te-lead-mark')).toBeVisible();
+    await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+    await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled',
+      path: info.outputPath(locale === 'en' ? 'alerts-open-silver-en-US.png' : 'alerts-open-black-zh-CN.png') });
+    await alert.hover();
+    await page.mouse.down();
+    await expect(alert).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.17)');
+    expect(await acks(page)).toHaveLength(0);
+    await page.mouse.up();
+    await expect(title).toContainText('Codex');
+    await expect(key).toHaveAttribute('aria-pressed', 'false');
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+    await expect(page.locator('[data-back]')).toHaveAccessibleName(locale === 'en' ? 'Back to Alerts' : '返回 提醒');
+    await page.locator('[data-back]').click();
+    await expect(title).toHaveText(overview);
+    await expect(alert).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(alert).toBeFocused();
+    await expect(key).toHaveAttribute('aria-pressed', 'true');
+    await alert.getByRole('link', { name: /Codex/ }).press('Enter');
+    await expect(title).toContainText('Codex');
+  });
+}
+
+test('#3295 a reminder leads to Quota from every page and goes back to the page it stood over', async ({ page }) => {
+  await openReminders(page, reminderFixture());
+  const keys = page.locator('[data-role=te-page-key]'), alert = page.locator('[data-unread-id="' + weeklyID + '"]');
+  for (const from of [1, 2, 3]) {
+    await keys.nth(from).press('Enter');
+    await expect(keys.nth(from)).toHaveAttribute('aria-pressed', 'true');
+    await reminderKey(page).press('Enter');
+    await expect(alert.getByRole('link')).toHaveAccessibleName('Codex · Quota');
+    await alert.click();
+    await expect(keys.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.te-screen-title b')).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(alert).toBeFocused();
+    await expect(keys.nth(from)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+  }
+});
+
+for (const route of ['Esc', 'Back']) {
+  test(`#3295 Alerts keeps its opening IDs after ${route}`, async ({ page }) => {
+    const data = reminderFixture();
+    const receive = await openReminders(page, data);
+    const key = reminderKey(page);
+    await key.press('Enter');
+    const [row] = data.projection.rows, [account] = row.accounts;
+    const daily = { ...account.windows[0], id: 'daily', role: 'daily', durationSeconds: 86_400 };
+    account.windows.push(daily);
+    data.projection.unread.records.push(unreadRecord(row, account, daily, dailyID));
+    expect(await receive('display', { data })).toBe(true);
+    const first = page.locator(`[data-unread-id="${weeklyID}"]`);
+    await expect(page.locator(`[data-unread-id="${dailyID}"]`)).toBeVisible();
+    await first.click();
+    if (route === 'Esc') await page.keyboard.press('Escape');
+    else await page.locator('[data-back]').click();
+    await expect(first).toBeFocused();
+    await key.press('Enter');
+    await expect(key).toHaveAttribute('aria-pressed', 'false');
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID], [weeklyID]]);
+  });
+}
+
+test('#3295 a row acknowledges just its own reminder even with a second cycle and an update listed', async ({ page }) => {
+  const data = reminderFixture();
+  const [row] = data.projection.rows, [account] = row.accounts;
+  const daily = { ...account.windows[0], id: 'daily', role: 'daily', durationSeconds: 86_400 };
+  account.windows.push(daily);
+  data.projection.unread.records.push(unreadRecord(row, account, daily, dailyID));
+  const receive = await openReminders(page, data);
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
+  const key = reminderKey(page);
+  await key.press('Enter');
+  await expect(key).toHaveAttribute('data-unread', '3');
+  await page.locator('[data-unread-id="' + weeklyID + '"]').click();
+  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+  expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate'))).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('End');
+  await expect(page.locator('[data-unread-id="' + dailyID + '"]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID], [dailyID]]);
+});
+
+test('TE reminders acknowledge only the opening quota cycles on the second Alerts press', async ({ page }) => {
   const data = reminderFixture();
   const receive = await openReminders(page, data);
   const [account] = data.projection.rows[0].accounts;
@@ -283,7 +380,7 @@ test('ghglm-1709-6: acknowledging survives reopening and reload until the consen
   expect(await key.evaluate(node => getComputedStyle(node, '::after').content)).toBe('none');
   await key.press('Enter');
   await expect(lamp).toHaveCSS('background-color', 'rgb(223, 96, 76)');
-  await key.press('Enter');
+  await page.locator('[data-unread-id]').click();
   expect((await acks(page)).map(message => message.ids)).toEqual([[record.id]]);
   data.projection.unread.records = [];
   expect(await receive('display', { data })).toBe(true);
@@ -307,7 +404,7 @@ test('ghglm-1709-6: acknowledging survives reopening and reload until the consen
     await expect(key).toHaveAttribute('data-unread', '1');
     await expect(lamp).toHaveCSS('background-color', 'rgb(240, 240, 236)');
     await key.press('Enter');
-    await key.press('Enter');
+    await page.locator('[data-unread-id]').click();
     expect((await acks(page)).at(-1).ids).toEqual([context.viewRevision.repeat(32)]);
     data.projection.unread.records = [];
     expect(await receive('display', { ...context, data })).toBe(true);
