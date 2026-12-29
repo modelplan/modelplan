@@ -7,6 +7,7 @@ enough of codesign, security, ditto, notarytool, stapler and spctl to check orde
 import base64
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -387,6 +388,14 @@ class Keychain(unittest.TestCase):
     def test_intermediate_certificate_must_match_its_pin(self):
         with self.assertRaises(devid.StageError):
             devid.setup_keychain(trusted_env(), self.root, FakeMac(), fetch_ca=lambda: b'not the Apple intermediate')
+
+    def test_intermediate_download_retries_a_timeout_before_checking_the_pin(self):
+        with patch('time.sleep'), patch.object(devid, 'urlopen', side_effect=[
+                TimeoutError(), BytesIO(b'wrong intermediate')]) as open_url:
+            with self.assertRaisesRegex(devid.StageError, 'does not match its pin'):
+                devid.setup_keychain(trusted_env(), self.root, FakeMac())
+        self.assertEqual(open_url.call_count, 2)
+        self.assertFalse((self.root / devid.STATE).exists())
 
     def test_cleanup_restores_search_list_and_deletes_keychain(self):
         mac = FakeMac()
