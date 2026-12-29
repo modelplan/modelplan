@@ -19,6 +19,10 @@ test('the answer to Retry stands on the row, escaped, beside the button', () => 
 });
 
 test('a signed-out row keeps the sign-in line and shows the answer under it', () => {
+  const signedOut = { ...tool, status: 'signed-out', reason: 'not_signed_in', reasonLabel: 'Not signed in',
+    reasonStep: 'Not signed in to Kiro. ModelPlan reads it after you sign in.', notice: 'Retries at 14:06' };
+  assert.match(body(signedOut), /<small>Not signed in<\/small><small role="status">Retries at 14:06<\/small>/);
+  assert.doesNotMatch(body(signedOut), /Sign in from Terminal first/);
   assert.match(body({ ...tool, status: 'signed-out', reason: 'not_signed_in', notice: 'Retries at 14:06' }),
     /<small>Sign in from Terminal first<\/small><small role="status">Retries at 14:06<\/small>/);
   assert.doesNotMatch(body({ ...tool, notice: 'Retries at 14:06' }), /Sign in from Terminal first/);

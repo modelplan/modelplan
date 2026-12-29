@@ -9,6 +9,7 @@ import ModelPlanWire
     private struct Row {
         let id: String, tool: String, dismissalKey: String, name: String, plan: String, status: String, location: String
         let last: String, age: String, reason: String, reasonLabel: String, activeRoute: String?, localLocation: String?
+        let reasonStep: String?, reasonClass: String?
         let metered: Bool, quotaConsent: String?
         let attached: Bool, detected: Bool, dismissed: Bool, hidden: Bool, canChangeVisibility: Bool, isDeclared: Bool, keyRefused: Bool
         let routes: [String], actions: [String], routeFacts: [String]
@@ -29,6 +30,8 @@ import ModelPlanWire
                 "last": last, "age": age, "reason": reason, "reasonLabel": reasonLabel, "metered": metered,
                 "attached": attached, "dismissed": dismissed, "routes": routes, "actions": actions]
             if !isDeclared { result["tool"] = tool }
+            if let reasonStep { result["reasonStep"] = reasonStep }
+            if let reasonClass { result["reasonClass"] = reasonClass }
             if !routeFacts.isEmpty { result["routeFacts"] = routeFacts }
             if let activeRoute { result["activeRoute"] = activeRoute }
             if let localLocation { result["localLocation"] = localLocation }
@@ -166,7 +169,8 @@ import ModelPlanWire
             let account = editor.context.subscriptions.first { $0.id == row.id }?.name.value(language)
             let location = row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
             let storage = row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
-            let refused = row.keyRefused ? ReaderCauseTable.entry(code: "saved_key_refused", tool: row.tool)?.reason.value(language) : nil
+            // A second route can still supply a reading while the saved key needs replacing.
+            let refused = row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
             let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
             var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, refused, row.reasonLabel, lastRead, history]
@@ -363,7 +367,7 @@ import ModelPlanWire
                 // An open consent comes before how the last read went. It stays "waiting" while no grant can be sent.
                 else if firstRun, tool?.block != .unsupportedLogin, let quotaConsent, quotaConsent != "allowed", quotaConsent != "none" { status = "waiting" }
                 // A paused row keeps its "failed" state, and with it "Try again" (#3001), whatever its last try said.
-                else if AlertSentence.notOpen(cause, tool: toolID) { status = "not-open" }
+                else if ReaderCause.notOpen(cause, tool: toolID) { status = "not-open" }
                 else if tool?.block == .unsupportedLogin || found?.source == .unavailable || found?.source == .readerDisabled ||
                             (!cause.isEmpty && found?.source == .stale) { status = "failed" }
                 else if reading { status = "reading" }
@@ -394,7 +398,8 @@ import ModelPlanWire
                     if fixCause == "file_unreadable" { actions.append("permissions") }
                     else if ["schema_changed", "parse_error", "update_required"].contains(fixCause) {
                         if editor.context.capabilities.updateServiceAvailable { actions.append("update") }
-                    } else if !cause.hasPrefix("keychain_") && cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
+                    } else if found?.cause?.kind != .notApplicable && !cause.hasPrefix("keychain_") &&
+                                cause != "saved_key_refused" && controller.onRetryTool != nil { actions.append("retry") }
                     // #3001: "Try again" lifts the pause, whatever else the cause offers.
                     if cause == "never_read", !actions.contains("retry"), controller.onRetryTool != nil { actions.append("retry") }
                 }
@@ -411,8 +416,7 @@ import ModelPlanWire
                 // The engine cannot know why the app gave no key; a build without a signature says who keeps it.
                 let signedAppKey = cause == "keychain_not_found" && ReaderKeyProvider(rawValue: toolID).map { entry.readerKeys?.leavesKeyToSignedApp($0) == true } ?? false
                 let label: String = signedAppKey ? ReaderKeyStatus.keptBySignedAppLine.value(language)
-                    : cause == "never_read" ? ReaderCauseTable.neverRead(lastCause: found?.lastCauseCode, tool: toolID, toolName: toolTitle(toolID)).value(language)
-                    : ReaderCauseTable.entry(code: cause, tool: toolID)?.reason.value(language) ?? ""
+                    : found?.cause?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
                 let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
@@ -425,7 +429,11 @@ import ModelPlanWire
                            status: status, location: declared ? text("Manual reading", "手动填写") : localSource(toolID, route: source),
                            last: observed.map { TEDiagnosticsSection.readTime($0) } ?? "",
                            age: observed.map { CommunityObservationAge.cardText(observedAt: $0, now: Date(), english: language == .english) } ?? "",
-                           reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause, reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation, metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
+                           reason: cause.isEmpty && tool?.block == .notSignedIn ? "not_signed_in" : cause,
+                           reasonLabel: label, activeRoute: activeRoute, localLocation: localLocation,
+                           reasonStep: signedAppKey ? nil : found?.cause?.stepBesideReason?.value(language),
+                           reasonClass: found?.cause?.kind?.rawValue,
+                           metered: found?.payAsYouGo == true, quotaConsent: quotaConsent,
                            attached: attached, detected: tool?.detected == true, dismissed: isDismissed, hidden: isHidden, canChangeVisibility: canChangeVisibility,
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
                            savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
@@ -847,7 +855,7 @@ import ModelPlanWire
     private func showKeyEntry(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, refused: Bool, window: NSWindow) {
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
-        let reason = refused ? ReaderCauseTable.savedKeyRefused.value(language) : provider.help.value(language)
+        let reason = refused ? ReaderKeyStatus.refusedLine.value(language) : provider.help.value(language)
         alert.informativeText = reason + "\n\n" + storageDescription(backend.savesInKeychain)
         let stack = NSStackView()
         stack.orientation = .vertical

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {withinIdBound} from './caution-ack.js';
-import { definitions, type WireCockpitData, type WireText } from '../generated/wire.js';
+import { definitions, displayMessages, type WireCockpitData, type WireText } from '../generated/wire.js';
 import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareInput } from '../generated/hardware.js';
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
@@ -94,6 +94,8 @@ export interface CockpitView {
   /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
   /** `reading`: a delivered list that is not idle means a tool reads. The host writes `idle` only when it is true. */
   detected?(tools:readonly DetectedTool[],idle?:boolean,reading?:boolean):void;
+  /** Only bundled presentations implemented by the active skin. Absent means none. */
+  readonly pluginScreens?:readonly string[];
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -106,6 +108,17 @@ const uint=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9][0-9]{0,19})$
 const timestamp=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)&&v.length<=16&&BigInt(v)<=8640000000000000n;
 const same=(a:Context,b:Context)=>a.sessionId===b.sessionId&&a.storeEpoch===b.storeEpoch&&a.generation===b.generation&&a.viewRevision===b.viewRevision;
 let why='none';
+// A newer engine may name a summary outside this catalog. Check the envelope and
+// arguments before omitting that optional hint, then validate the entire display.
+function compatibleDisplay(value:unknown):unknown {
+  if(!record(value)||!record(value.summaryMessage)) return value;
+  const {summaryMessage,...display}=value;
+  const {key}=summaryMessage;
+  if(typeof key!=='string'||!key||Object.hasOwn(displayMessages,key)) return value;
+  const schema=definitions.DisplayMessage;
+  const newer={...schema,properties:{...schema.properties,key:{type:'string'}}};
+  return conforms(summaryMessage,newer,definitions) ? display : value;
+}
 function validData(value:unknown):value is WireCockpitData {
   const bad=(code:string):false=>{why=code;return false;};
   if(!conforms(value,{$ref:'#/$defs/CockpitData'},definitions)) return bad('data.schema');
@@ -167,7 +180,14 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'endFailedPreview': if(!keys(['atUnixMs'])||!timestamp(m.atUnixMs)) return no('endFailedPreview.fields'); break;
     case 'consentReview': if(!keys(['tool'])||!identity(m.tool)) return no('consentReview.fields'); break;
-    case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
+    case 'display': {
+      if(!keys(['data']))return no('display.keys');
+      if(quarantined?.(m.data))return no('display.quarantined');
+      const data=compatibleDisplay(m.data);
+      if(!validData(data)){refused?.(m.data);return null;}
+      m.data=data;
+      break;
+    }
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
     case 'hardware': if(!keys(['visible','occluded','key','input'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')||!conforms(m.input,{$ref:'#/$defs/HardwareInput'},hardwareDefinitions)) return no('hardware.fields'); break;
     case 'tick': if(!keys(['nowUnixMs','reason'])||!timestamp(m.nowUnixMs)||!['deadline','show','wake','unlock','clockChange'].includes(m.reason as string)) return no('tick.fields'); break;
@@ -366,7 +386,8 @@ export class CockpitBridge {
         this.sequence=BigInt(m.sequence);return true;
       case 'pluginScreen':
         // Only for a host that negotiated plugins; presentation only, so a screen the page cannot open is refused, never an unload.
-        if(!this.pluginsNegotiated||!this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
+        if(!this.pluginsNegotiated||!this.view.pluginScreens?.includes(m.id)||
+          !this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
         this.sequence=BigInt(m.sequence);return true;
       case 'news':
         // D466: a host that sends the shared news clock also takes the page's first looks (newsLook).
