@@ -2934,7 +2934,8 @@ struct DockHelpInteraction: Equatable {
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         }
         if usesTEWidget {
-            guard let card = row.previewCard ?? row.surfaceCard else { return nil }
+            let preview = teTapePreview == nil ? nil : row.previewCard
+            guard let card = preview ?? row.surfaceCard else { return nil }
             return try teCardContent(card, row: row, now: now, language: language,
                                      revision: application?.snapshot.revision ?? 0, links: currentCardSourceLinks(for: id, at: now))
         }
@@ -2962,16 +2963,15 @@ struct DockHelpInteraction: Equatable {
         }
         // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
         // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
-        let action = cardActionLabel(row, failed: unreadable, language: language)
         var content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
                 revision: application?.snapshot.revision ?? 0, plan: row.plan,
                 sourceAndAge: loading ? WidgetCardText.reading.value(language) : row.cardUpdatedText(at: now, language: language, selectedWindowID: selected),
                 stateLabel: "",
                 windowDetails: loading ? [:] : row.cardRowDetails(at: now, language: language),
-                windowSecondLines: loading ? [:] : row.cardRowSecondLines(at: now, language: language),
+                windowSecondLines: row.cardRowSecondLines(language: language),
                 additionalRows: additional,
                 links: currentCardSourceLinks(for: id, at: now),
-                enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: action,
+                enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: row.actionLabel,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         content.sourceAndAgeDimmed = !loading && row.cardAgeOverAnHour(at: now, selectedWindowID: selected)

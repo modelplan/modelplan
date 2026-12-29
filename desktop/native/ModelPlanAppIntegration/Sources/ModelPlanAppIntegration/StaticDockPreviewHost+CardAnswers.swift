@@ -43,14 +43,6 @@ extension StaticDockPreviewHost {
         return lines
     }
 
-    // D41: keep the Keychain action even when an unreadable card has no retry.
-    func cardActionLabel(_ row: DockContentRow, failed: Bool, language: SettingsLanguage) -> String {
-        let readAgain = WidgetCardText.readAgain.value(language)
-        if failed && row.actionLabel.isEmpty && row.allowsRetry { return readAgain }
-        if !failed && row.actionLabel == readAgain { return "" }
-        return row.actionLabel
-    }
-
     func teCardLines(conclusion: String, reason: String, failureID: String?, language: SettingsLanguage) -> [DockCardRow] {
         var lines = [DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)]
         if !reason.isEmpty { lines.append(.init(id: "te.basis", kind: .footnote, label: "", value: reason)) }

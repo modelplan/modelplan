@@ -5,10 +5,159 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/providerdesc"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
+
+// The existing headless card tests use synthetic subscriptions with their
+// own IDs. They need the same finished cards as the app, even when their
+// test engine only delivers a rows snapshot.
+func hoverCards() map[string]*wire.SurfaceCard {
+	cards := map[string]*wire.SurfaceCard{}
+	add := func(name string, s sub) {
+		if s.tool == "" {
+			s.tool = "codex"
+		}
+		s.plan = "pro"
+		p := project(s)
+		cards[name] = at(p, now).Widget.Rows[0].Card
+	}
+	pair := func(name string, short, long rows.WindowInput) {
+		add(name, sub{windows: []rows.WindowInput{short, long}, reserve: 1, lapses: in(30 * hour)})
+	}
+	session, weekly := five(9, 2*hour), week(42, 58*hour)
+	early := runsOut(session, 40*time.Minute)
+	pair("tight", early, weekly)
+	pair("current", session, weekly)
+	pair("spent", early, week(0, 58*hour))
+	pair("spentUnknown", early, noReset(week(0, 58*hour)))
+	pair("paidSpent", full(five(0, hour)), week(0, 58*hour))
+	pair("paidSpentUnknown", full(five(0, hour)), noReset(week(0, 58*hour)))
+	weeklyEarly := runsOut(week(8, 58*hour), 20*time.Minute)
+	pair("paidEarly", full(five(0, hour)), weeklyEarly)
+	pair("bothEarly", early, weeklyEarly)
+	preview := project(sub{tool: "codex", windows: []rows.WindowInput{early, weeklyEarly}})
+	cards["preview"] = at(preview, now, func(q *Input) { q.Params.At = in(10 * time.Minute) }).Widget.Rows[0].Card
+	pair("daysEarly", session, runsOut(week(8, 74*hour), 2*hour))
+	pair("lasts", judged(session), judged(weekly))
+	pair("oneLasts", judged(session), weekly)
+	pair("shortSpent", five(0, 2*hour), noReset(weekly))
+	pair("bothSpent", five(0, 2*hour), week(0, 58*hour))
+	pair("bothSpentUnknown", five(0, 2*hour), noReset(week(0, 58*hour)))
+	add("old-at-zero", sub{age: 30 * time.Minute, windows: []rows.WindowInput{week(0, 2*day)}})
+	add("keptRecent", sub{age: 30 * time.Minute, windows: []rows.WindowInput{week(63, 125*hour)}})
+	add("keptOld", sub{age: 3 * hour, windows: []rows.WindowInput{week(63, 125*hour)}})
+	add("expired", sub{age: 6 * hour, windows: []rows.WindowInput{five(30, -hour)}})
+	add("noReset", sub{age: 2 * hour, windows: []rows.WindowInput{noReset(five(30, hour))}})
+	add("expiredReserve", sub{windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(-hour)})
+	add("reset-on-account", sub{windows: []rows.WindowInput{week(80, 100*hour)}})
+	add("old-two-plans", sub{age: 30 * time.Minute, windows: []rows.WindowInput{week(34, 100*hour)}})
+	for _, w := range []rows.WindowInput{week(0, 80*time.Minute), five(0, 80*time.Minute)} {
+		add(w.Kind+"Spent", sub{windows: []rows.WindowInput{w}})
+		add(w.Kind+"Unknown", sub{windows: []rows.WindowInput{noReset(w)}})
+		w.RemainingPercent, w.ResetsAt = ptr(8.0), in(2*hour)
+		add(w.Kind+"Early", sub{windows: []rows.WindowInput{runsOut(w, 80*time.Minute)}})
+	}
+	for _, scene := range scenes() {
+		switch scene.Name {
+		case "waiting":
+			b := &builder{in: Input{Projection: scene.Projection, Now: now, Params: params(), Zone: time.UTC}}
+			cards[scene.Name] = b.card(b.members()[0])
+		case "spent_today":
+			for _, row := range scene.Surfaces.Widget.Rows {
+				if row.MemberID == "0000000000000001" {
+					cards[scene.Name] = row.Card
+				}
+			}
+		}
+	}
+	add("kept-balance", sub{tool: "deepseek", age: 80 * time.Minute, failed: "network", balance: ptr(18.46), keepUntil: in(day)})
+	add("models", sub{tool: "antigravity", windows: []rows.WindowInput{model("Flash", 80), judged(model("Pro", 20))}})
+	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}})
+	empty := &builder{in: Input{Now: now, Zone: time.UTC, Params: params()}}
+	cards["modelsNone"] = empty.card(member{name: same("Models")})
+	cards["loading"] = &wire.SurfaceCard{Name: same("Codex"), ReadingState: "loading", Conclusion: text("正在读取…", "Reading…"), Windows: []wire.SurfaceWindow{}}
+	for name, s := range map[string]sub{
+		"unknown":          {windows: []rows.WindowInput{early, weekly}},
+		"paidEarlyUnknown": {windows: []rows.WindowInput{full(five(0, hour)), weeklyEarly}},
+		"bothEarlyUnknown": {windows: []rows.WindowInput{early, weeklyEarly}},
+	} {
+		s.tool = "codex"
+		p := project(s)
+		b := &builder{in: Input{Projection: p, Now: now, Params: params(), Zone: time.UTC}}
+		m := b.members()[0]
+		for i := range m.account.Windows {
+			w := &m.account.Windows[i]
+			if name == "unknown" && w.Role == rows.RoleSession || name != "unknown" && w.Role == rows.RoleWeekly {
+				w.ResetsAt = nil
+			}
+		}
+		cards[name] = b.card(m)
+		if name == "bothEarlyUnknown" {
+			b.in.Now = *in(10 * time.Minute)
+			cards["previewUnknown"] = b.card(b.previewed(m, now))
+		}
+	}
+	flash, pro := model("Flash", 80), model("Pro", 0)
+	flash.ResetsAt, pro.ResetsAt = in(58*hour), in(58*hour)
+	p := project(sub{tool: "antigravity", windows: []rows.WindowInput{flash, pro}})
+	cards["modelsSpent"] = at(p, now).Widget.Rows[0].Card
+	for name, delay := range map[string]time.Duration{"modelsBefore": 57 * hour, "modelsAfter": 59 * hour} {
+		cards[name] = at(p, now, func(q *Input) { q.Params.At = in(delay) }).Widget.Rows[0].Card
+	}
+	// A full set of failure cards accompanies the shared bilingual cause list.
+	// These synthetic rows have one weekly reading, just like CauseWordsTests.
+	for _, provider := range providerdesc.All().Providers {
+		for _, code := range rows.ReaderFailures() {
+			outcome, ok := rows.MapSignal(rows.SignalError, code)
+			if !ok || outcome.Code == rows.CodePolicyPending {
+				continue
+			}
+			p := placeProjection(provider.ID, placeInput{code: code, consent: rows.ConsentAllowed, before: true, kept: hour})
+			row := p.Rows[0]
+			last := row.Accounts[0].LastFailure
+			if last == nil || last.Text == nil {
+				continue
+			}
+			key := "cause:" + string(last.Code) + ":" + last.Text.EN
+			if cards[key] != nil {
+				continue
+			}
+			b := &builder{in: Input{Now: now, Zone: time.UTC, Params: params()}}
+			m := b.membersForCause(row)
+			cards[key] = b.card(m)
+			m.left, m.window, m.Windows, m.account.Windows = nil, nil, nil, nil
+			m.account.ObservedAt = nil
+			cards["bare:"+key] = b.card(m)
+			if last.Code == rows.CodeKeychainDenied && provider.ID == "claude" {
+				m := b.membersForCause(row)
+				m.row.State, m.row.Reason.Text = rows.StateNeedsKeychain, *last.Text
+				m.row.Reason.Code = rows.CodeKeychainDenied
+				m.row.NextStep = &rows.NextStep{Text: *last.NextStep}
+				cards["claudeKeychain"] = b.card(m)
+			}
+		}
+	}
+	for key, card := range cards {
+		if card == nil {
+			panic("missing test projection: " + key)
+		}
+	}
+	return cards
+}
+
+func (b *builder) membersForCause(row rows.Row) member {
+	p := project(sub{tool: "codex", windows: []rows.WindowInput{week(34, day)}, age: 2 * hour, failed: "network"})
+	b.in.Projection = p
+	m := b.members()[0]
+	m.account.LastFailure = row.Accounts[0].LastFailure
+	m.row, m.State = row, rows.QuotaStateFailed
+	m.name = text(row.Name.ZH, row.Name.EN)
+	return m
+}
 
 func TestOverflowCardsKeepTheirOwnMenuAndWindow(t *testing.T) {
 	var members []sub

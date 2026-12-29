@@ -202,6 +202,10 @@ private actor ReserveJourneyClient: EngineClient {
         }
         let store = EngineStore(), source = EngineDockMenuProvider(store: store), provider = EngineDockContentProvider(source: source)
         provider.language = english ? "en" : "zh-CN"
+        if usageNotReported, balanceOnlyNoWindows, let tool = rows.projection.rows.first?.id {
+            let answer = try teCardRow(teHoverCard("spent_today"), id: "aaaaaaaaaaaaaaaa", tool: tool)
+            provider.surfaceRows = { [answer] }
+        }
         var currentResetEvents = resetEvents
         provider.resetEventState = { .available(currentResetEvents) }
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
@@ -465,7 +469,7 @@ private actor ReserveJourneyClient: EngineClient {
                 XCTAssertEqual(rows.filter { $0.kind == .event || $0.kind == .notice }.count, 0, "no fix line")
                 // A successful read: no failure badge, no action button, and the quota stays unknown.
                 XCTAssertEqual(presented?.cardReadingState, .ok)
-                XCTAssertEqual(presented?.cardBadge(at: now, english: false), "")
+                XCTAssertEqual(presented?.surfaceCard?.cause.en, "")
                 XCTAssertEqual(presented?.actionLabel, "")
                 let input = content.snapshot.inputs.first { $0.id == "aaaaaaaaaaaaaaaa" }
                 XCTAssertEqual(input?.dataState, .fresh)

@@ -20,30 +20,33 @@ extension StaticDockPreviewHost {
         var lines = teCardLines(conclusion: words(card.conclusion), reason: words(card.basis),
                                 failureID: failureID, language: language)
         for window in card.windows {
-            guard let windowID = window.windowId else { continue }
+            guard let windowID = window.windowId, let hover = window.hover else { continue }
+            let tone: DockQuotaStatus = window.mark == .warning ? .critical : .unknown
             var line = DockCardRow(id: "quota:" + windowID, kind: .quota,
-                                   label: words(window.name), value: words(window.value) + words(window.unit),
-                                   detail: words(window.detail), remainingFraction: window.remainingFraction,
-                                   emphasised: windowID == card.mainWindowId)
+                                   label: words(hover.name), value: words(hover.value),
+                                   detail: words(hover.detail), remainingFraction: window.remainingFraction,
+                                   tone: tone, emphasised: windowID == card.mainWindowId)
             line.timeLeftFraction = window.bar?.needle
             lines.append(line)
         }
-        if let reserve = card.reserve {
+        if let reserve = card.hoverReserve {
             lines.append(.init(id: "reserve", kind: .reserve, label: words(reserve.name),
                                value: words(reserve.value), detail: words(reserve.expiry)))
         }
         lines += row.additionalRows.filter { $0.kind == .notice && $0.id.hasPrefix("reset-event:") }
         // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
-        if !card.windows.isEmpty, let peak = row.peaks.first(where: {
+        if !card.windows.isEmpty || row.payAsYouGo, let peak = row.peaks.first(where: {
             !$0.tentative && $0.from <= now && ($0.to.map { now < $0 } ?? true)
         }) {
             lines.append(.init(id: "te.peak", kind: .reserve, label: language == .english ? "Peak" : "高峰",
                                value: TEWidgetCardWords.peakNow(until: peak.to, chinese: language == .chinese)))
         }
+        let update = card.readingState == "loading" ? words(card.conclusion)
+            : card.dimmed ? "" : row.cardUpdatedText(at: now, language: language, selectedWindowID: card.mainWindowId)
         var content = DockCardContent(subscriptionID: id, revision: revision, name: words(card.name),
-            plan: words(card.plan), stateLabel: words(card.stateLabel), rows: lines, links: links,
+            plan: words(card.plan), sourceAndAge: update, stateLabel: words(card.stateLabel), rows: lines, links: links,
             enterLabel: EngineRowsText.cockpitAction.value(language), dismissLabel: EngineRowsText.contextClose.value(language),
-            actionLabel: row.actionLabel)
+            actionLabel: words(card.actionLabel))
         content.teDimmed = card.dimmed
         content.teDimmedHeadline = card.dimmedHeadline
         content.teWrapBasis = card.wrapBasis

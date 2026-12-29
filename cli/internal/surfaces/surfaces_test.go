@@ -357,7 +357,7 @@ func noticeScenes() []noticeScene {
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
 	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
-		"scenes": scenes(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"scenes": scenes(), "hoverCards": hoverCards(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
 		"walletExpiry":         BuildQuery(walletExpiryInput()),
 		"glanceExpiryPictures": expiryPictures()}, "", "  ")
 	if err != nil {

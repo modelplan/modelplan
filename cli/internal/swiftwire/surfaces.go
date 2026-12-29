@@ -37,6 +37,13 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	speech := wire.SurfaceSpeech{Name: text, Tag: text, Window: text, Value: text, State: text, Timing: text, Running: text, LastRead: text, NextStep: text}
 	card.Conclusion, card.Basis, card.MenuLine, card.MainWindowID = text, text, text, window.WindowID
 	card.LegendQuota, card.LegendTime, card.StateLabel, card.HeldMenuLine = text, text, text, text
+	card.ReadingState = "ok"
+	card.HeldNote = text
+	card.HoverReserve = &reserve
+	card.Reason, card.Guidance, card.ActionLabel, card.KeptReason = text, text, text, text
+	row.Reason = &text
+	card.Windows[0].Second = &wire.SurfaceSecondLine{Kind: "usedUp", Text: text}
+	card.Windows[0].Hover = &wire.SurfaceHoverLine{Name: text, Value: text, Detail: text}
 	card.Dimmed, card.DimmedHeadline, card.WrapBasis = true, true, true
 	card.Windows[0].RemainingFraction = &needle
 	row.Card, row.Speech, row.Refill = &card, &speech, &rows.WidgetRefill{WindowID: "week", At: now}
@@ -46,7 +53,7 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	surface := wire.Surface{Unread: 2, NoteDrops: true, Subject: &subject, PeakLegend: &text, Single: &single, Lanes: &[]wire.SurfaceStripLane{strip}, LanesRest: &text, State: wire.SurfaceReady, Title: text, Range: text, RangeDays: &days, Columns: &columns, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{label}}
 	alias := wire.SurfaceAlias{MemberID: row.MemberID, Alias: "Work"}
 	expiry := wire.SurfaceGlanceExpiry{At: now, Glance: surface}
-	for _, value := range []any{card, speech, subject, peak, single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, expiry,
+	for _, value := range []any{card, speech, subject, peak, single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, expiry, *card.Windows[0].Second, *card.Windows[0].Hover,
 		wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, GlanceExpiries: []wire.SurfaceGlanceExpiry{expiry}, At: &now},
 		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, Aliases: []wire.SurfaceAlias{alias},
 			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8, GlanceOpened: &opened, At: &now}} {

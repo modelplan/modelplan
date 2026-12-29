@@ -184,6 +184,9 @@ func (b *builder) base(m member, showBalance bool) wire.SurfaceRow {
 		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
+	} else {
+		reason := m.reason()
+		row.Reason = &reason
 	}
 	return row
 }
@@ -525,6 +528,15 @@ func failure(m member) rows.Failure {
 
 // cause is why a subscription has no current reading.
 func cause(m member) rows.Text { return *failure(m).Text }
+
+// The row may stand for several accounts. Only this member's failure can
+// replace the shared row reason.
+func (m member) reason() rows.Text {
+	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
+		return cause(m)
+	}
+	return m.row.Reason.Text
+}
 
 // behind summarises the members a "+N" stands for: the lowest remaining share of them and whether any is at risk. A
 // wallet has no share; a waiting or failed one no number.

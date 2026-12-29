@@ -57,7 +57,6 @@ enum HostHeldContent {
                 cardReadingState: shown.isEmpty ? .error : (row.cardReadingState == .errorLastGood ? .errorLastGood : .stale),
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
-            next.failureCause = row.failureCause
             next.officialResets = row.officialResets
             // Published peaks are public and carry their own times (#3143).
             next.peaks = row.peaks

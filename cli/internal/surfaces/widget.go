@@ -36,7 +36,7 @@ func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []wire.SurfaceRo
 	for i, m := range shown {
 		drawn[i] = b
 		// An old reading, a wallet and an account without a quota have nothing that a later instant changes.
-		if ahead != b && m.quotas() && !m.old() {
+		if ahead != b && (m.quotas() || m.headline() != nil) && !m.old() {
 			drawn[i], shown[i] = ahead, ahead.previewed(m, b.in.Now)
 		}
 	}
@@ -70,6 +70,25 @@ func (b *builder) noTile() wire.SurfaceRow {
 func (b *builder) previewed(m member, now time.Time) member {
 	m.account.Windows, m.Windows = slices.Clone(m.account.Windows), slices.Clone(m.Windows)
 	plan := m.plan()
+	if len(plan) == 0 && m.headline() != nil {
+		// A model-only card advances with the tape too.
+		said := *m.headline()
+		m.Headline = &said
+		for i := range m.account.Windows {
+			w := &m.account.Windows[i]
+			if w.ResetsAt == nil || w.ResetsAt.After(b.in.Now) || m.display(w) == nil || w.OneTime {
+				continue
+			}
+			left := 100.0
+			w.RemainingPercent, w.ResetsAt = &left, nil
+			m.display(w).State = rows.QuotaStateNormal
+			if w.ID == said.WindowID {
+				said.State = rows.QuotaStateNormal
+				said.Text = wordf("%s剩 100%%", "%s 100%% left", w.Label)
+			}
+		}
+		return m
+	}
 	for _, w := range plan {
 		d, left := m.display(w), *w.RemainingPercent
 		switch {
@@ -301,11 +320,11 @@ func twinWords(list []member, aliases []wire.SurfaceAlias) map[string]rows.Text 
 
 // card keeps the last successful read independently of the availability of the figures.
 func (b *builder) card(m member) *wire.SurfaceCard {
-	c := &wire.SurfaceCard{Name: m.name, Plan: planLine(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
+	c := &wire.SurfaceCard{Name: m.name, Plan: planLine(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m), Reason: m.reason()}
 	c.LastOK, _ = b.lastOK(m)
 	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
 		last := failure(m)
-		c.Cause = *last.Text
+		c.Cause = c.Reason
 		if last.Class == rows.ClassUserMustAct && last.NextStep != nil {
 			c.NextStep = *last.NextStep
 		}
@@ -328,6 +347,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 			own.State = m.display(w).State
 			own.windowState = own.State
 			line := b.windowRow(own, w)
+			line.Second = b.secondLine(m, w)
 			line.WindowID = w.ID
 			fraction := *w.RemainingPercent / 100
 			line.RemainingFraction = &fraction
@@ -342,6 +362,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 					line.Tooltip = &read
 				}
 			}
+			b.hoverWindow(w, &line)
 			c.Windows = append(c.Windows, line)
 		}
 	}

@@ -72,6 +72,15 @@ import ModelPlanEngineStore
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 7, data: rows), delivery: context), invalidRowCount: 0))
+        let cards = try rows.projection.rows.map { row -> WireSurfaceRow in
+            let account = try XCTUnwrap(row.accounts.first)
+            let id = try XCTUnwrap(account.subscriptionRef)
+            let last = try XCTUnwrap(account.lastFailure)
+            let words = try XCTUnwrap(last.text)
+            let key = row.state == .needsKeychain ? "claudeKeychain" : "cause:" + last.code.rawValue + ":" + words.en
+            return try teCardRow(teHoverCard(key), id: id, tool: row.id)
+        }
+        provider.surfaceRows = { cards }
         return provider
     }
 

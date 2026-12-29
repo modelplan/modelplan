@@ -17,6 +17,22 @@ import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 /// The same table lookup for the tile, card, strip and VoiceOver tests and their captures.
+/// Read the Go answer even for a synthetic subscription without a live query.
+func teHoverCard(_ name: String) throws -> WireSurfaceCard {
+    struct Cards: Decodable { let hoverCards: [String: WireSurfaceCard] }
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
+    let cards = try JSONDecoder().decode(Cards.self, from: Data(contentsOf: url))
+    return try XCTUnwrap(cards.hoverCards[name], name)
+}
+
+func teCardRow(_ card: WireSurfaceCard, id: String, tool: String) throws -> WireSurfaceRow {
+    let empty = try RowsText(en: "", zh: "")
+    return try WireSurfaceRow(reason: card.reason, card: card, kind: .subscription, memberId: id, rowId: tool,
+        markDimmed: false, name: card.name, plan: card.plan, label: empty, labelLong: empty,
+        value: empty, unit: empty, detail: empty, mark: .none, emphasis: .value, peak: false, spoken: empty)
+}
+
 struct WidgetTableRow: Decodable {
     let id: String, zh: String, en: String, code_differs: String?
     let scenes: [String]
@@ -474,6 +490,18 @@ struct WidgetTableRow: Decodable {
                 return WP15Engine(store: store, rows: rows, finished: finished)
             }, activateSettings: {})
         app.composition.dock.teStatedRowsForChecks = nil
+        if case .subs = scene.rows, scene.empty == nil, let first = subs.first {
+            let key: String
+            if let failure = first.failure, scene.name != "kept-balance" {
+                let words = try engineWords(failure, tool: first.provider)
+                let cause = try XCTUnwrap(words["text"] as? [String: String])
+                key = "cause:" + failure + ":" + (try XCTUnwrap(cause["en"]))
+            } else {
+                key = scene.name
+            }
+            let card = try teCardRow(teHoverCard(key), id: Self.ref(0), tool: first.provider)
+            app.composition.contentProvider.surfaceRows = { [card] }
+        }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
@@ -824,7 +852,7 @@ struct WidgetTableRow: Decodable {
             input.dataState = .unavailable
             var card = DockContentRow(input: input, reason: cause.reason.value(language),
                                       nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
-            card.failureCause = cause
+            card.surfaceCard = try teHoverCard("bare:cause:" + row.reason.code.rawValue + ":" + row.reason.text.en)
             try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
                 try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
             }
@@ -867,10 +895,13 @@ struct WidgetTableRow: Decodable {
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: nil, resetsAt: nil,
                                  durationSeconds: 604_800)])
-        let loadingRow = DockContentRow(input: loadingInput, reason: "", nextStep: "", plan: "Pro", cardReadingState: .loading)
+        var loadingRow = DockContentRow(input: loadingInput, reason: "", nextStep: "", plan: "Pro", cardReadingState: .loading)
+        loadingRow.surfaceCard = try teHoverCard("loading")
+        var consent = DockContentRow(input: asks, reason: "Reading permission required", nextStep: "")
+        consent.surfaceCard = try teHoverCard("waiting")
 
         return [
-            SuppliedScene(name: "consent", row: DockContentRow(input: asks, reason: "Reading permission required", nextStep: ""),
+            SuppliedScene(name: "consent", row: consent,
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
         ]

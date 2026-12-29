@@ -8098,6 +8098,9 @@
     "SurfaceCard": {
       "additionalProperties": false,
       "properties": {
+        "actionLabel": {
+          "$ref": "#/$defs/Text"
+        },
         "balance": {
           "$ref": "#/$defs/Text"
         },
@@ -8116,7 +8119,19 @@
         "dimmedHeadline": {
           "type": "boolean"
         },
+        "guidance": {
+          "$ref": "#/$defs/Text"
+        },
         "heldMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
+        "heldNote": {
+          "$ref": "#/$defs/Text"
+        },
+        "hoverReserve": {
+          "$ref": "#/$defs/SurfaceReserve"
+        },
+        "keptReason": {
           "$ref": "#/$defs/Text"
         },
         "lastOk": {
@@ -8147,6 +8162,12 @@
         "plan": {
           "$ref": "#/$defs/Text"
         },
+        "readingState": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/Text"
+        },
         "reserve": {
           "$ref": "#/$defs/SurfaceReserve"
         },
@@ -8173,6 +8194,12 @@
         }
       },
       "required": [
+        "heldNote",
+        "readingState",
+        "reason",
+        "guidance",
+        "actionLabel",
+        "keptReason",
         "legendQuota",
         "legendTime",
         "stateLabel",
@@ -8289,6 +8316,26 @@
       "required": [
         "at",
         "glance"
+      ],
+      "type": "object"
+    },
+    "SurfaceHoverLine": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "detail"
       ],
       "type": "object"
     },
@@ -8445,6 +8492,9 @@
         "plan": {
           "$ref": "#/$defs/Text"
         },
+        "reason": {
+          "$ref": "#/$defs/Text"
+        },
         "refill": {
           "$ref": "#/$defs/WidgetRefill"
         },
@@ -8514,6 +8564,22 @@
         "emphasis",
         "peak",
         "spoken"
+      ],
+      "type": "object"
+    },
+    "SurfaceSecondLine": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
       ],
       "type": "object"
     },
@@ -8671,6 +8737,9 @@
           ],
           "type": "string"
         },
+        "hover": {
+          "$ref": "#/$defs/SurfaceHoverLine"
+        },
         "mark": {
           "enum": [
             "none",
@@ -8696,6 +8765,9 @@
           "maximum": 1,
           "minimum": 0,
           "type": "number"
+        },
+        "second": {
+          "$ref": "#/$defs/SurfaceSecondLine"
         },
         "tooltip": {
           "$ref": "#/$defs/Text"

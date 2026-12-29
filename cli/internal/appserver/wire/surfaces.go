@@ -123,6 +123,9 @@ type SurfaceSingle struct {
 
 // SurfaceWindow is one window's row: its share and bar, the time until something happens to it, its period and pace.
 type SurfaceWindow struct {
+	Hover *SurfaceHoverLine `json:"hover,omitempty" null:"forbidden"`
+	// The compact card's second line and its typography travel together.
+	Second *SurfaceSecondLine `json:"second,omitempty" null:"forbidden"`
 	// The continuous fill on a card, independent of the percentage basis.
 	RemainingFraction *float64  `json:"remainingFraction,omitempty" null:"forbidden" schema:"minimum=0,maximum=1"`
 	WindowID          string    `json:"windowId,omitempty" null:"forbidden"`
@@ -184,8 +187,22 @@ type SurfaceCell struct {
 	Bar      *SurfaceBar     `json:"bar,omitempty" null:"forbidden"`
 }
 
+type SurfaceHoverLine struct {
+	Name   rows.Text `json:"name"`
+	Value  rows.Text `json:"value"`
+	Detail rows.Text `json:"detail"`
+}
+
+type SurfaceSecondLine struct {
+	Kind string    `json:"kind"`
+	Text rows.Text `json:"text"`
+}
+
 // SurfaceRow is one Glance row or one widget tile.
 type SurfaceRow struct {
+	// The same underlying reason as the card and the Deck, even when the
+	// compact layout uses a number in its place.
+	Reason *rows.Text `json:"reason,omitempty" null:"forbidden"`
 	// Card and Speech belong to the widget's subscription tiles. Neither is needed to read older rows.
 	Card   *SurfaceCard       `json:"card,omitempty" null:"forbidden"`
 	Speech *SurfaceSpeech     `json:"speech,omitempty" null:"forbidden"`
@@ -248,12 +265,20 @@ type SurfaceRow struct {
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
 // SurfaceCard holds the facts of one subscription, including a failure even when its last figures are still valid.
 type SurfaceCard struct {
-	LegendQuota    rows.Text `json:"legendQuota"`
-	LegendTime     rows.Text `json:"legendTime"`
-	StateLabel     rows.Text `json:"stateLabel"`
-	Dimmed         bool      `json:"dimmed"`
-	DimmedHeadline bool      `json:"dimmedHeadline"`
-	WrapBasis      bool      `json:"wrapBasis"`
+	// The native hover reserve uses a duration, unlike the Glance clock.
+	HoverReserve   *SurfaceReserve `json:"hoverReserve,omitempty" null:"forbidden"`
+	HeldNote       rows.Text       `json:"heldNote"`
+	ReadingState   string          `json:"readingState"`
+	Reason         rows.Text       `json:"reason"`
+	Guidance       rows.Text       `json:"guidance"`
+	ActionLabel    rows.Text       `json:"actionLabel"`
+	KeptReason     rows.Text       `json:"keptReason"`
+	LegendQuota    rows.Text       `json:"legendQuota"`
+	LegendTime     rows.Text       `json:"legendTime"`
+	StateLabel     rows.Text       `json:"stateLabel"`
+	Dimmed         bool            `json:"dimmed"`
+	DimmedHeadline bool            `json:"dimmedHeadline"`
+	WrapBasis      bool            `json:"wrapBasis"`
 	// The menu can keep this line while the host holds a reading across a restart.
 	HeldMenuLine rows.Text `json:"heldMenuLine"`
 	// The hover card and menu use the same admitted reading as the tile.

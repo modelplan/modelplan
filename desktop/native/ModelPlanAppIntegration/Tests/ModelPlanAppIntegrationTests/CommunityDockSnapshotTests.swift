@@ -82,7 +82,7 @@ import ModelPlanWire
         XCTAssertTrue(result.subscriptions.isEmpty)
         let status = try XCTUnwrap(result.presentationRows[result.inputs[0].id])
         XCTAssertTrue(status.reason.contains("Keychain"))
-        let step = try XCTUnwrap(answer.card?.nextStep)
+        let step = try XCTUnwrap(answer.card?.guidance)
         XCTAssertEqual(status.nextStep, step.en + " / " + step.zh)
         var diagnostics = StoreDiagnostics(); diagnostics.personal = nil
         let content = LegacyDockContentProvider().makeContent(.init(snapshot: joined, diagnostics: diagnostics,

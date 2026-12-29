@@ -125,6 +125,7 @@ import ModelPlanWire
     var previewCards: [WireSurfaceRow] {
         guard let previewedRows, previewedRows.basis == basis, previewedRows.delivery == liveDelivery,
               !suspended, previewed != nil else { return [] }
+        if let end = EngineResetTimestampContract.date(previewedRows.surfaces.nextChangeAt), now() >= end { return [] }
         let surface = shown(previewedRows).widget
         return surface.rows + surface.restRows
     }

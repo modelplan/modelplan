@@ -182,6 +182,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                    return window.remainingFraction == value / 100
                }), card.mainWindowId.map({ shownIDs.contains($0) }) ?? true {
                 rows[input.id]?.surfaceCard = card
+                rows[input.id]?.actionLabel = row.actionLabel
                 rows[input.id]?.admittedMenuLine = language == "en" ? card.menuLine.en : card.menuLine.zh
                 if let main = card.mainWindowId, shownIDs.contains(main) {
                     rows[input.id]?.heldMenuLine = language == "en" ? card.heldMenuLine.en : card.heldMenuLine.zh
@@ -194,8 +195,6 @@ enum HostVerifiedWindowError: Error, Equatable {
                     rows[input.id]?.previewCard = preview
                 }
             }
-            rows[input.id]?.actionLabel = row.actionLabel
-            rows[input.id]?.failureCause = row.failureCause
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets
@@ -211,8 +210,6 @@ enum HostVerifiedWindowError: Error, Equatable {
             rows[input.id]?.walletObservedAt = admitted ? row.walletObservedAt : nil
             rows[input.id]?.paidToday = admitted ? row.paidToday : nil
             rows[input.id]?.paidWeek = admitted ? row.paidWeek : nil
-            rows[input.id]?.cardFailureCode = row.cardFailureCode
-            rows[input.id]?.cardToolName = row.cardToolName
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,

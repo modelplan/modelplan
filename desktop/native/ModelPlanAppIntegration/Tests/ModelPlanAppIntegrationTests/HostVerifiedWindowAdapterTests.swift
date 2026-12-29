@@ -111,7 +111,8 @@ import ModelPlanWire
         let menu = try RowsText(en: "Synthetic · 75% · Reading available", zh: "合成 · 75% · 已读到用量")
         let weekly = try WireSurfaceWindow(remainingFraction: 0.75, windowId: "weekly", name: empty, value: empty,
             unit: empty, detail: empty, period: empty, pace: empty, paceBasis: empty, mark: .none, emphasis: .value)
-        row.surfaceCard = try WireSurfaceCard(legendQuota: empty, legendTime: empty, stateLabel: empty, dimmed: false,
+        row.surfaceCard = try WireSurfaceCard(heldNote: empty, readingState: "ok", reason: empty, guidance: empty, actionLabel: empty,
+            keptReason: empty, legendQuota: empty, legendTime: empty, stateLabel: empty, dimmed: false,
             dimmedHeadline: false, wrapBasis: false, heldMenuLine: empty, conclusion: menu, basis: empty,
             menuLine: menu, mainWindowId: "weekly", name: empty, plan: empty, windows: [weekly], lastOk: empty,
             cause: empty, nextStep: empty, today: empty, sevenDays: empty, balance: empty, resetEvent: empty)

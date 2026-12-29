@@ -352,6 +352,8 @@ public enum EngineDeadlineFacts {
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
+            let matches = surfaces[member.id] ?? []
+            let card = matches.count == 1 && matches.first?.rowId == member.rowID ? matches.first?.card : nil
             var input = makeInput(member, now: context.now)
             if let timeline = member.account.quotaDisplay {
                 for verdict in timeline {
@@ -398,8 +400,7 @@ public enum EngineDeadlineFacts {
                 if let reset=date(window.resetsAt) { resets[window.id]=reset }
                 else if window.role == .other, let expiry=date(window.expiresAt) { expiries[window.id]=expiry }
                 switch window.role {
-                case .daily: descriptions[window.id]=english ? "Daily":"每日"
-                case .monthly: descriptions[window.id]=english ? "Monthly":"每月"
+                case .daily, .monthly: descriptions[window.id] = text(window.label)
                 case .other,.unknown: descriptions[window.id]=text(window.label)
                 case .session,.weekly:break
                 }
@@ -463,15 +464,11 @@ public enum EngineDeadlineFacts {
                     label: wording.label(event), value: wording.cardTitle(event, arrivedAt: arrivedAt, now: context.now),
                     detail: showDetail ? wording.detail(event, reading: reading, now: context.now) : "",
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
-                    pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
-                        : pending ? (english ? "Pending" : "待确认")
-                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")))
+                    pill: resetPill(confirmed: event.status == "confirmed", pending: pending, isNews: isNews))
                 if arrivedAt == nil, event.status == "confirmed" {
-                    let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
-                    notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
+                    notice.teNotice = resetNotice(event.confirmedAt ?? event.publishedAt, now: context.now, confirmed: true)
                 } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
-                    let clock = TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
-                    notice.teNotice = english ? "announced reset \(clock) (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+                    notice.teNotice = resetNotice(date, now: context.now, confirmed: false)
                 }
                 reserve.append(notice)
             }
@@ -481,11 +478,8 @@ public enum EngineDeadlineFacts {
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
                let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
-                let lastKnown = account.valueState == .retained || row.state != .fresh ||
-                    (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
-                    (date(account.freshUntil).map { context.now >= $0 } ?? false)
                 func reserveDetail(_ detail: String = "") -> String {
-                    [detail, lastKnown ? WidgetCardText.lastKnownReading.value(english ? .english : .chinese) : ""]
+                    [detail, card.map { text($0.heldNote) } ?? ""]
                         .filter { !$0.isEmpty }.joined(separator: " · ")
                 }
                 switch credits.unit {
@@ -496,7 +490,7 @@ public enum EngineDeadlineFacts {
                     case .fallback(let value, _): number=String(value)
                     case .missing,.invalid: number=nil
                     }
-                    if let number { reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Reserve":"储备",value:number+(english ? " credits":" 点数"),detail:reserveDetail(),hint:"credits")) }
+                    if let number { reserve.append(.init(id:"credits",kind:.reserve,label:reserveLabel(),value:creditAmount(number),detail:reserveDetail(),hint:"credits")) }
                 case "money" where account.kind == .api:
                     // D544: the balance with the basis it is measured against ("起始余额 ¥60.00 · 剩余 60%"); the
                     // ring shows the same fraction. Balance only, or no denominator yet: just the money.
@@ -507,22 +501,22 @@ public enum EngineDeadlineFacts {
                     if let denominator, let fraction = APIBalanceRing.remainingFraction(balance: balance, basis: choice.basis, budget: choice.budget, baseline: credits.baseline) {
                         detail = APIBalanceRing.basisLine(basis: choice.basis, denominatorText: Self.apiMoneyText(credits, denominator, english: english), remainingFraction: fraction, english: english)
                     }
-                    reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:money,detail:reserveDetail(detail),hint:"money"))
+                    reserve.append(.init(id:"credits",kind:.reserve,label:balanceLabel(),value:money,detail:reserveDetail(detail),hint:"money"))
                 case "money":
                     // G3-103 follow-up: a reader that reports its currency (Grok: USD) shows it; only a balance
                     // without one keeps the "currency not reported" note.
                     if let code = credits.currency, let money = M5CreditsDisplayFormat.currencyText(balance, code: code, english: english) {
-                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:money,detail:reserveDetail(),hint:"money"))
+                        reserve.append(.init(id:"credits",kind:.reserve,label:balanceLabel(),value:money,detail:reserveDetail(),hint:"money"))
                     } else {
-                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Balance":"余额",value:M5CreditsDisplayFormat.moneyText(balance,english:english),detail:reserveDetail(english ? "Currency not reported":"未说明币种"),hint:"money"))
+                        reserve.append(.init(id:"credits",kind:.reserve,label:balanceLabel(),value:M5CreditsDisplayFormat.moneyText(balance,english:english),detail:reserveDetail(currencyNote()),hint:"money"))
                     }
                 default:
                     let unit=M5CreditsDisplayFormat.Unit(identifier:credits.unit)
                     switch M5CreditsDisplayFormat.unknownUnitText(balance,unit:unit,knowledge:.unknown,english:english) {
                     case .rendered(_,_,let text,_):
-                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Reserve":"储备",value:text,detail:reserveDetail()))
+                        reserve.append(.init(id:"credits",kind:.reserve,label:reserveLabel(),value:text,detail:reserveDetail()))
                     case .fallback(let value,_),.notApplicable(let value?,_):
-                        reserve.append(.init(id:"credits",kind:.reserve,label:english ? "Reserve":"储备",value:String(value),detail:reserveDetail()))
+                        reserve.append(.init(id:"credits",kind:.reserve,label:reserveLabel(),value:String(value),detail:reserveDetail()))
                     case .missing,.invalid,.notApplicable(nil,_): break
                     }
                 }
@@ -532,22 +526,7 @@ public enum EngineDeadlineFacts {
             if row.reason.code == .usageNotReported, account.kind != .api {
                 reserve.append(.init(id: "usage-not-reported", kind: .footnote, label: "", value: text(row.reason.text)))
             }
-            let cause = cause(member, now: context.now)
-            let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain
-            let cardState: DockCardReadingState
-            if row.consent != .allowed && row.consent != .implicit && row.consent != .notRequired {
-                cardState = .error
-            } else if row.state == .pending {
-                cardState = .loading
-            } else if failed {
-                cardState = account.valueState == .retained && account.observedAt != nil ? .errorLastGood : .error
-            } else if row.state == .stale || account.valueState == .retained ||
-                        (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
-                        (date(account.freshUntil).map { context.now >= $0 } ?? false) {
-                cardState = .stale
-            } else {
-                cardState = input.dataState == .fresh ? .ok : .error
-            }
+            let cardState = card.flatMap { DockCardReadingState(rawValue: $0.readingState) } ?? .error
             let observations: [String: DockWindowObservation]? = hasWindowSources
                 ? Dictionary(grouping: account.windows, by: \.id).compactMapValues { windows in
                     guard windows.count == 1, let window = windows.first else { return nil }
@@ -561,16 +540,8 @@ public enum EngineDeadlineFacts {
                                                  observedAt: observed, verifiedRetained: verifiedRetained)
                 }
                 : nil
-            // The engine words the cause and its one step (ADR 0002). A kept reading says its age with it.
-            let language: SettingsLanguage = english ? .english : .chinese
-            let needsKeychain = row.id == "claude" && row.state == .needsKeychain
-            var reasonText = cause.reason.value(language)
-            let keptAfterFailure = !needsKeychain && (row.state == .stale || account.valueState == .retained) &&
-                account.lastFailure.map { $0.code != .ok } ?? false
-            if keptAfterFailure, let observed = date(account.observedAt) {
-                reasonText = cause.keptLine(ageSeconds: Int(max(0, context.now.timeIntervalSince(observed))), language: language)
-            }
-            let nextStepText = cause.stepBesideReason?.value(language) ?? ""
+            let reasonText = card.map { text($0.keptReason) } ?? ""
+            let nextStepText = card.map { text($0.guidance) } ?? ""
             // D544: an API account's plan line says how it is paid ("API · 按量付费"), never a subscription plan.
             let planName: String = account.kind == .api ? APIBalanceRing.planLine(english: english) : account.plan.name.map { text($0) } ?? ""
             // The kept card item carries the same sources as the news item did (original, official, AIHot).
@@ -589,15 +560,9 @@ public enum EngineDeadlineFacts {
             if presentation.payAsYouGo, let credits = displayableCredits(account, now: context.now), credits.unit == "money" {
                 presentation.walletObservedAt = date(credits.observedAt)
             }
-            if cardState == .error || cardState == .errorLastGood ||
-                (cardState == .stale && account.lastFailure != nil) {
-                let code = needsKeychain ? "keychain_unset" : account.lastFailure?.code.rawValue ?? message.0.code.rawValue
-                presentation.cardFailureCode = ReaderCauseTable.canonical(code)
-                presentation.cardToolName = member.name(english: english)
-            }
-            if let matches = surfaces[member.id], matches.count == 1, let surface = matches.first,
-               surface.rowId == member.rowID {
-                presentation.surfaceCard = surface.card
+            if let card {
+                presentation.surfaceCard = card
+                presentation.actionLabel = text(card.actionLabel)
                 if let matches = previews[member.id], matches.count == 1, let preview = matches.first,
                    preview.rowId == member.rowID {
                     presentation.previewCard = preview.card
@@ -614,21 +579,9 @@ public enum EngineDeadlineFacts {
             let arrivedIDs = Set(memberEvents.filter { $0.arrivedAt(for: member.account) != nil }.map(\.id))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs.union(arrivedIDs), cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
-            if failed || keptAfterFailure { presentation.failureCause = cause }
             reasons[member.id] = presentation
-            if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
-            else if presentation.allowsRetry && (keptAfterFailure || row.state == .failed || row.state == .needsAction) {
-                reasons[member.id]?.actionLabel = WidgetCardText.readAgain.value(language)
-            }
         }
-        let status: String
-        switch value.status {
-        case .loading: status = english ? "Loading readings…" : "正在读取…"
-        case .empty: status = english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
-        case .failed: status = EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
-        case .cleared: status = english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
-        case .ready: status = value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
-        }
+        let status = serviceStatus(value)
         // S9 (#1099 D322-2): a row on the Settings surface only (a free $0 Grok Build balance) has accounts but no
         // Dock member; its Settings line comes from the same account projection, from the Settings surface.
         let memberRows = Set(members.map(\.rowID)), memberIDs = Set(members.map(\.id))
@@ -796,6 +749,33 @@ public enum EngineDeadlineFacts {
         guard until.timeIntervalSinceReferenceDate.isFinite, until > now else { return nil }
         return .init(memberID: member.id, windowID: window.id, remainingPercent: percent, resetsAt: reset, observedAt: observed, until: until)
     }
+    private func serviceStatus(_ value: DockContentSnapshot) -> String {
+        switch value.status {
+        case .loading: return english ? "Loading readings…" : "正在读取…"
+        case .empty: return english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
+        case .failed: return EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
+        case .cleared: return english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
+        case .ready: return value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
+        }
+    }
+
+    private func reserveLabel() -> String { english ? "Reserve" : "储备" }
+    private func balanceLabel() -> String { english ? "Balance" : "余额" }
+    private func creditAmount(_ number: String) -> String { number + (english ? " credits" : " 点数") }
+    private func currencyNote() -> String { english ? "Currency not reported" : "未说明币种" }
+
+    private func resetPill(confirmed: Bool, pending: Bool, isNews: Bool) -> String {
+        if confirmed { return english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认") }
+        if pending { return english ? "Pending" : "待确认" }
+        return english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")
+    }
+
+    private func resetNotice(_ date: Date, now: Date, confirmed: Bool) -> String {
+        let clock = TEWidgetCardWords.resetClock(date, now: now, chinese: !english)
+        if confirmed { return english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）" }
+        return english ? "announced reset \(clock) (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+    }
+
     private func resetEventLinks(_ event: EngineResetEvent) -> [DockCardLink] {
         let order = english
             ? [("original", "Original ↗"), ("aihot", "AIHot ↗"), ("official", "Official source ↗"), ("publication", "Source ↗")]
@@ -927,18 +907,6 @@ public enum EngineDeadlineFacts {
         case .other: return english ? "Other source" : "其他来源"
         case .none, .unknown: return sourceName(.knownUnknown)
         }
-    }
-    /// Why this member has no new reading: its account's own failure, else what its row says. A row that needs the Keychain
-    /// waits for the user whatever the last read said. The widget and the Glance take the same one (cli/internal/surfaces, `cause`).
-    private func cause(_ member: EngineAccountMember, now: Date) -> ReaderCause {
-        let (reason, nextStep) = message(member.row, now: now), stated = ReaderCause(reason, nextStep: nextStep)
-        let failing: Bool
-        switch member.row.state {
-        case .needsKeychain: return stated
-        case .failed, .stale, .needsAction: failing = true
-        default: failing = member.account.valueState == .retained
-        }
-        return failing ? ReaderCause(member.account.lastFailure, row: stated) ?? stated : stated
     }
     private func message(_ row: RowsRow, now: Date) -> (RowsReason, RowsNextStep?) {
         if let expiry = date(row.expiresAt), now >= expiry, let after = row.stateAfterExpiry {

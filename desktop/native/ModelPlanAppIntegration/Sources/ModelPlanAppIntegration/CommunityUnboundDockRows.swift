@@ -6,7 +6,7 @@ import ModelPlanSettings
 import ModelPlanWire
 
 /// Presentation locators never assert a subscription ref or verified account join.
-public enum DockCardReadingState: Equatable, Sendable { case ok, loading, stale, errorLastGood, error }
+public enum DockCardReadingState: String, Sendable { case ok, loading, stale, errorLastGood, error }
 public struct DockWindowObservation: Sendable {
     public let sourceName: String
     public let observedAt: Date?
@@ -22,9 +22,6 @@ public struct DockContentRow: Sendable {
     public let input: DockInstrumentInput
     public let reason: String
     public let nextStep: String
-    /// Only failed reads carry a class. A retired service has no reading to retry.
-    var failureCause: ReaderCause?
-    var allowsRetry: Bool { failureCause?.kind != .notApplicable }
     /// D41: the label of a local action the card offers for this row; empty when none.
     public var actionLabel = ""
     public let originalObservedAt: Date?
@@ -52,8 +49,6 @@ public struct DockContentRow: Sendable {
     var walletObservedAt: Date?
     var paidToday: String?
     var paidWeek: String?
-    var cardFailureCode: String?
-    var cardToolName: String?
     /// #2392: the confirmed refill of the shown window, as the engine reports it.
     var widgetRefill: TEWidgetRefillFact?
     /// D466: this subscription's published peak windows (empty when the producer sends none); `hasPeakRules` is whether it
@@ -69,9 +64,7 @@ public struct DockContentRow: Sendable {
         self.originalObservedAt = originalObservedAt
         self.plan=plan;self.sourceName=sourceName;self.resetTimes=resetTimes;self.windowDescriptions=windowDescriptions;self.additionalRows=additionalRows;self.resetCountExpiry=resetCountExpiry;self.links=links
         self.windowObservations = windowObservations
-        self.cardReadingState = cardReadingState ?? {
-            switch input.dataState { case .fresh: return .ok; case .loading: return .loading; case .stale: return .stale; case .unavailable: return .error }
-        }()
+        self.cardReadingState = cardReadingState ?? .error
     }
     private func cardAge(at now:Date,english:Bool) -> String {
         CommunityObservationAge.cardText(observedAt: originalObservedAt, now: now, english: english)
@@ -134,25 +127,15 @@ public struct DockContentRow: Sendable {
         guard seconds.isFinite, seconds > 0, seconds < Double(Int.max / 60) else { return nil }
         return ceil(seconds / 60)
     }
-    /// Master spec S4 / decision 1 (D474): a quota row's line 2, for a current reading only. Used up: "已用完". An estimate
-    /// before the reset: "预计 40m 后用完" (the projection colours it the one run-out red, D514). Otherwise, with a reset
-    /// ahead, or a window that lasts to its reset: nothing (D522: silence means fine). A kept or failing reading says nothing here.
-    public func cardRowSecondLines(at now: Date, language: SettingsLanguage) -> [String: DockCardSecondLine] {
-        guard cardReadingState == .ok else { return [:] }
-        return input.windows.reduce(into: [:]) { result, window in
-            guard let remaining = DockInstrumentProjection.admittedRemaining(window, in: input, now: now) else { return }
-            let resetDate = resetTimes[window.id] ?? window.resetsAt
-            let runsOutBeforeReset = runOutTimes[window.id].map { runOut in resetDate.map { runOut < $0 } ?? true } ?? false
-            if remaining <= 0 && fullWindowIDs.contains(window.id) {
-                return // D522: a full window (may run over) has no second line; the ring at 100% in the normal ink says it
-            } else if remaining <= 0 {
-                result[window.id] = .init(kind: .usedUp, text: WidgetCardText.usedUp.value(language))
-            } else if DockPlentyHint.applies(period: window.period, remainingPercent: remaining, minutesToReset: resetDate.flatMap { Self.minutes(until: $0, now: now) }, runsOutBeforeReset: runsOutBeforeReset) {
-                result[window.id] = .init(kind: .plenty, text: WidgetCardText.plentyHint.value(language))
-            } else if let runOut = runOutTimes[window.id], let m = Self.minutes(until: runOut, now: now) {
-                result[window.id] = .init(kind: .estimate, text: WidgetCardText.estimateOut(DockWidgetFigures.duration(minutes: m)).value(language))
-            }
+    /// Only the typeface and colour depend on the line kind.
+    public func cardRowSecondLines(language: SettingsLanguage) -> [String: DockCardSecondLine] {
+        let styles: [String: DockCardSecondLine.Kind] = ["usedUp": .usedUp, "estimate": .estimate, "plenty": .plenty]
+        var result: [String: DockCardSecondLine] = [:]
+        for window in surfaceCard?.windows ?? [] {
+            guard let id = window.windowId, let line = window.second, let style = styles[line.kind] else { continue }
+            result[id] = .init(kind: style, text: language == .english ? line.text.en : line.text.zh)
         }
+        return result
     }
     /// D466 section 5: the card's "接下来" block, the same lines as the cockpit strip hover. It replaces the footer alert
     /// sentence, which repeated the quota row above it.
@@ -182,16 +165,6 @@ public struct DockContentRow: Sendable {
         return true
     }
 
-    public func cardBadge(at now:Date,english:Bool) -> String {
-        let age=cardAge(at:now,english:english)
-        switch cardReadingState {
-        case .ok: return ""
-        case .loading: return english ? "Reading" : "读取中"
-        case .stale: return age
-        case .errorLastGood: return english ? "Read failed · showing " + age : "读取失败 · 保留 " + age + "的读数"
-        case .error: return reason.isEmpty ? (english ? "Read failed · no reading" : "读取失败 · 无可用读数") : reason
-        }
-    }
     /// card.js: one reserve line, reset cards and credits on the left and the earliest expiry on the right.
     func cardAdditionalRows(at now: Date, english: Bool, usesTETime: Bool = false) -> [DockCardRow] {
         let count = additionalRows.first { $0.id == "reset-count" }, credits = additionalRows.first { $0.id == "credits" }
@@ -326,9 +299,11 @@ enum CommunityUnboundDockRows {
             // Local window locators are not engine window IDs. A finished card with
             // quota values needs the engine-backed host's window proof.
             let card = answer?.card.flatMap { $0.windows.isEmpty && $0.balance.en.isEmpty && $0.balance.zh.isEmpty ? $0 : nil }
-            let reason = card.map { words($0.cause) } ?? ""
-            let step = card.map { words($0.nextStep) } ?? ""
-            var row = DockContentRow(input: input, reason: reason, nextStep: step, originalObservedAt: observed)
+            let reason = card.map { words($0.keptReason) } ?? ""
+            let step = card.map { words($0.guidance) } ?? ""
+            var row = DockContentRow(input: input, reason: reason, nextStep: step, originalObservedAt: observed,
+                                      cardReadingState: card.flatMap { DockCardReadingState(rawValue: $0.readingState) })
+            row.actionLabel = card.map { words($0.actionLabel) } ?? ""
             row.surfaceCard = card
             row.admittedMenuLine = card.map { words($0.menuLine) }
             return row
