@@ -55,6 +55,23 @@ func windows(pid: Int32) -> [[String: Any]] {
     }
 }
 
+/// A single observation for the synthetic focus experiment. A missing app has no activation state.
+func focusFacts(pid: Int32) -> [String: Any] {
+    var facts: [String: Any] = ["pid": Int(pid), "isActive": NSNull(), "activationPolicy": NSNull(),
+                                "frontmost": NSNull()]
+    if let app = NSRunningApplication(processIdentifier: pid) {
+        facts["isActive"] = app.isActive
+        facts["activationPolicy"] = app.activationPolicy.rawValue
+    }
+    if let front = NSWorkspace.shared.frontmostApplication {
+        var application: [String: Any] = ["pid": Int(front.processIdentifier), "name": NSNull(), "bundleId": NSNull()]
+        if let name = front.localizedName { application["name"] = name }
+        if let identifier = front.bundleIdentifier { application["bundleId"] = identifier }
+        facts["frontmost"] = application
+    }
+    return facts
+}
+
 /// Who is in front: the frontmost application, the window that has `pid`'s keyboard focus, and the on-screen
 /// windows of every application, front to back.
 func front(pid: Int32) -> [String: Any] {
@@ -280,6 +297,7 @@ switch (command, arguments.count) {
 case ("host", 1): emit(host())
 case ("windows", 2): emit(windows(pid: Int32(number(arguments[1]))))
 case ("front", 2): emit(front(pid: Int32(number(arguments[1]))))
+case ("focusFacts", 2): emit(focusFacts(pid: Int32(number(arguments[1]))))
 case ("cover", 5):
     let area = CGRect(x: number(arguments[1]), y: number(arguments[2]), width: number(arguments[3]), height: number(arguments[4]))
     MainActor.assumeIsolated { cover(area) }

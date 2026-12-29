@@ -10,8 +10,13 @@ import (
 // the lines timing needs are decoded further.
 var cxHeader = regexp.MustCompile(`^\{"timestamp":"([^"]+)"(?:,"ordinal":\d+)?,"type":"(\w+)","payload":\{(?:"type":"(\w+)")?`)
 
-// A turn runs from task_started to task_complete (which carries its duration), under the model,
-// effort and service tier of its turn_context. Each request starts at the turn's start, a user
+// CodexThreadSettings carries the tier across turns. An omitted tier leaves it unchanged.
+type CodexThreadSettings struct {
+	ServiceTier *string `json:"service_tier"`
+}
+
+// A turn runs from task_started to task_complete (which carries its duration), under the model
+// and effort of its turn_context. Each request starts at the turn's start, a user
 // message or a tool output; its first token is the earliest reasoning or reply item that started
 // after that; it ends with its token usage, the first usage record after the request started (Codex
 // writes a usage record and a token_count notice for the same response).
@@ -27,9 +32,11 @@ type cxTurn struct {
 	first int64     // its first token, unix ms; 0 unknown
 	used  bool      // its usage was counted
 	base  *cxUsage  // the cumulative usage when the turn started
+	tier  string    // service tier at the start, for replay of an unfinished turn
 }
 
 type codexParser struct {
+	tier     string
 	cur      *cxTurn
 	cwd      string // the session's, from its session_meta
 	thread   string // its thread id, from its session_meta
@@ -50,6 +57,13 @@ func autoReview(model string) bool { return model == autoReviewModel }
 
 func newCodex() *codexParser { return &codexParser{} }
 
+func codexSpeed(tier string) string {
+	if CodexFast(tier) {
+		return "fast"
+	}
+	return speedMode(clip(tier))
+}
+
 func (p *codexParser) line(off, _ int64, b []byte) {
 	head := b
 	if len(head) > 512 {
@@ -67,7 +81,20 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 	t := p.cur
 	switch {
 	case event == "task_started" || event == "turn_started":
-		p.cur = &cxTurn{off: off, at: ts, start: ts, cwd: p.cwd, base: p.total}
+		p.cur = &cxTurn{off: off, at: ts, start: ts, cwd: p.cwd, base: p.total, tier: p.tier}
+	case event == "thread_settings_applied":
+		var c struct {
+			Payload struct {
+				Settings CodexThreadSettings `json:"thread_settings"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(b, &c) == nil && c.Payload.Settings.ServiceTier != nil {
+			p.tier = codexSpeed(*c.Payload.Settings.ServiceTier)
+			// The first usage fixes the turn's speed. Later settings carry into the next turn.
+			if t != nil && len(t.reqs) == 0 {
+				t.cfg.speed = p.tier
+			}
+		}
 	case kind == "session_meta":
 		var c struct {
 			Payload struct {
@@ -102,7 +129,11 @@ func (p *codexParser) line(off, _ int64, b []byte) {
 			if e == "" {
 				e = c.Payload.Mode.Settings.Effort
 			}
-			t.cfg = config{clip(c.Payload.Model), clip(e), speedMode(clip(c.Payload.ServiceTier))}
+			tier := p.tier
+			if c.Payload.ServiceTier != "" {
+				tier = codexSpeed(c.Payload.ServiceTier)
+			}
+			t.cfg = config{clip(c.Payload.Model), clip(e), tier}
 			t.skip = autoReview(c.Payload.Model)
 			if c.Payload.Cwd != "" {
 				t.cwd = c.Payload.Cwd
@@ -227,11 +258,15 @@ func (p *codexParser) finish() ([]turn, int64) {
 
 // resume and carry keep the cumulative usage baseline across runs: a cumulative-only usage record
 // appended after a read is measured from the total at the cursor, not dropped.
-func (p *codexParser) resume(c Cursor) { p.total = c.Total }
+func (p *codexParser) resume(c Cursor) {
+	p.total, p.tier = c.Total, c.CodexTier
+}
 
 func (p *codexParser) carry(next *Cursor, commit int64) {
 	next.Total = p.total
+	next.CodexTier = p.tier
 	if p.cur != nil && commit == p.cur.off {
+		next.CodexTier = p.cur.tier
 		next.Total = p.cur.base // the unfinished turn is read again from its start
 	}
 }

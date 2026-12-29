@@ -85,7 +85,7 @@ public final class TEShellAnimator {
   /// cycle as the widget's `TEWidgetActivityLamp`.
   private static let breathCurve = TECubicBezier(0.45, 0, 0.55, 1)
 
-  private static func breathOpacity(at seconds: Double) -> Double {
+  public static func breathOpacity(at seconds: Double) -> Double {
     let phase = seconds.truncatingRemainder(dividingBy: 4)
     let progress = phase <= 2.4 ? phase / 2.4 : (4 - phase) / 1.6
     return 1 - 0.65 * breathCurve.value(progress)

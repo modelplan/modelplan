@@ -1,17 +1,14 @@
-# ModelPlanTEShell (D822 Metal spike)
+# ModelPlanTEShell
 
-Static TE Deck shell (aluminium plate, key holes, porcelain caps, knob, range slot, LCD inset wall) rendered with Metal,
-ported from an earlier frozen D26 prototype, since replaced as the design reference (D845: light89 and the section 16 LCD edge) WebGL2 material layer (`window.FRAG26`, the `recorderScene` path, the only path D26 draws). No text, no interaction: a spike to prove pixel parity before the native shell is built on it.
-The Deck, Glance, the edge widget and the Settings windows draw one approved metal under one light, silver and black. Glance and the widget share the
-shader through `TECompactPlate`, the Settings windows through `TEWindowFrame`; each scene's `surfaces` holds the few params they change.
-`TEOuterShadowPanel` (in `ModelPlanShellInterface`) is the one shadow around a TE body: the Deck, Glance, the hover card and the floating widget.
+The Deck draws the silver and black finishes in Metal. Glance, the edge widget and its cards use the same shader
+through `TECompactPlate`. The strip and CPU fallbacks use generated AppKit colours. `TEOuterShadowPanel` draws
+the contact and ambient shadows around each floating body.
+Settings and first run use system windows.
 
-- The material itself (MSL port and scene files) is an official visual under the reserved license in
-  `desktop/official-visuals/te-shell` (`TEShellVisuals`). This MIT package is the renderer around it. The port is
-  line-for-line with the GLSL; GLSL-only semantics are spelled out (`gmod`, `atan2`, `rsqrt`, vector `mix`/`clamp`).
-- `Scenes/*.scene.json` (in the official-visuals package): per theme, the exact uniform values the prototype draws the deck with (captured in WebKit by
-  `tools/capture-reference.mjs`; the prototype path may end in `?query` to select a finish) and `params`, the material parameter table (D833): every light, shadow and finish
-  constant the shader uses, by name (`TEShellVisuals.parameterNames` is the buffer order). Run
+- The [official material](../../official-visuals/te-shell/README.md) contains the shader, scenes and generated
+  `TEAluminium` values. This MIT package supplies the renderer and the controls.
+- Each scene combines the captured D26 geometry, the shared screen contours and the refined finish (#4036).
+  `TEShellVisuals.parameterNames` defines the parameter buffer order. Run
   `node desktop/shared/te/params/generate.mjs` after changes to the shared table or the reserved scene source.
   Debug builds read `TESHELL_PARAMS=<file.json>` overrides at render time; `TEShellRenderer.parameterOverrides` does the
   same from code. Geometry constants (knob radii, tick layout, world scale) stay in the shader.

@@ -199,6 +199,15 @@ function pullRequestBaseRef() {
   return expression ? new Function('github', `return (${expression})`)({event_name: 'pull_request', event: {}}) : value;
 }
 
+test('both steps of repo-checks.yml that run this script name the same base', () => {
+  const bases = readFileSync(join(repo, '.github/workflows/repo-checks.yml'), 'utf8').split(/^ {6}- /m)
+    .filter(part => part.includes('provider-literal-baseline.test.mjs') || /npm test --prefix desktop\/cockpit$/m.test(part))
+    .map(part => part.match(/^\s*PROVIDER_LITERAL_BASE:\s*(.+?)\s*$/m)?.[1]);
+  assert.equal(bases.length, 2);
+  assert.ok(bases[0]);
+  assert.equal(bases[1], bases[0]);
+});
+
 // A checkout of a PR merge commit built when main allowed two literals; origin/main has moved on since.
 function staleMergeCommit(t, {mainAllowance, prAllowance = 2}) {
   const root = mkdtempSync(join(tmpdir(), 'provider-literal-merge-'));

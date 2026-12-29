@@ -423,7 +423,7 @@
 - 不能出现：ordinary run-out conclusion
 - 放不下时：One 300 px line. Name max 140 px (ellipsis). The time is never cut.
 - 出处：#3793
-- 引擎场景：announced
+- 引擎场景：tight_announced
 
 ## 35. announced-reset
 

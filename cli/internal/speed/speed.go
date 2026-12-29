@@ -66,7 +66,8 @@ type Cursor struct {
 	Source string `json:"source,omitempty"`
 	// Total: Codex's cumulative token usage at Offset, so a cumulative-only usage record read in a
 	// later run still has the baseline its request's delta is taken from.
-	Total *cxUsage `json:"total,omitempty"`
+	Total     *cxUsage `json:"total,omitempty"`
+	CodexTier string   `json:"codexTier,omitempty"` // thread settings at Offset
 	// Endpoint: where Claude Code's requests went at Offset, so a turn read in a later run still has it.
 	Endpoint ClaudeEndpoint `json:"endpoint,omitempty"`
 }
@@ -177,25 +178,39 @@ func Path(cache string) string { return filepath.Join(cache, "observed", "speed.
 // Off: the user turned local recording off.
 func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 
-// Load never fails: a missing or unreadable ledger is empty.
-func Load(cache string) Ledger {
-	l := Ledger{SchemaVersion: 1}
-	b, err := os.ReadFile(Path(cache))
-	if err == nil {
-		idlework.Open()
-		idlework.Read(len(b))
+// readLedger distinguishes a missing file from a failed read. Writers must
+// check the result before treating a ledger as empty.
+func readLedger(path string, limit int, dst any) (missing bool, err error) {
+	b, err := idlework.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
 	}
-	if err != nil || len(b) > maxFile {
-		return l
+	if err != nil {
+		return false, err
+	}
+	if len(b) > limit {
+		return false, errors.New("history exceeds cache limit")
 	}
 	idlework.Decode()
-	var on Ledger
-	if json.Unmarshal(b, &on) == nil && on.SchemaVersion == 1 {
-		l.Rows, l.Files, l.Counted = on.Rows, on.Files, on.Counted
-	} else if on.SchemaVersion > 1 {
-		l.Newer = true
-	}
+	return false, json.Unmarshal(b, dst)
+}
+
+// Load keeps the read-only view's empty fallback.
+func Load(cache string) Ledger {
+	l, _ := loadSpeed(cache)
 	return l
+}
+
+func loadSpeed(cache string) (Ledger, error) {
+	var l Ledger
+	missing, err := readLedger(Path(cache), maxFile, &l)
+	if missing {
+		return Ledger{SchemaVersion: 1}, nil
+	}
+	if err != nil || l.SchemaVersion != 1 {
+		return Ledger{SchemaVersion: 1, Newer: l.SchemaVersion > 1}, errors.New("speed history unreadable; left as it is")
+	}
+	return l, nil
 }
 
 // ObserveClaude reads what is new in the current Claude Code session's transcript, into both
@@ -269,20 +284,39 @@ func observe(cache string, now time.Time, f func(*Ledger) bool) error {
 		return nil // another process is reading; the next run picks up the same lines
 	}
 	defer unlock()
-	l := Load(cache)
+	l, err := loadSpeed(cache)
 	if l.Newer {
 		return nil // a newer build's ledger: not ours to overwrite
+	}
+	if err != nil {
+		return err
 	}
 	if l.Files == nil {
 		l.Files = map[string]Cursor{}
 	}
 	l.cleared = LoadCleared(cache)
+	if l.cleared.Newer {
+		return nil
+	}
+	if err := l.cleared.check(); err != nil {
+		return err
+	}
 	if !f(&l) {
 		return nil
 	}
 	l.prune(now)
-	b, _ := json.Marshal(l)
-	return write(Path(cache), append(b, '\n'))
+	return writeLedger(Path(cache), l, maxFile)
+}
+
+func writeLedger(path string, ledger any, limit int) error {
+	b, err := json.Marshal(ledger)
+	if err != nil {
+		return err
+	}
+	if len(b)+1 > limit {
+		return errors.New("history exceeds cache limit; left as it is")
+	}
+	return write(path, append(b, '\n'))
 }
 
 // A parser sees each complete line with its offset, buffers a turn until it is finished and returns

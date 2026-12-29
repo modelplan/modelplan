@@ -8,13 +8,16 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/advise"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/resetevents"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type adviceText struct {
 	None, Tentative, Cards, Unknown   string
 	Exhausted, Wait, UseCard          string
 	OnCredits, OnUnlimited, CardToo   string
+	UseCardIn                         string
 	ReadingAge                        string
 	Tight, TightOut, Down, Stay       string
 	ModelFirst                        string
@@ -35,8 +38,9 @@ type adviceText struct {
 
 var adviceZH = adviceText{
 	None: "现在没有需要提醒的事。", Tentative: "（待确认）", Unknown: "未知",
-	Exhausted: "%s额度已用完，%s后重置", Wait: "等重置或换用其他套餐", UseCard: "有额外重置次数可用（需在 Codex 里自己使用）",
-	OnCredits: "继续用会扣点数，剩 %s", OnUnlimited: "继续用会扣点数（不限量）", CardToo: "；另有额外重置次数可用（需在 Codex 里自己使用）", ReadingAge: "（%s前的读数）",
+	Exhausted: "%s额度已用完，%s后重置", Wait: "等重置或换用其他套餐", UseCard: "有额外重置次数可用",
+	OnCredits: "继续用会扣点数，剩 %s", OnUnlimited: "继续用会扣点数（不限量）", CardToo: "；另有额外重置次数可用", ReadingAge: "（%s前的读数）",
+	UseCardIn: "（需在 %s 里自己使用）",
 	Tight: "%s额度偏紧（剩 %s，%s后重置）", TightOut: "%s额度偏紧（剩 %s，按最近的用量约 %s后用完，%s后才重置）", Down: "降到 %s%s",
 	EffortFree: "这个套餐按请求次数计，降档不省额度；重活可以留到重置后", WaitOffpeak: "这个套餐按请求次数计，降档不省额度；%s后进入低倍率时段（%s → %s），不急的活可以等", Stay: "保持当前档，重活留给强模型",
 	ModelFirst: "换 %s %s%s，能力不降（这个任务确实需要当前模型的话就不换）；不换就%s",
@@ -59,8 +63,9 @@ var adviceZH = adviceText{
 
 var adviceEN = adviceText{
 	None: "Nothing to flag right now.", Tentative: " (tentative)", Unknown: "unknown",
-	Exhausted: "%s used up, resets in %s", Wait: "wait for the reset or use another plan", UseCard: "a banked reset is available (use it in Codex)",
-	OnCredits: "further use draws on credits, %s left", OnUnlimited: "further use draws on credits (unlimited)", CardToo: "; a banked reset is also available (use it in Codex)", ReadingAge: " (read %s ago)",
+	Exhausted: "%s used up, resets in %s", Wait: "wait for the reset or use another plan", UseCard: "a banked reset is available",
+	OnCredits: "further use draws on credits, %s left", OnUnlimited: "further use draws on credits (unlimited)", CardToo: "; a banked reset is also available", ReadingAge: " (read %s ago)",
+	UseCardIn: " (use it in %s)",
 	Tight: "%s is tight (%s left, resets in %s)", TightOut: "%s is tight (%s left; at the recent rate it runs out in %s, before the reset in %s)", Down: "step down to %s%s",
 	EffortFree: "this plan counts requests, so a lower effort saves no quota; save heavy work for after the reset", WaitOffpeak: "this plan counts requests, so a lower effort saves no quota; the rate drops in %s (%s → %s), so work that can wait is cheaper then", Stay: "stay at this effort and keep the strong model for the hard parts",
 	ModelFirst: "switch to %s %s%s, which scores as high (unless this task needs the current model); otherwise %s",
@@ -156,6 +161,74 @@ func rateX(v *float64, unknown string) string {
 	return "×" + strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", *v), "0"), ".")
 }
 
+// The event carries the countdown at derivation, so a saved hint can still
+// render its local day and time without consulting a second clock.
+func (s Style) announcedClock(now, at time.Time) string {
+	now, at = now.Local(), at.Local()
+	clock := at.Format("15:04")
+	today := now.Format(time.DateOnly)
+	tomorrow := now.AddDate(0, 0, 1).Format(time.DateOnly)
+	switch at.Format(time.DateOnly) {
+	case tomorrow:
+		if s.T == EN {
+			return "tomorrow " + clock
+		}
+		return "明天 " + clock
+	case today:
+		if at.Hour() >= 18 {
+			if s.T == EN {
+				return "tonight " + clock
+			}
+			return "今晚 " + clock
+		}
+	}
+	return clock
+}
+
+func (s Style) announcedQuota(e advise.Event, action string) string {
+	now := e.At.Add(-time.Duration(*e.InMinutes) * time.Minute)
+	when := s.announcedClock(now, *e.AnnouncedAt)
+	kind := s.qt().Kinds[e.Window]
+	if s.T == EN && (e.Window == "weekly" || e.Window == "monthly") {
+		kind = e.Window
+	}
+	if e.Limit != "" {
+		kind += " " + LimitName(e.Limit)
+	}
+	tool := s.qt().Source[e.Source]
+	var zh, en string
+	switch e.Outlook {
+	case resetevents.Lasts:
+		zh = fmt.Sprintf("%s额度还剩 %s，可以放开用", kind, pct(e.RemainingPercent))
+		en = fmt.Sprintf("%s quota has %s left, so spend freely", kind, pct(e.RemainingPercent))
+		if action != "" {
+			zh += "，" + action
+			en += ", " + action
+		}
+	case resetevents.Usual:
+		runout := now.Add(time.Duration(*e.RunsOutInMinutes) * time.Minute)
+		early := s.noticeDur(int(e.AnnouncedAt.Sub(runout).Round(time.Minute).Minutes()))
+		own := s.noticeDur(*e.InMinutes)
+		zh = fmt.Sprintf("按最近的用量会早约 %s用完，照常用，不必省到 %s后", early, own)
+		en = fmt.Sprintf("at the recent rate you'll run out about %s early, so go on as usual, no need to save for %s", early, own)
+	case resetevents.HoldHeavy:
+		runout := s.announcedClock(now, now.Add(time.Duration(*e.RunsOutInMinutes)*time.Minute))
+		zh = fmt.Sprintf("按最近的用量%s 就用完，重活先放一放", runout)
+		en = fmt.Sprintf("at the recent rate you'll run out by %s, so hold back heavy work until the reset", runout)
+	case resetevents.UnknownRate:
+		zh = fmt.Sprintf("%s额度偏紧（剩 %s）", kind, pct(e.RemainingPercent))
+		en = fmt.Sprintf("%s quota is tight (%s left)", kind, pct(e.RemainingPercent))
+	default:
+		own := s.noticeDur(*e.InMinutes)
+		zh = fmt.Sprintf("%s额度已用完，原定 %s后重置", kind, own)
+		en = fmt.Sprintf("%s quota is used up, with its regular reset in %s", kind, own)
+	}
+	if s.T == EN {
+		return fmt.Sprintf("%s announced a reset by %s, %s (if it covers your account)", tool, when, en)
+	}
+	return fmt.Sprintf("%s 官方预告%s 前重置，%s（如果包含你的账号）", tool, when, zh)
+}
+
 // AdviceLine is the full sentence for one event.
 func (s Style) AdviceLine(e advise.Event) string {
 	t := s.at()
@@ -206,10 +279,10 @@ func (s Style) AdviceLine(e advise.Event) string {
 		}
 		return fmt.Sprintf("按最近的速度，%s%s额度约 %s 后用完，比 %s 后的重置早 %s", tool, kind, s.dur(e.RunsOutInMinutes), s.dur(e.InMinutes), s.dur(minus(e.InMinutes, e.RunsOutInMinutes)))
 	case advise.WindowExhausted:
-		act := t.Wait
-		if st.Action == "use_card" {
-			act = t.UseCard
+		if e.AnnouncedAt != nil {
+			return s.announcedQuota(e, "")
 		}
+		act := t.Wait
 		if c := e.Credits; c != nil {
 			if c.Balance != nil {
 				act = fmt.Sprintf(t.OnCredits, Thousands(*c.Balance))
@@ -219,12 +292,23 @@ func (s Style) AdviceLine(e advise.Event) string {
 			if c.AgeMinutes != nil && *c.AgeMinutes >= int(quota.CreditsFresh/time.Minute) {
 				act += fmt.Sprintf(t.ReadingAge, s.dur(c.AgeMinutes))
 			}
-			if st.Action == "use_card" {
+		}
+		if st.Action == "use_card" {
+			if e.Credits == nil {
+				act = t.UseCard
+			} else {
 				act += t.CardToo
+			}
+			switch e.Source {
+			case toolid.Codex, toolid.ClaudeCodeSource:
+				act += fmt.Sprintf(t.UseCardIn, s.qt().Source[e.Source])
 			}
 		}
 		return fmt.Sprintf(t.Exhausted, s.who(e), s.dur(e.InMinutes)) + sep + act
 	case advise.WindowTight:
+		if e.AnnouncedAt != nil {
+			return s.announcedQuota(e, "")
+		}
 		act := t.Stay
 		switch {
 		case st.Action == "step_down" && st.Label != "":
@@ -276,6 +360,12 @@ func (s Style) AdviceLine(e advise.Event) string {
 			act += fmt.Sprintf(t.OrFast, sp.Label, g(sp.QuotaRatio), speed)
 		}
 		if e.Type == advise.AnnouncedSurplus {
+			if e.AnnouncedAt != nil {
+				if st.Action == "none" || st.Action == "step_up" && st.Label == "" {
+					act = ""
+				}
+				return s.announcedQuota(e, act)
+			}
 			// The announcement's own time, in the user's zone; its label is in the publication's language.
 			at := e.At.Local()
 			if s.T.Pts == "pts" {

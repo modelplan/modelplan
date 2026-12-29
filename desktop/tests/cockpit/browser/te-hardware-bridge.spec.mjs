@@ -60,14 +60,14 @@ test('a key on the glass asks for focus in a frame that answers no input, again 
   const shown = input({ kind: 'focusChanged', partId: 'lcd-main' });
   expect(await receive(shown)).toBe(true);
   await page.keyboard.press('ArrowDown');
-  const request = { kind: 'focusRequest', partId: 'key-sub-1' };
+  const request = { kind: 'focusRequest', partId: 'lcd-main' };
   expect((await frames()).at(-1)).toMatchObject({ through: JSON.parse(shown).sequence, frame: { focus: request } });
   const clear = async revision => {
     expect(await page.evaluate(raw => window.modelPlanCockpit.clear(raw), send('clear', { viewRevision: String(revision) }))).toBe(true);
     return (await frames()).findLast(message => message.viewRevision === String(revision));
   };
   expect((await clear(4)).frame).toMatchObject({ viewRevision: 4, focus: request });
-  expect(await receive(input({ kind: 'focusChanged', partId: 'key-sub-1' }, { head: { viewRevision: '4' }, viewRevision: 4 }))).toBe(true);
+  expect(await receive(input({ kind: 'focusChanged', partId: 'lcd-main' }, { head: { viewRevision: '4' }, viewRevision: 4 }))).toBe(true);
   expect((await clear(5)).frame.focus).toBeUndefined();
 });
 

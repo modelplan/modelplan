@@ -35,18 +35,23 @@ private actor SettingsSceneEngine: EngineClient {
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
-/// Nothing is read or sent: the DeepSeek row only needs the key area to exist, with or without a key that Remove
-/// takes away.
+/// Only the provider in this scene can have a saved key. Nothing is read or sent.
 @MainActor private final class SceneKeys: ReaderKeyBackend {
+    private let provider: ReaderKeyProvider
     private var saved: Bool
-    init(saved: Bool = false) { self.saved = saved }
+    init(provider: ReaderKeyProvider = .deepseek, saved: Bool = false) {
+        self.provider = provider
+        self.saved = saved
+    }
     private var now: ReaderKeyStatus { .init(present: saved, region: nil) }
     private var refusal: ReaderKeyReply { .init(outcome: .failed, status: now) }
-    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { now }
+    func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus {
+        provider == self.provider ? now : .init(present: false, region: nil)
+    }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { refusal }
     func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply {
-        guard saved else { return refusal }
+        guard provider == self.provider, saved else { return refusal }
         saved = false
         return .init(outcome: .removed, status: now)
     }
@@ -59,10 +64,9 @@ private actor SettingsSceneEngine: EngineClient {
 /// #3151: pictures of the new Settings window, opened as the app opens it: every section, the notifications section in
 /// each state of the engine's scenes, silver and black, English and Chinese, Subscriptions once with nine
 /// subscriptions, and with the DeepSeek row: its open key field (#3135), its never-detected reading path and its row
-/// after Remove (#3404). The window has one width and
+/// after Remove (#3404), and the GLM row after its last key is removed (#3975). The window has one width and
 /// grows with its page, so each picture shows the whole page at that width, also where a smaller display would scroll it.
-/// The system window of a build from source (#3274) follows, every section in English, light and dark. Every account,
-/// name and path is invented. Opt-in: the design capture
+/// Both editions use the system window. Every account, name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
     private struct NoticeScene { let name, permission: String; let on: Bool }
@@ -80,10 +84,11 @@ private actor SettingsSceneEngine: EngineClient {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], path)
     }
 
-    /// The `normal` engine scene's rows in the captured snapshot's envelope, and the notification scenes.
+    /// The current or wallet scene's rows in the captured snapshot's envelope, and the notification scenes.
     private func engineScenes(wallet: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == (wallet ? "eight" : "normal") })
+        let name = try WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
+        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == name }, name)
         let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
@@ -100,15 +105,57 @@ private actor SettingsSceneEngine: EngineClient {
         return Scenes(now: now, rows: rows, tools: tools, notices: notices)
     }
 
-    /// One allowed local-history scope for each tool the scene reads; with `deepSeek`, also DeepSeek's key scope,
-    /// undetected and undecided, as on a Mac without a DeepSeek key.
-    private func facts(tools: [String], deepSeek: Bool) throws -> WireConsentFacts {
+    /// #3313: the longest sentences of the engine's cause list, each on a row of its own with a kept reading, so that the
+    /// picture shows whether each is whole and every button stays on its row.
+    private func causeScenes() throws -> Scenes {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let list = try Data(contentsOf: root.appendingPathComponent("desktop/tests/shared/cause-words.json"))
+        let causes = try XCTUnwrap((JSONSerialization.jsonObject(with: list) as? [String: Any])?["causes"] as? [[String: Any]])
+        var snapshot = try schema("captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        let kept = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
+        let cases = [("codex", "codex_custom_provider", "needs_action"), ("kiro", "unsupported_client", "needs_action"),
+                     ("gemini", "unsupported_client", "needs_action"), ("claude", "keychain_temporarily_unavailable", "failed"),
+                     ("cursor", "keychain_denied", "needs_keychain")]
+        projection["rows"] = try cases.enumerated().map { index, item -> [String: Any] in
+            let (tool, code, state) = item
+            let words = try XCTUnwrap(causes.first {
+                $0["code"] as? String == code && ($0["tools"] as? [String])?.contains(tool) == true
+            }, "\(tool) \(code)")
+            let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
+            var row = template, account = kept
+            let ref = String(format: "%016x", index + 1)
+            account["subscriptionRef"] = ref; account["accountLocator"] = ref; account["valueState"] = "retained"
+            account["observedAt"] = "2026-11-15T23:00:00Z"; account["freshUntil"] = "2026-11-15T23:30:00Z"
+            account["lastFailure"] = ["code": code, "at": "2026-11-16T00:00:00Z", "class": kind, "text": said, "nextStep": step]
+            for key in ["resetCards", "quotaDisplay"] { account.removeValue(forKey: key) }
+            let name = SettingsScopeConsentView.toolName(tool)
+            row["id"] = tool; row["vendorKey"] = tool; row["order"] = index + 1; row["state"] = state
+            row["name"] = ["en": name.english, "zh": name.chinese]
+            row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
+            row["reason"] = ["code": code, "class": kind, "text": said]
+            for key in ["expiresAt", "stateAfterExpiry", "quotaDisplay", "nextStep"] { row.removeValue(forKey: key) }
+            row["accounts"] = [account]
+            return row
+        }
+        projection["resetEvents"] = [[String: Any]](); projection["forecasts"] = [[String: Any]]()
+        snapshot["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        XCTAssertEqual(rows.projection.invalidRowCount, 0)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-16T01:00:00Z"))
+        return Scenes(now: now, rows: rows, tools: cases.map(\.0), notices: [])
+    }
+
+    /// The key provider has an allowed scope while listed and an undetected, undecided one after removal.
+    private func facts(tools: [String], keyProvider: ReaderKeyProvider? = nil) throws -> WireConsentFacts {
         var object = try schema("captures/WireConsentFacts.json")
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         var scopes = tools.map { tool -> [String: Any] in
             var scope = base
             scope["scope"] = tool + ".local_history"; scope["tool"] = tool; scope["route"] = "local_log"
-            if tool == ReaderKeyProvider.deepseek.rawValue {
+            if tool == keyProvider?.rawValue || tool == ReaderKeyProvider.deepseek.rawValue {
                 scope["scope"] = tool + ".account_usage.api_key"; scope["route"] = "api_key_api"
             }
             scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
@@ -116,9 +163,12 @@ private actor SettingsSceneEngine: EngineClient {
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
             return scope
         }
-        if deepSeek {
-            var scope = scopes[0]
-            scope["scope"] = "deepseek.account_usage.api_key"; scope["tool"] = "deepseek"; scope["route"] = "api_key_api"
+        if let keyProvider, !tools.contains(keyProvider.rawValue) {
+            var scope = base
+            scope["scope"] = keyProvider.rawValue + ".account_usage.api_key"
+            scope["tool"] = keyProvider.rawValue; scope["route"] = "api_key_api"
+            scope["retired"] = false; scope["cleanupPending"] = false
+            scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
             scope["state"] = "unset"; scope["detected"] = false; scope["defaultCheck"] = false
             scopes.append(scope)
         }
@@ -135,7 +185,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The app on an invented profile, as its own launch builds it.
     private func launch(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
-                        deepSeek: Bool = false) async throws -> EngineDockMenuApplication {
+                        keyProvider: ReaderKeyProvider? = nil) async throws -> EngineDockMenuApplication {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("settings-capture-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
@@ -148,7 +198,8 @@ private actor SettingsSceneEngine: EngineClient {
             $0.motion = .on
             $0.notifications.optedIn = true
         }
-        let consent = try facts(tools: scenes.tools, deepSeek: deepSeek), rows = scenes.rows, now = scenes.now
+        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider)
+        let rows = scenes.rows, now = scenes.now
         let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
                 applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
@@ -233,6 +284,33 @@ private actor SettingsSceneEngine: EngineClient {
         }
     }
 
+    /// The normal scene includes GLM. After Remove, deliver the synthetic facts and subscriptions without its last key.
+    private func removeGLMKey(_ frame: NSView, app: EngineDockMenuApplication, scenes: Scenes) async throws {
+        let provider = ReaderKeyProvider.zai
+        let tool = provider.rawValue
+        let entryID = "readerkey." + tool
+        let removeID = entryID + ".remove"
+        try await wait(removeID) { (control(removeID, in: frame) as? NSButton)?.isEnabled == true }
+        try XCTUnwrap(control(removeID, in: frame) as? NSButton).performClick(nil)
+        let expected = ReaderKeyOutcome.removed.message.value(app.settingsHost.application.editor.snapshot?.preferences.language ?? .fallback)
+        try await wait("GLM reports removal") {
+            (control(entryID + ".result", in: frame) as? NSTextField)?.stringValue == expected
+        }
+
+        let facts = try facts(tools: scenes.tools.filter { $0 != tool }, keyProvider: provider)
+        app.scopeConsentEntry.controller.receiveAcceptedFacts(facts)
+        let editor = app.settingsHost.application.editor
+        var context = editor.context
+        context.subscriptions.removeAll { $0.tool == tool }
+        editor.update(context: context)
+        try await wait("the supported list opens on GLM with the note and no field") {
+            guard let row = control("subscriptions.row." + tool, in: frame),
+                  let note = control(entryID + ".result", in: row) as? NSTextField else { return false }
+            return control("subscriptions.notInstalled.toggle", in: frame) != nil
+                && control(entryID + ".field", in: row) == nil && note.stringValue == expected
+        }
+    }
+
     /// Opens a section through the app's own entry and writes the whole window, title bar included, at 2x.
     private func picture(_ app: EngineDockMenuApplication, pane: String, key: String, scenes: Scenes,
                          permission: String? = nil, nineSubscriptions: Bool = false,
@@ -242,6 +320,8 @@ private actor SettingsSceneEngine: EngineClient {
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
+        XCTAssertEqual(window.appearance?.name, frame.finish == .black ? .darkAqua : .aqua, file)
+        XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
         // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
         try await Task.sleep(for: .milliseconds(500))
         try await prepare?(frame)
@@ -332,6 +412,7 @@ private actor SettingsSceneEngine: EngineClient {
         defer { application.appearance = appearance }
         let scenes = try engineScenes()
         let wallet = try engineScenes(wallet: true)
+        let causes = try causeScenes()
         var images = [[String: Any]]()
         for finish in TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
@@ -358,13 +439,17 @@ private actor SettingsSceneEngine: EngineClient {
                         nineSubscriptions: true, file: "settings-subs-nine-\(suffix)", into: folder))
                 }
                 app.settingsHost.suspend()
+                let broken = try await launch(causes, finish: finish, english: english)
+                images.append(try await picture(broken, pane: "subscriptions", key: "section-subs", scenes: causes,
+                    file: "settings-subs-causes-\(suffix)", into: folder))
+                broken.settingsHost.suspend()
                 // Its own launch, so the other Diagnostics picture keeps the page without the table.
                 let unmatched = try await launch(scenes, finish: finish, english: english)
                 images.append(try await unconfirmedPicture(unmatched, scenes: scenes,
                     file: "settings-diag-unconfirmed-\(suffix)", into: folder))
                 unmatched.settingsHost.suspend()
                 // Its own launches, so no other picture gains a DeepSeek row.
-                let keyed = try await launch(scenes, finish: finish, english: english, deepSeek: true)
+                let keyed = try await launch(scenes, finish: finish, english: english, keyProvider: .deepseek)
                 keyed.scopeConsentEntry.readerKeys = SceneKeys()
                 images.append(try await picture(keyed, pane: "subscriptions", key: "section-subs", scenes: scenes,
                     prepare: openDeepSeekKey, file: "settings-subs-deepseek-key-\(suffix)", into: folder))
@@ -373,24 +458,18 @@ private actor SettingsSceneEngine: EngineClient {
                         try XCTUnwrap(self.control("scope.details.toggle", in: frame) as? NSButton).performClick(nil)
                     }, file: "settings-subs-deepseek-paths-\(suffix)", into: folder))
                 keyed.settingsHost.suspend()
-                let saved = try await launch(scenes, finish: finish, english: english, deepSeek: true)
+                let saved = try await launch(scenes, finish: finish, english: english, keyProvider: .deepseek)
                 saved.scopeConsentEntry.readerKeys = SceneKeys(saved: true)
                 images.append(try await picture(saved, pane: "subscriptions", key: "section-subs", scenes: scenes,
                     prepare: removeDeepSeekKey, file: "settings-subs-deepseek-removed-\(suffix)", into: folder))
                 saved.settingsHost.suspend()
+                let glm = try await launch(scenes, finish: finish, english: english, keyProvider: .zai)
+                glm.scopeConsentEntry.readerKeys = SceneKeys(provider: .zai, saved: true)
+                images.append(try await picture(glm, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in try await self.removeGLMKey(frame, app: glm, scenes: scenes) },
+                    file: "settings-subs-zai-removed-\(suffix)", into: folder))
+                glm.settingsHost.suspend()
             }
-        }
-        // #3274: the same window as a build from source draws it, with no reserved bundle.
-        defer { TEWindowLook.forced = nil }
-        TEWindowLook.forced = false
-        for finish in TEWindowFrame.Finish.allCases {
-            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
-            let app = try await launch(scenes, finish: finish, english: true)
-            for (pane, key) in Self.sections + [("notifications", "section-notify")] {
-                images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
-                    file: "system-\(key.dropFirst("section-".count))-\(finish.rawValue)-en-US.png", into: folder))
-            }
-            app.settingsHost.suspend()
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
         try manifest.write(to: folder.appendingPathComponent("manifest.json"))

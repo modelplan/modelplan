@@ -145,14 +145,51 @@ func cx(s float64, kind, payload string) string {
 	return fmt.Sprintf(`{"timestamp":%q,"type":%q,"payload":%s}`, at(s), kind, payload)
 }
 
+func TestCodexTierBetweenContextAndUsage(t *testing.T) {
+	p := newCodex()
+	for _, line := range []string{
+		cx(0, "event_msg", `{"type":"task_started"}`),
+		cx(1, "turn_context", `{"model":"gpt-6-sol","effort":"high"}`),
+		cx(2, "event_msg", `{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}`),
+		cx(3, "event_msg", `{"type":"thread_settings_applied","thread_settings":{}}`),
+		cx(4, "token_usage_record", `{"usage":{"output_tokens":100}}`),
+		cx(5, "event_msg", `{"type":"thread_settings_applied","thread_settings":{"service_tier":"default"}}`),
+		cx(6, "event_msg", `{"type":"task_complete"}`),
+		cx(7, "event_msg", `{"type":"task_started"}`),
+		cx(8, "turn_context", `{"model":"gpt-6-sol","effort":"high"}`),
+		cx(9, "event_msg", `{"type":"token_count","info":{"last_token_usage":{"output_tokens":200}}}`),
+		cx(10, "event_msg", `{"type":"task_complete"}`),
+	} {
+		p.line(0, 0, []byte(line))
+	}
+	turns, _ := p.finish()
+	if len(turns) != 2 || turns[0].out != 100 || turns[0].cfg.speed != "fast" ||
+		turns[1].out != 200 || turns[1].cfg.speed != "" {
+		t.Fatalf("want Fast then standard, got %+v", turns)
+	}
+}
+
 func TestCodexRollout(t *testing.T) {
+	t.Run("turn context", func(t *testing.T) {
+		checkCodexRollout(t, "", `{"model":"gpt-6-sol","effort":"high","service_tier":"fast"}`)
+	})
+	t.Run("thread settings", func(t *testing.T) {
+		checkCodexRollout(t, cx(0, "event_msg", `{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}`),
+			`{"model":"gpt-6-sol","effort":"high"}`)
+	})
+}
+
+func checkCodexRollout(t *testing.T, settings, context string) {
 	cache, dir := t.TempDir(), t.TempDir()
 	p := filepath.Join(dir, "rollout-2026-10-17T09-00-00-a.jsonl")
 	ms := func(s float64) int64 { return t0.Add(time.Duration(s * float64(time.Second))).UnixMilli() }
+	writeLines(t, p, cx(0, "session_meta", `{"id":"a","source":"cli"}`))
+	if settings != "" {
+		writeLines(t, p, settings)
+	}
 	writeLines(t, p,
-		cx(0, "session_meta", `{"id":"a","source":"cli"}`),
 		cx(0, "event_msg", `{"type":"task_started","turn_id":"1"}`),
-		cx(0.1, "turn_context", `{"model":"gpt-6-sol","effort":"high","service_tier":"fast"}`),
+		cx(0.1, "turn_context", context),
 		cx(0.2, "event_msg", `{"type":"user_message","message":"do it"}`),
 		cx(1.5, "event_msg", fmt.Sprintf(`{"type":"item_completed","item":{"type":"Reasoning","id":"i1"},"started_at_ms":%d,"completed_at_ms":%d}`, ms(1.2), ms(1.5))),
 		cx(5.2, "token_usage_record", `{"response_id":"x","usage":{"input_tokens":10,"output_tokens":400}}`),
@@ -191,6 +228,13 @@ func TestCodexRollout(t *testing.T) {
 	ObserveCodex(cache, []string{p, review}, bg, Ingest{}, t0.Add(2*time.Minute))
 	if l = Load(cache); len(l.Rows) != 2 {
 		t.Fatalf("rows = %+v", l.Rows)
+	}
+	if settings != "" {
+		for _, row := range l.Rows {
+			if row.Speed != "fast" {
+				t.Fatalf("lost thread tier across reads: %+v", row)
+			}
+		}
 	}
 }
 
