@@ -108,6 +108,41 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
     }
 
+    @MainActor func testAddExplainsEmptyListsInBothLanguages() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            let (manager, entry, _) = try await Self.manager(.unset, language: language)
+            let detected = try XCTUnwrap(entry.controller.facts)
+            entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: []))
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            try page.press("connect")
+            let first = try XCTUnwrap(page.find("subscriptions.added.empty") as? NSTextField)
+            let result = try XCTUnwrap(page.find("subscriptions.detected.empty") as? NSTextField)
+            XCTAssertEqual(first.stringValue, english ? "Nothing is being read yet." : "目前没有在读取的订阅。")
+            XCTAssertEqual(result.stringValue, english ? "No tools found yet." : "目前还没有发现可添加的工具。")
+
+            entry.acceptedFacts(detected)
+            XCTAssertNotNil(page.find("subscriptions.row.kiro"))
+            let invitation = try XCTUnwrap(page.find("subscriptions.added.empty") as? NSTextField)
+            XCTAssertEqual(invitation.stringValue, english ? "Nothing is being read yet. Add a detected tool below."
+                                                          : "目前没有在读取的订阅，可以从下面添加已检测到的工具。")
+            XCTAssertNil(page.find("subscriptions.detected.empty"))
+        }
+    }
+
+    @MainActor func testAddWithOneSubscriptionSaysOtherTools() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let (manager, entry, _) = try await Self.manager(.allowed, language: language)
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            try page.press("connect")
+            XCTAssertNil(page.find("subscriptions.added.empty"))
+            let result = try XCTUnwrap(page.find("subscriptions.detected.empty") as? NSTextField)
+            XCTAssertEqual(result.stringValue, language == .english ? "No other tools found yet." : "目前还没有发现其他可添加的工具。")
+        }
+    }
+
     @MainActor func testAddWithOnlyCodexReportedThenAnotherSupportedTool() async throws {
         let (manager, entry, _) = try await Self.manager(.allowed)
         var context = manager.editor.context
