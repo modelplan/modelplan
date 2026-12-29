@@ -406,6 +406,9 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 		return out
 	}
 	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Cards: reading.Cards, Subscription: binding}
+	for i := range a.Windows {
+		a.Windows[i].savedLogin = true
+	}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.
 	models := claudeModelAccess
 	if meta.FromKeychain {

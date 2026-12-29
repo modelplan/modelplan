@@ -116,7 +116,7 @@ public enum PortholeWire {
 
 /// What may draw now (design 3.7). The page's wish comes first: closed or hidden page = no renderer at all (D631).
 public struct PortholeConditions: Equatable, Sendable {
-  public var pageWants = false, visible = false, fieldOpen = false, screensAsleep = false, sessionActive = true
+  public var pageWants = false, visible = false, screensAsleep = false, sessionActive = true
   public var lowPower = false, thermal: ProcessInfo.ThermalState = .nominal, reduceMotion = false, onBattery = false
   public init() {}
 }
@@ -132,7 +132,7 @@ public enum PortholeMode: Equatable, Sendable {
 
   public static func of(_ c: PortholeConditions) -> PortholeMode {
     if !c.pageWants { return .off }
-    if !c.visible || c.fieldOpen || c.screensAsleep || !c.sessionActive { return .paused }
+    if !c.visible || c.screensAsleep || !c.sessionActive { return .paused }
     if c.lowPower || c.reduceMotion || c.thermal == .serious || c.thermal == .critical { return .still }
     if c.thermal == .fair { return .running(fps: 8) }
     return .running(fps: c.onBattery ? 10 : 12)

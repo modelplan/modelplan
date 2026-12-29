@@ -78,7 +78,7 @@ public struct StaticDockGeometry {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-@MainActor private final class DockIgnitionButton: NSButton {
+@MainActor private final class DockIgnitionButton: DockPlaceButton {
     var onHelpFocusChanged: (() -> Void)?
     private var keyboardFocused = false
     private var assistiveFocused = false
@@ -245,6 +245,7 @@ struct DockHelpInteraction: Equatable {
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
+    var teWidgetPlacePress: ((CGPoint?) -> Void)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
     /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
@@ -322,7 +323,7 @@ struct DockHelpInteraction: Equatable {
     func pressIgnitionForChecks(_ value: Bool) { consoleButton.setPressedForChecks(value) }
     public var cockpitEntryEnabled = true {
         didSet {
-            consoleButton.isEnabled = cockpitEntryEnabled
+            consoleButton.setEntryEnabled(cockpitEntryEnabled)
             guard oldValue != cockpitEntryEnabled else { return }
             if let presentation = edge.presentation { publishDockHelpSurface(presentation) }
             if !cockpitEntryEnabled { consoleButton.clearHelpFocus() }
@@ -1381,6 +1382,7 @@ struct DockHelpInteraction: Equatable {
         super.init()
         consoleButton.title = ""; consoleButton.isBordered = false; consoleButton.isTransparent = true
         consoleButton.target = self; consoleButton.action = #selector(ignitionPressed)
+        consoleButton.bindPlacePress(to: self)
         consoleButton.setAccessibilityIdentifier("dock.ignition")
         consoleButton.onHelpFocusChanged = { [weak self] in self?.publishDockHelpInteraction() }
         applyIgnitionLabel()
@@ -1968,8 +1970,7 @@ struct DockHelpInteraction: Equatable {
                                         edge: passPreferences.dockEdge, parameters: sliverParameters, scale: factor)
         }
         container.setFrameSize(dockView.frame.size)
-        consoleButton.isHidden = geometry.consoleButton == nil
-        if let rect = geometry.consoleButton { consoleButton.frame = rect }
+        consoleButton.place(in: geometry.consoleButton)
         installIgnitionArt()
         let selected = nativeEdge(passPreferences.dockEdge)
         var nextGeometries = [selected: geometry], nextViews = [selected: dockView]
@@ -2420,8 +2421,7 @@ struct DockHelpInteraction: Equatable {
             if view.superview !== container { container.addSubview(view, positioned: .below, relativeTo: consoleButton) }
             container.setFrameSize(view.frame.size)
             let current = edgeGeometries[orientation] ?? geometry
-            consoleButton.isHidden = current.consoleButton == nil
-            if let rect = current.consoleButton { consoleButton.frame = rect }
+            consoleButton.place(in: current.consoleButton)
             installIgnitionArt()
             content = container
         case .sliver:
