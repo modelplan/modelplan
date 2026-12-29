@@ -693,9 +693,13 @@ import CryptoKit
         var x = left
         var basisBaseline = headline + 18
         func fitReadingTime(_ text: String, face: NSFont, available: CGFloat) -> String {
-            guard let time = value.teLastOK, text.hasSuffix(" · " + time), width(text, face) > available else {
-                return text
-            }
+            guard let time = value.teLastOK, text.hasSuffix(" · " + time) else { return text }
+            // Measure the same tabular figures and tracking as the field. A truncated tail
+            // would hide the successful read behind a long failure sentence.
+            let measured = NSAttributedString(string: text, attributes: [
+                .font: face, .kern: face == bold ? -0.14 : 0
+            ])
+            guard measured.size().width > available else { return text }
             _ = field("lastOK", time, x: left, baseline: basisBaseline, width: right - left, colour: style.muted)
             basisBaseline += 18
             return String(text.dropLast((" · " + time).count))
@@ -714,9 +718,10 @@ import CryptoKit
         }
         if let basis = value.rows.first(where: { $0.id == "te.basis" })?.value {
             let text = fitReadingTime(basis, face: small, available: right - left)
+            let wraps = value.teWrapBasis || (text != basis && width(text, small) > right - left)
             let line = field("te.basis", text, x: left, baseline: basisBaseline, width: right - left,
-                             colour: style.muted, wraps: value.teWrapBasis)
-            if value.teWrapBasis { basisBaseline = max(basisBaseline, line.frame.maxY - 6) }
+                             colour: style.muted, wraps: wraps)
+            if wraps { basisBaseline = max(basisBaseline, line.frame.maxY - 6) }
         } else if !value.sourceAndAge.isEmpty, !value.rows.contains(where: { $0.id == "te.conclusion" }) {
             // A bare community card has no TE sentence. Its original account time belongs on the grey line.
             _ = field("source", value.sourceAndAge, x: left, baseline: headline + 18, width: right - left,

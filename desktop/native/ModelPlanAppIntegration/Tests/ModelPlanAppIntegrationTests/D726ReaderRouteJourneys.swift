@@ -496,8 +496,8 @@ private actor JourneyCredentialAgent: CredentialAgent {
     private func replay(_ step: Step, of route: Route, after before: ShownCard, in application: EngineDockMenuApplication,
                         root: URL, requests: Int, fallbacks: Int, others: Set<String>) async throws {
         let controller = application.scopeConsentEntry.controller
-        let name = step.answer + " (" + step.state + ")"
-        try await wait(route, name + ": permission kept", in: application, after: before) {
+        let stage = step.answer + " (" + step.state + ")"
+        try await wait(route, stage + ": permission kept", in: application, after: before) {
             controller.canMutate && controller.facts?.scopes.first { $0.scope == route.scope }?.state == .allowed
         }
         let withheld = step.withheldOnStart == true
@@ -507,7 +507,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
             _ = try await application.composition.client.refresh(.init(scopes: scopes), timeout: nil)
         }
         if step.showsNoNumber {
-            try await wait(route, name + ": cause without a number", in: application, after: before) {
+            try await wait(route, stage + ": cause without a number", in: application, after: before) {
                 guard let row = self.readerRow(route, in: application), row.reason.code.rawValue == step.lastFailure else { return false }
                 let members = application.composition.accountMembers.members.filter { $0.rowID == route.tool }
                 // The engine keeps the row for the menu and Settings; a row that is gone from those too does not pass.
@@ -515,20 +515,20 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 return row.state == .needsAction && !members.contains { !$0.account.windows.isEmpty }
             }
             if step.onNoSurface {
-                XCTAssertEqual(readerRow(route, in: application)?.reason.text.en, step.settingsReason, name)
+                XCTAssertEqual(readerRow(route, in: application)?.reason.text.en, step.settingsReason, stage)
                 let present = Set(application.composition.store.snapshot.rows?.projection.rows.map(\.id) ?? [])
-                XCTAssertFalse(others.isEmpty, name + " must have other tools to keep")
-                XCTAssertEqual(others.subtracting(present), [], name + " took the rows of other tools away")
-                try await wait(route, name + ": Settings names the reason", in: application, after: before) {
+                XCTAssertFalse(others.isEmpty, stage + " must have other tools to keep")
+                XCTAssertEqual(others.subtracting(present), [], stage + " took the rows of other tools away")
+                try await wait(route, stage + ": Settings names the reason", in: application, after: before) {
                     self.settingsLine(route, controller)?.hasPrefix(step.settingsReason ?? "") == true
                 }
             }
-            try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, name)
+            try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, stage)
             return
         }
         // The engine's record of the failed read. Until it stands, "no failure shown" would prove nothing.
         let record = root.appendingPathComponent("Library/Caches/modelplan/read-schedule/" + route.tool + ".json")
-        try await wait(route, name + ": card", in: application, after: before) {
+        try await wait(route, stage + ": card", in: application, after: before) {
             guard let shown = self.shownCard(route, in: application), self.shows(step.quota, in: shown) else { return false }
             let failure = shown.member.account.lastFailure?.code.rawValue
             if withheld {
@@ -539,9 +539,18 @@ private actor JourneyCredentialAgent: CredentialAgent {
         if withheld {
             // The record comes just before the rows that follow it. A failure that was not withheld would be here by now.
             try await Task.sleep(for: .seconds(2))
-            XCTAssertNil(shownCard(route, in: application)?.member.account.lastFailure, name)
+            XCTAssertNil(shownCard(route, in: application)?.member.account.lastFailure, stage)
         }
-        let shown = try XCTUnwrap(shownCard(route, in: application), name)
+        // Use the same instant for projection and the reading-age assertion, even across a minute boundary.
+        let now = Date()
+        let shown = try XCTUnwrap(shownCard(route, in: application, at: now), stage)
+        let view = DockCardView(frame: .zero)
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        try view.apply(shown.card, style: style)
+        let fields = view.subviews.compactMap { $0 as? NSTextField }
+        let name = "\(route.id): \(stage)\n\(view.paintedLinesForChecks)"
         try assertAsked(step, of: route, in: root, requests: requests, fallbacks: fallbacks, name)
         if route.noAccount { XCTAssertNil(shown.member.subscriptionRef, name + " must name no account") }
         XCTAssertEqual(application.composition.accountMembers.members.filter { $0.rowID == route.tool }.count, 1, name)
@@ -574,9 +583,13 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertTrue(shown.card.teDimmed, name)
             XCTAssertTrue(shown.card.stateLabel.isEmpty, name)
             let plan = shown.card.rows.first { $0.id == "te.basis" }?.value ?? ""
-            let observed = try XCTUnwrap(EngineResetTimestampContract.date(shown.member.account.observedAt), name)
-            let now = Date()
-            XCTAssertGreaterThanOrEqual(now.timeIntervalSince(observed), 11 * 60, name)
+            let account = shown.member.account
+            let accountRead = try XCTUnwrap(EngineResetTimestampContract.date(account.observedAt), name)
+            XCTAssertGreaterThanOrEqual(now.timeIntervalSince(accountRead), 11 * 60, name)
+            let window = account.windows.first { window in
+                perModelOnly ? window.id == leastID : shown.card.teMainRowID == "quota:" + window.id
+            }
+            let observed = EngineResetTimestampContract.date(window?.observedAt) ?? accountRead
             if !withheld && step.state == "failed-reading-user-must-act" {
                 XCTAssertTrue(conclusion.hasPrefix("? "), name)
                 XCTAssertFalse(plan.isEmpty, name)
@@ -622,18 +635,14 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 time = "last ok " + TEWidgetTime.lastRead(observed, now: now, chinese: false)
                 XCTAssertTrue(conclusion.hasSuffix(time) || plan.hasSuffix(time), name)
             }
-            let view = DockCardView(frame: .zero)
-            var style = DockCardStyle()
-            style.width = 240
-            style.teFont = StaticDockPreviewHost.teWidgetFont
-            try view.apply(shown.card, style: style)
-            let fields = view.subviews.compactMap { $0 as? NSTextField }
             if perModelOnly {
                 let number = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.row.quota:" + leastID + ".value" }, name)
                 XCTAssertEqual(number.stringValue, "\(leastLeft)%", name)
                 XCTAssertEqual(number.textColor, style.muted, name)
+                XCTAssertFalse(number.isHidden, name)
+                XCTAssertTrue(view.bounds.contains(number.frame), name)
             }
-            let reading = try XCTUnwrap(fields.first { $0.stringValue.contains(time) }, name)
+            let reading = try XCTUnwrap(fields.first { $0.stringValue.contains(time) }, name + "\nExpected: " + time)
             XCTAssertFalse(reading.isHidden, name)
             XCTAssertTrue(view.bounds.contains(reading.frame), name)
             XCTAssertLessThanOrEqual(reading.attributedStringValue.size().width, reading.bounds.width - 4, name)
@@ -671,9 +680,9 @@ private actor JourneyCredentialAgent: CredentialAgent {
             .row(forTool: route.tool)?.status.english
     }
 
-    private func shownCard(_ route: Route, in application: EngineDockMenuApplication) -> ShownCard? {
+    private func shownCard(_ route: Route, in application: EngineDockMenuApplication, at now: Date? = nil) -> ShownCard? {
         guard let member = application.composition.accountMembers.members.first(where: { $0.rowID == route.tool }),
-              let card = try? application.composition.dock.cardContent(for: member.id) else { return nil }
+              let card = try? application.composition.dock.cardContent(for: member.id, at: now) else { return nil }
         return (member, card)
     }
 

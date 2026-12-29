@@ -121,16 +121,21 @@ extension StaticDockPreviewHost {
             let suffix = lastOKText.map { " · " + $0 } ?? ""
             switch failureCode {
             case "network", "timeout", "http_5xx", "parse_error", "schema_changed":
-                let cause = failureCode == "network" ? (english ? "Can't reach the service" : "连不上服务") : row.reason
+                let cause = failureCode == "network" || failureCode == "timeout"
+                    ? (english ? "Can't reach the service" : "连不上服务") : row.reason
                 if let left = reading.remainingPercent {
                     conclusion = english ? "\(openingName(window)) was \(Int(left.rounded()))%" : "\(quotaName(window))上次剩 \(Int(left.rounded()))%"
+                    reason = cause + suffix
+                } else if let headline, headline.kept {
+                    conclusion = headline.text
                     reason = cause + suffix
                 } else {
                     conclusion = cause + suffix
                     reason = ""
                 }
             case "login_expired", "http_401":
-                let tool = row.cardToolName ?? shown.name
+                let name = row.cardToolName ?? shown.name
+                let tool = name.hasSuffix(" CLI") ? String(name.dropLast(4)) : name
                 conclusion = (english ? "? Sign-in expired" : "? 登录过期") + suffix
                 let step = english ? engineCard?.nextStep.en : engineCard?.nextStep.zh
                 if let step, !step.isEmpty, engineCard?.cause.en == "Sign-in expired" {
@@ -287,7 +292,10 @@ extension StaticDockPreviewHost {
         content.teLastOK = lastOKText
         content.teDimmedHeadline = stale && showWallet && wallet != nil && !awaitingConsent && !loading
         content.teWrapBasis = wrapBasis
-        if let mainID, let main = content.rows.first(where: { $0.id == "quota:" + mainID }),
+        // A kept model headline names the least remaining model. Keep its named row alongside
+        // the other models: the large bar would hide that row and its label.
+        let keptModels = stale && live.remainingPercent == nil && headline != nil
+        if !keptModels, let mainID, let main = content.rows.first(where: { $0.id == "quota:" + mainID }),
            let fraction = main.remainingFraction {
             content.teMainRowID = main.id
             if !overage && (!usedUp || stale) {
