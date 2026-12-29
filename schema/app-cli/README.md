@@ -22,6 +22,8 @@ planning remains CLI-only. `common.json` contains shared definitions.
 | `plugin install claude-code --json` / `plugin install codex --json` | [plugin-install.json](plugin-install.json) | Explicit foreground host marketplace commands; host output goes to stderr. |
 | Same plugin commands with `--offline` | [plugin-install.json](plugin-install.json) | Plan only; no host lookup, execution or network. |
 | `--help` | [help.json](help.json) | Human text, no collection. |
+| `app-reset-files --preview` | [app-reset-preview.json](app-reset-preview.json) | The Mac app lists the paths its helper would clear. |
+| `app-reset-files --confirm` | [app-reset-confirm.json](app-reset-confirm.json) | After confirmation and Keychain deletion, the app replaces itself with the helper. The helper checks for a running app and applies the file reset. |
 | `connections --json` | [connections.json](connections.json) | Cached status/presence only. |
 | `connections` | [connections-text.json](connections-text.json) | Human presentation of the same status, not JSON. |
 | `doctor readers --json` | [doctor-readers.json](doctor-readers.json) | Cached diagnostics only. An explicit `--refresh` is foreground collection. |
@@ -193,6 +195,11 @@ fixture because collection may finish on either side of that response.
 `fixtures/manifest.json` records each command, state, schema, encoding, real exit
 code and stderr, and pairs mutation stdout with its stdin file. Do not edit
 fixture JSON by hand. Review regenerated diffs with schema and consumer changes.
+The reset pair runs last against an isolated profile. The generator checks
+that preview leaves the profile intact and confirmation removes its app settings
+folder. On every host the CLI test binary enables the Mac dispatch and supplies
+an empty process list for the synthetic profile so an open app cannot affect the capture.
+Both captures are display text. The app checks the exit status of each step.
 The standard hosted CLI CI job also runs `make app-cli-contract-check` explicitly,
 so Go test caching cannot skip regeneration when only production command code
 changes. The normal Go suite includes conformance as well.

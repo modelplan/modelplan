@@ -65,9 +65,10 @@ private actor LaunchEngine: EngineClient {
 /// In place of the first-run window: what the launch shows, hides and focuses.
 @MainActor private final class FirstRunProbe: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing, FirstRunFocusing {
     var shows = 0, hides = 0, raises = 0, focus: String?
+    var shownPanes: [String?] = []
     var onClosed: (@MainActor () -> Void)?
     func prepare() async {}
-    func show(paneID: String?) { shows += 1 }
+    func show(paneID: String?) { shows += 1; shownPanes.append(paneID) }
     func hide() { hides += 1 }
     func raiseToFront() { raises += 1 }
 }
@@ -86,8 +87,7 @@ private actor GateProbe {
         calls.append(arguments)
         if held { await withCheckedContinuation { waiting.append($0) } }
         if fails { throw FirstRunConsentGate.Failure.refused }
-        return Data(arguments == ["consent", "--json"]
-            ? #"{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}"#.utf8 : #"{"storeEpoch":"new"}"#.utf8)
+        return Data(#"{"ok":true}"#.utf8)
     }
     nonisolated var gate: FirstRunConsentGate { .init { [self] in try await run($0) } }
 }
@@ -185,7 +185,7 @@ private actor GateProbe {
         await app.beginSetupAtLaunch()
         XCTAssertEqual(launch.page.shows, 1); XCTAssertEqual(launch.page.raises, 1, "it comes to the front")
         let asked = await gate.calls
-        XCTAssertEqual(asked, [["consent", "--json"], ["consent", "reset", "confirmed", "--json"]], "every tool waits for its own consent")
+        XCTAssertEqual(asked, [["consent", "first-run", "--json"]], "every tool waits for its own consent")
         let startsBefore = await launch.engine.starts
         XCTAssertEqual(startsBefore, 0, "nothing was read when the page came up")
         let isSaved = await saved(app)
@@ -226,7 +226,7 @@ private actor GateProbe {
         try Data("""
         #!/bin/sh
         echo "$@" >> "$0.calls"
-        if [ "$2" = reset ]; then echo '{"storeEpoch":"new"}'; else echo '{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}'; fi
+        if [ "$2" = first-run ]; then echo '{"ok":true}'; else exit 1; fi
         """.utf8).write(to: engine)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: engine, applicationVersion: "synthetic", allowedEnvironment: [:]),
@@ -236,7 +236,7 @@ private actor GateProbe {
         let passed = await app.passFirstRunConsentGate()
         XCTAssertTrue(passed)
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("engine.calls"), encoding: .utf8),
-                       "consent --json\nconsent reset confirmed --json\n")
+                       "consent first-run --json\n")
     }
 
     /// No confirmed permission store: no page that promises to wait, no engine, and nothing saved. The menu says that setup
@@ -392,9 +392,8 @@ private actor GateProbe {
         try await wait { !app.pendingFirstWidget }
     }
 
-    /// The Deck and Glance name the tool (`settingsRow`), the widget's empty station has none to name. Each opens the
-    /// consent page; none of them allows anything.
-    func testEveryEmptySurfaceLeadsToTheConsentPage() async throws {
+    /// A management link after launch opens the same Settings page without granting a path.
+    func testEveryEmptySurfaceLeadsToSubscriptions() async throws {
         let launch = try await make(emptyRows: true, state: "denied")
         let app = launch.app, page = launch.page
         await app.beginSetupAtLaunch()
@@ -403,15 +402,14 @@ private actor GateProbe {
         page.onClosed?()
         let shown = page.shows
         await app.presentSettingsRow("codex")
-        XCTAssertEqual(page.shows, shown + 1); XCTAssertEqual(page.focus, "codex", "it opens on that tool")
-        page.onClosed?()
+        XCTAssertEqual(launch.settings.shownPanes, ["subscriptions"], "Deck")
         try XCTUnwrap(app.composition.dock.showConsent)()
-        try await wait { page.shows == shown + 2 }
-        XCTAssertNil(page.focus)
-        page.onClosed?()
+        try await wait { launch.settings.shows == 2 }
+        XCTAssertEqual(launch.settings.shownPanes.last!, "subscriptions", "Widget")
         app.openEmptyGlanceTarget()
-        try await wait { page.shows == shown + 3 }
-        XCTAssertEqual(launch.settings.shows, 0)
+        try await wait { launch.settings.shows == 3 }
+        XCTAssertEqual(launch.settings.shownPanes.last!, "subscriptions", "Glance")
+        XCTAssertEqual(page.shows, shown)
         let grants = await launch.engine.recordedGrants()
         XCTAssertTrue(grants.isEmpty)
     }

@@ -167,6 +167,11 @@ import ModelPlanTEWindowLayout
             application.cockpitNews?.onLooked = { [weak composition] in composition?.dock.newsLooksChanged() }
             // b8-owner-55 (D549): the empty cockpit names what the engine detected, even before any subscription exists.
             application.cockpitDetection = CockpitDetectionBridge(coordinator: coordinator, controller: application.scopeConsentEntry.controller)
+            application.deckLanding = { [weak owner] point, glance in
+                guard let owner else { return nil }
+                return owner.shell.landing(at: point, glance: glance, size: owner.appearance.size, anchor: owner.anchor?())
+            }
+            application.setDeckArrival = { [weak owner] in owner?.shell.nextArrival = $0 }
             application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
                                           addSubscription: { [weak application] in application?.openEmptyGlanceTarget() },
                                           deckPlace: { [weak owner] frame in
@@ -210,6 +215,10 @@ import ModelPlanTEWindowLayout
         }
         application.firstRunConsentGate = .engine(executable: configuration.executableURL, environment: configuration.allowedEnvironment)
         if owner.usesTE && makeSettingsSurface == nil {
+            application.settingsHost.onDeckLightChange = { [weak owner] in
+                guard let owner else { return }
+                owner.coordinator?.updateAppearance(owner.appearance)
+            }
             let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
                 guard let owner else { return nil }
                 owner.prepare()
@@ -818,36 +827,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             }
             self.wantsVisible = false
             self.onShowingChanged?()
-            self.fieldPanel?.close()
             self.pageOpened = false
         }
-    }
-    /// Public model data only: the launch field never receives personal readings. The official page is
-    /// the only one that asks; a community bundle has no field page, so the panel is not offered.
-    /// WP-22 (D298): `mine` is the published models the connected tools can run (CockpitFieldFleet), `asOf` the
-    /// publication's date for the menu header.
-    private struct FieldPayload:Encodable {
-        let language:String,reduceMotion:Bool,lowPower:Bool,models:[WireCockpitPublicationModel],mine:[String],onlyMine:Bool,focus:String?,asOf:String?
-    }
-    private(set) var fieldPanel:CockpitFieldPanel? // read by tests (WP-22 site keys)
-    /// G3-80 seams: where the pointer is, the cockpit's frame and the displays the field is placed on.
-    var pointerLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    var cockpitFrameForField: (@MainActor () -> CGRect?)?
-    var fieldScreens: (@MainActor () -> [CockpitScreen])?
-    var fieldWindowFrame: CGRect? { fieldPanel?.isOpen == true ? fieldPanel?.windowFrame : nil }
-    var fieldIsOpen:Bool { fieldPanel?.isOpen == true }
-    /// `focusName`: the published display name of a rocket clicked in the porthole still (D63); an unknown name
-    /// focuses nothing. Only the matching public model ID crosses.
-    /// `lowPower` is the Low Power Mode state at open (D63): the scene mounts quiet and on demand when it is on.
-    func fieldPayload(focusName:String?=nil,lowPower:Bool=ProcessInfo.processInfo.isLowPowerModeEnabled) -> String? {
-        guard let data=composition.store.snapshot.cockpit,let details=data.details,let models=details.publishedModels,!models.isEmpty else { return nil }
-        let hidden=Set(owner.appearance.hiddenMembers)
-        let onlyMine=CockpitFieldFleet.hasHiddenMembers(data,hiddenMembers:hidden)
-        let mine=CockpitFieldFleet.runnable(data,hiddenMembers:hidden)
-        let focus=focusName.flatMap { name in models.first { $0.name == name }?.id }
-        let asOf=details.publication.map { String($0.publishedAt.rawValue.prefix(10)) }
-        let value=FieldPayload(language:owner.appearance.locale == .en ? "en":"zh",reduceMotion:owner.appearance.reduceMotion,lowPower:lowPower,models:models,mine:mine,onlyMine:onlyMine,focus:focus,asOf:asOf)
-        return (try? JSONEncoder().encode(value)).flatMap { String(data:$0,encoding:.utf8) }
     }
     /// Designer ruling (#1706 open item): knob detents reach the approved haptic below at most every 40 ms; the resting
     /// detent always does (`TEDetentGate`).
@@ -874,8 +855,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         case .openSettingsSubscriptions:owner.settingsSubscriptions?()
         case .openSettingsUpdate:owner.settingsUpdate?()
         case .openHistory:recovery.unavailable(path:"intent.openHistory",history:true)
-        case .openField:openField()
-        case .openFieldAt(let name):openField(focusName:name)
         case .openWebsite(let link):owner.openWebsite(link.url)
         case .retryReadings:owner.retryReadings?()
         case .refreshMember(let key):owner.refreshMember?(key)
@@ -904,31 +883,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             // consumes scope selection. An unexpected escape fails closed.
             hide()
         }
-    }
-    private func openField(focusName:String?=nil) {
-        guard let bundle=owner.verifiedBundle else { return }
-        let panel=fieldPanel ?? CockpitFieldPanel(bundle:bundle)
-        guard let payload=fieldPayload(focusName:focusName,lowPower:panel.isLowPower) else { return }
-        if let fieldScreens { panel.screens=fieldScreens }
-        // WP-22: the field's site keys open the allowlisted modelplan.ai pages in the default browser (CockpitFieldPanel.siteURL).
-        panel.openURL={ [weak self] url in self?.owner.openWebsite(url) }
-        // macrevb-1062-3: the field's selection is the cockpit's (HUD, faders, porthole); only a published model id passes.
-        panel.onSelect={ [weak self] id in self?.fieldSelected(id) }
-        // Owner 11-19 (#1062): every close path (Esc, ×, outside click, losing key, idle, failure, the cockpit's hide) runs
-        // the panel's one close funnel; the page then ignores a porthole click bouncing off it.
-        panel.onClosed={ [weak self] in self?.owner.coordinator?.fieldClosed() }
-        // Build 14c (G3-80): on the cockpit's display. The intent does not say whether a click or a key opened it, so
-        // the pointer counts only while it is over the cockpit (macrev2-845-2).
-        let cockpit=cockpitFrameForField?() ?? owner.coordinator?.cockpitFrame
-        fieldPanel=panel;panel.open(payload:payload,cockpit:cockpit,pointer:pointerLocation(),fallback:owner.anchor?())
-    }
-    /// WP-22 (macrevb-1062-3): a published model id from the field, or nil for a clear, selects on the cockpit page. An id
-    /// the publication does not list is ignored.
-    func fieldSelected(_ id:String?) {
-        if let id {
-            guard composition.store.snapshot.cockpit?.details?.publishedModels?.contains(where: { $0.id == id }) == true else { return }
-        }
-        owner.coordinator?.selectModel(id)
     }
     /// The page follows the committed settings live; a cockpit opened later starts from them.
     func applySettings(_ value: SettingsApplication) {
@@ -1015,7 +969,6 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         onShowingChanged?()
         showTask?.cancel()
         showTask = nil
-        fieldPanel?.close()
         owner.coordinator?.close()
         pageOpened = false
         fallback?.hide()

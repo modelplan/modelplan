@@ -72,6 +72,7 @@ switch (state) {
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
+    func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
@@ -269,42 +270,7 @@ extension G1SettingsJourneys {
     function reviewScene(teEdgeFixture, scene, clock, vendor, title, causes) {
       const now = Date.parse(clock);
       const at = minutes => new Date(now + minutes * 60000).toISOString();
-      if (scene === 'extreme' || scene === 'none') {
-        const data = teEdgeFixture('models-five', clock);
-        const { publishedModels, publication, effortComparisons, recentSessions } = data.details;
-        const levels = [
-          ['low', 'Low', 30, 1], ['medium', 'Medium', 40, 2], ['high', 'High', 50, 3],
-          ['xhigh', 'Extra high', 55, 4], ['max', 'Max', 60, 5],
-        ].map(([effort, label, ability, cost]) => ({ effort, label, ability, cost, time: 60, star: effort === 'high' }));
-        const compared = { effort: scene, label: scene === 'none' ? 'None' : 'Extreme',
-          ability: scene === 'none' ? 20 : 65, cost: scene === 'none' ? 0.5 : 6, time: 15, star: false };
-        if (scene === 'none') levels.unshift(compared);
-        else levels.push(compared);
-        for (const model of [publishedModels[0], publication.models[0]]) {
-          model.efforts = levels;
-          model.recommended = 'high';
-        }
-        const id = publishedModels[0].id;
-        for (const range of ['today', 'recent7d', 'recent30d']) {
-          for (const scope of effortComparisons[range]) {
-            for (const entry of scope.models) if (entry.model === id && entry.current) entry.current.effort = scene;
-          }
-        }
-        recentSessions.find(session => session.model === id).effort = scene;
-        for (const ladder of effortComparisons.ladders.filter(item => item.model === id)) {
-          ladder.current = scene;
-          ladder.efforts = levels.map(level => level.effort);
-          ladder.targets = levels.map(level => {
-            const delta = level.ability - compared.ability;
-            return { effort: level.effort, abilityBaseline: compared.ability, abilityTarget: level.ability,
-              abilityDelta: delta, abilityRelative: delta / compared.ability, abilityRatio: level.ability / compared.ability,
-              abilityPercent: Math.round(delta / compared.ability * 100), costCurrent: compared.cost, costTarget: level.cost,
-              costRatio: level.cost / compared.cost, timeCurrent: compared.time, timeTarget: level.time,
-              speedRatio: compared.time / level.time };
-          });
-        }
-        return data;
-      }
+      if (scene === 'extreme' || scene === 'none') return teEdgeFixture('models-' + scene, clock);
 
       const data = teEdgeFixture('deck', clock);
       const rows = data.projection.rows;
@@ -637,7 +603,8 @@ extension G1SettingsJourneys {
     }
 
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
-    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
+    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
+                  visit: (@MainActor (CockpitWindowController, CockpitShellSession) async throws -> Void)? = nil) async throws -> [[String: Any]] {
         let now = Date()
         let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
@@ -861,6 +828,13 @@ extension G1SettingsJourneys {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
             images.append(try await image("deck-" + name))
+        case "where-unassigned":
+            try await press("key-page-where")
+            let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
+            try await waitDOM("\(rows).length === 4 && \(rows)[0].querySelector('.te-vendor') !== null")
+            try await waitDOM("[...\(rows)].slice(1).every(row => !row.querySelector('.te-vendor'))")
+            try await waitDOM("\(rows)[2].querySelector('b')?.textContent.length > 30")
+            images.append(try await image("where-unassigned"))
         case "where":
             try await press("key-page-where")
             try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('Session 1')")
@@ -889,6 +863,11 @@ extension G1SettingsJourneys {
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
             try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
+            if let visit {
+                try await edgeLampsSettled(window, mount, web, scenario: "place cue")
+                try await visit(deck, owner.shell)
+                return []
+            }
             images.append(try await image("deck-quota-overview"))
             try await press("key-sub-2")
             try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('\(tools.second)')")
@@ -1098,11 +1077,11 @@ extension G1SettingsJourneys {
                 let mark = below ? "NONE" : "EXTR"
                 // The lit point is read-only. Its High tier costs 3, like Model 3, whose selectable point
                 // carries the absolute cost. Both must show the same multiplier against the lit tier.
-                let lit = "document.querySelector('[data-role=te-lit-model]')"
+                let lit = "\(chart)?.querySelector('[data-role=te-lit-model]')"
                 let equalCost = "document.querySelector('[data-model-id=comparison-2]')"
                 try await waitDOM("""
                     \(plate) === '\(vs)Model 1 ★H' && !document.querySelector('[data-role=te-preview-point]') &&
-                    \(lit)?.getAttribute('aria-label')?.includes('×1.0') &&
+                    \(lit)?.dataset.cost === '3' && \(lit)?.getAttribute('aria-label')?.includes('×1.0') &&
                     \(equalCost)?.dataset.cost === '3' && \(equalCost)?.getAttribute('aria-label')?.includes('×1.0')
                     """)
                 XCTAssertEqual(fixture.details?.effortComparisons?.ladders.first?.current, below ? "none" : "extreme")
@@ -1132,6 +1111,25 @@ extension G1SettingsJourneys {
                     images.append(try await image("deck-models-below-low-tier-preview"))
                 }
             }
+            func comparisonTable(_ scene: String, gain: String, columns: Int, reasons: Int) async throws {
+                fixture = try edgeData(scene, clock: clock)
+                coordinator.refresh()
+                try await press("key-model-1")
+                let figures = "document.querySelectorAll('.te-entry-figure[data-deciding]')"
+                try await waitDOM("""
+                    \(plate) === '\(vs)Model 1 ★M' && !document.querySelector('[data-role=te-preview-point]') &&
+                    document.querySelectorAll('.te-entry-columns > span').length === \(columns) &&
+                    document.querySelector('[data-role=te-answer-gain]')?.textContent === '\(gain)' &&
+                    \(figures).length === \(reasons) &&
+                    document.querySelectorAll('[data-role=te-answer-why]:not([hidden])').length === \(reasons)
+                    """)
+            }
+            try await comparisonTable("models-combined-reasons", gain: "+100%", columns: 3, reasons: 3)
+            images.append(try await image("deck-models-combined-reasons"))
+            try await comparisonTable("models-wide-gain", gain: "+200%", columns: 3, reasons: 1)
+            images.append(try await image("deck-models-wide-gain"))
+            try await comparisonTable("models-no-speed", gain: "+3%", columns: 2, reasons: 2)
+            images.append(try await image("deck-models-no-speed"))
             fixture = try edgeData("models-current-high", clock: clock)
             coordinator.refresh()
             try await g1Wait("current H ready for preview") {

@@ -12,10 +12,6 @@ import XCTest
         XCTAssertEqual(ProductionEdition.from(info: [:]), .official)
         XCTAssertEqual(ProductionEdition.from(info: nil), .official)
     }
-    func testNeutralEditionUsesTheCommunityRenderingNotTheT2Skin() {
-        XCTAssertNil(ProductionDockFactory.appearance(for: .neutral))
-        XCTAssertNotNil(ProductionDockFactory.appearance(for: .official))
-    }
     func testAPackageWithoutTheReservedTrayStillGetsATemplateStatusImage() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("edition-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }

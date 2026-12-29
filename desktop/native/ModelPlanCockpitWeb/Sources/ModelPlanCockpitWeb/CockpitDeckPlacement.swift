@@ -2,6 +2,32 @@
 import CoreGraphics
 import Foundation
 
+/// #2607, second version. For Glance compare the two top centres, the shared anchor of the growing frames.
+/// For the widget compare the key with the Deck's centre. All coordinates are in screen points.
+public struct TEDeckArrival {
+  public let target: CGRect
+  public let far: Bool
+  public let reduced: Bool
+  public let offset: CGPoint
+  public internal(set) var duration: TimeInterval
+  public var delay: Duration { far ? .milliseconds(90) : .zero }
+  public var keepsOutline: Bool { far && reduced }
+  public var finished: (@MainActor () -> Void)?
+
+  public init(landing: CockpitDeckPlacement.Result, point: CGPoint, glance: CGRect?, reduced: Bool) {
+    target = landing.frame
+    self.reduced = reduced
+    let from = glance.map { CGPoint(x: $0.midX, y: $0.maxY) } ?? point
+    let dx = from.x - target.midX
+    let dy = from.y - (glance == nil ? target.midY : target.maxY)
+    let distance = hypot(dx, dy)
+    far = landing.source != .glance && distance > 160
+    duration = reduced ? 0.15 : (far || glance != nil ? 0.24 : 0.20)
+    let travel: CGFloat = reduced || distance == 0 ? 0 : (far ? 24 : (glance == nil ? 10 : 0))
+    offset = distance == 0 ? .zero : CGPoint(x: dx * travel / distance, y: dy * travel / distance)
+  }
+}
+
 /// P2-50, #2624: where the full panel (the Deck) opens, as one pure decision. Displays, the menu bar mark, the remembered
 /// places and the entry go in; the frame and where it came from come out.
 ///
@@ -53,6 +79,11 @@ public enum CockpitDeckPlacement {
     public let source: Source
     /// The frame of the display the panel ends on.
     public let display: CGRect?
+    public init(frame: CGRect, source: Source, display: CGRect?) {
+      self.frame = frame
+      self.source = source
+      self.display = display
+    }
   }
 
   /// #2624: a drag that ends this near the place under the mark ends in it.

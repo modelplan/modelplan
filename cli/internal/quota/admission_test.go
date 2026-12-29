@@ -14,6 +14,26 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/testenv"
 )
 
+type fixtureAdapter struct {
+	readerAdapter
+	reader *nativeReader
+}
+
+func (a fixtureAdapter) Read() *nativeReader   { return a.reader }
+func (fixtureAdapter) DiagnosticRoute() string { return "" }
+
+func installFixtureReader(t *testing.T, provider string, reader *nativeReader) {
+	old := readerAdapters[provider]
+	readerAdapters[provider] = fixtureAdapter{old, reader}
+	t.Cleanup(func() {
+		if old == nil {
+			delete(readerAdapters, provider)
+		} else {
+			readerAdapters[provider] = old
+		}
+	})
+}
+
 func TestHelperCookieConfigAndKeychainAreAccessScoped(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "0")
@@ -162,22 +182,14 @@ func TestNativeRefreshRevocationFencesPublication(t *testing.T) {
 			close(release)
 		}
 	}()
-	old := nativeReaders["fixture"]
-	nativeReaders["fixture"] = &nativeReader{Name: "Synthetic", Regions: []string{"global"}, Collect: func(ctx context.Context, _ *http.Client, _ string, now time.Time) codexbarEntry {
+	installFixtureReader(t, "fixture", &nativeReader{Name: "Synthetic", Regions: []string{"global"}, Collect: func(ctx context.Context, _ *http.Client, _ string, now time.Time) codexbarEntry {
 		close(started)
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
 		return codexbarEntry{Status: "ok", ObservedAt: now}
-	}}
-	t.Cleanup(func() {
-		if old == nil {
-			delete(nativeReaders, "fixture")
-		} else {
-			nativeReaders["fixture"] = old
-		}
-	})
+	}})
 	if err := consent.Change(consent.Path(), func(s *consent.State) error {
 		return consent.Set(s, "fixture", true, "native:fixture", "native", time.Now())
 	}); err != nil {

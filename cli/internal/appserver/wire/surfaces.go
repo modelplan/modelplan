@@ -188,7 +188,7 @@ type SurfaceRow struct {
 	Speech *SurfaceSpeech     `json:"speech,omitempty" null:"forbidden"`
 	Refill *rows.WidgetRefill `json:"refill,omitempty" null:"forbidden"`
 	Kind   SurfaceRowKind     `json:"kind"`
-	// MemberID opens the Deck on this subscription; empty on "rest", "add" and a tool that has no member yet. "rest" opens
+	// MemberID opens the Deck on this subscription; empty on "rest", "add", "subscriptions" and a tool that has no member yet. "rest" opens
 	// the Deck on all of them; on the Glance its Name says how many and its Plan names them.
 	MemberID string `json:"memberId"`
 	// RowID and VendorKey choose the brand mark, as on the Deck.

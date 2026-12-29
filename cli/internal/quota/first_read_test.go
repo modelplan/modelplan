@@ -16,6 +16,21 @@ import (
 
 var firstReadNow = time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 
+func TestPastReadingCountsCyclesOnly(t *testing.T) {
+	cache := t.TempDir()
+	path := filepath.Join(cache, "observed", "pace.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"schemaVersion":1,"cycles":[{"source":"codex","kind":"weekly"}],"days":[{"source":"claude-code","kind":"five_hour"}]}`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if pastReading(cache, "claude") || !pastReading(cache, "codex") {
+		t.Fatal("only the tool with a cycle should count as read")
+	}
+}
+
 // neverReadKiro is a kiro-cli that goes away before it answers while broken holds, and reads otherwise.
 type neverReadKiro struct {
 	t      *testing.T

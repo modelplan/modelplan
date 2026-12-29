@@ -62,7 +62,7 @@ func firstReadPauseEnded(p Paths, tool string) bool {
 		return codexSignedInAgain(p.Cache, CodexHome())
 	}
 	grant, ok := p.ReaderAccessGrant(tool)
-	if !ok || !grant.SavedLogin || nativeReaders[tool] == nil || nativeReaders[tool].Managed == nil {
+	if !ok || !grant.SavedLogin || nativeFor(tool) == nil || nativeFor(tool).Managed == nil {
 		return false
 	}
 	state, err := loadReaderState(p.Cache, tool)
@@ -83,10 +83,17 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		return plan, nil
 	}
 	admission := admissionFor(p)
-	if !admission.State().AllowsScope(scope, admission.Mode()) {
+	grants, mode := admission.State(), admission.Mode()
+	if !grants.AllowsScope(scope, mode) {
 		return plan, nil
 	}
 	if !zaiScopeMatches(p, scope) {
+		return plan, nil
+	}
+	// Refresh-all includes both grants. Only the selected route may reserve
+	// the shared slot, even if the credential changed since scheduling.
+	if (definition.Tool == toolid.OpenCodeGo || definition.Tool == toolid.Kimi) && definition.Class != consent.Local &&
+		!adapterAllowsScopeRefresh(p, definition.Tool, scope, grants, mode) {
 		return plan, nil
 	}
 	switch definition.Class {
@@ -128,7 +135,7 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	if nativeOff() {
 		return plan, nil
 	}
-	reader := nativeReaders[definition.Tool]
+	reader := nativeFor(definition.Tool)
 	if reader == nil {
 		return plan, nil
 	}
@@ -422,7 +429,7 @@ func localReaderFailure(code string) bool {
 // still waits for its five-minute floor and any Retry-After, and reads under its own consent.
 func RefreshSavedLogins(ctx context.Context, p Paths, now time.Time) error {
 	var ids []string
-	for id, n := range nativeReaders {
+	for id, n := range sharedReaders {
 		if n.Managed != nil {
 			ids = append(ids, id)
 		}
@@ -494,7 +501,7 @@ func lastReadingChange(cache string) time.Time {
 			}
 		}
 	}
-	for provider, n := range nativeReaders {
+	for provider, n := range sharedReaders {
 		if n.Managed == nil {
 			continue
 		}

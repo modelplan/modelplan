@@ -85,6 +85,28 @@ test("the checked-in registry is well formed and names the existing harness file
   }
 });
 
+test("#2636 registers the two place cues, their arrivals and the Glance reversal", () => {
+  const result = plan("Visual-change: hull\nDesign-captures: 2636-te-place", registry);
+  assert.equal(result.error, undefined);
+  const [scene] = result.scenarios;
+  const path = scene.harnessFiles.find(file => file.endsWith("/DesignCapture2636.swift"));
+  const swift = fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  assert.ok(swift.includes(`func ${scene.filter.split("/")[1]}()`));
+  assert.ok(scene.npmBuild);
+  assert.deepEqual(scene.swiftFlags, ["-DMODELPLAN_TEST_ONLY_SPI"]);
+  const names = [];
+  for (const key of ["widget", "glance"]) {
+    assert.ok(swift.includes(`picture("${key}-\\(state)-held")`));
+    assert.ok(swift.includes(`arrival("${key}-\\(state)-arrival"`));
+    for (const state of ["edge", "far", "reduced"]) {
+      names.push(`${key}-${state}-held`, `${key}-${state}-arrival`, `${key}-${state}-arrival-settled`);
+    }
+  }
+  assert.ok(swift.includes('picture(name + "-settled", deckVisible: true)'));
+  for (const [, name] of swift.matchAll(/picture\("([a-z-]+)"\)/g)) names.push(name);
+  assert.deepEqual([...scene.outputs].sort(), names.map(name => name + ".png").sort());
+});
+
 test("registry validation rejects unsafe or malformed entries", () => {
   const entry = registry.scenarios["settings-general"];
   const make = (patch) => ({ default: "x", scenarios: { x: { ...entry, ...patch } } });
@@ -171,6 +193,22 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   const nativeAnswers = ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)));
   assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry, ...nativeAnswers]);
+});
+
+test("Where captures unassigned rows in both finishes and languages", () => {
+  const p = plan("Design-captures: te-where-unassigned", registry);
+  assert.equal(p.error, undefined);
+  const [s] = p.scenarios;
+  assert.equal(s.filter, "G1SettingsJourneys/testHostedDesignCaptureWhereUnassigned");
+  const harness = s.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, /func testHostedDesignCaptureWhereUnassigned\(\).*edgeCaptures\("where-unassigned"\)/);
+  const body = harness.split('case "where-unassigned":')[1].split(/\n        (?:case|default)/)[0];
+  assert.match(body, /press\("key-page-where"\)/);
+  assert.match(body, /waitDOM\(.*length === 4/);
+  assert.match(body, /image\("where-unassigned"\)/);
+  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html",
+    "where-unassigned-silver-en-US.png", "where-unassigned-silver-zh-CN.png",
+    "where-unassigned-black-en-US.png", "where-unassigned-black-zh-CN.png"]);
 });
 
 test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both finishes and languages", () => {
@@ -604,7 +642,7 @@ for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 112);
+    assert.equal(pictures.length, 124);
     const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
       for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
       touch empty.png

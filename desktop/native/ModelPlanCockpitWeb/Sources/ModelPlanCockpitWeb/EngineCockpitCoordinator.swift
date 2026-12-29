@@ -23,7 +23,7 @@ import ModelPlanWire
   var onDisplayAbandoned: (() -> Void)? { get set }
   /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
-  /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
+  /// The cockpit window's frame while it is on screen.
   var cockpitFrame: CGRect? { get }
   /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
   var isVisibleToUser: Bool { get }
@@ -48,10 +48,6 @@ import ModelPlanWire
   func selectScopeFromApp(_ key: String, glanceOffset: Int?)
   /// CKP-SHELL-50: the app's range; before the page loads it only sets what the load carries (no repaint, no flicker).
   func updateRange(_ value: CockpitRange)
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection by public model id; nil clears it.
-  func selectModel(_ id:String?)
-  /// Owner 11-19 (#1062): the enlarged field closed.
-  func fieldClosed()
   /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
   func setAttached(_ attached: Bool)
   /// D635: Center and Move to <display> (the display's frame; nil = where it is) from the Window menu and the menu bar menu.
@@ -118,8 +114,6 @@ public extension CockpitPageSurface {
   func updateScope(_ key:String) {}
   func selectScopeFromApp(_ key: String, glanceOffset: Int?) { updateScope(key) }
   func updateRange(_ value: CockpitRange) {}
-  func selectModel(_ id:String?) {}
-  func fieldClosed() {}
   func setAttached(_ attached: Bool) {}
   func centerCockpit(onDisplay displayFrame: CGRect?) {}
   func bringCockpitBack() {}
@@ -847,10 +841,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     // The engine ranks "all" without the hidden subscriptions, so a change asks again (AUD-05).
     if hiddenReferences != previouslyHidden { refresh() }
   }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
-  public func selectModel(_ id: String?) { page?.selectModel(id) }
-  /// Owner 11-19 (#1062): the enlarged field closed; the page guards its porthole against the close's bounce.
-  public func fieldClosed() { page?.fieldClosed() }
   /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
   public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
   public func centerCockpit(onDisplay displayFrame: CGRect?) { guard presented else { return }; page?.centerCockpit(onDisplay: displayFrame) }
