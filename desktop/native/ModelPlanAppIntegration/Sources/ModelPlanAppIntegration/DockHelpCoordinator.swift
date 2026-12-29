@@ -237,6 +237,15 @@ struct DockStatusHelpDismissal {
         }
     }
 
+    static func statusMenuAnchor(rect: CGRect, viewport: CGSize, language: InstrumentLanguage) -> DockRequestedHelpAnchor? {
+        // The button can extend beyond the top of the screen. Use its centre to identify the
+        // display and only the visible part for the leader. Keep the original frame to detect movement.
+        let bounds = CGRect(origin: .zero, size: viewport)
+        guard !rect.isEmpty, bounds.contains(CGPoint(x: rect.midX, y: rect.midY)) else { return nil }
+        let caption = language == .chinese ? "右键点菜单栏图标，可显示或隐藏额度条。" : "Right-click the menu bar icon to show or hide the Quota Bar."
+        return .init(id: "status.menu", region: .sliver, rect: bounds.intersection(rect), visible: true, caption: caption)
+    }
+
     @discardableResult func presentRequestedMap() -> Bool {
         guard !retired, !suspended, let surface = dock?.currentDockHelpSurface else { return false }
         let requestID = statusRequestID()
@@ -250,14 +259,14 @@ struct DockStatusHelpDismissal {
             CGRect(x: rect.minX - viewport.minX, y: viewport.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
         var anchors = surface.mapAnchors.map { DockRequestedHelpAnchor(id: $0.id, region: $0.region, rect: local($0.rect), visible: $0.visible, caption: $0.caption) }
-        if let status = statusAnchor(), viewport.contains(status.frame) {
+        let language: InstrumentLanguage = application.latest?.effective.language == .chinese ? .chinese : .english
+        if let status = statusAnchor(),
+           let anchor = Self.statusMenuAnchor(rect: local(status.frame), viewport: viewport.size, language: language) {
             mapStatusFrame = status.frame
-            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，可显示或隐藏额度条。" : "Right-click the menu bar icon to show or hide the Quota Bar."
-            anchors.append(.init(id: "status.menu", region: .sliver, rect: local(status.frame), visible: true, caption: caption))
+            anchors.append(anchor)
         } else { mapStatusFrame = nil }
         let blockers = (dock?.dockHelpMapBlockingRects(surface) ?? []).map(local)
         let avoid = (dock?.dockHelpMapAvoidRects(surface) ?? []).map(local)
-        let language: InstrumentLanguage = application.latest?.effective.language == .chinese ? .chinese : .english
         guard var input = DockRequestedHelpLayout.make(session: surface.layoutID, viewport: viewport.size,
                 language: language, anchors: anchors, blocked: blockers, avoid: avoid, recipe: composition.layer.recipeProvider,
                 refreshAvailable: dock?.ringRefreshAvailable == true) else {
