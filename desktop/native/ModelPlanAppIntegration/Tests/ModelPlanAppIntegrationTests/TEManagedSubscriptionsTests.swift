@@ -108,6 +108,84 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
     }
 
+    @MainActor func testAddExplainsEmptyListsInBothLanguages() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            let (manager, entry, _) = try await Self.manager(.unset, language: language)
+            let detected = try XCTUnwrap(entry.controller.facts)
+            entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: []))
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            try page.press("connect")
+            let first = try XCTUnwrap(page.find("subscriptions.added.empty") as? NSTextField)
+            let result = try XCTUnwrap(page.find("subscriptions.detected.empty") as? NSTextField)
+            XCTAssertEqual(first.stringValue, english ? "Nothing is being read yet." : "目前没有在读取的订阅。")
+            XCTAssertEqual(result.stringValue, english ? "No tools found yet." : "目前还没有发现可添加的工具。")
+
+            entry.acceptedFacts(detected)
+            XCTAssertNotNil(page.find("subscriptions.row.kiro"))
+            let invitation = try XCTUnwrap(page.find("subscriptions.added.empty") as? NSTextField)
+            XCTAssertEqual(invitation.stringValue, english ? "Nothing is being read yet. Add a detected tool below."
+                                                          : "目前没有在读取的订阅，可以从下面添加已检测到的工具。")
+            XCTAssertNil(page.find("subscriptions.detected.empty"))
+        }
+    }
+
+    @MainActor func testAddWithOneSubscriptionSaysOtherTools() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let (manager, entry, _) = try await Self.manager(.allowed, language: language)
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            try page.press("connect")
+            XCTAssertNil(page.find("subscriptions.added.empty"))
+            let result = try XCTUnwrap(page.find("subscriptions.detected.empty") as? NSTextField)
+            XCTAssertEqual(result.stringValue, language == .english ? "No other tools found yet." : "目前还没有发现其他可添加的工具。")
+        }
+    }
+
+    @MainActor func testAddWithOnlyCodexReportedThenAnotherSupportedTool() async throws {
+        let (manager, entry, _) = try await Self.manager(.allowed)
+        var context = manager.editor.context
+        for number in 1...4 {
+            let tool = "declared:sample\(number)"
+            context.subscriptions.append(.init(id: tool, name: .init(tool, tool),
+                                               source: .fresh, tool: tool))
+        }
+        manager.editor.update(context: context)
+        let login = try WireConsentScope(scope: "codex.account_usage.saved_login", tool: "codex", route: .savedLoginApi,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let history = try WireConsentScope(scope: "codex.local_history", tool: "codex", route: .localLog,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let runtime = try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let codex = [login, history, runtime]
+        entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: codex))
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        for row in context.subscriptions { XCTAssertNotNil(page.find("subscriptions.row." + row.id)) }
+        XCTAssertNotNil(page.find("scope.notice.codexSavedLogin"))
+        XCTAssertEqual(entry.controller.settingsTools.map(\.tool), ["codex"])
+        let heading = "subscriptions.detected.heading", toggle = "subscriptions.notInstalled.toggle"
+        XCTAssertNil(page.find(heading))
+        try page.press("connect")
+        XCTAssertNotNil(page.find(heading))
+        let empty = try XCTUnwrap(page.find("subscriptions.detected.empty"))
+        XCTAssertFalse(empty.visibleRect.isEmpty)
+        try page.press("connect")
+        XCTAssertNil(page.find(heading))
+        try page.press("connect")
+        let kiro = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
+            detected: false, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: codex + [kiro]))
+        try await page.wait { page.find("subscriptions.row.kiro") != nil }
+        XCTAssertNotNil(page.find(toggle))
+        XCTAssertNil(page.find("subscriptions.detected.empty"))
+        try page.press("connect")
+        XCTAssertNil(page.find(toggle))
+        try page.press("connect")
+        XCTAssertNotNil(page.find("subscriptions.row.kiro"))
+    }
+
     @MainActor func testStopOutcomesStayOnTheirRowAndAreSpokenOnce() async throws {
         let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
         for (error, unknown) in [(refused, false), (.interrupted(.notSent), false), (.interrupted(.outcomeUnknown), true)] {

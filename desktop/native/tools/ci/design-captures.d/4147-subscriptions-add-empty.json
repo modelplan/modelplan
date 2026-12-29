@@ -1,0 +1,15 @@
+{
+  "id": "4147-subscriptions-add-empty",
+  "surfaces": [],
+  "filter": "DesignCapture4042/testSubscriptionsAddEmpty",
+  "harnessFiles": ["desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift"],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "subscriptions-add-empty-light-en.png",
+    "subscriptions-add-empty-light-zh-CN.png",
+    "subscriptions-add-empty-dark-en.png",
+    "subscriptions-add-empty-dark-zh-CN.png"
+  ],
+  "verifier": null
+}

@@ -669,10 +669,39 @@ extension NativeDeckMountTests {
                 }
             }
         }
+        try await press("key-alert", number: 0)
+        try await wait("Alerts open") { deck.ownsDeckInput }
+        try await press("key-alert", number: 0)
+        try await wait("Alerts closed") { !deck.ownsDeckInput }
+
+        // Settings takes key. Closing it can leave another application frontmost.
+        let (manager, consent, _) = try await TEManagedSubscriptionsTests.manager(.allowed)
+        let settings = try SubscriptionPage(manager, entry: consent)
+        page.verificationApplicationActive = { false }
+        page.visibilityChanged()
+        try settings.press("connect")
+        let commandW = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: settings.window.windowNumber,
+            context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+        XCTAssertTrue(settings.window.performKeyEquivalent(with: commandW))
+        XCTAssertFalse(settings.window.isVisible)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(page.isInFront)
+        var performers = TEEntryCoordinator.Performers()
+        performers.closeDeck = { page.requestClose() }
+        let entry = TEEntryCoordinator(performers: performers, deckFacts: {
+            .init(showing: page.shown, visibleToUser: window.isVisible, display: nil, closing: page.isClosing)
+        }, now: { 0 })
+        var requests = 0
+        owner.closesDeck = {
+            requests += 1
+            return !entry.handle(.deckClose).isEmpty
+        }
         XCTAssertEqual(closes, 0)
         let close = try XCTUnwrap(rows.first { $0.target == "key-close" })
         try await press(close.target, number: Self.pressNumbers[0])
-        try await wait(close.visibleChange) { closes > 0 }
+        try await wait(close.visibleChange) { closes > 0 && !window.isVisible }
+        XCTAssertEqual(requests, 1)
         XCTAssertEqual(closes, 1)
         XCTAssertEqual(sent.count, 1)
     }
