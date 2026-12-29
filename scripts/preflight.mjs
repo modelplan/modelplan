@@ -547,15 +547,11 @@ async function runNodeBatch(files, options) {
       const result = await runGrouped("node", ["--test", "--test-reporter=tap", file], options);
       timedOut ||= result.timedOut;
       const passed = /^# pass [1-9]\d*$/m.test(result.stdout);
-      // The Deck's Swift replay runs only on Linux. Its skip message is also
-      // used when Linux lacks Swift, so the message alone cannot excuse it.
-      const macDeckSkip = process.platform === "darwin" && file === `${COCKPIT_UNIT}deck-light.test.mjs` &&
-        /^# skipped 1$/m.test(result.stdout) && /^ok \d+ - .* on Linux # SKIP no Swift compiler on this Linux machine; the hosted Mac runs the class$/m.test(result.stdout);
       // Only the three comparisons against the optional external prototype may skip.
       const prototypeSkips = file === `${COCKPIT_UNIT}te-params.test.mjs` && !options.env.TE_PROTO_DIR &&
         /^# skipped 3$/m.test(result.stdout) &&
         result.stdout.match(/^ok \d+ - .* # SKIP no prototype \(set TE_PROTO_DIR\)$/gm)?.length === 3;
-      const complete = /^# skipped 0$/m.test(result.stdout) || macDeckSkip || prototypeSkips;
+      const complete = /^# skipped 0$/m.test(result.stdout) || prototypeSkips;
       if (result.status === 0 && passed && complete) continue;
       const reason = result.timedOut ? "timed out" : !passed ? "no passing tests reported" : !complete ? "skipped tests" : "failed";
       failures.push(`${file}: ${reason}\n${result.stdout}\n${result.stderr}`);
