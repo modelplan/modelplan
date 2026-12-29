@@ -117,8 +117,7 @@ protocol ReaderKeyItems: Sendable {
                 guard Self.replace(account, with: key, for: provider, in: items) else { return nil }
                 return Kept(before: before, written: Self.other(account, of: provider))
             case .unreadable:
-                guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items) else { return nil }
-                // The old item is gone and cannot be put back, so `restore` leaves the new one: it is the only checked copy.
+                guard replacesUnreadable, Self.replace(account, with: key, for: provider, in: items, pasting: true) else { return nil }
                 return Kept(before: before, written: Self.other(account, of: provider))
             case .absent:
                 if items.write(key, for: account) == errSecSuccess, items.read(account) == .key(key) {
@@ -133,12 +132,14 @@ protocol ReaderKeyItems: Sendable {
     private nonisolated static let consentLimit = Duration.seconds(5)
     /// The new item is written and read back under the free name; only then is the old one deleted. An item in
     /// use is never written over: on any failure it is still there, and the new one is taken back.
-    private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems) -> Bool {
+    private nonisolated static func replace(_ old: String, with key: String, for provider: String, in items: any ReaderKeyItems,
+                                            pasting: Bool = false) -> Bool {
         let free = other(old, of: provider)
-        switch items.read(free) {
-        case .absent: break
-        case .key, .unreadable:
-            // Left by a replacement that never finished. It is cleared only while the item in use can be read.
+        // An explicit paste can clear an unfinished replacement by presence alone. A move must
+        // still prove that the old key is readable before clearing the other name.
+        if pasting {
+            if items.exists(free), !gone(items.delete(free)) { return false }
+        } else if items.read(free) != .absent {
             guard case .key = items.read(old), gone(items.delete(free)) else { return false }
         }
         if items.write(key, for: free) == errSecSuccess, items.read(free) == .key(key), gone(items.delete(old)) { return true }
@@ -146,13 +147,15 @@ protocol ReaderKeyItems: Sendable {
         return false
     }
     /// Undoes a save the engine refused. No item is read but the one written here.
-    nonisolated func restore(_ kept: Kept, for provider: String) async {
+    nonisolated func restore(_ kept: Kept, for provider: String, hasRecord: Bool) async {
         guard let written = kept.written else { return }
         await run { items in
             switch kept.before {
             case .key(let key): _ = Self.replace(written, with: key, for: provider, in: OwnReaderKeyItems(items: items, mayReadEarlier: { false }))
             case .absent: _ = items.delete(written)
-            case .unreadable: break
+            case .unreadable:
+                // The earlier key cannot be restored. Only an unrecorded item can safely stay for the user to adopt.
+                if hasRecord { _ = items.delete(written) }
             }
         }
     }
@@ -306,7 +309,7 @@ private final class OwnReaderKeyItems: ReaderKeyItems, @unchecked Sendable {
     }
     func read(_ provider: String) -> ReaderKeyItem {
         if own.contains(provider) { return items.read(provider) }
-        guard mayReadEarlier(), confirmEarlier() else { return items.exists(provider) ? .unreadable(.denied) : .absent }
+        guard mayReadEarlier(), confirmEarlier(), mayReadEarlier() else { return items.exists(provider) ? .unreadable(.denied) : .absent }
         let item = items.read(provider)
         if case .key = item, !mayReadEarlier() { return .unreadable(.denied) }
         return item
@@ -366,7 +369,8 @@ struct SystemReaderKeyItems: ReaderKeyItems {
     /// Asks for no data, so no access list is consulted. A refusal still says that there is an item.
     func exists(_ provider: String) -> Bool {
         let query = quiet(provider).merging([kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
-        return [errSecSuccess, errSecInteractionNotAllowed, errSecAuthFailed].contains(SecItemCopyMatching(query as CFDictionary, nil))
+        // Only a definite miss makes a name free. An uncertain result must never authorize an overwrite.
+        return SecItemCopyMatching(query as CFDictionary, nil) != errSecItemNotFound
     }
     static func outcome(_ status: OSStatus) -> WireCredentialOutcome {
         switch status {
