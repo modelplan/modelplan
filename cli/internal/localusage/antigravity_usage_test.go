@@ -544,6 +544,46 @@ func TestAntigravityStepsBesideGenerations(t *testing.T) {
 			steps: map[int64][]byte{7: agPutBytes(agPutBytes(agStepBlob("", &agFix{input: 100, response: "b"}, agBase()), 28,
 				agRetry(agFix{input: 100, response: "b"})), 28, agRetry(agFix{input: 100, response: "b"}))},
 		}, 100},
+		{"different listed step", agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{7: agStepBlob("", &answer, agBase())},
+		}, 100},
+		{"different listed step with distinct calls", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, response: "a"}, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7:  agStepBlob("", &answer, agBase()),
+				8:  agStepBlob("", &agFix{input: 100, response: "b"}, agBase()),
+				10: agStepBlob("", &answer, agBase()+1),
+			},
+		}, 300},
+		{"one listed generation covers only one unlinked step", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7: agStepBlob("", &answer, agBase()),
+				8: agStepBlob("", &answer, agBase()),
+			},
+		}, 200},
+		{"listed mirror already counted", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7: agStepBlob("", &answer, agBase()),
+				9: agStepBlob("", &answer, agBase()),
+			},
+		}, 200},
+		{"listed retry already counted", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7: agStepBlob("", &answer, agBase()),
+				9: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(answer)),
+			},
+		}, 200},
+		{"listed retry of another call", agDB{
+			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, []uint64{9})},
+			steps: map[int64][]byte{
+				7: agStepBlob("", &answer, agBase()),
+				9: agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(agFix{input: 40, response: "b"})),
+			},
+		}, 140},
 		{"one generation covers one step", agDB{
 			gens: map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &answer, agBase(), nil, nil)},
 			steps: map[int64][]byte{
@@ -600,6 +640,31 @@ func TestAntigravityCounterMatchKeepsLegacyStepModel(t *testing.T) {
 }
 
 // A typed database merges an undated response mirror too: one call, both counter maxima.
+func TestAntigravityMessageMirrorKeepsCounterMaxima(t *testing.T) {
+	a := agAccess(t)
+	for _, ts := range []uint64{agBase(), 0} {
+		path := filepath.Join(t.TempDir(), "message.db")
+		gen := agFix{message: "m", input: 100, cacheCreate: 7, cacheRead: 20, totalOut: 12, reasoning: 2}
+		step := agFix{message: "m", input: 90, cacheCreate: 3, cacheRead: 50, totalOut: 11, reasoning: 5}
+		agWriteDB(t, path, agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &gen, agBase(), nil, nil)},
+			steps: map[int64][]byte{7: agStepBlob("", &step, ts)},
+		})
+		for _, typed := range []bool{false, true} {
+			if typed {
+				agTypeSteps(t, path)
+			}
+			r := agRead(t, a, path)
+			row := agFindRow(r, "gemini-2.5-pro")
+			if r.Availability != "ok" || len(r.Rows) != 1 || row == nil ||
+				n64(row.Input) != 100 || n64(row.CacheWrite) != 7 || n64(row.CacheRead) != 50 ||
+				n64(row.Output) != 10 || n64(row.Reasoning) != 5 || n64(row.Total) != 172 {
+				t.Errorf("timestamp %d typed %t: got %s %+v", ts, typed, r.Availability, r.Rows)
+			}
+		}
+	}
+}
+
 func TestAntigravityUndatedResponseMirrorKeepsTheLargerCounters(t *testing.T) {
 	a := agAccess(t)
 	path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", "larger.db")
