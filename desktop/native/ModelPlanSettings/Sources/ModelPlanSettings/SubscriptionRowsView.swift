@@ -42,6 +42,13 @@ import AppKit
         var handlers: Handlers
         /// A row the host wants the user to see (a widget card's reason links here).
         var highlightedID: String?
+        var management: [String: SettingsScopeConsentView.SubscriptionManagement] = [:]
+        /// Row, action and window go to the host that owns the row when the button is pressed.
+        var manage: @MainActor (String, String, NSWindow) -> Void = { _, _, _ in }
+        var availableExpanded = false
+        var inspect: () -> Void = {}
+        var canInspect = false
+        var paths: () -> Void = {}
         /// Rows whose reading details are open (Kiro-style: diagnosis code, Copy diagnostics, Report issue).
         var expandedDetails: Set<String> = []
         /// A row without a key field can still show the removal note.
@@ -98,7 +105,12 @@ import AppKit
         if let view = arrangedSubviews.first(where: { $0.accessibilityIdentifier() == id }) { view.scrollToVisible(view.bounds) }
     }
     /// Scroll the row into view (after the host showed the pane).
-    func scrollToRow(_ id: String) { if let view = rowViews[id] { view.scrollToVisible(view.bounds) } }
+    func scrollToRow(_ id: String) {
+        guard let view = rowViews[id] else { return }
+        let height = min(view.bounds.height, view.enclosingScrollView?.contentSize.height ?? view.bounds.height)
+        let top = view.isFlipped ? view.bounds.minY : view.bounds.maxY - height
+        view.scrollToVisible(NSRect(x: 0, y: top, width: view.bounds.width, height: height))
+    }
     /// Put the keyboard selection back on a row after the host redrew the list (a ⌥↑ / ⌥↓ move rebuilds every row).
     func restoreKeyboardFocus(_ id: String) {
         guard let row = rowViews[id] as? SubscriptionDropRow, row.onKeyMove != nil, let window,
@@ -153,22 +165,30 @@ import AppKit
         if configuration.look == nil { heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading") }
         note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
-        if configuration.look == nil, model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
+        if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             note(.init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。"), id: "subscriptions.added.empty")
         }
         for (index, row) in model.added.enumerated() {
             addedRow(row)
+            if configuration.look != nil, index < model.added.count - 1, let line = rowViews[row.id] {
+                setCustomSpacing(2 * Self.hostedPadding, after: line)
+            }
             if index < model.added.count - 1 { divider() }
         }
         if model.added.contains(where: { !$0.isPending }) {
-            noteString(Self.keyboardHint(language), id: "subscriptions.keyboardHint")
+            let hint = configuration.look == nil ? Self.keyboardHint(language) :
+                text(.init("Keyboard: select a row, then ⌥↑ / ⌥↓ moves it.", "键盘：选中一行，⌥↑ / ⌥↓ 移动。"))
+            noteString(hint, id: "subscriptions.keyboardHint")
         }
-        if model.added.filter({ !$0.isPending }).count > 1 {
-            let reset = button(.init("Reset order", "恢复默认顺序"), id: "subscriptions.resetOrder",
+        if configuration.look != nil || model.added.filter({ !$0.isPending }).count > 1 {
+            let reset = button(.init("Restore default order", "恢复默认顺序"), id: "subscriptions.resetOrder",
                                enabled: configuration.canSave && configuration.canResetOrder) { [handlers = configuration.handlers] in handlers.resetOrder() }
-            addArrangedSubview(reset)
+            let footer = NSStackView(views: [NSView(), reset])
+            footer.orientation = .horizontal
+            fullWidth(footer)
         }
+        if configuration.look != nil && !configuration.availableExpanded && !configuration.management.isEmpty { return }
         if !model.detected.isEmpty {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             heading(.init("Detected, not added yet", "已检测到，尚未添加"), id: "subscriptions.detected.heading")
@@ -306,41 +326,59 @@ import AppKit
 
     // MARK: reading parts (b8-owner-56)
 
+    func capabilityWidth(_ part: ReaderCapability) -> CGFloat {
+        guard configuration.look != nil else { return SettingsGrid.capability }
+        // The first column holds "Unavailable", the other two "Not offered", each whole in the row's 11 points.
+        switch part {
+        case .quota: return 75
+        case .history: return 71
+        case .session: return 70
+        }
+    }
+
     private func capabilityHeader() -> NSView {
         let flex = NSView(); flex.translatesAutoresizingMaskIntoConstraints = false
         flex.setContentHuggingPriority(.init(1), for: .horizontal); flex.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        var views: [NSView] = [SettingsGrid.spacer(SettingsGrid.mark), flex]
+        var views: [NSView] = [SettingsGrid.spacer(configuration.look == nil ? SettingsGrid.mark : Self.hostedMark), flex]
         for part in ReaderCapability.allCases {
-            let label = SettingsGrid.headerLabel(text(part.title), width: SettingsGrid.capability, alignment: .left)
+            let label = SettingsGrid.headerLabel(text(part.title), width: capabilityWidth(part), alignment: .left)
+            label.font = .systemFont(ofSize: 10)
             label.setAccessibilityIdentifier("subscriptions.header." + part.rawValue); views.append(label)
         }
-        views.append(SettingsGrid.spacer(SettingsGrid.trailingColumns - SettingsGrid.gap))
-        let header = NSStackView(views: views); header.orientation = .horizontal; header.alignment = .centerY; header.spacing = SettingsGrid.gap
+        if configuration.look != nil {
+            views.append(SettingsGrid.headerLabel(text(.init("Shown", "显示")), width: 40, alignment: .center))
+            views.append(SettingsGrid.spacer(SettingsGrid.handle))
+        } else {
+            views.append(SettingsGrid.spacer(SettingsGrid.trailingColumns - SettingsGrid.gap))
+        }
+        let header = NSStackView(views: views); header.orientation = .horizontal; header.alignment = .centerY
+        header.spacing = configuration.look == nil ? SettingsGrid.gap : Self.hostedGap
         return header
     }
 
     /// The three aligned cells of an added row: a dot (filled fine, hollow a problem, half an old reading) and a few words.
-    private func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
+    func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
         guard let capability = row.capability else { return [] }
         return capability.cells.map { cell in
-            let word = NSTextField(labelWithString: text(cell.word))
+            let word = NSTextField(labelWithString: text(cell.tableWord))
             word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
             word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
             word.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             var views: [NSView] = []
             let glyph: String
-            switch cell.mark { case .filled: glyph = "●"; case .hollow: glyph = "○"; case .half: glyph = "◐"; case .none: glyph = "" }
+            switch cell.mark { case .filled: glyph = "●"; case .hollow, .half: glyph = "○"; case .none: glyph = "–" }
             if !glyph.isEmpty {
                 let dot = NSTextField(labelWithString: glyph)
                 dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? UIToken.ok : (cell.isProblem ? .labelColor : .secondaryLabelColor)
                 dot.setAccessibilityElement(false); views.append(dot)
             }
             views.append(word)
-            let stack = NSStackView(views: views); stack.orientation = .horizontal; stack.alignment = .firstBaseline; stack.spacing = 4
+            let stack = NSStackView(views: views); stack.orientation = .horizontal; stack.alignment = .firstBaseline
+            stack.spacing = configuration.look == nil ? 4 : 2
             stack.translatesAutoresizingMaskIntoConstraints = false
-            stack.widthAnchor.constraint(equalToConstant: SettingsGrid.capability).isActive = true
+            stack.widthAnchor.constraint(equalToConstant: capabilityWidth(cell.capability)).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
-            stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.word))
+            stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.tableWord))
             stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
             if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
             return stack

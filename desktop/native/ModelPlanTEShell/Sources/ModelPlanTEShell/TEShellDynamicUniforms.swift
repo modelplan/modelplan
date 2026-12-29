@@ -116,7 +116,7 @@ struct TEShellDynamicUniforms {
     }
   }
 
-  private static func color(_ color: TEShellAnimator.LampColor?) -> Float {
+  static func color(_ color: TEShellAnimator.LampColor?) -> Float {
     switch color {
     case .orange: return 1
     case .white: return 2

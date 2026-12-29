@@ -1,146 +1,15 @@
 // SPDX-License-Identifier: MIT
 // #2098: what the entry view of the Models page compares, and the verdict block under its chart.
-import type { WireCockpitData } from '../../../generated/wire.js';
-import { providerCatalogue } from '../../../generated/providers.js';
-import { displayEffort, shortModelName } from '../../../shared/runtime/model-display.js';
-import { hasHiddenMembers } from '../../members.js';
-import { memberModelList } from '../../plan-models.js';
-import type { CockpitRange } from '../../range.js';
+import { shortModelName } from '../../../shared/runtime/model-display.js';
+import { comparisonOf, type ModelFacts } from '../../display/model-facts.js';
+export * from '../../display/model-facts.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import { fitName, escapeHTML as html } from './label.js';
-import { buildModelsComparison } from './models-comparison.js';
 import { abilityChange, multiplier } from './overlays/comparison.js';
-import { modelAdmission, publishedModelLookup, type ModelKey, type QuotaRow } from './quota.js';
+import type { ModelKey } from './quota.js';
 
 type Locale = keyof typeof teModelWords;
-
-export const tiers = ['low', 'medium', 'high', 'xhigh', 'max'];
-
-/** What the keys alone do not say about the current scope. */
-export type ModelFacts = {
-  /** One subscription is selected: its own models, or the levels of its only model. */
-  subscription?: boolean;
-  lastUsedAt?: ReadonlyMap<string, number>;
-  usedEfforts?: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The knob is trying a level: the lit model's line shows. */
-  unfolded?: boolean;
-  /** No key is lit: the chart alone marks the model, whose point can still be pressed. */
-  chartOnly?: boolean;
-  /** #2887: the levels the knob can choose for the lit model, which the chart's levels preview when pressed. */
-  pressable?: readonly string[];
-  /** False when no local history was read for the scope: a model with no record is then not known to be unused. */
-  read?: boolean;
-  /** A press on Models would now give a 3D view: only then does the hint offer one. */
-  threeD?: boolean;
-};
-
-/** Whether local history was read for the subscriptions in scope, so that "not used" can be said of them. */
-export function historyRead(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
-  const history = data?.history;
-  return history?.coverage === 'local-history' &&
-    history.subscriptions.some(binding => rows.some(row => row.id === binding.subscriptionRef));
-}
-
-/**
- * #3217: one read tool does not tell the use of another's models. While a tool of the scope has no history read (no binding,
- * or it waits for permission), a model not seen used counts as unused only where a read tool offers it and no unread one does.
- */
-export function unreadUnknown(keys: readonly ModelKey[], data: WireCockpitData | undefined, rows: readonly QuotaRow[],
-  waiting: ReadonlySet<string>): readonly ModelKey[] {
-  if (!data || !historyRead(data, rows)) return keys;
-  const tools = new Set(rows.filter(row => !waiting.has(row.row.id) && historyRead(data, [row])).map(row => row.row.id));
-  if (!waiting.size && rows.every(row => tools.has(row.row.id))) return keys;
-  const verified = new Set(data.subscriptions.map(subscription => subscription.subscriptionRef));
-  const carriers = rows.flatMap(row => row.account?.subscriptionRef === row.id && verified.has(row.id) ? [{
-    read: tools.has(row.row.id),
-    makerIDs: providerCatalogue.providers.find(provider => provider.id === row.row.id)?.defaultMakers ?? [],
-    models: memberModelList(data, row.row.id, row.account.plan.id, row.account.subscriptionRef),
-  }] : []);
-  const developers = publishedModelLookup(data.details);
-  return keys.map(key => {
-    if (!key.unused || key.useUnknown) return key;
-    const developer = developers.get(key.model.id)?.developerId;
-    const offering = carriers.filter(carrier => carrier.models ? carrier.models.has(key.model.id) :
-      (carrier.makerIDs as readonly string[]).includes(developer ?? ''));
-    return offering.length && offering.every(carrier => carrier.read) ? key : { ...key, useUnknown: true };
-  });
-}
-
-/**
- * When each model of the scope last ran, also before the selected range, and the levels it ran at inside it.
- * All with a hidden subscription reads the visible ones only: unbound records and Go's All scope include the hidden.
- */
-export function modelUsage(data: WireCockpitData | undefined, rows: readonly QuotaRow[], selected: boolean,
-  range: CockpitRange, now: number) {
-  const lastUsedAt = new Map<string, number>();
-  const usedEfforts = new Map<string, Set<string>>();
-  if (!data) return { lastUsedAt, usedEfforts };
-  const hidden = !selected && hasHiddenMembers(data);
-  const { refs, session: admitted, unbound, ranking } = modelAdmission(data, rows, !selected);
-  const today = new Date(now);
-  const daysBack = range === 'today' ? 0 : range === '7d' ? 6 : 29;
-  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack).getTime();
-  const note = (model: string | null, effort: string | null, observedAt: string) => {
-    const at = Date.parse(observedAt);
-    if (!model || !(at <= now)) return;
-    lastUsedAt.set(model, Math.max(at, lastUsedAt.get(model) ?? at));
-    if (effort && at >= since) usedEfforts.set(model, (usedEfforts.get(model) ?? new Set<string>()).add(effort));
-  };
-  const usage = data.history?.coverage === 'local-history' ? data.history.usage : undefined;
-  const windows = [usage?.today, usage?.recent7d, usage?.recent30d];
-  for (const session of [...windows.flatMap(window => window?.sessions ?? []),
-    ...data.details?.recentSessions ?? [], ...data.details?.sessions ?? []]) {
-    if (admitted(session) && (!hidden || session.subscriptionRef !== null) && !('modelApprox' in session && session.modelApprox)) {
-      note(session.model, session.effort, session.lastObservedAt);
-    }
-  }
-  for (const window of windows) {
-    for (const scope of window?.subscriptionProjects ?? []) {
-      if (refs.has(scope.subscriptionRef)) for (const model of scope.models ?? []) note(model.model, model.effort, model.lastObservedAt);
-    }
-    for (const model of unbound(window) ?? []) note(model.model, model.effort, model.lastObservedAt);
-  }
-  const comparisons = data.details?.effortComparisons;
-  const scope = selected ? [...refs][0] : hidden ? undefined : 'all';
-  for (const period of comparisons ? ['today', 'recent7d', 'recent30d'] as const : []) {
-    const ranked = ranking(period, scope);
-    for (const entry of [...ranked?.models ?? [], ...ranked?.liveModels ?? []]) {
-      if (entry.current) note(entry.model, entry.current.effort, entry.current.observedAt);
-    }
-  }
-  return { lastUsedAt, usedEfforts };
-}
-
-type Level = ModelKey['model']['efforts'][number];
-/** The one filter for what the chart can draw: its points and the reference tier its labels name. */
-export const plottable = (level: Level): level is Level & { ability: number; cost: number } =>
-  tiers.includes(level.effort) && level.ability !== null && level.cost !== null && level.cost > 0;
-
-/** The level a key's one point stands at; none when nothing published can place the model on the chart. */
-export const pointEffort = (key: ModelKey) =>
-  displayEffort(key.model.efforts.filter(plottable), key.model.recommended).effort?.effort;
-
-/** The used models the chart cannot draw: unlisted, or without a published score to place them by. */
-export const unscoredCount = (keys: readonly ModelKey[]) =>
-  keys.filter(key => !key.unused && !key.chartExcluded && !pointEffort(key)).length;
-
-/** The keys keep the order slice 1 expects: used in usage order, then each subscription's strongest ★, then the rest. */
-export function comparisonOf(keys: readonly ModelKey[], selectedModelId: string | undefined, showAll: boolean,
-  facts: ModelFacts = {}) {
-  const models = keys.filter(key => !key.chartExcluded).flatMap(key => {
-    const efforts = key.model.efforts.filter(plottable);
-    const recommended = pointEffort(key);
-    if (!recommended) return [];
-    const usedEfforts = new Set(facts.usedEfforts?.get(key.model.id));
-    if (key.current) usedEfforts.add(key.current);
-    return [{ model: { id: key.model.id, name: key.model.name, recommended, efforts }, used: !key.unused, extra: key.extra, useUnknown: key.useUnknown,
-      lastUsedAt: facts.lastUsedAt?.get(key.model.id), usedEfforts }];
-  });
-  const comparison = buildModelsComparison(models, { selectedModelId, showAll,
-    subscriptionModelIds: facts.subscription ? new Set(models.map(entry => entry.model.id)) : undefined });
-  return { ...comparison, models };
-}
 
 /**
  * The verdict and the answer table about the lit model, on the Deck's grid (#2098, design review of 83490105). Undefined

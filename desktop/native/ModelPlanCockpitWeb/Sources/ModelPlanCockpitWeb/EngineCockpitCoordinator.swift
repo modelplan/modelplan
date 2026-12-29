@@ -23,7 +23,7 @@ import ModelPlanWire
   var onDisplayAbandoned: (() -> Void)? { get set }
   /// D88: the detach / put-back key on screen for the one-time hints; nil while not settled.
   var attachmentHintAnchor: CockpitAttachmentHintAnchor? { get }
-  /// G3-80: the cockpit window's frame while it is on screen; the enlarged field opens on its display.
+  /// The cockpit window's frame while it is on screen.
   var cockpitFrame: CGRect? { get }
   /// D695 (D204 facts): the user can see the window: shown, on screen, active Space, not minimised or fully covered.
   var isVisibleToUser: Bool { get }
@@ -48,10 +48,6 @@ import ModelPlanWire
   func selectScopeFromApp(_ key: String, glanceOffset: Int?)
   /// CKP-SHELL-50: the app's range; before the page loads it only sets what the load carries (no repaint, no flicker).
   func updateRange(_ value: CockpitRange)
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection by public model id; nil clears it.
-  func selectModel(_ id:String?)
-  /// Owner 11-19 (#1062): the enlarged field closed.
-  func fieldClosed()
   /// D88: the detach key (false) or the put-back key (true), asked from outside the page (the menu bar menu).
   func setAttached(_ attached: Bool)
   /// D635: Center and Move to <display> (the display's frame; nil = where it is) from the Window menu and the menu bar menu.
@@ -118,8 +114,6 @@ public extension CockpitPageSurface {
   func updateScope(_ key:String) {}
   func selectScopeFromApp(_ key: String, glanceOffset: Int?) { updateScope(key) }
   func updateRange(_ value: CockpitRange) {}
-  func selectModel(_ id:String?) {}
-  func fieldClosed() {}
   func setAttached(_ attached: Bool) {}
   func centerCockpit(onDisplay displayFrame: CGRect?) {}
   func bringCockpitBack() {}
@@ -229,9 +223,13 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   /// A request to open a plugin's big screen (the widget card's action) that no page has taken yet.
   public private(set) var pluginScreenRequest: String?
+  /// TE has no plugin presentations. Rocket checks enablement when it opens a bundled screen.
+  private func supportsPluginScreen(_ id: String) -> Bool {
+    lastAppearance?.skin.usesTE != true && ["calendar", "resources", "placeholder"].contains(id)
+  }
   /// Opens this plugin's big screen on the current page, or on the next page made (the app shows the cockpit itself).
   public func openPluginScreen(_ id: String) {
-    guard CockpitPluginWire.validID(id) else { return }
+    guard CockpitPluginWire.validID(id), supportsPluginScreen(id) else { return }
     if let page { page.openPluginScreen(id); pluginScreenRequest = nil } else { pluginScreenRequest = id }
   }
   /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription: its tab lights and the engine
@@ -512,6 +510,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     self.init(downstream: downstream) {
       CockpitWindowController(bundle: bundle, context: $0, appearance: appearance)
     }
+    lastAppearance = appearance
   }
   /// Builds the actual production protocol client; no second DTO return path.
   /// The consumer proxy is weak so the client/consumer graph has no retain cycle.
@@ -596,7 +595,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     newPage.setAckedCautions(ackedCautions)
     newPage.setPinnedModels(pinnedModels)
     if let pluginsJSON { newPage.setPlugins(pluginsJSON) }
-    if let id = pluginScreenRequest { newPage.openPluginScreen(id); pluginScreenRequest = nil }
+    if let id = pluginScreenRequest {
+      if supportsPluginScreen(id) { newPage.openPluginScreen(id) }
+      pluginScreenRequest = nil
+    }
     newPage.updateRange(selectedRange)
     if engineRestarting { newPage.setEngineBusy(true) }
     let generation = UUID()
@@ -843,14 +845,11 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     }
     if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
     lastAppearance = appearance
+    if let id = pluginScreenRequest, !supportsPluginScreen(id) { pluginScreenRequest = nil }
     page?.updateAppearance(appearance)
     // The engine ranks "all" without the hidden subscriptions, so a change asks again (AUD-05).
     if hiddenReferences != previouslyHidden { refresh() }
   }
-  /// WP-22 (macrevb-1062-3): the enlarged field's selection reaches the cockpit page (HUD, faders, porthole).
-  public func selectModel(_ id: String?) { page?.selectModel(id) }
-  /// Owner 11-19 (#1062): the enlarged field closed; the page guards its porthole against the close's bounce.
-  public func fieldClosed() { page?.fieldClosed() }
   /// The menu bar menu's attach item: the same switch as the strip's detach / put-back key. Nothing while no page is up.
   public func setAttached(_ attached: Bool) { guard presented else { return }; page?.setAttached(attached) }
   public func centerCockpit(onDisplay displayFrame: CGRect?) { guard presented else { return }; page?.centerCockpit(onDisplay: displayFrame) }

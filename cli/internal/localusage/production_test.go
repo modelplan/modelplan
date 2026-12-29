@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,6 +114,29 @@ func TestProductionHistoryAdmission(t *testing.T) {
 				t.Fatal("revoked source admitted", revoked)
 			}
 		})
+	}
+}
+
+func TestForgetAfterCrashedRefresh(t *testing.T) {
+	cache := t.TempDir()
+	_, marker := historyGatePaths(cache, "amp")
+	fixtureFile(t, marker, "")
+	history := filepath.Join(filepath.Dir(marker), "history-v1-amp-"+strings.Repeat("a", 64)+".json")
+	fixtureFile(t, history, "{}")
+	unlock, ok := consent.TryCacheLock(marker)
+	if !ok {
+		t.Fatal("could not lock refresh")
+	}
+	err := ForgetProductionHistoryLocked(cache, "amp")
+	unlock()
+	if err == nil {
+		t.Fatal("Forget raced a live refresh")
+	}
+	if err := ForgetProductionHistoryLocked(cache, "amp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(history); !os.IsNotExist(err) {
+		t.Fatal("history survived Forget", err)
 	}
 }
 

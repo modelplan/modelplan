@@ -9,7 +9,7 @@
 // D323: a plugin that cells cannot express (a day strip, a week grid) may add `draw` to its column or screen and paint
 // inside the area the host gives it; everything around that area stays the framework's.
 // Pure: no DOM and no string tables here (the host resolves `plugin.*` keys), so the bridge and unit tests can load it.
-import type {WireCockpitData} from '../generated/wire.js';
+import type {PluginDisplayInputs,PluginInputKind} from './display/plugin-inputs.js';
 export type PluginLocale='en'|'zh-CN';
 /** One per-plugin setting. `seconds` is a whole number of seconds inside [min, max] (e.g. sampling 3–30 s, D124). */
 /** `choices`, when given, are the only values a user can pick (Settings shows them as one segmented control). */
@@ -97,7 +97,14 @@ export interface PluginDrawContext extends PluginContext {
   /** Draw the plugin again after a click inside it changed `memo`: its column and, when open, its screen. */
   redraw():void;
 }
-export interface CockpitPlugin {
+/** Only a calendar can derive readings on the display clock. Host pushes still pass through accept. */
+export type CockpitPlugin = PluginSpec & {
+  [K in PluginInputKind]: {
+    readonly inputKind: K;
+    readonly derive?: K extends 'calendar' ? (input: PluginDisplayInputs[K], now: number) => PluginDisplayInputs[K] : never;
+  }
+}[PluginInputKind];
+interface PluginSpec {
   readonly id:string;
   /** `plugin.*` string-table keys: the key name (with a Short form) and the one-sentence summary for Settings. */
   readonly title:string;
@@ -131,10 +138,6 @@ export interface CockpitPlugin {
   column(state:unknown,context:PluginContext):PluginColumn;
   /** The plugin's big screen, opened from its key inside the big-screen area (CKP-PLG-53). */
   screen(state:unknown,context:PluginContext):PluginScreen;
-  /** v1.1 (calendar): shape a reading from the cockpit display data the page already has (no network, no host round
-   *  trip). Called for a running plugin on each display render and deadline tick; the result goes through `accept`
-   *  exactly like a host push. A host that pushes `pluginData` for this plugin takes over: shaping stops for it. */
-  derive?(display:WireCockpitData,now:number):unknown;
   /** v1.1 (calendar): the next time (epoch ms) this running plugin must be drawn again (a now line, a day rollover).
    *  The page reports the earliest to the host with its own deadlines; the host's tick then redraws it. No page timers. */
   nextDeadline?(state:unknown,now:number):number|null;
@@ -171,6 +174,7 @@ export const PLUGIN_ICON_FRAME='<rect x="1" y="1.5" width="14" height="13" rx="3
 /** Framework placeholder until the real plugins land: shows the last value (0–100) the host pushed. */
 export const placeholderPlugin:CockpitPlugin=Object.freeze({
   id:'placeholder',
+  inputKind:'none',
   title:'plugin.placeholderTitle',
   summary:'plugin.placeholderSummary',
   icon:`<svg viewBox="0 0 16 16" aria-hidden="true">${PLUGIN_ICON_FRAME}<circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>`,

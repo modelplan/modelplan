@@ -202,16 +202,47 @@ import ModelPlanWire
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         section.page.layoutSubtreeIfNeeded()
         let rockers = section.page.controls.compactMap { $0 as? NSSegmentedControl }
-        XCTAssertEqual(rockers.count, 6, "appearance, contrast, motion, run lamp, haptics, self test; no key sound (#2608)")
+        XCTAssertEqual(rockers.count, 7, "appearance, contrast, motion, Deck lighting, run lamp, haptics, self test; no key sound (#2608)")
         rockers[0].selectedSegment = 2 // Black · Night
         _ = rockers[0].sendAction(rockers[0].action, to: rockers[0].target)
         try await waitUntil { editor.snapshot?.preferences.te.appearance == .night }
         rockers[2].selectedSegment = 1 // Reduce motion: on
         _ = rockers[2].sendAction(rockers[2].action, to: rockers[2].target)
         try await waitUntil { editor.snapshot?.preferences.motion == .on }
-        rockers[3].selectedSegment = 1 // Steady
-        _ = rockers[3].sendAction(rockers[3].action, to: rockers[3].target)
+        rockers[4].selectedSegment = 1 // Steady
+        _ = rockers[4].sendAction(rockers[4].action, to: rockers[4].target)
         try await waitUntil { editor.snapshot?.preferences.te.runLamp == .steady }
+    }
+
+    func testExperimentalDeckLightingStartsOffAndSurvivesALanguageChange() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.language(.english))
+        let suite = "deck-light-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = CockpitConsoleOwner.deckLightFollowsKey
+        var changes: [Bool] = []
+        let section = TEAppearanceSection(editor: editor, finish: .silver, defaults: defaults) {
+            changes.append(defaults.bool(forKey: key))
+        }
+        let english = try XCTUnwrap(section.page.controls[3] as? NSSegmentedControl)
+        XCTAssertEqual(english.accessibilityLabel(), "Deck lighting (experimental)")
+        XCTAssertEqual(english.label(forSegment: 0), "Off")
+        XCTAssertEqual(english.label(forSegment: 1), "On")
+        XCTAssertEqual(english.selectedSegment, 0)
+        XCTAssertNil(defaults.object(forKey: key))
+        fire(english, 1)
+        XCTAssertTrue(defaults.bool(forKey: key))
+
+        try await editor.commit(SettingsB21Edit.language(.chinese))
+        let chinese = try XCTUnwrap(section.page.controls[3] as? NSSegmentedControl)
+        XCTAssertEqual(chinese.accessibilityLabel(), "完整面板光照（实验性）")
+        XCTAssertEqual(chinese.label(forSegment: 0), "关")
+        XCTAssertEqual(chinese.label(forSegment: 1), "开")
+        XCTAssertEqual(chinese.selectedSegment, 1)
+        fire(chinese, 0)
+        XCTAssertFalse(defaults.bool(forKey: key))
+        XCTAssertEqual(changes, [true, false])
     }
 
     private func rockers(_ section: TESettingsSection) -> [NSSegmentedControl] {
@@ -575,12 +606,12 @@ import ModelPlanWire
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .chinese), "正常")
         XCTAssertEqual(TEDiagnosticsSection.state(hidden, hidden: false, language: .english), "OK")
         let signedOut = SettingsSubscription(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi",
-                                             source: .unavailable, causeCode: "not_signed_in", tool: "kimi")
+                                             source: .unavailable, cause: .words("not_signed_in", tool: "kimi"), tool: "kimi")
         XCTAssertEqual(TEDiagnosticsSection.state(signedOut, hidden: false, language: .chinese), "读不到 · 未登录")
         XCTAssertEqual(TEDiagnosticsSection.state(signedOut, hidden: false, language: .english), "Can't read · Signed out")
         for tool in ["ZCode", "Antigravity"] {
             let reader = SettingsSubscription(id: tool, name: .init(tool, tool), vendor: tool == "ZCode" ? "glm" : "antigravity",
-                                              source: .unavailable, causeCode: "login_expired")
+                                              source: .unavailable, cause: .words("login_expired", tool: tool == "ZCode" ? "zai" : "antigravity"))
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 登录过期")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Login expired")
         }
@@ -591,7 +622,7 @@ import ModelPlanWire
     func testDiagnosticsUnsupportedClientNamesTheProviderAndNoVersion() {
         for tool in ["gemini", "codex"] {
             let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
-                                              causeCode: "unsupported_client", tool: tool)
+                                              cause: .words("unsupported_client", tool: tool), tool: tool)
             let words = TEDiagnosticsSection.state(reader, hidden: false, language: .chinese)
             XCTAssertEqual(words, "读不到 · 服务商不再支持", tool)
             XCTAssertFalse(words.contains("版本"), tool)
@@ -605,9 +636,9 @@ import ModelPlanWire
     /// not on an unpaused one, and not in the recent refreshes, which word their reason the same way.
     func testDiagnosticsStatesNoCauseItDoesNotKnow() {
         let paused = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
-                                          causeCode: "never_read", tool: "cursor", lastCauseCode: "closed")
+                                          cause: .words("never_read", tool: "cursor", lastCause: "closed"), tool: "cursor")
         let unpaused = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
-                                            causeCode: "closed", tool: "cursor")
+                                            cause: .words("closed", tool: "cursor"), tool: "cursor")
         for reader in [paused, unpaused] {
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 原因未知")
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Unknown reason")
@@ -643,7 +674,7 @@ import ModelPlanWire
                 fits(.init(name: name, status: TEDiagnosticsSection.state(paused, hidden: true, language: language), time: "23:59"))
                 for code in codes {
                     let reader = SettingsSubscription(id: tool, name: .init(tool, tool), source: .unavailable,
-                                                      causeCode: code, tool: tool)
+                                                      cause: .init(code: code, reason: .init("", "")), tool: tool)
                     XCTAssertNotNil(TEDiagnosticsSection.shortReason(code, tool: tool,
                                                                      text: TESettingsText(english: language == .english)), code)
                     fits(.init(name: name, status: TEDiagnosticsSection.state(reader, hidden: false, language: language),
@@ -728,7 +759,7 @@ import ModelPlanWire
         XCTAssertEqual(labels().filter { $0.contains("10:41") && $0.contains("Codex") }.count, 1)
         let firstHeight = page.contentHeight
         context.subscriptions.append(.init(id: "zai", name: .init("ZCode", "ZCode"), vendor: "glm",
-                                           source: .unavailable, causeCode: "login_expired", tool: "zai", readRoute: .runtimeRpc))
+                                           source: .unavailable, cause: .words("login_expired", tool: "zai"), tool: "zai", readRoute: .runtimeRpc))
         context.refreshHistory?.append(.init(relativeTime: "10:42", scope: "ZCode", outcome: "读不到", reason: "登录过期"))
         editor.update(context: context)
         page.layoutSubtreeIfNeeded()
@@ -778,7 +809,7 @@ import ModelPlanWire
         let labels = section.page.subviews.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(labels.first { $0.stringValue == "MY SUBSCRIPTIONS" })
         let tools = try XCTUnwrap(labels.first { $0.stringValue == "Tools found on this Mac" })
-        let key = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Manage Subscriptions…" })
+        let key = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Add…" })
         let box = key.alignmentRect(forFrame: key.frame)
         XCTAssertEqual(box.midY, title.frame.midY, accuracy: 1.5, "on the header line")
         XCTAssertEqual(box.maxX, 432, accuracy: 0.5, "against the right edge of the column")
@@ -813,7 +844,7 @@ import ModelPlanWire
         context.about.macOSVersion = device
         context.subscriptions = [
             .init(id: "codex", name: .init(account, account), vendor: "openai", source: .unavailable,
-                  causeCode: key, tool: "codex", readRoute: .apiKeyApi),
+                  cause: .init(code: key, reason: .init(key, key)), tool: "codex", readRoute: .apiKeyApi),
         ]
         context.refreshHistory = [
             .init(relativeTime: "10:41", scope: "Codex", outcome: "OK", reason: key),
@@ -957,7 +988,7 @@ import ModelPlanWire
                 .init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai", source: .fresh,
                       tool: "codex", readRoute: .runtimeRpc, observedAt: time(41)),
                 .init(id: "zai", name: .init("Work ZCode", "公司 ZCode"), vendor: "glm", source: .unavailable,
-                      causeCode: "login_expired", tool: "zai", readRoute: .runtimeRpc, observedAt: time(2)),
+                      cause: .words("login_expired", tool: "zai"), tool: "zai", readRoute: .runtimeRpc, observedAt: time(2)),
                 .init(id: "kimi", name: .init("Kimi", "Kimi"), vendor: "kimi", source: .denied,
                       tool: "kimi", readRoute: .apiKeyApi),
             ]
@@ -1048,7 +1079,7 @@ import ModelPlanWire
                         initial[0],
                         // #3387: both languages picture the same data, a refused Keychain item with its failed refresh.
                         .init(id: "claude", name: .init("Claude Code", "Claude Code"), vendor: "claude",
-                              source: .unavailable, causeCode: "keychain_denied",
+                              source: .unavailable, cause: .words("keychain_denied", tool: "claude"),
                               tool: "claude", readRoute: .savedLoginApi, observedAt: time(12)),
                         initial[1],
                         .init(id: "antigravity", name: .init("Antigravity", "Antigravity"), vendor: "antigravity", source: .fresh,
@@ -1114,6 +1145,7 @@ import ModelPlanWire
         // #3291: the Deck, Glance and floating widget with their shadow panels, which no other hosted picture holds.
         try await TEBodyShadowPictures.write(to: out)
         try await TERetryAnswerPictures.write(to: out)
+        try await TERetryAnswerNativePictures.write(to: out)
     }
 
     /// #3001: the Subscriptions rows of paused tools as the new window draws them. This test is the one opt-in capture a
@@ -1122,7 +1154,7 @@ import ModelPlanWire
         let paused = [("kiro", "Kiro", "not_signed_in"), ("cursor", "Cursor", "network"), ("copilot", "GitHub Copilot", "closed")]
         let subscriptions = paused.map { item in
             SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, isUnstable: true,
-                                 causeCode: "never_read", tool: item.0, lastCauseCode: item.2)
+                                 cause: .words("never_read", tool: item.0, lastCause: item.2), tool: item.0)
         }
         try captureRows(subscriptions, notices: [:], name: "subscriptions-paused", to: out,
                         surface: surface, panes: panes)
@@ -1131,7 +1163,7 @@ import ModelPlanWire
     /// #3344 and #3410: a scheduled read, no reply, and a retry in progress on a stale subscription.
     private func captureRetryAnswers(to out: URL, surface: TELayout.Surface, panes: [String: String]) throws {
         var subscriptions = [("kiro", "Kiro"), ("cursor", "Cursor")].map { item in
-            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, cause: .words("rpc_error", tool: item.0), tool: item.0)
         }
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-12-25T14:05:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro", timeZone: try XCTUnwrap(TimeZone(identifier: "UTC"))))
@@ -1146,7 +1178,7 @@ import ModelPlanWire
         XCTAssertEqual(tools.count, RetryNotice.Wait.allCases.count)
         let waits = zip(tools, RetryNotice.Wait.allCases).map { ($0.0.0, RetryNotice.waiting($0.1).text) }
         try captureRows(tools.map { item in
-            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, causeCode: "rpc_error", tool: item.0)
+            SettingsSubscription(id: item.0, name: .init(item.1, item.1), vendor: item.0, source: .unavailable, cause: .words("rpc_error", tool: item.0), tool: item.0)
         }, notices: Dictionary(uniqueKeysWithValues: waits), name: "subscriptions-retry-held", to: out, surface: surface, panes: panes)
     }
 

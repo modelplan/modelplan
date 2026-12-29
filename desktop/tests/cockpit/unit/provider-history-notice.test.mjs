@@ -344,7 +344,8 @@ test('#4055 a second account keeps tool-wide counts in All even when only one ac
   assert.doesNotMatch(usage('en', first).top, /all use on this Mac/);
   source.subscriptionRef = null;
   const second = { ...first, id: 'second', account: { ...first.account, subscriptionRef: null } };
-  first.row.accounts.push(second.account);
+  // The Deck's display row omits the account list. Add the hidden account to the original delivery.
+  data.projection.rows.find(row => row.id === first.row.id).accounts.push(second.account);
   for (const selected of [first, second]) {
     assert.deepEqual(localCountWindows(data, [selected], selected, 'today'), []);
     assert.doesNotMatch(usage('en', selected).top, /data-reading-value="42"/);

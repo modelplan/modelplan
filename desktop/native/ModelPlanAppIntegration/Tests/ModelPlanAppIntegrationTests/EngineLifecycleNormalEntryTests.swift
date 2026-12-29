@@ -174,7 +174,8 @@ private actor LifecycleEngine: EngineClient {
         await app.restoreFirstRunIfNeeded()
         XCTAssertEqual(surface.shows, 0, "A blocked gate must not present first run")
         app.setActivityPaused(false)
-        for _ in 0..<1000 { if surface.shows > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
+        // #4080: the app is activated one turn after the page is shown, when it has become a regular app.
+        for _ in 0..<1000 { if surface.shows > 0, activations.value > 0 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 1, "First run shows once the gate is open")
         XCTAssertEqual(activations.value, 1, "G3-37: the launch's first presentation brings the app to the front through the real entry")
         workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -186,7 +187,7 @@ private actor LifecycleEngine: EngineClient {
         XCTAssertEqual(surface.shows, 2)
         XCTAssertEqual(activations.value, 1, "A re-show after wake takes no focus")
         try app.settingsHost.application.editor.request(.previewFirstRun)
-        for _ in 0..<1000 { if surface.shows >= 3 { break }; try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<1000 { if surface.shows >= 3, activations.value >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 3, "Explicit navigation remains available after resumption")
         XCTAssertEqual(activations.value, 2, "An explicit open still activates")
         await app.stopLifecycle()
@@ -288,7 +289,7 @@ private actor LifecycleEngine: EngineClient {
         // A failed subscription is still listed while the reader owes its first rows.
         var context = editor.context
         context.subscriptions = [.init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
-                                       source: .unavailable, causeCode: "rpc_error", tool: "codex")]
+                                       source: .unavailable, cause: .words("rpc_error"), tool: "codex")]
         editor.update(context: context)
         page.perform(tool: "codex", action: "retry", window: NSWindow())
         XCTAssertEqual(entry.controller.retryNotice(tool: "codex"), .waiting(.readings))

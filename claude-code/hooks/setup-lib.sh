@@ -4,13 +4,27 @@
 # run where the CLI computed hints), announced-<version> (the fetched CLI was announced),
 # notice-fetch (last fetch notice). Legacy status-line decline files may remain.
 here=${here:-$(dirname "$0")}
-state="$HOME/.cache/modelplan-claude-code"
+if [ -f "$here/../.codex-plugin/plugin.json" ]; then
+  host=codex
+  manifest=.codex-plugin
+  plugin=modelplan-codex
+  setup_command="Ask Codex to check ModelPlan setup"
+  setup_command_zh="对 Codex 说「检查 ModelPlan 设置」重试。"
+else
+  host=claude-code
+  manifest=.claude-plugin
+  plugin=modelplan
+  setup_command="Run /modelplan:setup"
+  setup_command_zh="运行 /modelplan:setup 重试。"
+fi
+state="$HOME/.cache/modelplan-$host"
 # The plugin's CLI: the release pinned in ../cli-pin.json, fetched by fetch-cli.sh.
 min_cli=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$here/../cli-pin.json" 2>/dev/null | head -1)
 cli_root="$HOME/.cache/modelplan-cli"
 pinned_cli="$cli_root/$min_cli/modelplan"
 
-plugin_version() { sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$here/../.claude-plugin/plugin.json" 2>/dev/null | head -1; }
+plugin_version() { sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$here/../$manifest/plugin.json" 2>/dev/null | head -1; }
+hook_definition() { cksum < "$here/hooks.json" | awk '{print $1}'; }
 at_least() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 0 }'; }
 recent() { [ -f "$state/$1" ] && [ -n "$(find "$state/$1" -mtime -"$2" 2>/dev/null)" ]; }
 # Why the last fetch of the pinned CLI failed, if it did.
@@ -36,8 +50,8 @@ notice() {
   case $kind in
     fetch)
       recent "notice-$kind" 7 && return 1
-      msg="ModelPlan：没能下载插件配套的 modelplan CLI $min_cli（$detail），额度提醒和任务开始简报暂不可用。运行 /modelplan:setup 重试。
-ModelPlan: could not fetch the plugin's modelplan CLI $min_cli ($detail), so quota hints and the task-start brief are off. Run /modelplan:setup to retry." ;;
+      msg="ModelPlan：没能下载插件配套的 modelplan CLI $min_cli（$detail），额度提醒和任务开始简报暂不可用。$setup_command_zh
+ModelPlan: could not fetch the plugin's modelplan CLI $min_cli ($detail), so quota hints and the task-start brief are off. $setup_command to retry." ;;
   esac
   : > "$state/notice-$kind" 2>/dev/null
   return 0
