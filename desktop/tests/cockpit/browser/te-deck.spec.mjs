@@ -2406,7 +2406,14 @@ test('#2976 a waiting row pressed in the Glance opens that tool\'s consent on th
   expect(await receive('consentReview', { tool: 'grok' })).toBe(true);
   await expect(page.locator('[data-role=consent-title]')).toContainText('Grok');
   await expect(page.getByRole('button', { name: /Allow and read/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Allow in Settings' }).click();
+  // Enter on the heading opens nothing; Tab reaches the key, and Enter there is the choice.
+  const settings = page.getByRole('button', { name: 'Allow in Settings' });
+  await page.locator('[data-role=consent-title]').focus();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow'))).toEqual([]);
+  await page.keyboard.press('Tab');
+  await expect(settings).toBeFocused();
+  await page.keyboard.press('Enter');
   expect(await page.evaluate(() => window.sent.filter(message => message.action === 'openSettingsRow').map(message => message.key))).toEqual(['grok']);
 });
 

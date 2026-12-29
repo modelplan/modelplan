@@ -28,8 +28,10 @@ function focusPick(c: TE, list: HTMLButtonElement[], next: HTMLButtonElement) {
   next.scrollIntoView({ block: 'nearest' });
 }
 
-/** The key that leads to the history permission in Settings, beside the chart or in its place. */
-const settingsOffer = (c: TE) => c.alerts ? null : c.top.querySelector<HTMLButtonElement>('.te-focused-consent [data-act=subscriptions]:not(:disabled)');
+/** The key that leads to a permission in Settings: the history permission beside the chart, or the one a managed consent names. */
+const settingsOffer = (c: TE) => c.alerts ? null :
+  c.top.querySelector<HTMLButtonElement>('.te-focused-consent [data-act=subscriptions]:not(:disabled)') ??
+  (c.managedSubscriptions ? c.lower.querySelector<HTMLButtonElement>('[data-role=consent-title] ~ [data-act=subscriptions]:not(:disabled)') : null);
 
 /** Inside the native shell Tab steps through the chart, the permission key and the open "More models" list before it leaves the glass. */
 export function glassTab(c: TE, target: Element | null, reverse: boolean) {
@@ -40,7 +42,7 @@ export function glassTab(c: TE, target: Element | null, reverse: boolean) {
   const at = stops.findIndex(stop => stop === target);
   // From the glass itself the arrows lead into the chart, and Tab to what stands beside it.
   const next = at >= 0 ? stops[at + (reverse ? -1 : 1)] :
-    reverse || !list.length && target !== c.screen ? undefined : stops[point ? 1 : 0];
+    reverse || !list.length && target !== c.screen && !target?.matches('[data-role=consent-title]') ? undefined : stops[point ? 1 : 0];
   if (!next) return false;
   if (next === pick) focusPick(c, list, next);
   else {
@@ -202,13 +204,18 @@ function nameActions(c: TE) {
 /** The glass gets one Tab stop, and one more for the permission key or the list beside the chart. Repainted rows keep the focus of the same reading. */
 export function paintNavigation(c: TE, focused: boolean) {
   nameActions(c);
-  const chart = !c.alerts && c.top.querySelector('[data-role=te-model-point][tabindex="0"]');
+  // Alerts takes the chart's Tab stop and leaves a mark on it, for the drawing may still stand when Alerts closes.
+  const point = c.top.querySelector<SVGElement>('[data-role=te-model-point][tabindex="0"], [data-role=te-model-point][data-stop]');
+  point?.toggleAttribute('data-stop', c.alerts);
+  const chart = c.alerts ? null : point;
+  chart?.setAttribute('tabindex', '0');
   const list = picks(c), pick = list.find(item => item === document.activeElement) ?? list[0];
   const offer = settingsOffer(c);
   c.screen.tabIndex = chart || pick ? -1 : 0;
   for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) {
     if (control !== chart && control !== offer) control.setAttribute('tabindex', '-1');
   }
+  if (offer) offer.tabIndex = 0;
   if (pick) pick.tabIndex = 0;
   if (!focused) return;
   const row = rows(c).find(item => rowID(item) === c.navigation?.row);

@@ -224,6 +224,11 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   else if (action === 'member') {
     const index = c.rows.findIndex(row => row.id === button?.dataset.member);
     if (index < 0) return;
+    // A reminder speaks of a quota, so its name leads to Quota from every page.
+    if (c.alerts && c.lower.contains(button!) && c.screenPage !== 0) {
+      c.pages.models.onLeave();
+      c.screenPage = 0;
+    }
     c.page = Math.floor(index / PAGE_SIZE);
     select(c, index % PAGE_SIZE);
     return;
@@ -685,7 +690,8 @@ export function wireInput(c: TE) {
     if (!event.metaKey && !event.altKey && navigationKeys.has(event.key)) c.root.dataset.kbdNav = '';
     if (event.key === 'Tab' && inputOwner(c) !== 'alerts') {
       if (!event.shiftKey && target.matches('[data-role=consent-title]')) {
-        const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]:not(:disabled)');
+        // A managed consent has no primary key: its way to Settings takes Tab, never an unfocused Enter.
+        const primary = c.lower.querySelector<HTMLButtonElement>('[data-primary]:not(:disabled), [data-role=consent-title] ~ [data-act=subscriptions]:not(:disabled)');
         if (primary) {
           event.preventDefault();
           focusElement(c, primary);
