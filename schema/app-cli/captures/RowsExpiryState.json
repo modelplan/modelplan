@@ -2,6 +2,7 @@
   "state": "off",
   "reason": {
     "code": "ok",
+    "class": "reading",
     "text": {
       "en": "synthetic",
       "zh": "synthetic"
