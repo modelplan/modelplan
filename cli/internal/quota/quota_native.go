@@ -101,7 +101,6 @@ func legacyNativeReader(p Paths, provider string) bool {
 type readerAdapter interface {
 	contract.Provider
 	Detect(context.Context) adapterTarget
-	DiagnosticRoute() string
 	Read() *nativeReader
 	ParseWindows(json.RawMessage, time.Time) codexbarEntry
 }
@@ -2228,7 +2227,14 @@ func nativeBlackboxRoute(p Paths, selection Selection) string {
 	if selection.Provider == "zai" {
 		return zaiBlackboxRoute(p, selection)
 	}
-	if adapter := readerAdapters[selection.Provider]; adapter != nil {
+	return adapterDiagnosticRoute(readerAdapters[selection.Provider], p, selection.KeySet)
+}
+
+func adapterDiagnosticRoute(adapter readerAdapter, p Paths, keySet bool) string {
+	switch adapter := adapter.(type) {
+	case interface{ DiagnosticRoute(Paths, bool) string }:
+		return adapter.DiagnosticRoute(p, keySet)
+	case interface{ DiagnosticRoute() string }:
 		return adapter.DiagnosticRoute()
 	}
 	return ""

@@ -560,7 +560,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 	var round *blackbox.Round
 	if adapter := readerAdapters[provider]; adapter != nil {
 		ctx, round = blackbox.Begin(ctx, p.Cache, provider, blackboxTrigger(ctx))
-		round.Route(adapter.DiagnosticRoute())
+		round.Route(adapterDiagnosticRoute(adapter, p, false))
 		defer func() {
 			if !round.Committed() && g.StillValid != nil && !g.StillValid() {
 				round.Discard("consent")
