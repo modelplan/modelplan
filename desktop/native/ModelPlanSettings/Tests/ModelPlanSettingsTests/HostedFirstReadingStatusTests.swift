@@ -16,14 +16,17 @@ import ModelPlanWire
     func testClosedRowsShowTheAppHintButOnlyTheNoticeForAHeldRetry() throws {
         let tool = FirstRunTool(tool: "antigravity", scopes: ["antigravity.runtime_usage"], routes: [],
                                 block: nil, promptsKeychain: false)
+        let cause = ReaderCause.words("runtime_missing", tool: tool.tool)
+        let hint = try XCTUnwrap(cause.nextStep)
         let model = SubscriptionRowModel.build(
             subscriptions: [], orderedIDs: [], hiddenIDs: [], tools: [tool],
-            facts: [tool.tool: .init(state: .failed, code: "runtime_missing")],
+            facts: [tool.tool: .init(state: .failed, cause: cause)],
             isReading: { $0 == tool.tool }, held: ["codex"], name: { .init($0.capitalized, $0.capitalized) })
         let waiting = try XCTUnwrap(model.added.first { $0.tool == tool.tool })
         XCTAssertTrue(waiting.isPending)
         XCTAssertFalse(waiting.needsAttention)
         XCTAssertEqual(waiting.fix?.isInformational, true)
+        XCTAssertEqual(waiting.status, hint)
         let held = try XCTUnwrap(model.added.first { $0.tool == "codex" })
         XCTAssertFalse(held.showsStatus)
         let notice = RetryNotice.waiting(.reader).text
@@ -35,7 +38,7 @@ import ModelPlanWire
                 fixAvailable: { _ in true }, notInstalledExpanded: false, notices: [held.id: notice],
                 handlers: .init(), highlightedID: nil, expandedDetails: [], look: PlainHostedLook()))
             let status = try XCTUnwrap(find("subscriptions.status." + waiting.id, in: view) as? NSTextField)
-            XCTAssertEqual(status.stringValue, waiting.status.value(language))
+            XCTAssertEqual(status.stringValue, hint.value(language))
             XCTAssertNil(find("subscriptions.fix." + waiting.id, in: view))
             XCTAssertNil(find("subscriptions.switchOff." + waiting.id, in: view))
 
