@@ -29,6 +29,7 @@
     "OPENCODE_API_KEY",
     "PATH",
     "TMPDIR",
+    "ZCODE_DATA_BASE_DIR",
     "Z_AI_API_KEY",
     "all_proxy",
     "http_proxy",
