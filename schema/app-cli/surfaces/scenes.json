@@ -9132,6 +9132,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "Check the connection; it retries on its own",
                     "zh": "请检查网络，会自动重试"
@@ -9344,6 +9345,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Codex again",
                     "zh": "重新登录 Codex 后再读"
@@ -34559,6 +34561,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Codex again",
                     "zh": "重新登录 Codex 后再读"
@@ -41858,6 +41861,7 @@
                     "en": "No permission to read",
                     "zh": "没有读取权限"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
                     "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
@@ -45659,6 +45663,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Gemini again",
                     "zh": "重新登录 Gemini 后再读"
@@ -46206,6 +46211,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Gemini again",
                     "zh": "重新登录 Gemini 后再读"
@@ -46595,6 +46601,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "Check the connection; it retries on its own",
                     "zh": "请检查网络，会自动重试"
@@ -49565,6 +49572,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "No action needed; it retries on its own",
                     "zh": "会自动重试，不用处理"
@@ -49654,6 +49662,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "Check the connection; it retries on its own",
                     "zh": "请检查网络，会自动重试"
@@ -64575,6 +64584,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "No action needed; it retries on its own",
                     "zh": "会自动重试，不用处理"
@@ -65601,6 +65611,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Claude Code again",
                     "zh": "重新登录 Claude Code 后再读"
@@ -66016,6 +66027,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Cursor again",
                     "zh": "重新登录 Cursor 后再读"
@@ -69798,6 +69810,7 @@
                     "en": "Keychain access needed",
                     "zh": "需要钥匙串访问权限"
                   },
+                  "action": "open_settings_keychain",
                   "nextStep": {
                     "en": "Review this tool’s Keychain access in Subscriptions.",
                     "zh": "在订阅管理中查看该工具的钥匙串访问权限"
@@ -71078,6 +71091,7 @@
                     "en": "Keychain access needed",
                     "zh": "需要钥匙串访问权限"
                   },
+                  "action": "open_settings_keychain",
                   "nextStep": {
                     "en": "Review this tool’s Keychain access in Subscriptions.",
                     "zh": "在订阅管理中查看该工具的钥匙串访问权限"
@@ -72358,6 +72372,7 @@
                     "en": "Keychain access needed",
                     "zh": "需要钥匙串访问权限"
                   },
+                  "action": "open_settings_keychain",
                   "nextStep": {
                     "en": "Review this tool’s Keychain access in Subscriptions.",
                     "zh": "在订阅管理中查看该工具的钥匙串访问权限"
@@ -73639,6 +73654,7 @@
                     "en": "Keychain access needed",
                     "zh": "需要钥匙串访问权限"
                   },
+                  "action": "open_settings_keychain",
                   "nextStep": {
                     "en": "Review this tool’s Keychain access in Subscriptions.",
                     "zh": "在订阅管理中查看该工具的钥匙串访问权限"
@@ -74651,6 +74667,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "Check the connection; it retries on its own",
                     "zh": "请检查网络，会自动重试"
@@ -74849,6 +74866,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "Check the connection; it retries on its own",
                     "zh": "请检查网络，会自动重试"
@@ -76119,6 +76137,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Codex again",
                     "zh": "重新登录 Codex 后再读"
@@ -76846,6 +76865,7 @@
                     "en": "No permission to read",
                     "zh": "没有读取权限"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "The provider denied the request; check the account's access there",
                     "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
@@ -76937,6 +76957,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_tool",
                   "nextStep": {
                     "en": "Sign in to Codex again",
                     "zh": "重新登录 Codex 后再读"
@@ -77021,6 +77042,7 @@
                     "en": "Keychain access needed",
                     "zh": "需要钥匙串访问权限"
                   },
+                  "action": "open_settings_keychain",
                   "nextStep": {
                     "en": "Review this tool’s Keychain access in Subscriptions.",
                     "zh": "在订阅管理中查看该工具的钥匙串访问权限"
@@ -77105,6 +77127,7 @@
                     "en": "Sign-in expired",
                     "zh": "登录过期"
                   },
+                  "action": "open_settings_consent",
                   "nextStep": {
                     "en": "Sign in to Kimi Code again",
                     "zh": "重新登录 Kimi Code 后再读"
@@ -77194,6 +77217,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "Check the connection; it retries on its own",
                     "zh": "请检查网络，会自动重试"
@@ -78358,6 +78382,7 @@
                     "en": "Key no longer works",
                     "zh": "密钥已失效"
                   },
+                  "action": "open_settings_consent",
                   "nextStep": {
                     "en": "Replace or remove the key in Settings",
                     "zh": "在设置中更换或移除密钥"
@@ -79510,6 +79535,7 @@
                     "en": "Key no longer works",
                     "zh": "密钥已失效"
                   },
+                  "action": "open_settings_consent",
                   "nextStep": {
                     "en": "Replace or remove the key in Settings",
                     "zh": "在设置中更换或移除密钥"
@@ -80510,6 +80536,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "Check the connection; it retries on its own",
                     "zh": "请检查网络，会自动重试"
@@ -81451,6 +81478,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "No action needed; it retries on its own",
                     "zh": "会自动重试，不用处理"
@@ -82124,6 +82152,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "No action needed; it retries on its own",
                     "zh": "会自动重试，不用处理"
@@ -99244,6 +99273,7 @@
                     "en": "Can't reach the service",
                     "zh": "连不上服务"
                   },
+                  "action": "refresh",
                   "nextStep": {
                     "en": "No action needed; it retries on its own",
                     "zh": "会自动重试，不用处理"
