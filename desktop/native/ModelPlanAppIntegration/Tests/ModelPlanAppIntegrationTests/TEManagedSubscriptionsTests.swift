@@ -143,6 +143,89 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
+    @MainActor func testDetectedAddAsksForHistoryOnlyAndKeepsSignedOutToolBlocked() async throws {
+        var snapshot = try Self.capture("WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        func detected(_ tool: String, reason: String) -> [String: Any] {
+            var row = template
+            row["id"] = tool
+            row["vendorKey"] = tool
+            row["name"] = ["en": tool, "zh": tool]
+            row["kind"] = "tool"
+            row["state"] = "needs_action"
+            row["consent"] = "implicit"
+            row["surfaces"] = ["menu", "settings"]
+            row["accounts"] = [[String: Any]]()
+            row["reason"] = ["code": reason, "text": ["en": reason, "zh": reason]]
+            row["expiresAt"] = "2099-01-01T00:00:00Z"
+            row.removeValue(forKey: "stateAfterExpiry")
+            row.removeValue(forKey: "nextStep")
+            return row
+        }
+        projection["rows"] = [detected("opencodego", reason: "key_missing"), detected("kiro", reason: "not_signed_in")]
+        snapshot["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        for language in SettingsLanguage.allCases {
+            let (manager, entry, client) = try await Self.manager(.unset, language: language)
+            entry.readerKeys = AppServerReaderKeyBackend(client: client, store: EngineStore()) { _ in
+                XCTFail("Add must not ask for a key")
+                return false
+            }
+            let history = try WireConsentScope(scope: "opencodego.local_history", tool: "opencodego", route: .localLog,
+                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+            let key = try WireConsentScope(scope: "opencodego.account_usage.api_key", tool: "opencodego", route: .apiKeyApi,
+                detected: false, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+            let login = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
+                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+            entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: [history, key, login]))
+            entry.controller.receiveAcceptedRows(rows)
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            try page.press("connect")
+            XCTAssertFalse(try page.button("add.kiro").isEnabled)
+            XCTAssertTrue(try page.words("kiro").contains(language == .english
+                ? "Not signed in to Kiro. Sign in first." : "Kiro 还没登录，请先登录。"))
+            XCTAssertTrue(try page.button("fix.kiro").isEnabled)
+            XCTAssertTrue(try page.button("fix.opencodego").isEnabled)
+            manager.perform(tool: "opencodego", action: "add-history", window: page.window)
+            XCTAssertNil(page.find("subscriptions.confirm.opencodego"))
+            try page.press("details.opencodego")
+            XCTAssertNil(page.find("subscriptions.allow.opencodego"))
+            XCTAssertTrue(try page.button("key.opencodego").isEnabled)
+            try page.press("add.opencodego")
+            guard case .confirmation(let prompt) = entry.controller.phase else { return XCTFail("Missing history consent") }
+            XCTAssertEqual(prompt.intent.allowIDs, [history.scope])
+            XCTAssertTrue(prompt.intent.denyIDs.isEmpty)
+            XCTAssertTrue(prompt.intent.keychainIDs.isEmpty)
+            XCTAssertFalse(entry.controller.isReading(history.scope))
+            XCTAssertNil(page.window.attachedSheet)
+            XCTAssertTrue(try page.words("opencodego").contains(language == .english
+                ? "Reads local session history on this Mac for Usage and the 7/30-day views"
+                : "读取本机的会话历史，用于用量页和 7/30 天视图"))
+            XCTAssertTrue(try page.button("confirm.opencodego").isEnabled)
+            try page.press("cancel.opencodego")
+            XCTAssertTrue(try page.button("add.opencodego").isEnabled)
+            XCTAssertFalse(entry.controller.isReading(history.scope))
+            let grants = await client.grantRequests
+            XCTAssertTrue(grants.isEmpty)
+        }
+    }
+
+    @MainActor func testDetectedQuotaAddStillAsksForTheLocalSignIn() async throws {
+        let (manager, entry, client) = try await Self.manager(.unset)
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        try page.press("connect")
+        try page.press("add.kiro")
+        let sheet = try XCTUnwrap(page.window.attachedSheet)
+        guard case .confirmation(let prompt) = entry.controller.phase else { return XCTFail("Missing quota consent") }
+        XCTAssertEqual(prompt.intent.allowIDs, ["kiro.runtime_usage"])
+        page.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        let grants = await client.grantRequests
+        XCTAssertTrue(grants.isEmpty)
+    }
+
     @MainActor func testAddWithOnlyCodexReportedThenAnotherSupportedTool() async throws {
         let (manager, entry, _) = try await Self.manager(.allowed)
         var context = manager.editor.context

@@ -63,6 +63,12 @@ import ModelPlanWire
         public let request: UUID?
         public let perform: @MainActor (String, NSWindow) -> Void
 
+        var addAction: String? {
+            if actions.contains("allow") { return "allow" }
+            if actions.contains("add-history") { return "add-history" }
+            return nil
+        }
+
         public init(tool: String, details: [String], actions: [String], notice: String?,
                     needsInspection: Bool, removed: Bool, pending: Bool, request: UUID?,
                     perform: @escaping @MainActor (String, NSWindow) -> Void) {
@@ -958,8 +964,8 @@ import ModelPlanWire
         handlers.keyboardMoved = { [weak self] id in self?.keyboardRowID = id; self?.keyboardMoveAt = Date() }
         handlers.add = { [weak self] tool in
             guard let self else { return }
-            if let item = self.management[tool], let window = self.window, item.actions.contains("allow") {
-                item.perform("allow", window)
+            if let item = self.management[tool], let window = self.window, let action = item.addAction {
+                item.perform(action, window)
             } else if self.management[tool] == nil {
                 _ = self.controller.requestToolChoice(tool, on: true)
             }
