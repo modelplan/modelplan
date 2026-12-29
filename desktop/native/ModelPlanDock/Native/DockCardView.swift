@@ -616,7 +616,7 @@ import CryptoKit
         let header = headline / 2 + 2
         let medium = font(10, .medium)
         let numbers: [NSFontDescriptor.FeatureKey: Int] = [
-            .type: Int(kNumberSpacingType), .selector: Int(kMonospacedNumbersSelector)
+            .typeIdentifier: Int(kNumberSpacingType), .selectorIdentifier: Int(kMonospacedNumbersSelector)
         ]
         let descriptor = medium.fontDescriptor.addingAttributes([.featureSettings: [numbers]])
         let small = NSFont(descriptor: descriptor, size: 10) ?? medium
