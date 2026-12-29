@@ -158,8 +158,10 @@ def write_private(path, data):
 
 
 def fetch_ca():
-    with urlopen(CA_URL, timeout=60) as response:
-        return response.read(65537)
+    try:
+        return release.download(CA_URL, limit=65537, opener=urlopen)
+    except release.DownloadError as error:
+        raise StageError(str(error)) from None
 
 
 def keychain_list(text):
@@ -251,10 +253,10 @@ def setup_keychain(env, root, run, fetch_ca=fetch_ca):
     state = Path(root) / STATE
     if state.exists():
         raise StageError('Signing state already exists; run the cleanup stage first')
-    state.mkdir(mode=0o700); state.chmod(0o700)
     ca = fetch_ca()
     if hashlib.sha256(ca).hexdigest() != CA_SHA256:
         raise StageError('Apple Developer ID intermediate certificate does not match its pin')
+    state.mkdir(mode=0o700); state.chmod(0o700)
     ca_path = state / 'DeveloperIDG2CA.cer'; ca_path.write_bytes(ca)
     keychain = state / 'signing.keychain-db'
     p12 = state / 'identity.p12'
