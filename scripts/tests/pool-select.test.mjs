@@ -145,6 +145,41 @@ test("#2259: the inventory gives the numeric IDs of the runners that hold each s
   assert.deepEqual(await slots(mac(44, "online", ONE), mac(55, "online", C)), {}, "a runner that cannot take the leg");
 });
 
+test("#4149: every inventory credential declaration and pass is required", () => {
+  const declaration = "    secrets:\n      RUNNER_INVENTORY_TOKEN:\n        required: false\n";
+  const pass = "    secrets:\n      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
+  for (const [name, blocks] of [
+    ["runner-inventory", [declaration]],
+    ["nongui-pool", [declaration, pass]],
+    ["train", [pass]],
+    ["runner-inventory-proof", [pass]],
+  ]) {
+    const file = ".github/workflows/" + name + ".yml", text = read(file);
+    assert.deepEqual(workflowProblems(text, file), [], name);
+    for (const block of blocks) {
+      assert.notDeepEqual(runnerInventoryProblems(text.replace(block, ""), file), [], name + " missing " + block);
+      assert.notDeepEqual(workflowProblems(text.replace(block, "    secrets: inherit\n"), file), [], name);
+      assert.notDeepEqual(runnerInventoryProblems(text.replace(block, block.trimEnd() + " # changed\n"), file), [], name);
+    }
+  }
+});
+
+test("#4149: the inventory credential cannot move to a different call or step", () => {
+  const pass = "    secrets:\n      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
+  const train = ".github/workflows/train.yml", text = read(train);
+  const fallback = "    uses: ./.github/workflows/runner-inventory.yml\n";
+  const moved = text.replace(pass, "").replace(fallback, fallback + pass);
+  assert.notDeepEqual(workflowProblems(moved, train), []);
+  assert.notDeepEqual(workflowProblems(text, ".github/workflows/other.yml"), []);
+  assert.notDeepEqual(workflowProblems(text.replace(fallback, fallback + pass), train), []);
+  assert.notDeepEqual(workflowProblems(text.replace("secrets.RUNNER_INVENTORY_TOKEN", "secrets.OTHER"), train), []);
+  const file = ".github/workflows/runner-inventory.yml", inventory = read(file);
+  const binding = "          RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
+  const second = "      - run: true\n        env:\n" + binding;
+  assert.notDeepEqual(workflowProblems(inventory.replace("      - id: read\n", second + "      - id: read\n"), file), []);
+  assert.notDeepEqual(workflowProblems(inventory.replace(binding, "").replace("      - id: read\n", second + "      - id: read\n"), file), []);
+});
+
 test("#2430: the inventory token reaches one step of one main-only job, and callers get counts only", () => {
   const file = ".github/workflows/runner-inventory.yml", text = read(file);
   assert.deepEqual(workflowProblems(text, file), []);
@@ -169,7 +204,8 @@ test("#2430: live selection is off by default, and an untrusted event never read
   for (const [name, source, picker, step] of [["desktop.yml", "gui-inventory", "gui-pool", "pick"], ["nongui-pool.yml", "inventory", "pick", "pick"]]) {
     const { jobs } = doc(name);
     assert.equal(jobs[source].uses, "./.github/workflows/runner-inventory.yml", name);
-    assert.equal(jobs[source].secrets, undefined, name + ": no secret is passed along");
+    const secrets = name === "nongui-pool.yml" ? { RUNNER_INVENTORY_TOKEN: "${{ secrets.RUNNER_INVENTORY_TOKEN }}" } : undefined;
+    assert.deepEqual(jobs[source].secrets, secrets, name);
     assert.ok([jobs[picker].needs].flat().includes(source), name);
     assert.match(jobs[picker].if, /^\$\{\{ !cancelled\(\) && /, name + ": a skipped or failed read still selects, hosted");
     const env = jobs[picker].steps.find((s) => s.id === step).env;

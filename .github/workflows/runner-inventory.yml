@@ -13,6 +13,9 @@
 name: runner inventory
 on:
   workflow_call:
+    secrets:
+      RUNNER_INVENTORY_TOKEN:
+        required: false
     inputs:
       wait_label:
         description: "Pool to wait for, up to five minutes, while it is online but busy"
