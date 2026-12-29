@@ -3795,6 +3795,25 @@ test('#3295: in the native shell Tab reaches the history permission key beside t
   expect(await page.evaluate(() => window.frames.at(-1).focus)).toEqual({ kind: 'focusExit', partId: 'lcd-main', direction: 'next' });
 });
 
+test('#3295: closing Alerts gives the chart and the permission key beside it their Tab stops back', async ({ page }) => {
+  await openShellModels(page, historyConsentFixture());
+  const point = page.locator('[data-role=te-model-point][tabindex="0"]');
+  const settings = page.locator('[data-role=te-screen] [data-act=subscriptions]');
+  const id = await point.getAttribute('data-model-id');
+  await page.keyboard.press('l');
+  await expect(page.locator('[data-role=te-alert]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(point).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-role=te-alert]')).toHaveAttribute('aria-pressed', 'false');
+  await expect(point).toHaveCount(1);
+  await expect(point).toHaveAttribute('data-model-id', id);
+  await page.locator('[data-role=te-screen]').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(point).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(settings).toBeFocused();
+});
+
 // #2855, design review of 83490105: the six required changes of the entry view.
 const entryNamed = name => entryCases().find(entry => entry.name === name);
 async function openEntry(page, entry, locale = 'en', data = entry.data()) {

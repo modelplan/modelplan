@@ -84,6 +84,24 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
+test('#3295 a reminder leads to Quota from every page and goes back to the page it stood over', async ({ page }) => {
+  await openReminders(page, reminderFixture());
+  const keys = page.locator('[data-role=te-page-key]'), alert = page.locator('[data-unread-id="' + weeklyID + '"]');
+  for (const from of [1, 2, 3]) {
+    await keys.nth(from).press('Enter');
+    await expect(keys.nth(from)).toHaveAttribute('aria-pressed', 'true');
+    await reminderKey(page).press('Enter');
+    await expect(alert.getByRole('link')).toHaveAccessibleName('Codex · Quota');
+    await alert.click();
+    await expect(keys.nth(0)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.te-screen-title b')).toContainText('Codex');
+    await page.keyboard.press('Escape');
+    await expect(alert).toBeFocused();
+    await expect(keys.nth(from)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+  }
+});
+
 for (const route of ['Esc', 'Back']) {
   test(`#3295 Alerts keeps its opening IDs after ${route}`, async ({ page }) => {
     const data = reminderFixture();
