@@ -161,13 +161,17 @@ import AppKit
 
     private func build() {
         let model = configuration.model
+        let showAvailable = configuration.look == nil || configuration.availableExpanded || configuration.management.isEmpty
         // In the new window "My subscriptions" is the page group's own title.
         if configuration.look == nil { heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading") }
         note(.init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。"), id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
-            note(.init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。"), id: "subscriptions.added.empty")
+            let message: SettingsText = showAvailable && !model.detected.isEmpty
+                ? .init("Nothing is being read yet. Add a detected tool below.", "目前没有在读取的订阅，可以从下面添加已检测到的工具。")
+                : .init("Nothing is being read yet.", "目前没有在读取的订阅。")
+            note(message, id: "subscriptions.added.empty")
         }
         for (index, row) in model.added.enumerated() {
             addedRow(row)
@@ -188,11 +192,16 @@ import AppKit
             footer.orientation = .horizontal
             fullWidth(footer)
         }
-        if configuration.look != nil && !configuration.availableExpanded && !configuration.management.isEmpty { return }
-        if !model.detected.isEmpty {
+        guard showAvailable else { return }
+        if !model.detected.isEmpty || (configuration.availableExpanded && model.notInstalled.isEmpty) {
             if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) }
             heading(.init("Detected, not added yet", "已检测到，尚未添加"), id: "subscriptions.detected.heading")
-            note(Self.detectedNote, id: "subscriptions.detected.note")
+            if model.detected.isEmpty {
+                let message: SettingsText = model.added.isEmpty
+                    ? .init("No tools found yet.", "目前还没有发现可添加的工具。")
+                    : .init("No other tools found yet.", "目前还没有发现其他可添加的工具。")
+                note(message, id: "subscriptions.detected.empty")
+            } else { note(Self.detectedNote, id: "subscriptions.detected.note") }
             for (index, row) in model.detected.enumerated() {
                 detectedRow(row)
                 if index < model.detected.count - 1 { divider() }

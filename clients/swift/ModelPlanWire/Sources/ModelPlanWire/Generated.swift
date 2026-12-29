@@ -8732,6 +8732,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
     case `cursorAccountUsageSavedLogin`
     case `copilotRuntimeUsage`
     case `kimiAccountUsageSavedLogin`
+    case `kimiAccountUsageApiKey`
     case `grokAccountUsageSavedLogin`
     case `kiroRuntimeUsage`
     case `antigravityRuntimeUsage`
@@ -8750,6 +8751,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case "cursor.account_usage.saved_login": self = .`cursorAccountUsageSavedLogin`
         case "copilot.runtime_usage": self = .`copilotRuntimeUsage`
         case "kimi.account_usage.saved_login": self = .`kimiAccountUsageSavedLogin`
+        case "kimi.account_usage.api_key": self = .`kimiAccountUsageApiKey`
         case "grok.account_usage.saved_login": self = .`grokAccountUsageSavedLogin`
         case "kiro.runtime_usage": self = .`kiroRuntimeUsage`
         case "antigravity.runtime_usage": self = .`antigravityRuntimeUsage`
@@ -8770,6 +8772,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case .`cursorAccountUsageSavedLogin`: return "cursor.account_usage.saved_login"
         case .`copilotRuntimeUsage`: return "copilot.runtime_usage"
         case .`kimiAccountUsageSavedLogin`: return "kimi.account_usage.saved_login"
+        case .`kimiAccountUsageApiKey`: return "kimi.account_usage.api_key"
         case .`grokAccountUsageSavedLogin`: return "grok.account_usage.saved_login"
         case .`kiroRuntimeUsage`: return "kiro.runtime_usage"
         case .`antigravityRuntimeUsage`: return "antigravity.runtime_usage"
