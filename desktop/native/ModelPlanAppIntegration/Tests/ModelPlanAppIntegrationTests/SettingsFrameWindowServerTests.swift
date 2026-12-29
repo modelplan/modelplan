@@ -202,14 +202,14 @@ import ModelPlanWire
     func testARefusedRowChangeOnSubscriptionsIsSaidInTheSameLine() async throws {
         let (app, _, frame, ids) = try await subscriptions(maximumHeight: 600)
         try refuseWrites()
-        let toggle = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSButton)
-        toggle.performClick(nil)
+        let toggle = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)
+        XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
         try await wait("the window says so") {
             frame.statusText == "Could not save this change. The saved settings are retained."
         }
         XCTAssertNil(find("settings.status", in: frame.bodyView), "no second line inside the page")
         try await wait("the switch shows the saved value") {
-            (self.find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSButton)?.state == .on
+            (self.find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)?.state == .on
         }
         XCTAssertEqual(app.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(ids[0]), false)
     }
@@ -446,7 +446,7 @@ extension SettingsFrameWindowServerTests {
         try await app.editor.commit(SettingsB21Edit.language(.english))
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
-        let preview = try SettingsFramePreview(editor: app.editor, presence: presence)
+        let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: try entry())
         defer { preview.hide() }
         preview.show(paneID: "about")
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
@@ -466,10 +466,10 @@ extension SettingsFrameWindowServerTests {
             view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
         }
         frame.layoutSubtreeIfNeeded()
-        let manage = try XCTUnwrap(buttons(in: frame.bodyView).first { $0.title == "Manage Subscriptions…" })
+        let manage = try XCTUnwrap(buttons(in: frame.bodyView).first { $0.title == "Add…" })
         manage.performClick(nil)
-
-        XCTAssertEqual(opens, 1)
+        XCTAssertEqual(opens, 0)
+        XCTAssertTrue(window === preview.hostWindow)
         XCTAssertEqual(frame.selectedSection, "section-subs")
     }
 
@@ -582,7 +582,9 @@ extension SettingsFrameWindowServerTests {
             let across = row.convert(row.bounds, to: frame.bodyView)
             XCTAssertGreaterThanOrEqual(across.minX, 0, id)
             XCTAssertLessThanOrEqual(across.maxX, 432 + 8.5, id)
-            for part in ["name", "visible", "drag", "up", "down"] {
+            let name = try XCTUnwrap(find("subscriptions.name." + id, in: row) as? NSButton)
+            XCTAssertTrue(name.toolTip?.contains(name.title) == true, id)
+            for part in ["name", "visible", "drag", "details", "cap.quota", "cap.history", "cap.session"] {
                 let view = try XCTUnwrap(find("subscriptions.\(part)." + id, in: row), "\(id) \(part)")
                 XCTAssertFalse(view.isHiddenOrHasHiddenAncestor, "\(id) \(part)")
                 XCTAssertGreaterThan(view.bounds.width, 10, "\(id) \(part)")
@@ -595,12 +597,49 @@ extension SettingsFrameWindowServerTests {
         XCTAssertFalse(fields(permissions).isEmpty)
         for field in fields(permissions) { XCTAssertGreaterThanOrEqual(field.bounds.width, 200, field.stringValue) }
         let reset = try XCTUnwrap(find("subscriptions.resetOrder", in: frame.bodyView) as? NSButton)
+        XCTAssertFalse(reset.isEnabled)
+        let first = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)
+        XCTAssertEqual(first.accessibilityCustomActions()?.count, 1)
+        XCTAssertNil(find("subscriptions.up." + ids[0], in: frame.bodyView))
+        XCTAssertNil(find("subscriptions.down." + ids[0], in: frame.bodyView))
         XCTAssertGreaterThanOrEqual(reset.bounds.width, reset.intrinsicContentSize.width - 0.5, "the whole title shows")
         // The last row is reached by scrolling the one right side.
         let last = try XCTUnwrap(find("subscriptions.row." + ids[8], in: frame.bodyView))
+        let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
+        XCTAssertGreaterThan(frame.bodyView.bounds.height, clip.bounds.height)
+        let before = clip.bounds.origin
         XCTAssertFalse(inSight(last, frame), "nine rows are more than one display's worth")
         last.scrollToVisible(last.bounds)
+        XCTAssertNotEqual(clip.bounds.origin, before)
         XCTAssertTrue(inSight(last, frame))
+    }
+
+    func testSubscriptionLinkExpandsTheAccountAndRepeatSelectionKeepsDraftAndScroll() async throws {
+        let (_, preview, frame, ids) = try await subscriptions(maximumHeight: 600)
+        let window = preview.hostWindow
+        let page = try XCTUnwrap(frame.bodyView.subviews.first)
+        let id = try XCTUnwrap(ids.last)
+        window.miniaturize(nil)
+        preview.show(paneID: "subscriptions")
+        preview.reveal(id)
+        try await wait("the last subscription is expanded") {
+            guard let row = self.find("subscriptions.row." + id, in: frame.bodyView) else { return false }
+            return self.inSight(row, frame) && self.find("subscriptions.management." + id, in: row) != nil
+        }
+        XCTAssertFalse(window.isMiniaturized)
+        let key = try XCTUnwrap(find("subscriptions.name." + id, in: page) as? NSButton)
+        key.performClick(nil)
+        let field = try XCTUnwrap(find("settings.alias." + id, in: page) as? NSTextField)
+        field.stringValue = "Draft"
+        let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView)
+        let origin = scroll.contentView.bounds.origin
+        try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-subs" }).performClick(nil)
+        XCTAssertTrue(frame.bodyView.subviews.first === page)
+        XCTAssertEqual(field.stringValue, "Draft")
+        XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+        preview.reveal("missing")
+        XCTAssertEqual(frame.selectedSection, "section-subs")
+        XCTAssertTrue(window.isVisible)
     }
 
     func testAnAliasIsEditedInTheRowWithoutAMouse() async throws {
@@ -753,7 +792,7 @@ extension SettingsFrameWindowServerTests {
                 if pane == "subscriptions" {
                     for id in ids {
                         let row = try XCTUnwrap(find("subscriptions.row." + id, in: frame.bodyView), id)
-                        for part in ["name", "visible", "drag", "up", "down"] {
+                        for part in ["name", "visible", "drag", "details", "cap.quota", "cap.history", "cap.session"] {
                             let view = try XCTUnwrap(find("subscriptions.\(part)." + id, in: row), "\(id) \(part)")
                             let box = view.convert(view.bounds, to: row)
                             XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), "\(id) \(part): \(box) in \(row.bounds)")

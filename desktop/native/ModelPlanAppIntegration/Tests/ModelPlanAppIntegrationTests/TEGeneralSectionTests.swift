@@ -809,7 +809,7 @@ import ModelPlanWire
         let labels = section.page.subviews.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(labels.first { $0.stringValue == "MY SUBSCRIPTIONS" })
         let tools = try XCTUnwrap(labels.first { $0.stringValue == "Tools found on this Mac" })
-        let key = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Manage Subscriptions…" })
+        let key = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Add…" })
         let box = key.alignmentRect(forFrame: key.frame)
         XCTAssertEqual(box.midY, title.frame.midY, accuracy: 1.5, "on the header line")
         XCTAssertEqual(box.maxX, 432, accuracy: 0.5, "against the right edge of the column")

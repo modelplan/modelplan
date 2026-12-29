@@ -1,0 +1,10 @@
+{
+  "id": "4042-subscriptions-light-en",
+  "surfaces": [],
+  "filter": "DesignCapture4042/testLightEnglish",
+  "harnessFiles": ["desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift"],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": ["subscriptions-light-en.png"],
+  "verifier": null
+}
