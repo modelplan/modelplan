@@ -17,7 +17,7 @@ import { declares, missingDeclaration, readCaptures, visualChange } from "../des
 import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
-import { MAC_PR_WORKFLOW, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
+import { DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac } from "../merge-gates/rules.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
@@ -93,11 +93,11 @@ export async function pickLane({ number, runNumber, api = "https://api.github.co
 
 // The earlier build this start takes over, or null to build. A start by hand builds, and so does a re-run of a run that
 // built. A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
-export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base) {
+export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base, paths = []) {
   if (event !== "pull_request") return null;
   const rerun = attempt !== "1";
   if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
-  return doneBy(gh, repo, number, sha, runId, captures, base, rerun);
+  return doneBy(gh, repo, number, sha, runId, captures, base, rerun, paths);
 }
 
 const git = (...args) => runGit(".", args);
@@ -129,7 +129,7 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
 // a run that did nothing is passed over. When the newest build has not succeeded (failed, stopped or still running) this
 // throws: nothing is built again and the run stays red. A re-run asked for by hand (rerun) builds instead. Captures that were tried count, made or not (they are a report);
 // only captures that no build of the head was asked for start another, and never past an older build that did not succeed.
-export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun = false) {
+export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun = false, paths = []) {
   const file = MAC_PR_WORKFLOW.split("/").pop();
   const { workflow_runs: runs = [] } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
   let newest = true;
@@ -143,6 +143,7 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
     }
     // A different comparison ends the search, including for captures from an older run.
     if (!macBuildMatchesBase(job, base)) return null;
+    if (deckLightChanged(paths) && !deckLightProof({ run, job }, { number, head: sha, repo }, base)) return null;
     newest = false;
     if (!captures || job.steps?.some((s) => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return run.id;
   }
@@ -151,9 +152,6 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
 
 // #4129: discovery may add coverage but cannot change these XCTest identities.
 const deckPackage = `${ROOT}/ModelPlanTEShell`;
-const DECK_LIGHT_TESTS = `${deckPackage}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
-const deckLightChanged = paths => paths.includes(DECK_LIGHT_TESTS)
-  || paths.includes(`${deckPackage}/Sources/ModelPlanTEShell/TEDeckLight.swift`);
 const deckClass = "TEDeckLightTests";
 const deckCases = [
   "testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner",
@@ -245,7 +243,7 @@ async function main() {
   const registry = readCaptures();
   let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
   if (mac) {
-    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison);
+    const done = await reused(gh, repo, Number(PR), SHA, RUN_ID, captures, EVENT, RUN_ATTEMPT, comparison, paths);
     if (done) { mac = false; captures = false; why = `run ${done} already did this job for this head and base`; }
   }
   let tsv = "";
