@@ -118,6 +118,48 @@ import ModelPlanEngineStore
         }
     }
 
+    func testHoverRetryFollowsTheReadingStateInBothLanguages() throws {
+        let wall = now
+        let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        let retry = SettingsText("Retry reply", "重试答复")
+        for (scene, state) in [("login_kept", DockCardReadingState.errorLastGood), ("old_week", .stale)] {
+            let surface = try teWidgetScene(scene)
+            let tile = try XCTUnwrap(surface.rows.first)
+            let original = try XCTUnwrap(tile.card)
+            XCTAssertEqual(original.readingState, state.rawValue)
+            // Keep the finished lines intact while making the cause field
+            // misleading in each locale. Only the state may control the reply.
+            let changed = try editedTEWidget(surface) { rows in
+                var card = try XCTUnwrap(rows[0]["card"] as? [String: Any])
+                card["cause"] = state == .errorLastGood ? ["en": "", "zh": ""] : ["en": "Old", "zh": "旧"]
+                rows[0]["card"] = card
+            }
+            let answer = try XCTUnwrap(changed.rows.first?.card)
+            let input = DockInstrumentInput(id: tile.memberId, name: tile.name.en, windows: [])
+            let row = DockContentRow(input: input, reason: "", nextStep: "")
+            host.retryAnswer = { $0 == tile.memberId ? retry : nil }
+            for language in SettingsLanguage.allCases {
+                let card = try host.teCardContent(answer, row: row, now: wall, language: language, revision: 1, links: [])
+                let reply = card.rows.first { $0.id == "te.retryAnswer" }?.value
+                if state == .errorLastGood {
+                    let english = language == .english
+                    let title = english ? "? Sign-in expired · last ok 09:20" : "? 登录过期 · 上次成功 09:20"
+                    XCTAssertEqual(card.rows.first { $0.id == "te.conclusion" }?.value, title)
+                    XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
+                                   english ? "Sign in to Gemini again" : "重新登录 Gemini 后再读")
+                    XCTAssertEqual(card.actionLabel, english ? "Read again" : "重新读取")
+                    XCTAssertEqual(reply, retry.value(language))
+                    XCTAssertTrue(card.teDimmed)
+                    XCTAssertTrue(card.rows.contains { $0.kind == .quota && $0.value == "34%" })
+                } else {
+                    XCTAssertNil(reply)
+                    XCTAssertTrue(card.actionLabel.isEmpty)
+                }
+            }
+        }
+    }
+
     func testKeptActionAndKeychainCardsShowTheCauseClockAndStep() async throws {
         for (tool, code, state, action) in [
             ("gemini", "unsupported_client", "needs_action", "none"),

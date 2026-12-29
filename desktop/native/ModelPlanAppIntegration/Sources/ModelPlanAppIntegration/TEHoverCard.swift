@@ -16,7 +16,8 @@ extension StaticDockPreviewHost {
                        revision: UInt64, links: [DockCardLink]) throws -> DockCardContent {
         func words(_ text: RowsText) -> String { language == .english ? text.en : text.zh }
         let id = row.input.id
-        let failureID = words(card.cause).isEmpty ? nil : id
+        let state = DockCardReadingState(rawValue: card.readingState)
+        let failureID = state == .errorLastGood || state == .error ? id : nil
         var lines = teCardLines(conclusion: words(card.conclusion), reason: words(card.basis),
                                 failureID: failureID, language: language)
         for window in card.windows {
@@ -41,7 +42,7 @@ extension StaticDockPreviewHost {
             lines.append(.init(id: "te.peak", kind: .reserve, label: language == .english ? "Peak" : "高峰",
                                value: TEWidgetCardWords.peakNow(until: peak.to, chinese: language == .chinese)))
         }
-        let update = card.readingState == "loading" ? words(card.conclusion)
+        let update = state == .loading ? words(card.conclusion)
             : card.dimmed ? "" : row.cardUpdatedText(at: now, language: language, selectedWindowID: card.mainWindowId)
         var content = DockCardContent(subscriptionID: id, revision: revision, name: words(card.name),
             plan: words(card.plan), sourceAndAge: update, stateLabel: words(card.stateLabel), rows: lines, links: links,
