@@ -6,7 +6,7 @@ import ModelPlanWire
 /// The native Glance, drawn from the engine's finished rows (`WireSurfaces.glance`) at 368 x 424 (#2607, D925): two quota
 /// columns, no page turning, up to eight rows. A single subscription has one row for each of its windows instead.
 ///
-/// It writes no quota text of its own, only the product name and the word of the Alerts key. `TEGlanceNativeContent`
+/// The engine supplies the quota text. The face labels used percentages once in the header. `TEGlanceNativeContent`
 /// shows it in `TEGlanceWindow` and answers the presses on `elements`.
 @MainActor struct TEGlanceFace {
     let surface: WireSurface
@@ -17,6 +17,7 @@ import ModelPlanWire
     /// The word on the second key, from what mounts the face (`TEGlanceNativeContent.panelWord`). The approved one is
     /// `top-key-full-panel` in desktop/tests/shared/states/glance.json (D935).
     let panelWord: String
+    var countsUsed = false
     /// Where the Deck will stand in the room it can move in on its display: 0 to 1 from the left and from the top.
     var deckPlace: CGPoint?
     var unread = false
@@ -203,9 +204,13 @@ import ModelPlanWire
         TEShellView.brandMark(dark ? "black" : "silver", points: 32)?
             .draw(in: CGRect(x: 12, y: 16, width: 32, height: 32), from: .zero, operation: .sourceOver, fraction: 1,
                   respectFlipped: true, hints: nil)
-        ink.text("ModelPlan", x: 52, baseline: 36.5, width: 136, size: 13,
+        let showsUsed = countsUsed && hasPercentage
+        ink.text("ModelPlan", x: 52, baseline: 36.5, width: showsUsed ? 76 : 136, size: 13,
                  color: TEQuotaInk.color(dark ? Print.Black.brand : Print.Silver.brand))
         let legend = TEQuotaInk.color(dark ? Print.Black.grey : Print.Silver.grey)
+        if showsUsed {
+            ink.text(chinese ? "已用比例" : "% used", x: 132, baseline: 36.5, width: 52, size: 11, color: legend, align: .right)
+        }
         let alerts = Self.keys[0], panel = Self.keys[1], on = self.alerts != nil
         for (key, target) in [(alerts, TEGlanceTarget.alertsKey), (panel, .panelKey)] {
             if target == pressed || on && target == .alertsKey { drawKeyDown(key) }
@@ -229,6 +234,15 @@ import ModelPlanWire
         let left = min(1, max(0, place.x)), top = min(1, max(0, place.y))
         ink.fill(CGRect(x: x + 1.8 + 3.8 * left, y: panel.midY - 3.2 + 2.6 * top, width: 4.6, height: 3.8), legend)
         ink.text(panelWord, x: x + mark + gap, baseline: panel.midY + 3.75, width: width + 0.1, size: size, color: legend)
+    }
+
+    private var hasPercentage: Bool {
+        if let single = surface.single {
+            return single.windows.contains { local($0.unit) == "%" }
+        }
+        return rows.contains { row in
+            local(row.unit) == "%" || [row.short, row.long].compactMap { $0 }.contains { local($0.unit) == "%" }
+        }
     }
 
     /// A key held down: a darker face under a shaded upper lip. It is the key's own colour in the shade, so that it stays

@@ -297,6 +297,10 @@ import XCTest
         var pictures: [(String, WireSurface, CGPoint, (inout TEGlanceFace) -> Void)] = []
         let home = try deckPlace()
         for (state, surface) in states { pictures.append((state, surface, home, { _ in })) }
+        for size in ["four", "eight"] {
+            let surface = try glance("glance_used_" + size).0
+            pictures.append(("counted-used-" + size, surface, home, { $0.countsUsed = true }))
+        }
         for (state, surface, change) in touched { pictures.append((state, surface, home, change)) }
         // The block in the key's small screen, for a Deck last dragged into each corner of the display.
         for (state, corner) in [("deck-top-right", CGPoint(x: 1, y: 0)), ("deck-bottom-right", CGPoint(x: 1, y: 1)),
@@ -373,6 +377,7 @@ import XCTest
         let place = try deckPlace()
         let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size) {
             $0.deckPlace = place
+            $0.countsUsed = true
         }
         return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
     }
@@ -477,7 +482,7 @@ import XCTest
         XCTAssertEqual(TEGlanceFace.size, CGSize(width: 368, height: 424))
         let all = try Self.fixture()
         let refs = try Self.references()
-        let pictured = Set(Self.picturesByRow.values).union(["top-key-full-panel", "top-key-alerts"])
+        let pictured = Set(Self.picturesByRow.values).union(["top-key-full-panel", "top-key-alerts", "glance-counted-used"])
         let withoutPicture: Set<String> = [
             "glance-counted-used",
             "rows-2-4", "lanes-rest", "second-column-mixed", "monthly-mcp", "old", "failed-reading-no-action",
@@ -533,7 +538,6 @@ import XCTest
             let id: String
             let en: String
             let zh: String
-            let code_differs: String?
         }
         let table = try JSONDecoder().decode([Row].self, from: Self.read("desktop/tests/shared/states/glance.json"))
         let row = try XCTUnwrap(table.first { $0.id == "glance-counted-used" })
@@ -542,15 +546,19 @@ import XCTest
         for chinese in [false, true] {
             let label = chinese ? row.zh : row.en
             for dark in [false, true] {
-                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: row.id)
-                let labels = drawn.lines.filter { $0.text == label }
-                if let mark = row.code_differs, mark.hasSuffix("[differs: native]") {
-                    XCTExpectFailure(mark) {
-                        XCTAssertEqual(labels.count, 1, label)
-                    }
-                } else {
-                    XCTAssertEqual(labels.count, 1, label)
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: row.id) {
+                    $0.countsUsed = true
                 }
+                let labels = drawn.lines.filter { $0.text == label }
+                XCTAssertEqual(labels.count, 1, label)
+                let heading = try XCTUnwrap(labels.first)
+                XCTAssertFalse(heading.cut)
+                XCTAssertGreaterThanOrEqual(heading.frame.minX, 131.95)
+                XCTAssertEqual(heading.frame.maxX, 184, accuracy: 0.05)
+                XCTAssertLessThan(heading.frame.maxY, TEGlanceFace.screen.minY)
+                let left = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "left-" + row.id)
+                XCTAssertFalse(texts(left).contains(label))
+                XCTAssertEqual(Array(drawn.lines.dropFirst(4)), Array(left.lines.dropFirst(3)))
             }
         }
     }
@@ -563,7 +571,14 @@ import XCTest
             let barTop: CGFloat = count == 4 ? 25 : 18
             for chinese in [false, true] {
                 for dark in [false, true] {
-                    let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size)
+                    let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size) {
+                        $0.countsUsed = true
+                    }
+                    let columns = try XCTUnwrap(surface.columns)
+                    for word in [columns.short, columns.long] {
+                        let title = chinese ? word.zh : word.en
+                        XCTAssertTrue(drawn.lines.contains { $0.text == title && !$0.cut && $0.frame.maxY < 40 }, title)
+                    }
                     for (index, row) in surface.rows.enumerated() {
                         let top = 40 + CGFloat(index) * pitch
                         for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
