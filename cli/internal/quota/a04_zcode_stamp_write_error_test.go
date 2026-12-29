@@ -57,7 +57,7 @@ func TestA04ZCodeStampWriteErrorIsNotACommit(t *testing.T) {
 	if p := project(); p.ZCodeLoginRoute != "selected" {
 		t.Fatalf("recovered: route %q", p.ZCodeLoginRoute)
 	}
-	if zcodeLastStamp(cache) == "" {
+	if zcodeLastStamp(cache, dir) == "" {
 		t.Fatal("the next projection did not write the stamp once the destination recovered")
 	}
 	if _, memo := zcodeStampMemo.Load(key); !memo {

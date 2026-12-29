@@ -95,17 +95,16 @@ import ModelPlanWire
         availableExpanded.toggle()
         notInstalledExpanded = availableExpanded
         render()
-        if availableExpanded {
-            scrollToAvailableTools()
-        }
+        if availableExpanded { scrollToAvailableTools() }
     }
 
     private func scrollToAvailableTools() {
         layoutSubtreeIfNeeded()
-        rowsView?.scrollToIdentifier("subscriptions.detected.heading")
-        if rowsView?.configuration.model.detected.isEmpty == true {
-            rowsView?.scrollToIdentifier("subscriptions.notInstalled.toggle")
-        }
+        guard let rowsView else { return }
+        let model = rowsView.configuration.model
+        if !model.detected.isEmpty { rowsView.scrollToIdentifier("subscriptions.detected.heading") }
+        else if !model.notInstalled.isEmpty { rowsView.scrollToIdentifier("subscriptions.notInstalled.toggle") }
+        else { rowsView.scrollToIdentifier("subscriptions.detected.empty") }
     }
     private var fixNotices: [String: SettingsText] = [:]
     private var highlightedRowID: String?
@@ -947,9 +946,9 @@ import ModelPlanWire
                   expandedDetails.remove(tool) != nil else { continue }
             expandedDetails.insert(row.id)
         }
-        // A row without its key can move into the collapsed list; that list opens once, so the row stays in view.
+        // A row without its key can move into the collapsed list under Add; both open once, so the row stays in view.
         let moved = removedKeyTools.intersection(model.notInstalled.map(\.tool))
-        if !moved.isEmpty { notInstalledExpanded = true; removedKeyTools.subtract(moved) }
+        if !moved.isEmpty { availableExpanded = true; notInstalledExpanded = true; removedKeyTools.subtract(moved) }
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }

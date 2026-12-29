@@ -303,7 +303,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
       ${previewAt ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${previewAt ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
-  const link = !selected && event && eventText ? leadRow('conclusion', event.row.id) : '';
+  const link = !selected && event && eventText ? leadRow('conclusion', event.row.id) + ' data-act="tape-member"' : '';
   return `<h2 class="te-quota-conclusion${shape}" title="${html(title)}"${link}>${lineHTML}</h2>${navigation}` +
     (c.model ? tapeHTML(pagesFor(c.model).tape, visible, selected, now, c.range, c.appearance.locale, c.local, undefined, { ...tapeView(c), strip: true, plate: stamp, more: canPush(c) }) : '');
 }

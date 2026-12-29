@@ -67,6 +67,25 @@ func reportTime(at time.Time) *time.Time {
 	return &at
 }
 
+// A report marks a retained reading stale even while its observation is recent.
+func (a *Account) reportProfile(now time.Time) rows.ProfileState {
+	p := rows.ProfileState{
+		LatestAttempt:   rows.AttemptResultSucceeded,
+		ObservedAt:      reportTime(a.ObservedAt),
+		WithinFreshness: !a.Stale && !a.ObservedAt.After(now),
+	}
+	if p.ObservedAt != nil {
+		until := p.ObservedAt.Add(ObservationFreshness)
+		p.FreshUntil = &until
+	}
+	return p
+}
+
+// ReadingFreshAt applies the rows freshness rule to an evaluated account.
+func (a *Account) ReadingFreshAt(now time.Time) bool {
+	return a.reportProfile(now).FreshAt(now)
+}
+
 // AppendReportRows adds a report's sources, accounts and profiles to a rows input.
 func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 	managed := map[string]bool{}
@@ -157,11 +176,8 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 			}
 			value.Windows = append(value.Windows, raw)
 		}
-		profile := rows.ProfileState{ToolID: tool, DeclaredPlanID: declared, ProfileKey: profileKey, LatestAttempt: rows.AttemptResultSucceeded, ObservedAt: reportTime(account.ObservedAt), WithinFreshness: !account.Stale}
-		if profile.ObservedAt != nil {
-			until := profile.ObservedAt.Add(time.Hour)
-			profile.FreshUntil = &until
-		}
+		profile := account.reportProfile(in.Now)
+		profile.ToolID, profile.DeclaredPlanID, profile.ProfileKey = tool, declared, profileKey
 		for _, source := range report.Sources {
 			matches := rows.CanonicalTool(source.Source) == tool
 			if source.Source == "codex-account" {
