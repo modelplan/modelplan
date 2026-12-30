@@ -590,8 +590,21 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 perModelOnly ? window.id == leastID : shown.card.teMainRowID == "quota:" + window.id
             }
             let observed = EngineResetTimestampContract.date(window?.observedAt) ?? accountRead
-            if !withheld && step.state == "failed-reading-user-must-act" {
+            // D943: an app that is simply closed is nothing_to_do, even on the
+            // journey's older must-act route. The card keeps the value and names the cause.
+            let notOpen = ReaderCause.notOpen(account.lastFailure?.code.rawValue, tool: route.tool)
+            if !withheld && notOpen {
+                let failure = try XCTUnwrap(account.lastFailure, name)
+                XCTAssertEqual(failure.class, .nothingToDo, name)
+                let cause = try XCTUnwrap(failure.text?.en, name)
+                let stepText = try XCTUnwrap(failure.nextStep?.en, name)
+                XCTAssertEqual(plan, cause + " · last ok " + TEWidgetTime.lastRead(observed, now: now, chinese: false), name)
+                XCTAssertEqual(shown.card.rows.first { $0.id == "te.step" }?.value, stepText, name)
+                XCTAssertFalse(fields.contains { $0.accessibilityIdentifier() == "dock.card.text.sign" }, name)
+            }
+            if !withheld && !notOpen && step.state == "failed-reading-user-must-act" {
                 XCTAssertTrue(conclusion.hasPrefix("? "), name)
+                XCTAssertTrue(fields.contains { $0.accessibilityIdentifier() == "dock.card.text.sign" && $0.stringValue == "?" }, name)
                 XCTAssertFalse(plan.isEmpty, name)
                 if step.reading == .signInEnded {
                     XCTAssertTrue(conclusion.hasPrefix("? Sign-in expired · last ok "), name)

@@ -551,6 +551,9 @@ public enum EngineDeadlineFacts {
                 cardState = .loading
             } else if failed {
                 cardState = account.valueState == .retained && account.observedAt != nil ? .errorLastGood : .error
+            } else if account.valueState == .none {
+                // An expired freshness deadline cannot turn an absent reading into a kept one.
+                cardState = .error
             } else if row.state == .stale || account.valueState == .retained ||
                         (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                         (date(account.freshUntil).map { context.now >= $0 } ?? false) {

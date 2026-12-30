@@ -221,6 +221,8 @@ import CryptoKit
     private var baseline: CGFloat = 0
     private var lines: [(line: CTLine, offset: CGFloat)] = []
     private var signFill: NSColor?
+    private(set) var firstIndent: CGFloat = 0
+    private var secondScale: CGFloat = 1
     override var isFlipped: Bool { true }
     override var firstBaselineOffsetFromTop: CGFloat { baseline }
     var lastLineOffset: CGFloat { lines.last?.offset ?? 0 }
@@ -228,10 +230,13 @@ import CryptoKit
     // Inspect the runs passed to CTLineDraw, including fallback fonts and any truncation.
     var drawnLines: [(text: String, width: CGFloat)] {
         let source = stringValue as NSString
-        return lines.compactMap { line, _ in
+        return lines.enumerated().compactMap { index, run in
+            let line = run.line
             let range = CTLineGetStringRange(line)
             guard range.location >= 0, range.length <= source.length - range.location else { return nil }
-            return (source.substring(with: NSRange(location: range.location, length: range.length)), Self.advance(line))
+            let visible = Self.advance(line) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+            let scale = index == 1 ? secondScale : 1
+            return (source.substring(with: NSRange(location: range.location, length: range.length)), visible * scale)
         }
     }
 
@@ -241,7 +246,8 @@ import CryptoKit
 
     /// Return the height including the last line's descenders. The two-point side
     /// insets belong to the field, not to the text column.
-    func prepare(width: CGFloat, wraps: Bool, detailLines: [String]?, signFill: NSColor?) -> CGFloat {
+    func prepare(width: CGFloat, wraps: Bool, detailLines: [String]?, signFill: NSColor?,
+                 badgeIndent: CGFloat = 0) -> CGFloat {
         self.signFill = signFill
         let string = attributedStringValue
         let full = CTLineCreateWithAttributedString(string)
@@ -269,6 +275,18 @@ import CryptoKit
             for (index, run) in runs.enumerated() {
                 lines.append((run, origins[0].y - origins[index].y))
             }
+            // A long cause has two headline lines. Only the first shares its width
+            // with the badge. Fit the remaining words across the full glass column,
+            // retaining the bold face, its height and the original word break.
+            if badgeIndent > 0, runs.count > 2 {
+                let split = CTLineGetStringRange(runs[0]).length
+                let typesetter = CTTypesetterCreateWithAttributedString(string)
+                let second = CTTypesetterCreateLine(typesetter, CFRangeMake(split, string.length - split))
+                let available = width + badgeIndent
+                firstIndent = badgeIndent
+                secondScale = min(1, available / Self.advance(second))
+                lines = [(runs[0], 0), (second, origins[0].y - origins[1].y)]
+            }
         } else if Self.advance(full) > width {
             let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
             if let clipped = CTLineCreateTruncatedLine(full, Double(width), .end, token) {
@@ -279,7 +297,8 @@ import CryptoKit
         }
         let measured = string.boundingRect(with: CGSize(width: wraps ? width : 10000, height: 10000),
                                            options: [.usesLineFragmentOrigin, .usesFontLeading])
-        let height = max(ceil(measured.height) + 2, baseline + ceil(descent + leading) + 1)
+        let height = firstIndent > 0 ? baseline + ceil(descent + leading) + 1
+            : max(ceil(measured.height) + 2, baseline + ceil(descent + leading) + 1)
         return max(height, baseline + lastLineOffset + ceil(descent + leading) + 1)
     }
 
@@ -292,8 +311,8 @@ import CryptoKit
             context.setFillColor(signFill.cgColor)
             context.fill(CGRect(x: 2, y: 0, width: width, height: 12))
         }
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for (line, offset) in lines {
+        for (index, run) in lines.enumerated() {
+            let line = run.line
             let spare = width - Self.advance(line)
             let x: CGFloat
             switch alignment {
@@ -301,7 +320,10 @@ import CryptoKit
             case .right: x = spare
             default: x = 0
             }
-            context.textPosition = CGPoint(x: 2 + x, y: baseline + offset)
+            let indent = index == 0 ? firstIndent : 0
+            let scale = index == 1 ? secondScale : 1
+            context.textMatrix = CGAffineTransform(scaleX: scale, y: -1)
+            context.textPosition = CGPoint(x: 2 + x + indent, y: baseline + run.offset)
             CTLineDraw(line, context)
         }
     }
@@ -742,9 +764,11 @@ import CryptoKit
                 .kern: large ? -0.14 : 0
             ])
             view.attributedStringValue = string
-            let height = view.prepare(width: width, wraps: wraps, detailLines: detailLines, signFill: sign ? style.ink : nil)
-            view.frame = CGRect(x: x - 2, y: baseline - view.firstBaselineOffsetFromTop,
-                                width: width + 4, height: height)
+            let indent = id == "te.conclusion" && wraps ? x - left : 0
+            let height = view.prepare(width: width, wraps: wraps, detailLines: detailLines,
+                                      signFill: sign ? style.ink : nil, badgeIndent: indent)
+            view.frame = CGRect(x: x - 2 - view.firstIndent, y: baseline - view.firstBaselineOffsetFromTop,
+                                width: width + 4 + view.firstIndent, height: height)
             view.setAccessibilityIdentifier("dock.card.text." + id)
             if id == "source" { view.setAccessibilityLabel(text) }
             addSubview(view)

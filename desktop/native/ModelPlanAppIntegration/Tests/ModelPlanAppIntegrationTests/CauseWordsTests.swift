@@ -156,7 +156,17 @@ import ModelPlanEngineStore
                 XCTAssertTrue(fields.contains { $0.stringValue.hasSuffix(clock) })
                 XCTAssertTrue(view.bounds.contains(step.frame))
                 if tool == "gemini" && language == .english {
-                    XCTAssertEqual(view.teLinesForChecks("te.conclusion").count, 2)
+                    let reason = view.teLinesForChecks("te.conclusion")
+                    XCTAssertEqual(reason.count, 2)
+                    XCTAssertEqual(heading.stringValue, entry.text.en)
+                    XCTAssertLessThanOrEqual(try XCTUnwrap(reason.first).width, 197)
+                    XCTAssertLessThanOrEqual(try XCTUnwrap(reason.last).width, 212)
+                    let clockLine = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.lastOK" })
+                    XCTAssertEqual(view.teLinesForChecks("lastOK").count, 1)
+                    XCTAssertEqual(clockLine.stringValue, card.teLastOK)
+                    XCTAssertEqual(clockLine.textColor, style.muted)
+                    XCTAssertGreaterThanOrEqual(clockLine.frame.minY, heading.frame.maxY)
+                    XCTAssertGreaterThanOrEqual(step.frame.minY, clockLine.frame.maxY)
                 }
             }
         }
