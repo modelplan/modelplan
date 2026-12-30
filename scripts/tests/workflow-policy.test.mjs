@@ -2119,8 +2119,9 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
   const parse = (t) => { const p = parseWorkflowYaml(t); assert.ok(p.doc, p.error ?? "no parsed document"); return p.doc; };
   const ok = walkthroughTokenProblems(parse(text));
   assert.deepEqual(ok.problems, []);
-  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit"]);
-  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 1, "only the resolve step names the token");
+  assert.deepEqual(ok.carriers.sort(), ["resolve/Find the subject commit", "walkthrough/Check whether the original parts are still available"]);
+  assert.equal((text.match(/\$\{\{ github\.token \}\}/g) ?? []).length, 2, "only the two gh queries name the token");
+  assert.equal(parse(text).jobs.walkthrough.steps[0].id, "inventory", "the token is gone before checkout");
   for (const [why, bad] of [
     ["a job env token in the geometry job", text.replace("    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n", "    needs: resolve\n    runs-on: macos-15\n    timeout-minutes: 30\n    env:\n      GH_TOKEN: ${{ github.token }}\n")],
     ["a job env token in the walk job", text.replace("    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")],
@@ -2158,48 +2159,223 @@ product.test("#4229: all walkthrough legs require the one verified package of th
   assert.equal(walk.if, "${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}");
   assert.equal(walk.name, "walkthrough (${{ matrix.leg }})");
   assert.equal(walk.strategy.matrix.include.length, 6);
-  assert.equal((text.match(/package-neutral\.sh/g) ?? []).length, 1);
-  assert.doesNotMatch(walk.steps.map(s => s.run).join("\n"), /source_cli\.py|fetch_credential_artifact\.py|package-neutral\.sh/);
+  const script = fs.readFileSync(new URL("../../desktop/native/verification/walkthrough/build-parts.sh", import.meta.url), "utf8");
+  assert.equal(((text + script).match(/package-neutral\.sh/g) ?? []).length, 1);
+  assert.doesNotMatch(text + script, /--owner-test(?![\w-])|app\.tar/);
+  assert.match(script, /--owner-test-parts[\s\S]*owner_test_parts\.py" check-parts[\s\S]*codesign --verify --deep --strict/);
   for (const job of [build, walk]) {
     assert.equal(job.steps.find(s => s.with?.path === "subject").with.ref, sha);
     assert.ok(job.steps.some(s => s.uses?.startsWith("actions/setup-go@") && s.with["go-version-file"] === "subject/cli/go.mod"));
   }
   const archive = build.steps.find(s => s.id === "archive");
-  assert.match(archive.run, /tar -cf "\$RUNNER_TEMP\/app.tar"[\s\S]*shasum -a 256[\s\S]*checksum=\$checksum" >> "\$GITHUB_OUTPUT"/);
+  assert.match(archive.run, /build-parts\.sh"[\s\S]*ditto -c -k[\s\S]*check-archive[\s\S]*shasum -a 256[\s\S]*checksum=\$checksum" >> "\$GITHUB_OUTPUT"/);
   const upload = build.steps.find(s => s.id === "upload");
-  assert.equal(upload.with.path, "${{ runner.temp }}/app.tar");
+  assert.equal(upload.with.path, "${{ runner.temp }}/parts.zip");
   assert.equal(upload.with["if-no-files-found"], "error");
-  assert.deepEqual(build.outputs, { checksum: "${{ steps.archive.outputs.checksum }}", artifact: "${{ steps.upload.outputs.artifact-id }}" });
+  assert.deepEqual(build.outputs, { checksum: "${{ steps.archive.outputs.checksum }}", modes: "${{ steps.archive.outputs.modes }}", artifact: "${{ steps.upload.outputs.artifact-id }}" });
   const download = walk.steps.find(s => s.uses?.startsWith("actions/download-artifact@"));
   assert.equal(download.with["artifact-ids"], "${{ needs.package.outputs.artifact }}");
-  const verify = walk.steps.find(s => s.name === "Verify the transferred app");
-  assert.equal(verify.if, undefined);
-  assert.equal(verify.env.SHA, sha);
+  const verify = walk.steps.find(s => s.name === "Verify the transferred parts");
+  const rebuild = walk.steps.find(s => s.name === "Rebuild expired parts for this leg only");
+  const assemble = walk.steps.find(s => s.name === "Assemble and verify the local app");
+  assert.equal(walk.steps[0].if, "${{ github.run_attempt > 1 }}");
+  assert.equal(download.if, "${{ steps.inventory.outputs.rebuild != 'true' }}");
+  assert.equal(verify.if, download.if);
+  assert.equal(rebuild.if, "${{ steps.inventory.outputs.rebuild == 'true' }}");
+  assert.equal(rebuild.env.SHA, sha);
+  assert.ok(archive.run.includes(rebuild.run.trim()));
+  assert.equal(assemble.if, undefined);
+  assert.equal(assemble.env.SHA, sha);
   assert.equal(verify.env.CHECKSUM, "${{ needs.package.outputs.checksum }}");
   assert.match(verify.run, /^set -euo pipefail/);
-  assert.match(verify.run, /shasum -a 256 -c -[\s\S]*tar -xpf[\s\S]*one-app\.sh[\s\S]*cmp modes restored-modes/);
-  assert.match(verify.run, /test -x "\$app\/Contents\/MacOS\/ModelPlan"[\s\S]*test -x "\$app\/Contents\/Helpers\/modelplan"/);
-  assert.match(verify.run, /codesign --verify --deep --strict "\$app"[\s\S]*check_cli_pin_consistency\.py"[\s\S]*--source-sha "\$SHA"[\s\S]*APP=\$app/);
+  assert.match(verify.run, /shasum -a 256 -c -[\s\S]*check-archive[\s\S]*ditto -x -k[\s\S]*shasum -a 256 -c -[\s\S]*codesign --verify --deep --strict/);
+  assert.match(assemble.run, /assemble --parts[\s\S]*one-app\.sh[\s\S]*test -x "\$app\/Contents\/MacOS\/ModelPlan"[\s\S]*test -x "\$app\/Contents\/Helpers\/modelplan"/);
+  assert.match(assemble.run, /codesign --force --sign[\s\S]*codesign --verify --deep --strict "\$app"[\s\S]*check_cli_pin_consistency\.py"[\s\S]*--source-sha "\$SHA"[\s\S]*APP=\$app/);
   assert.ok(walk.steps.indexOf(download) < walk.steps.indexOf(verify));
-  assert.ok(walk.steps.indexOf(verify) < walk.steps.findIndex(s => s.name === "Walk the app"));
-  assert.equal(walk.steps.find(s => s.uses?.startsWith("actions/upload-artifact@")).with.name, "${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}");
+  assert.ok(walk.steps.indexOf(verify) < walk.steps.indexOf(assemble) && walk.steps.indexOf(rebuild) < walk.steps.indexOf(assemble));
+  assert.ok(walk.steps.indexOf(assemble) < walk.steps.findIndex(s => s.name === "Walk the app"));
+  const uploads = Object.values(parseWorkflowYaml(text).doc.jobs).flatMap(j => j.steps.filter(s => s.uses?.startsWith("actions/upload-artifact@")));
+  assert.equal(uploads.length, 2);
+  const evidence = uploads[1];
+  assert.equal(evidence.if, "always()");
+  assert.equal(evidence.with.name, "${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}");
+  assert.equal(evidence.with.overwrite, "${{ github.run_attempt > 1 }}");
+  assert.deepEqual(evidence.with.path.trim().split("\n"), ["*.png", "*.json", "*.jsonl", "*.log", "SUMMARY.md", "crash-reports/*.redacted.json"]
+    .map(file => "${{ runner.temp }}/walkthrough/" + file));
+});
+
+product.test("#4229: only a missing or expired artifact on retry triggers a local rebuild", { skip: !HAVE_YAML }, (t) => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const inventory = parseWorkflowYaml(text).doc.jobs.walkthrough.steps[0];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "walk-expired-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [reply, expected] of [["false", "false"], ["true", "true"], ["", "true"], ["invalid", null], ["error", null]]) {
+    const out = path.join(dir, "out");
+    fs.writeFileSync(out, "");
+    const result = spawnSync("bash", ["-c", `gh() {
+      [[ "$*" == *"actions/runs/77/artifacts"* && "$*" == *"select(.id == 123)"* ]] || return 1
+      [[ "$REPLY" != error ]] || return 1
+      echo "$REPLY"
+    }
+    ${inventory.run}`], { env: { ...process.env, GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_RUN_ID: "77",
+      ARTIFACT: "123", GITHUB_OUTPUT: out, REPLY: reply } });
+    assert.equal(result.status, expected === null ? 1 : 0, reply);
+    assert.equal(fs.readFileSync(out, "utf8").trim(), expected === null ? "" : "rebuild=" + expected);
+  }
+});
+
+product.test("#4229: scheduled and dispatched walks launch six locally assembled apps and retry only the failed leg", { skip: !HAVE_YAML }, (t) => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const jobs = parseWorkflowYaml(fs.readFileSync(path.join(root, ".github/workflows/test-build-walkthrough.yml"), "utf8")).doc.jobs;
+  const steps = jobs.walkthrough.steps;
+  const command = name => steps.find(s => s.name === name).run;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "walk-parts-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sha = "a".repeat(40);
+  // Substitute the Mac builder, signing service, ditto and GUI. Use real parts, pin, finder,
+  // archive and assembly checks, including the executable's version and the walked bundle.
+  const doubles = `set -euo pipefail
+    gh() { if [[ "$*" == *status=* ]]; then echo 0; else echo "$SHA"; fi; }
+    git() { echo "$SHA"; }
+    codesign() { echo "$*" >> "$RUNNER_TEMP/signatures"; }
+    find() {
+      if [[ "$*" != *"stat -f"* ]]; then command find "$@"; return; fi
+      command find "$1" "$2" -exec python3 -c 'import os,sys; [print(os.lstat(p).st_mode, p) for p in sys.argv[1:]]' {} +
+    }
+    ditto() {
+      case "$1" in
+        -c) (cd "$4" && python3 -m zipfile -c "$5" ModelPlan.app Cockpit) ;;
+        -x) python3 -m zipfile -e "$3" "$4"
+            chmod +x "$4/ModelPlan.app/Contents/"{MacOS/ModelPlan,Helpers/modelplan} ;;
+        *) cp -R "$1" "$2" ;;
+      esac
+    }
+    bash() {
+      if [[ "$1" != *package-neutral.sh ]]; then command bash "$@"; return; fi
+      [[ "$4" == --owner-test-parts ]]
+      echo "$SHA" >> "$TRACE"
+      python3 - "$3" <<'PY'
+import hashlib, json, os, plistlib, sys
+from pathlib import Path
+from test_owner_test_parts import make_parts
+from source_cli import PIN, owner_version
+parts, _ = make_parts(Path(sys.argv[1]).parent)
+app = parts / "ModelPlan.app/Contents"
+sha = os.environ["SHA"]
+version = owner_version(json.loads(Path(PIN).read_text())["version"], sha)
+helper = app / "Helpers/modelplan"
+helper.parent.mkdir()
+helper.write_text("#!/bin/sh\\necho modelplan " + version + "\\n")
+helper.chmod(0o755)
+(app / "MacOS/ModelPlan").chmod(0o755)
+digest = hashlib.sha256(helper.read_bytes()).hexdigest()
+(app / "Resources/modelplan.sha256").write_text(digest)
+info = app / "Info.plist"
+info.write_bytes(plistlib.dumps(dict(plistlib.loads(info.read_bytes()), CFBundleExecutable="ModelPlan",
+    ModelPlanPublicSource=sha, ModelPlanBundledHelperSHA256=digest)))
+parts.rename(sys.argv[1])
+PY
+      if [[ -n "$FIXTURE" ]]; then cp -R "$FIXTURE/$FILE" "$3/ModelPlan.app/Contents/Resources/"; fi
+    }
+    python3() {
+      case "$1" in
+        *source_cli.py) [[ "$5" == "$SHA" ]] ;;
+        *walkthrough.py)
+          command python3 - "$@" <<'PY'
+import os, sys
+from walkthrough import read_bundle, check_bundle
+args = sys.argv[1:]
+info = read_bundle(args[args.index("--app")+1])
+assert info["ModelPlanOwnerTestBuild"] and not check_bundle(info, args[args.index("--source-sha")+1])
+assert info["ModelPlanPublicSource"] == os.environ["SHA"]
+PY
+          echo "$LEG" >> "$TRACE"
+          [[ "$FAIL" != "$LEG" ]] ;;
+        *) command python3 "$@" ;;
+      esac
+    }
+    export -f gh git codesign find ditto bash python3
+  `;
+  const run = (temp, script, extra = {}, status = 0) => {
+    const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1", GITHUB_WORKSPACE: root, RUNNER_TEMP: temp,
+      GITHUB_ENV: path.join(temp, "env"), GITHUB_OUTPUT: path.join(temp, "out"), GITHUB_STEP_SUMMARY: path.join(temp, "sum"),
+      PYTHONPATH: [path.join(root, "desktop/native/tools/distribution"), path.join(root, "desktop/native/verification/walkthrough")].join(":"),
+      SHA: sha, TRACE: path.join(dir, "trace"), FAIL: "", FIXTURE: "", ...extra };
+    const result = spawnSync("bash", ["-c", doubles + script], { cwd: root, env, encoding: "utf8" });
+    assert.equal(result.status, status, result.stderr + result.stdout);
+  };
+  const read = file => fs.readFileSync(file, "utf8").trim().split("\n");
+  const matrix = jobs.walkthrough.strategy.matrix.include;
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const producer = fs.mkdtempSync(path.join(dir, "producer-"));
+    fs.writeFileSync(path.join(dir, "trace"), "");
+    run(producer, jobs.resolve.steps[0].run, { GITHUB_EVENT_NAME: event, GITHUB_REPOSITORY: "modelplan/modelplan",
+      GITHUB_SHA: event === "schedule" ? sha : "b".repeat(40), SUBJECT_REF: event === "schedule" ? sha : "candidate" });
+    assert.ok(read(path.join(producer, "out")).includes("sha=" + sha));
+    run(producer, jobs.package.steps.find(s => s.id === "archive").run);
+    const zip = path.join(producer, "parts.zip");
+    const outputs = Object.fromEntries(read(path.join(producer, "out")).map(line => line.split("=")));
+    // Recreate the rejected upload, including its modes file, from a real assembled fixture.
+    const fixture = fs.mkdtempSync(path.join(dir, "runnable-"));
+    run(fixture, `tool=desktop/native/tools/distribution/owner_test_parts.py
+      python3 "$tool" assemble --parts "$PARTS" --output "$RUNNER_TEMP/app"
+      cd "$RUNNER_TEMP/app"
+      find ModelPlan.app -print > modes
+      tar -cf "$RUNNER_TEMP/app.tar" ModelPlan.app modes
+      cp -R "$PARTS/Cockpit" .
+      rm modes
+      python3 "$GITHUB_WORKSPACE/$tool" check-parts --parts .`, { PARTS: path.join(producer, "parts") }, 1);
+    assert.ok(fs.existsSync(path.join(fixture, "app.tar")));
+    const verify = command("Verify the transferred parts");
+    const rejected = fs.mkdtempSync(path.join(dir, "reject-"));
+    const archive = path.join(rejected, "parts.zip");
+    fs.copyFileSync(path.join(fixture, "app.tar"), archive);
+    const checksum = spawnSync("shasum", ["-a", "256", archive], { encoding: "utf8" }).stdout.split(" ")[0];
+    run(rejected, verify, { CHECKSUM: checksum, MODES: outputs.modes, DOWNLOAD_START: "0" }, 1);
+    assert.equal(fs.existsSync(path.join(rejected, "parts")), false);
+    for (const file of ["app.tar", "ModelPlan.app"]) {
+      const nested = fs.mkdtempSync(path.join(dir, "nested-"));
+      const build = jobs.package.steps.find(s => s.id === "archive").run;
+      run(nested, build, { FIXTURE: path.join(fixture, file === "app.tar" ? "" : "app"), FILE: file }, 1);
+      assert.ok(fs.existsSync(path.join(nested, "parts/ModelPlan.app/Contents/Resources", file)));
+      assert.equal(fs.existsSync(path.join(nested, "parts.zip")), false);
+    }
+    assert.deepEqual(read(path.join(dir, "trace")), [sha, sha, sha]);
+    fs.writeFileSync(path.join(dir, "trace"), sha + "\n");
+    const leg = (m, retry, fail) => {
+      const temp = fs.mkdtempSync(path.join(dir, "leg-"));
+      if (retry) run(temp, command("Rebuild expired parts for this leg only"));
+      else {
+        fs.copyFileSync(zip, path.join(temp, "parts.zip"));
+        run(temp, command("Verify the transferred parts"), { CHECKSUM: outputs.checksum, MODES: outputs.modes, DOWNLOAD_START: "0" });
+      }
+      run(temp, command("Assemble and verify the local app"));
+      assert.match(read(path.join(temp, "signatures")).at(-1), /--verify --deep --strict .*local-app\/ModelPlan.app$/);
+      run(temp, command("Walk the app"), { APP: read(path.join(temp, "env"))[0].slice(4), LEG: m.leg, PROFILE: m.profile,
+        LANGUAGE: m.language, FINISH: m.finish ?? "", FAIL: fail ? m.leg : "" }, fail ? 1 : 0);
+    };
+    for (const m of matrix) leg(m, false, m.leg === "synthetic");
+    fs.unlinkSync(zip);
+    leg(matrix[0], true, false);
+    assert.deepEqual(read(path.join(dir, "trace")), [sha, ...matrix.map(m => m.leg), sha, "synthetic"]);
+  }
 });
 
 product.test("#4229: a corrupt walkthrough archive stops before extraction", { skip: !HAVE_YAML }, (t) => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
   const { steps } = parseWorkflowYaml(text).doc.jobs.walkthrough;
-  const verify = steps.find(s => s.name === "Verify the transferred app");
+  const verify = steps.find(s => s.name === "Verify the transferred parts");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "walk-package-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "app.tar"), "corrupted");
+  fs.writeFileSync(path.join(dir, "parts.zip"), "corrupted");
   const result = spawnSync("bash", ["-c", verify.run], {
     env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
       DOWNLOAD_START: "0", CHECKSUM: "0".repeat(64) },
     encoding: "utf8",
   });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stdout, /app\.tar: FAILED/);
-  assert.equal(fs.existsSync(path.join(dir, "subject-build")), false);
+  assert.match(result.stdout, /parts\.zip: FAILED/);
+  assert.equal(fs.existsSync(path.join(dir, "parts")), false);
 });
 
 test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
@@ -2232,11 +2408,13 @@ test("owner builds and walkthroughs verify the engine built from the selected co
   }
   const steps = read("test-build-walkthrough");
   assert.ok(!steps.some(step => step.run?.includes("gh run download") || step.run?.includes("native-app-test-")));
-  const pack = steps.find(step => step.run?.includes("source_cli.py"));
+  const pack = steps.find(step => step.id === "archive");
   assert.equal(pack.env.SHA, "${{ needs.resolve.outputs.sha }}");
   assert.equal(pack["working-directory"], "subject");
   assert.equal(pack.if, undefined);
-  assert.match(pack.run, /source_cli.py"[\s\S]*--sha "\$SHA"[\s\S]*--owner-test[\s\S]*--source-sha "\$SHA"/);
+  assert.match(pack.run, /build-parts\.sh"/);
+  const script = fs.readFileSync(new URL("../../desktop/native/verification/walkthrough/build-parts.sh", import.meta.url), "utf8");
+  assert.match(script, /source_cli.py"[\s\S]*--sha "\$SHA"[\s\S]*--owner-test-parts[\s\S]*--source-sha "\$SHA"/);
   assert.ok(steps.findIndex(s => s.uses === pin) < steps.indexOf(pack));
 });
 

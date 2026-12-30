@@ -8,13 +8,16 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / 'desktop/native/verification/walkthrough/one-app.sh'
+BUILD = SCRIPT.with_name('build-parts.sh').read_text()
+BUILD_COMMAND = 'bash "$GITHUB_WORKSPACE/desktop/native/verification/walkthrough/build-parts.sh"'
 PACKAGER = ROOT / 'desktop/native/tools/package-neutral.sh'
 WORKFLOW = (ROOT / '.github/workflows/test-build-walkthrough.yml').read_text()
 
 
 class OneAppTests(unittest.TestCase):
     FINDER = ('app=$(bash "$GITHUB_WORKSPACE/desktop/native/verification/walkthrough/one-app.sh" '
-              '"$RUNNER_TEMP/subject-build")')
+              '"$build")')
+    LOCAL_FINDER = FINDER.replace('$build', '$RUNNER_TEMP/local-app')
 
     def find(self, *names):
         with tempfile.TemporaryDirectory() as folder:
@@ -41,11 +44,12 @@ class OneAppTests(unittest.TestCase):
         self.assertEqual(len(jobs), 1, name)
         return jobs[0]
 
-    def step(self, job, heading):
+    def step(self, job, heading, condition=None):
         steps = re.split(r'^      - ', job, flags=re.M)[1:]
         matches = [step for step in steps if step.startswith(heading)]
         self.assertEqual(len(matches), 1, heading)
-        self.assertNotRegex(matches[0], r'(?m)^        (if|continue-on-error):')
+        self.assertNotIn('continue-on-error:', matches[0])
+        self.assertEqual(re.findall(r'(?m)^        if: (.*)$', matches[0]), [condition] if condition else [])
         return matches[0]
 
     def strict_commands(self, step):
@@ -54,10 +58,10 @@ class OneAppTests(unittest.TestCase):
 
     def test_workflow_uses_the_finder_for_the_packaged_app(self):
         for name in ('package', 'walkthrough'):
-            lines = [line.strip() for line in self.job(name).splitlines()]
-            self.assertEqual([line for line in lines if line.startswith('app=')], [self.FINDER])
-        lines = [line.strip() for line in WORKFLOW.splitlines()]
-        self.assertEqual([line for line in lines if line.startswith('app=')], [self.FINDER, self.FINDER])
+            self.assertEqual(self.job(name).count(BUILD_COMMAND), 1)
+        lines = [line.strip() for line in (BUILD + WORKFLOW).splitlines()]
+        self.assertEqual([line for line in lines if line.startswith('app=')],
+                         [self.FINDER, self.LOCAL_FINDER])
         self.assertEqual([line for line in lines if 'APP=' in line], ['echo "APP=$app" >> "$GITHUB_ENV"'])
 
     def test_packaged_app_signature_is_checked_before_use(self):
@@ -78,49 +82,73 @@ class OneAppTests(unittest.TestCase):
         self.assertEqual(re.findall(r'(?m)^          - leg: (\S+)$', walk), [
             'synthetic', 'dogfood-zh', 'dogfood-en', 'dogfood-zh-black', 'dogfood-en-black', 'keychain',
         ])
-        self.assertEqual(WORKFLOW.count('package-neutral.sh'), 1)
+        self.assertEqual((WORKFLOW + BUILD).count('package-neutral.sh'), 1)
         identity = ('python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/'
                     'check_cli_pin_consistency.py" --repo . --app "$app" --source-sha "$SHA"')
-        build = self.step(package, 'name: Package the ref with the cockpit entry open')
+        build = self.step(package, 'name: Package and check the closed app and separate cockpit')
         upload = self.step(package, 'uses: actions/upload-artifact@')
         self.assertLess(package.index(build), package.index(upload))
         self.assertIn('id: archive', build)
         self.assertIn('id: upload', upload)
-        self.assertIn('path: ${{ runner.temp }}/app.tar', upload)
+        self.assertIn('path: ${{ runner.temp }}/parts.zip', upload)
         self.assertIn('if-no-files-found: error', upload)
         self.assertIn('checksum: ${{ steps.archive.outputs.checksum }}', package)
         self.assertIn('artifact: ${{ steps.upload.outputs.artifact-id }}', package)
         self.assertIn('SHA: ${{ needs.resolve.outputs.sha }}', build)
+        self.assert_in_order(BUILD.splitlines(), [
+            'set -euo pipefail',
+            '[[ "$(git rev-parse HEAD)" == "$SHA" ]]',
+            'bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$build" --owner-test-parts',
+            self.FINDER,
+            'python3 "$tools/check_cli_pin_consistency.py" --repo . --app "$app" --source-sha "$SHA"',
+            'python3 "$tools/owner_test_parts.py" check-parts --parts "$parts" --repo .',
+            'codesign --verify --deep --strict "$parts/ModelPlan.app"',
+        ])
         self.assert_in_order(self.strict_commands(build), [
             'set -euo pipefail',
-            'bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" '
-            '"$RUNNER_TEMP/subject-build" --owner-test',
-            self.FINDER,
-            identity,
-            'tar -cf "$RUNNER_TEMP/app.tar" "${app##*/}" modes',
-            """checksum=$(shasum -a 256 "$RUNNER_TEMP/app.tar" | cut -d ' ' -f 1)""",
+            BUILD_COMMAND,
+            'ditto -c -k --sequesterRsrc "$RUNNER_TEMP/parts" "$RUNNER_TEMP/parts.zip"',
+            'python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/owner_test_parts.py" '
+            'check-archive --archive "$RUNNER_TEMP/parts.zip"',
+            """checksum=$(shasum -a 256 "$RUNNER_TEMP/parts.zip" | cut -d ' ' -f 1)""",
             'echo "checksum=$checksum" >> "$GITHUB_OUTPUT"',
         ])
 
         # Every leg must stop on a failed transfer or check before exposing APP.
-        download = self.step(walk, 'uses: actions/download-artifact@')
-        verify = self.step(walk, 'name: Verify the transferred app')
+        fetch = "${{ steps.inventory.outputs.rebuild != 'true' }}"
+        download = self.step(walk, 'uses: actions/download-artifact@', fetch)
+        verify = self.step(walk, 'name: Verify the transferred parts', fetch)
+        retry = self.step(walk, 'name: Rebuild expired parts', "${{ steps.inventory.outputs.rebuild == 'true' }}")
+        assemble = self.step(walk, 'name: Assemble and verify the local app')
         use = self.step(walk, 'name: Walk the app')
-        self.assertLess(walk.index(download), walk.index(verify))
-        self.assertLess(walk.index(verify), walk.index(use))
+        order = [walk.index(step) for step in (download, verify, retry, assemble, use)]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('SHA: ${{ needs.resolve.outputs.sha }}', retry)
+        self.assertIn('run: ' + BUILD_COMMAND, retry)
         self.assertIn('artifact-ids: ${{ needs.package.outputs.artifact }}', download)
         self.assertIn('path: ${{ runner.temp }}', download)
         self.assertIn('CHECKSUM: ${{ needs.package.outputs.checksum }}', verify)
-        self.assertIn('SHA: ${{ needs.resolve.outputs.sha }}', verify)
+        self.assertIn('MODES: ${{ needs.package.outputs.modes }}', verify)
+        self.assertIn('SHA: ${{ needs.resolve.outputs.sha }}', assemble)
+        self.assertIn('SHA: ${{ needs.resolve.outputs.sha }}', use)
         self.assert_in_order(self.strict_commands(verify), [
             'set -euo pipefail',
             '[[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]',
-            r"""printf '%s  %s\n' "$CHECKSUM" "$RUNNER_TEMP/app.tar" | shasum -a 256 -c -""",
-            'tar -xpf "$RUNNER_TEMP/app.tar" -C "$RUNNER_TEMP/subject-build"',
-            self.FINDER,
-            'cmp modes restored-modes',
+            r"""printf '%s  %s\n' "$CHECKSUM" "$RUNNER_TEMP/parts.zip" | shasum -a 256 -c -""",
+            'python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/owner_test_parts.py" '
+            'check-archive --archive "$RUNNER_TEMP/parts.zip"',
+            'ditto -x -k "$RUNNER_TEMP/parts.zip" "$RUNNER_TEMP/parts"',
+            r"""printf '%s  %s\n' "$MODES" "$RUNNER_TEMP/modes" | shasum -a 256 -c -""",
+            'codesign --verify --deep --strict "$RUNNER_TEMP/parts/ModelPlan.app"',
+        ])
+        self.assert_in_order(self.strict_commands(assemble), [
+            'set -euo pipefail',
+            'python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/owner_test_parts.py" '
+            'assemble --parts "$RUNNER_TEMP/parts" --output "$RUNNER_TEMP/local-app" --repo .',
+            self.LOCAL_FINDER,
             'test -x "$app/Contents/MacOS/ModelPlan"',
             'test -x "$app/Contents/Helpers/modelplan"',
+            'codesign --force --sign - --options runtime "$app"',
             'codesign --verify --deep --strict "$app"',
             identity,
             'echo "APP=$app" >> "$GITHUB_ENV"',
