@@ -87,6 +87,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2400QuotaCounts() async throws { try await edgeCaptures("quota-counts") }
     func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
     func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
+    func testHostedDesignCapture3635UnsubscribedCounts() async throws { try await edgeCaptures("unsubscribed-counts") }
 
     func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
     func testHostedDesignCapture3229() async throws { try await edgeCaptures("quota-counted-used") }
@@ -616,10 +617,13 @@ extension G1SettingsJourneys {
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
-        let clock = ISO8601DateFormatter().string(from: now)
+        // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
+        let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)
+        let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
-                     "deck-light": "deck", "range": "deck"][area] ?? area
+                     "deck-light": "deck", "range": "deck",
+                     "unsubscribed-counts": "local-counts-unsubscribed"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
@@ -670,6 +674,9 @@ extension G1SettingsJourneys {
         coordinator.updateAppearance(owner.appearance)
         if area == "range" {
             coordinator.rangeState = CockpitRangeState()
+        } else if area == "unsubscribed-counts" {
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(.today)
         } else if dateReset {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(area == "date-reset-today-30d" ? .thirtyDays : .sevenDays)
@@ -718,8 +725,9 @@ extension G1SettingsJourneys {
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison)
+            let captureScale: CGFloat = area == "no-usage-source" || area == "unsubscribed-counts" ? 2 : scale
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
-                                                   scale: area == "no-usage-source" ? 2 : scale)
+                                                   scale: captureScale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
             result["teFinish"] = try XCTUnwrap(renderedFinish)
             return result
@@ -1382,6 +1390,96 @@ extension G1SettingsJourneys {
             coordinator.refresh()
             try await waitCounts("models")
             images.append(try await image("deck-counts-models-unsubscribed"))
+        case "unsubscribed-counts":
+            let count = "document.querySelector('.te-top .te-usage-row [data-role=reading-number]')"
+            let notice = "document.querySelector('.te-top .te-where-empty')"
+            let action = "document.querySelector('.te-lower [data-act=subscriptions]')"
+            let today = locale == "en-US" ? "Nothing recorded today yet" : "还没有今天的记录"
+            let off = ["en": "Tool readers are disabled", "zh": "工具读取器已停用"]
+            let disabled = try XCTUnwrap(off[locale == "en-US" ? "en" : "zh"])
+            try await press("key-page-usage")
+            try await waitDOM("\(count)?.textContent === '412.6K'")
+            images.append(try await image("deck-unsubscribed-usage-today"))
+
+            let earlier = ISO8601DateFormatter().string(from: localNoon.addingTimeInterval(-3 * 86400))
+            fixture = try edgeData(first, clock: earlier)
+            coordinator.rangeState?.select(.sevenDays)
+            coordinator.refresh()
+            try await waitDOM("\(count)?.textContent === '1.7M' && !!document.querySelector('[data-role=te-usage-retained]')")
+            images.append(try await image("deck-unsubscribed-usage-stale-7d"))
+            try await press("key-alert")
+            try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]') && \(count)?.textContent === '1.7M' && !!document.querySelector('.te-top [data-role=te-usage-retained]')")
+            images.append(try await image("deck-unsubscribed-usage-stale-7d-alerts"))
+            try await press("key-alert")
+            fixture = try edgeData(first, clock: clock)
+            coordinator.refresh()
+            try await waitDOM("!!document.querySelector('.te-usage-chart') && !document.querySelector('[data-role=te-usage-retained]')")
+            try await press("key-page-where")
+            try await waitDOM("!!\(notice) && !document.querySelector('[data-role=te-where-retained]')")
+            images.append(try await image("deck-unsubscribed-where"))
+
+            let originalAppearance = owner.appearance
+            fixture = try edgeData("local-counts", clock: clock)
+            owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
+                                     profile: .full, reduceMotion: true, size: .percent100,
+                                     hiddenMembers: fixture.subscriptions.map(\.subscriptionRef), skin: dark ? .teBlack : .teSilver)
+            coordinator.updateAppearance(owner.appearance)
+            coordinator.refresh()
+            try await press("key-page-usage")
+            try await waitDOM("!!document.querySelector('[data-role=te-all-hidden]') && !!\(action)")
+            images.append(try await image("deck-all-hidden-counts-usage"))
+            try await press("key-page-where")
+            try await waitDOM("!!document.querySelector('[data-role=te-all-hidden]') && !!\(action)")
+            images.append(try await image("deck-all-hidden-counts-where"))
+
+            fixture = try edgeData(first, clock: clock)
+            owner.appearance = originalAppearance
+            coordinator.updateAppearance(originalAppearance)
+            coordinator.refresh()
+            try await waitDOM("!!\(notice) && !document.querySelector('[data-role=te-all-hidden]')")
+            coordinator.readersOffText = off
+            try await press("key-page-usage")
+            try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
+            images.append(try await image("deck-readers-off-counts-usage"))
+            try await press("key-page-where")
+            try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
+            images.append(try await image("deck-readers-off-counts-where"))
+            coordinator.readersOffText = nil
+
+            fixture = try edgeData("unsubscribed-nothing-today", clock: clock)
+            coordinator.rangeState?.select(.today)
+            coordinator.refresh()
+            try await press("key-page-usage")
+            try await waitDOM("document.querySelector('.te-top > p')?.textContent === '\(today)'")
+            images.append(try await image("deck-unsubscribed-nothing-today-usage"))
+            try await press("key-page-where")
+            try await waitDOM("\(notice)?.textContent === '\(today)'")
+            images.append(try await image("deck-unsubscribed-nothing-today-where"))
+
+            fixture = try edgeData("unsubscribed-unattributed-only", clock: clock)
+            coordinator.rangeState?.select(.sevenDays)
+            coordinator.refresh()
+            try await press("key-page-usage")
+            let empty = locale == "en-US" ? "No figures to total yet" : "还没有能加总的数据"
+            try await waitDOM("document.querySelector('.te-top > p')?.textContent === '\(empty)'")
+            images.append(try await image("deck-unsubscribed-unattributed-only-usage"))
+            fixture = try edgeData(first, clock: clock)
+            coordinator.refresh()
+            try await waitDOM("\(count)?.textContent === '1.7M'")
+            try await press("key-page-where")
+            try await waitDOM("!!\(notice) && !document.querySelector('.te-where-labels')")
+            images.append(try await image("deck-unsubscribed-counts-only-where"))
+
+            fixture = try edgeData("unsubscribed-unassigned", clock: clock)
+            let tool = try XCTUnwrap(fixture.projection.rows.first?.name)
+            let toolName = locale == "en-US" ? tool.en : tool.zh
+            coordinator.refresh()
+            try await press("key-page-usage")
+            try await waitDOM("\(count)?.textContent === '12K' && document.querySelector('.te-usage-name')?.textContent === '\(toolName)' && document.querySelector('.te-usage-chart h2')?.textContent.includes('12K')")
+            images.append(try await image("deck-unsubscribed-unassigned-usage-7d"))
+            try await press("key-page-where")
+            try await waitDOM("document.querySelectorAll('.te-where-session [data-reading-owner=unbound]').length === 2 && document.querySelector('.te-where-tool')?.textContent === '\(toolName)'")
+            images.append(try await image("deck-unsubscribed-unassigned-where-7d"))
         default:
             app.usesPackagedTEDeck = true
             app.installStatusItem()
