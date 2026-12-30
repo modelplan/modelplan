@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// #3621: the Remove sheet says local usage history is kept only where there is some. A stop that
-// keeps it says so; a path never read, or one whose history was erased since, does not.
-func TestHistoryKeptFollowsTheSavedUsage(t *testing.T) {
+// #3958: the stop marker tracks the capture epoch across repeated stops and erasure.
+func TestHistoryStoppedFollowsTheCaptureEpoch(t *testing.T) {
 	r := newPartialRig(t, nil)
 	// A first run that has decided nothing: nothing is read until it is allowed.
 	if _, err := Reset(Path()); err != nil {
@@ -28,8 +27,8 @@ func TestHistoryKeptFollowsTheSavedUsage(t *testing.T) {
 		t.Helper()
 		for _, fact := range Capture().ScopeFacts(map[string]bool{"codex": true}) {
 			if fact.Scope == history {
-				if fact.HistoryKept != kept {
-					t.Fatalf("%s: historyKept %v, state %s", when, fact.HistoryKept, fact.State)
+				if fact.HistoryStopped != kept {
+					t.Fatalf("%s: historyStopped %v, state %s", when, fact.HistoryStopped, fact.State)
 				}
 				return
 			}

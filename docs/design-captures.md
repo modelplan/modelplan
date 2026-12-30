@@ -53,7 +53,7 @@ Design-captures: <id>[, <id>...]
 ```
 
 Ids are case-insensitive and are registered in
-[`desktop/native/tools/ci/design-capture-registry.json`](../desktop/native/tools/ci/design-capture-registry.json).
+[`desktop/native/tools/ci/design-captures.d/`](../desktop/native/tools/ci/design-captures.d/).
 Without the line the default scenario (`settings-general`) runs, unless the PR changes a registered surface (next
 section). An unknown id fails the job and the message lists the
 registered ids. An empty line fails too.
@@ -72,10 +72,11 @@ registered ids. An empty line fails too.
 | `2365-te-glance-fallback-plate` | the Glance body plate without the Deck material and the two function-key places enlarged 8 times, silver and black, 1x. The key places are read from the app's drawing code | none |
 | `2776-te-widget-lamp` | the TE widget's top lamp off, unread and with the Deck open: silver and black, 1x and 3x. Only for a PR that contains #2776, which adds the unread state | none |
 | `2794-te-widget-float` | the TE widget on the right edge, and released away from every edge: silver and black, the whole display at 1x and the widget at 2x, with the words of the Settings position line in `position-line.txt`. Only for a PR that contains #2794; without it the widget returns to an edge and the scenario fails | none |
-| `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black; and the Subscriptions rows of paused tools (#3001) as the new window draws them at its one column width, English and zh-CN, silver and black, with the maker marks and the locked state of an unverified row (`subscriptions-paused-{en,zh}-{silver,black}.png`), and the same rows with the answers to a press of Retry (#3344, `subscriptions-retry-{en,zh}-{silver,black}.png`); and the Deck's subscription manager with an answer on two signed-out rows, the native window around the page, which the test builds itself, English and zh-CN, silver and black, 2x (#3344, `subscriptions-manager-retry-{en,zh}-{silver,black}.png`). Only for a PR that contains #2404 | none |
-| `2404-te-window-frames` | the PR's own `TEWindowFrameTests/testD831CaptureFourWindowFramesWhenRequested` (TE shell package): the window frame in silver and black under light and dark system appearance, and the pressed, keyboard-focus and disabled states. `frontmost.png` is added when the runner lets the window become key | none |
+| `2404-te-settings-pages` | the PR's own `TEGeneralSectionTests/testCaptureGeneralWhenRequested`: General in zh-CN and English with its control states, and Appearance, Quota Bar, Models and Data & Privacy in zh-CN; silver and black; and the Subscriptions rows of paused tools (#3001) as the new window draws them at its one column width, English and zh-CN, silver and black, with the maker marks and the locked state of an unverified row (`subscriptions-paused-{en,zh}-{silver,black}.png`), and the Retry answers, including an admitted read (#3344, #3410, `subscriptions-retry-{silver,black}-{en,zh}.png`) and six held presses (`subscriptions-retry-held-{silver,black}-{en,zh}.png`); and the Deck's subscription manager with answers on two signed-out rows and a retry in progress after a timeout, with the previous read time, plus the six short waiting notes, the native window around the page, which the test builds itself, English and zh-CN, silver and black, 2x (#3344, `subscriptions-manager-retry-{silver,black}-{en,zh}.png`, `subscriptions-manager-retry-held-{silver,black}-{en,zh}.png`); and the widget’s hover card and the open status menu showing the engine’s cause and the answer to “Read again” or Refresh (#3313, #3496, `card-retry-{en,zh}-{silver,black}.png` at 2x and `status-menu-retry-{en,zh}-{silver,black}.png` at screen size). Only for a PR that contains #2404 | none |
+| `3344-te-retry-waiting` | the whole Subscriptions section of the new Settings window, opened through the app, with a tool that has no account and whose reads failed: before the reading permissions are checked, before and after a press of Retry (`settings-retry-unchecked-{before,after}-*`), and after a press with the reader down, once the reader is back, before and after the permissions arrive (`settings-retry-restart-{before,after}-permissions-*`); silver and black, en and zh-CN, 2x. Only for a PR that contains #3344 | none |
 | `2592-te-widget-timeout` | the TE widget after a ZCode quota timeout that follows a good read: S, M and L, silver and black, en and zh-CN, 2x | none |
-| `3151-te-settings-window` | the PR's own `SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested`: the new Settings window, opened through the app, one picture per section, the notifications section in each permission state of the engine scenes, Subscriptions once with nine invented subscriptions, and with the DeepSeek row: its open key field (`settings-subs-deepseek-key-*`), its never-detected reading path (`settings-subs-deepseek-paths-*`) and its row after Remove (`settings-subs-deepseek-removed-*`), and Diagnostics once with invented counts of sessions without an account, every reason for two tools (#3293, `settings-diag-unconfirmed-*`); silver and black, en and zh-CN, 2x. Each picture shows the whole page, also where a smaller display would scroll it. A head with #3274 adds `system-*`: every section as a build from source draws it, English, light and dark. Only for a PR that contains #3151 | none |
+| `3151-te-settings-window` | `SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested` opens all nine pages through the app in light and dark, en and zh-CN, at 2x. Each picture shows the whole page, including content that scrolls on smaller displays. The run includes all notification permission scenes, nine invented subscriptions, the wallet, DeepSeek key and reading paths, the DeepSeek and GLM rows after removal, and unmatched sessions in Diagnostics. | none |
+| `2976-te-first-run` | `FirstRunWindowTests/testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine` captures the system first-run window with the list, one tool's consent, no tool found and an engine that failed, in light and dark, en and zh-CN, at 2x, over invented facts. The page's own picture is laid into the picture of the window. | none |
 | `3051-te-widget-states` | the TE widget and hover-card states with no other picture: the engine's return time under used-up and paid-use tiles, two plans of one provider, a kept reading, a confirmed peak, and the empty widget (none, reading, permission, cannot be read, no reading yet, paused, all hidden), each S, M and L; the hover card of readings, failures and the empty widget. Silver and black, en and zh-CN, 2x, with the shared state table's words in `states.json`. Only for a PR that contains #2864 | none |
 | `3048-te-card-slide` | the TE widget with its hover card beside it as it slides from the first cell to the second (whose card is taller): at rest, just after the change, halfway and at rest there; docked right, docked left and floating; silver and black, en and zh-CN, 2x, with both frames in `frames.json`. The card's shadow is not drawn. Only for a PR that contains #3142 | none |
 
@@ -86,11 +87,12 @@ The `2404-*` scenarios run capture tests that live in the PR. The workflow sets 
 `design-capture-pilot/DesignCapture2404.swift` starts each test in its own process with the variable that test reads,
 and builds the TE shell package for the second one.
 `design-capture-pilot/DesignCapture3151.swift` starts the capture test of `3151-te-settings-window` the same way.
+`design-capture-pilot/DesignCapture2976.swift` does so for `2976-te-first-run`.
 
 ### Missing declaration
 
-`surfaces` in the registry lists the source directories whose windows the scenarios show, each with the scenarios to
-choose from. A PR that changes a file there needs a `Design-captures:` line, or a `Visual-change: none` line when nothing
+Each scene lists the source directories it shows in `surfaces`. A PR that changes a file there needs a
+`Design-captures:` line, or a `Visual-change: none` line when nothing
 visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
 declaration step reports it, after the build. The message names the directories and the ids. No capture is a required
 check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
@@ -131,9 +133,5 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 ## Adding a scenario
 
-Add an entry to the registry in the pull request that needs the picture, and declare its id there: `filter`
-(`Class/testName`), `harnessFiles` (`.swift` files under the integration tests or
-`desktop/native/tools/ci/`, copied into the subject's test target), `swiftFlags`
-(`-DNAME`), `npmBuild`, `outputs` (files that must be non-empty) and `verifier` (`null` or a `.py` under
-`desktop/native/tools/ci/`). `node --test scripts/tests/design-captures-plan.test.mjs` checks the shape.
-Add the id to the `surfaces` entry of each directory it shows, once any PR into `main` can run it.
+Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
+List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.

@@ -12,6 +12,7 @@
 //   list). Missing, failed, malformed or over 90 s old: the pool is unavailable and work goes hosted (#2430).
 //   PREVIEW=true prints what every pool's selector would pick and writes no output.
 import { appendFileSync, readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const COMPILE_LABEL = "modelplan-compile";
@@ -24,9 +25,10 @@ export const HOSTED_MISS_MS = 60 * 60_000;
 const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const hostedMac = (j) => (j.labels ?? []).some((l) => /^macos-/i.test(l)) && !(j.labels ?? []).some((l) => /^self-hosted$/i.test(l));
 
-// Non-GUI work runs on GitHub-hosted Macs first. Why they are short right now, or null: every hosted slot is running a job, or
-// GitHub reported in the last hour that a job of an active run never got one. annotated(id): the job's annotation messages.
+// Count the entire hosted queue, including siblings of the selecting job. Only queued jobs are waiting for a runner.
 export async function hostedShortage({ jobs, now = Date.now(), annotated }) {
+  const waiting = jobs.filter((j) => j.status === "queued" && hostedMac(j) && now - Date.parse(j.created_at ?? j.started_at) >= 3 * 60_000).length;
+  if (waiting) return `${waiting} hosted Mac job${waiting === 1 ? "" : "s"} waiting at least 3 minutes`;
   const running = jobs.filter((j) => j.status === "in_progress" && hostedMac(j)).length;
   if (running >= HOSTED_MAC_LIMIT) return `all ${HOSTED_MAC_LIMIT} hosted Mac slots are in use`;
   const missed = jobs.filter((j) => hostedMac(j) && j.status === "completed" && ["cancelled", "failure"].includes(j.conclusion) && !j.runner_name && !(j.steps ?? []).length
@@ -72,7 +74,7 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
   if (unavailable) return { pool: "hosted", down: true, reason: unavailable };
   // A per-runner seed renewal stops for owner PR work (seed-renew.mjs), so queued or running it takes no capacity:
   // counting it would send the PR to hosted, and no owner compile would then exist for the seed to yield to.
-  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && String(j.run_id) !== String(ownRunId) &&
+  const mine = jobs.filter((j) => (j.labels ?? []).includes(label) && (label === NONGUI_LABEL || String(j.run_id) !== String(ownRunId)) &&
     !(j.labels ?? []).some((l) => l.startsWith("modelplan-compile-slot-")));
   const reserveWaiting = label === COMPILE_LABEL || label === NONGUI_LABEL;
   // Compile and non-GUI jobs reserve capacity while waiting for a runner.
@@ -96,7 +98,7 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
 // An online but busy owner Mac is never selected, whatever the hosted load or the GUI partition (#2430): the work waits hosted.
 export const decide = pick;
 
-// Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred to the nightly main GUI run when the owner GUI
+// Owner 2026-12-02: the merge-queue native-owner-gui leg may be deferred when the owner GUI
 // Macs have started no GUI job for deferMinutes while GUI work waits (a queued GUI job older than that, or a
 // fresh live inventory without an online runner). A running GUI job, or one started inside the window, means the Macs work: the leg waits.
 export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs = [], inventory = null, ownRunId = "" }) {
@@ -114,14 +116,14 @@ export function ownerDeferral({ label, deferMinutes = 30, now = Date.now(), jobs
 
 // Main's gate must be able to verify a deferral before any run defers (the D488 rollout rule).
 export const OWNER_DEFER_MARKER = 'export const GUI_OWNER_DEFER_MARKER = "D530-v1";';
-export async function mainSupportsDeferral(repo, token) {
-  const blob = await api(`https://api.github.com/repos/${repo}/contents/scripts/merge-gates/rules.mjs?ref=main`, token);
+export async function mainSupportsDeferral(repo, token, signal) {
+  const blob = await api(`https://api.github.com/repos/${repo}/contents/scripts/merge-gates/rules.mjs?ref=main`, token, signal);
   return Buffer.from(String(blob?.content ?? ""), "base64").toString("utf8").split("\n").includes(OWNER_DEFER_MARKER);
 }
 
 // Whether native-owner-gui has work: gui-scope's class selection ("full", "none" or comma-separated class names)
 // against the ownerGui classes of native-test-partition.json (the classes that cannot finish on a hosted Mac). A full
-// selection (merge queue, nightly, main) always has; an unreadable manifest or selection counts as needed.
+// selection (merge queue, main) always has; an unreadable manifest or selection counts as needed.
 // hostedGuiLeg "disabled" stands only in manifests older than #3053, whose hosted leg ran nothing. A branch may still carry one.
 export function hostedGuiDisabled(manifest) { return manifest?.hostedGuiLeg === "disabled"; }
 export function ownerGuiNeeded(classes, manifest) {
@@ -135,43 +137,51 @@ export function ownerGuiNeeded(classes, manifest) {
   return sel.split(",").some((c) => owner.includes(c));
 }
 
-async function api(path, token) {
-  const r = await fetch(path, { headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-pool-select", authorization: `Bearer ${token}` } });
+async function api(path, token, signal) {
+  signal?.throwIfAborted();
+  const r = await fetch(path, { signal, headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "modelplan-pool-select", authorization: `Bearer ${token}` } });
   if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status}`);
   return r.json();
 }
 
 class SearchLimit extends Error {}
 
-async function readAll(url, key, token) {
-  const records = [];
-  for (let page = 1; page <= 10; page++) {
-    const data = await api(`${url}&per_page=100&page=${page}`, token);
-    if (!Array.isArray(data[key])) throw new Error(`invalid ${key} response`);
-    records.push(...data[key]);
-    // Filtered Actions searches cap results at 1,000 even when total_count is greater.
-    if (data.total_count >= 1000 || records.length >= 1000) throw new SearchLimit(`incomplete ${key} evidence (search limit)`);
-    if (records.length >= data.total_count || (data.total_count == null && data[key].length < 100)) return records;
+async function readAll(url, key, get, pause) {
+  // GitHub can still count a run or job that has just disappeared. Only live lists may be reread.
+  const attempts = pause ? 4 : 1;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const records = [];
+    for (let page = 1; page <= 10; page++) {
+      const data = await get(`${url}&per_page=100&page=${page}`);
+      if (!Array.isArray(data[key])) throw new Error(`invalid ${key} response`);
+      records.push(...data[key]);
+      // Filtered Actions searches cap results at 1,000 even when total_count is greater.
+      if (data.total_count >= 1000 || records.length >= 1000) throw new SearchLimit(`incomplete ${key} evidence (search limit)`);
+      if (records.length >= data.total_count || (data.total_count == null && data[key].length < 100)) return records;
+      if (pause && data[key].length < 100 && records.length < data.total_count) break;
+    }
+    if (attempt < attempts) await pause(1000);
   }
   throw new Error(`incomplete ${key} evidence`);
 }
 
-async function completedRuns(list, event, fromSecond, toSecond, token) {
+async function completedRuns(list, event, fromSecond, toSecond, get) {
   const from = new Date(fromSecond * 1000).toISOString();
   const to = new Date(toSecond * 1000).toISOString();
   try {
-    return await readAll(`${list}?status=completed&event=${event}&created=${encodeURIComponent(from + ".." + to)}`, "workflow_runs", token);
+    return await readAll(`${list}?status=completed&event=${event}&created=${encodeURIComponent(from + ".." + to)}`, "workflow_runs", get);
   } catch (error) {
     if (!(error instanceof SearchLimit) || fromSecond >= toSecond) throw error;
     const middle = Math.floor((fromSecond + toSecond) / 2);
-    const newer = await completedRuns(list, event, middle + 1, toSecond, token);
-    const older = await completedRuns(list, event, fromSecond, middle, token);
+    const newer = await completedRuns(list, event, middle + 1, toSecond, get);
+    const older = await completedRuns(list, event, fromSecond, middle, get);
     return [...newer, ...older];
   }
 }
 
 // queueWorkflow: a workflow whose merge_group runs also hold these jobs (ci.yml calls desktop.yml there, #2312).
-export async function readJobs(repo, token, { workflow, queueWorkflow, completedSince = null } = {}) {
+export async function readJobs(repo, token, { workflow, queueWorkflow, completedSince = null, signal, pause = sleep } = {}) {
+  const get = (path) => api(path, token, signal);
   const base = `https://api.github.com/repos/${repo}/actions`;
   const runs = new Map();
   const list = workflow ? `${base}/workflows/${workflow}/runs` : `${base}/runs`;
@@ -179,9 +189,9 @@ export async function readJobs(repo, token, { workflow, queueWorkflow, completed
   // One read per status is not a snapshot (#2264). in_progress is read on both sides of the waiting states, so a run that
   // starts, or goes back to waiting, between two reads is still listed. The map keeps one entry per run.
   for (const status of ["in_progress", ...QUEUE_STATUSES, "in_progress"]) {
-    const active = await readAll(`${list}?status=${status}`, "workflow_runs", token);
+    const active = await readAll(`${list}?status=${status}`, "workflow_runs", get, pause);
     for (const run of active) runs.set(run.id, run);
-    if (queueList) for (const run of await readAll(`${queueList}?status=${status}&event=merge_group`, "workflow_runs", token)) runs.set(run.id, run);
+    if (queueList) for (const run of await readAll(`${queueList}?status=${status}&event=merge_group`, "workflow_runs", get, pause)) runs.set(run.id, run);
   }
   if (completedSince !== null) {
     // Runs may have queued before the outage window. Bound creation by the
@@ -191,7 +201,7 @@ export async function readJobs(repo, token, { workflow, queueWorkflow, completed
     const sources = ["merge_group", "workflow_dispatch", "schedule", "push"].map((event) => [list, event]);
     if (queueList) sources.push([queueList, "merge_group"]);
     for (const [source, event] of sources) {
-      const completed = await completedRuns(source, event, earliest, latest, token);
+      const completed = await completedRuns(source, event, earliest, latest, get);
       for (const run of completed) {
         const updated = Date.parse(run.updated_at);
         if (!Number.isFinite(updated)) throw new Error("completed run has no update timestamp");
@@ -201,7 +211,7 @@ export async function readJobs(repo, token, { workflow, queueWorkflow, completed
   }
   const jobs = [];
   for (const run of runs.values()) {
-    const records = await readAll(`${base}/runs/${run.id}/jobs?filter=latest`, "jobs", token);
+    const records = await readAll(`${base}/runs/${run.id}/jobs?filter=latest`, "jobs", get, pause);
     jobs.push(...records);
   }
   return jobs;
@@ -213,15 +223,22 @@ export function hostedSlot(runId, forced, cap = 2) {
   return String(BigInt(/^\d+$/.test(runId) ? runId : "0") % slots);
 }
 
-export async function main(env) {
+export async function main(env, pause = sleep) {
+  // One deadline across all lists, pauses and follow-up reads, including a second scan for GUI deferral.
+  const signal = AbortSignal.timeout(60_000);
+  const retry = { signal, pause: (ms) => pause(ms, undefined, { signal }) };
   const label = env.LABEL, ownerValue = env.OWNER_VALUE || "owner";
   const opts = { label, ownerValue, capacity: Number(env.CAPACITY || (label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2)), force: env.FORCE || "", fallbackMinutes: Number(env.FALLBACK_MINUTES || 15), ownRunId: env.OWN_RUN_ID || "", inventory: parseInventory(env.RUNNER_INVENTORY), now: Date.now() };
+  const nightly = label === GUI_LABEL && env.EVENT_NAME === "schedule";
   const forced = opts.force === "hosted" || opts.force === ownerValue;
-  const canUseOwner = label !== "modelplan-mac-gui" ||
-    (env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
+  const canUseOwner = label !== GUI_LABEL ||
+    (!nightly && env.OWNER_GUI_ELIGIBLE === "true" && env.OWNER_GUI_RUNNER_MODE?.toLowerCase() === "self-hosted");
   let result;
   try {
-    if (forced) result = decide(opts);
+    if (label === NONGUI_LABEL && (env.GITHUB_REF !== "refs/heads/main" || !["push", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME))) {
+      result = { pool: "hosted", reason: "non-GUI owner work requires a push or dispatch on main" };
+    } else if (nightly) result = { pool: "hosted", reason: "nightly hosted GUI classes only" };
+    else if (forced) result = decide(opts);
     else if (!canUseOwner) result = { pool: "hosted", reason: "owner GUI admission is unavailable" };
     else if (label === NONGUI_LABEL && env.OWNER_NONGUI_RUNNER_MODE !== undefined &&
              env.OWNER_NONGUI_RUNNER_MODE.toLowerCase() !== "self-hosted") {
@@ -229,9 +246,10 @@ export async function main(env) {
     } else if (poolUnavailable(opts)) {
       result = decide(opts); // hosted whatever the occupancy: no Actions read
     } else {
-      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, label === NONGUI_LABEL ? {} : label === COMPILE_LABEL ? { workflow: "mac-compile.yml" } : { workflow: "desktop.yml", queueWorkflow: "ci.yml" });
+      const workflows = label === NONGUI_LABEL ? {} : label === COMPILE_LABEL ? { workflow: "mac-compile.yml" } : { workflow: "desktop.yml", queueWorkflow: "ci.yml" };
+      const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { ...workflows, ...retry });
       const shortage = label !== NONGUI_LABEL ? null : await hostedShortage({ jobs, annotated: async (id) =>
-        (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN)).map((a) => a?.message ?? "") });
+        (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN, signal)).map((a) => a?.message ?? "") });
       result = decide({ ...opts, jobs, shortage, now: Date.now() }); // the inventory can expire during the reads
     }
   } catch (e) {
@@ -242,12 +260,12 @@ export async function main(env) {
     try { manifest = JSON.parse(readFileSync(env.PARTITION_MANIFEST || "desktop/native/tools/ci/native-test-partition.json", "utf8")); } catch { /* unreadable: owner leg needed */ }
     if (result.pool === "hosted" && env.EVENT_NAME === "workflow_dispatch" && /^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*$/.test(env.GUI_CLASSES) && !["full", "none"].includes(env.GUI_CLASSES)) {
       try {
-        const blob = await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/desktop/native/tools/ci/native-test-partition.json?ref=main`, env.GITHUB_TOKEN);
+        const blob = await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/desktop/native/tools/ci/native-test-partition.json?ref=main`, env.GITHUB_TOKEN, signal);
         const baseline = JSON.parse(Buffer.from(blob.content, "base64").toString("utf8"));
         partitionAligned = !!manifest?.packages && !!baseline?.packages &&
           env.GUI_CLASSES.split(",").every((name) => ownerGuiNeeded(name, manifest) === ownerGuiNeeded(name, baseline));
       } catch { partitionAligned = false; }
-      // A mismatch never moves the run to an owner Mac that is not idle: gui-owner-unavailable then fails it with the reason.
+      // A mismatch never moves the run to an owner Mac that is not idle: gui-pool then fails it with the reason.
     }
   }
   console.log(`pool=${result.pool} (${result.reason})`);
@@ -258,28 +276,27 @@ export async function main(env) {
     // #3053: a gui_pool=hosted-only dispatch runs the hosted share alone and starts no owner Mac. The merge gate still asks such
     // a run for the owner leg whenever its record names an ownerGui class (rules.mjs prGuiState), so it proves none of them.
     const hostedOnly = env.HOSTED_ONLY === "true" && env.EVENT_NAME === "workflow_dispatch" && opts.force === "hosted";
-    const needed = !hostedOnly && ownerGuiNeeded(env.GUI_CLASSES, manifest);
+    const needed = !nightly && !hostedOnly && ownerGuiNeeded(env.GUI_CLASSES, manifest);
     out.push(`owner_gui=${needed}`);
-    summary.push(hostedOnly ? "native-owner-gui NOT RUN: a hosted-only dispatch starts no owner Mac, so this run proves no ownerGui class." : needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
+    if (nightly) summary.push("Owner GUI classes are owed before a public release. See the gui-scope summary.");
+    else summary.push(hostedOnly ? "native-owner-gui NOT RUN: a hosted-only dispatch starts no owner Mac, so this run proves no ownerGui class." : needed ? "native-owner-gui runs: ownerGui classes are in scope (selection: " + env.GUI_CLASSES + "); they run only on a self-hosted GUI Mac." : "native-owner-gui skipped: no ownerGui class in the selection (" + env.GUI_CLASSES + ").");
     out.push(`hosted_slot=${hostedSlot(opts.ownRunId, opts.force === "hosted", Number(env.HOSTED_CAP || 2))}`);
     let deferred = false;
-    // Hosted GUI leg disabled (an older manifest): the owner leg is the only GUI coverage, so it is never deferred to the nightly run.
+    // Hosted GUI leg disabled (an older manifest): the owner leg is the only GUI coverage, so it is never deferred.
     if (needed && result.pool === "hosted" && env.EVENT_NAME === "merge_group" && opts.force !== ownerValue && !hostedGuiDisabled(manifest)) {
       try {
         const deferMinutes = Number(env.DEFER_MINUTES || 30);
-        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { workflow: "desktop.yml", queueWorkflow: "ci.yml", completedSince: opts.now - deferMinutes * 60000 });
+        const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { ...retry, workflow: "desktop.yml", queueWorkflow: "ci.yml", completedSince: opts.now - deferMinutes * 60000 });
         const d = ownerDeferral({ label, deferMinutes, jobs, inventory: opts.inventory, ownRunId: opts.ownRunId, now: Date.now() });
-        if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". The nightly main GUI run runs the ownerGui classes; a nightly failure alerts with the deferred PRs."); }
+        if (d.defer && await mainSupportsDeferral(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, signal)) { deferred = true; summary.push("**DEFERRED** native-owner-gui: " + d.reason + ". Owner GUI evidence is owed before a public release."); }
         else summary.push("owner leg not deferred: " + (d.defer ? "main's gate cannot verify a deferral yet" : d.reason));
       } catch (e) { summary.push("owner leg not deferred (" + String(e.message).slice(0, 100) + ")"); }
     }
     out.push(`deferred=${deferred}`);
-    // #2507: a required owner leg must not queue without a limit on Macs that the live inventory shows to be gone. The
-    // nightly run also needs that proof while the switch is on: no inventory at all means not measured. With the switch off,
-    // and in the merge queue, no inventory is read and the leg waits as before.
-    const gone = needed && !deferred && result.pool === "hosted" && (opts.inventory || (env.EVENT_NAME === "schedule" && env.INVENTORY_SWITCH?.toLowerCase() === "on")) ? poolUnavailable({ ...opts, now: Date.now() }) : null;
+    // #2507: a required owner leg must not queue on Macs that the live inventory shows to be gone.
+    const gone = needed && !deferred && result.pool === "hosted" && opts.inventory ? poolUnavailable({ ...opts, now: Date.now() }) : null;
     out.push(`owner_gone=${!!gone}`);
-    if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-owner-unavailable fails this run.");
+    if (gone) summary.push("**NOT MEASURED ON OWNER HARDWARE** " + gone + ". native-owner-gui is not queued; gui-pool fails this run.");
     if (needed && result.pool === "hosted" && result.down && !deferred && !gone) {
       const w = "ownerGui classes are in scope but the self-hosted GUI Macs look down: native-owner-gui keeps waiting for one (no silent skip). " + result.reason;
       console.log("::warning::" + w); summary.push("**WARNING** " + w);

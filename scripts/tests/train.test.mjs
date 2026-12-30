@@ -164,7 +164,7 @@ test("#1952: both shared Mac jobs report the first failed check and run all late
   const plan = parsed.doc.jobs;
   const groups = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE];
   const standalone = HOSTED_MAC_LEGS.filter((l) => !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]);
-  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), ["perf-hosted", ...groups]);
+  assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), groups);
   for (const { workflow } of standalone) assert.equal(plan["hosted-" + stem(workflow)].uses, "./" + workflow);
   assert.equal(groups.length + standalone.length, 3);
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
@@ -211,7 +211,7 @@ test("#2540: every Mac job of train.yml logs its free disk first and last, and t
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
   const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
-  for (const id of ["perf-hosted", SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
+  for (const id of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
   const dir = fs.mkdtempSync(join(tmpdir(), "free-disk-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // df as macOS prints it with -Pk: 1 KiB blocks, the free space in column 4.
@@ -317,6 +317,305 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
   }
 });
 
+// #3603: compare executable steps, not job titles. The shared jobs replace
+// their original legs. The #1952 test above checks the equivalence of the
+// original workloads and the composites, including the evidence wrappers.
+function macCoverageInputs() {
+  const root = new URL("../../", import.meta.url);
+  const read = (path, text = fs.readFileSync(new URL(path, root), "utf8")) => {
+    const parsed = parseWorkflowYaml(text);
+    assert.ok(parsed.doc, parsed.error ?? path);
+    return parsed.doc;
+  };
+  const workflows = new Map();
+  for (const name of fs.readdirSync(new URL(".github/workflows/", root))) {
+    if (name.endsWith(".yml")) workflows.set(name, read(".github/workflows/" + name));
+  }
+  const train = workflows.get("train.yml").jobs;
+  const pin = train.native.uses.split("@")[1];
+  const path = ".github/workflows/trusted-mac.yml";
+  // Staging exception (#2459): an unpinned trusted-mac definition is inactive
+  // until the callers move together. Always inspect the callee that runs.
+  const pinned = spawnSync("git", ["show", pin + ":" + path], { cwd: root, encoding: "utf8" });
+  assert.equal(pinned.status, 0, "missing train pin " + pin);
+  const trusted = read(path, pinned.stdout).jobs;
+  const actions = new Map();
+  function loadActions(steps) {
+    for (const { uses } of steps) {
+      if (!uses?.startsWith("./") || actions.has(uses)) continue;
+      const action = read(uses.slice(2) + "/action.yml").runs;
+      assert.equal(action.using, "composite", uses);
+      actions.set(uses, action.steps);
+      loadActions(action.steps);
+    }
+  }
+  for (const job of Object.values(train)) if (job.steps) loadActions(job.steps);
+  return { workflows, train, trusted, actions, pin };
+}
+
+function trainMacSteps({ train, trusted, actions, pin, workflows }) {
+  const steps = [];
+  const jobs = new Set();
+  function visit(leg, list) {
+    for (const step of list) {
+      if (step.uses?.startsWith("./")) {
+        visit(leg, actions.get(step.uses));
+      } else {
+        assert.ok(step.run || step.uses, leg);
+        steps.push({ leg, step });
+      }
+    }
+  }
+  for (const leg of allLegs(POLICY, true)) {
+    const shared = SHARED_MAC_LEGS[leg.key];
+    if (shared) {
+      if (!jobs.has(shared.job)) visit(shared.job, train[shared.job].steps);
+      jobs.add(shared.job);
+    } else if (leg.caller) {
+      const call = train[leg.caller];
+      const job = workflows.get(call.uses.split("/").at(-1)).jobs[leg.key.split(":")[1]];
+      assert.equal(job.uses.split("@")[1], pin);
+      visit(leg.key, trusted[job.with.task].steps);
+    } else {
+      const call = train[leg.key];
+      assert.equal(call.uses.split("@")[1], pin);
+      visit(leg.key, trusted[leg.key].steps);
+      if (leg.hostedFallback && train[leg.hostedFallback.job.replace(/^train-/, "")]) {
+        const id = leg.hostedFallback.job.replace(/^train-/, "");
+        visit(id, train[id].steps);
+        jobs.add(id);
+      }
+    }
+  }
+  assert.equal(train.fallback.uses.split("@")[1], pin);
+  visit("fallback", trusted["train-fallback"].steps);
+  for (const [id, job] of Object.entries(train)) {
+    if (job["runs-on"]?.startsWith("macos-")) assert.ok(jobs.has(id), "unknown Mac job " + id);
+  }
+  return steps;
+}
+
+// Only direct PR/queue jobs and their reusable calls. The PR Mac job runs
+// on the head; the two Linux callers run the pinned transport and sequences.
+function beforeMergeSteps({ workflows, trusted, pin }) {
+  const steps = [];
+  for (const [file, { on, jobs }] of workflows) {
+    if (!on || !("pull_request" in on || "merge_group" in on)) continue;
+    for (const job of Object.values(jobs)) {
+      const condition = job.if ?? "";
+      if (condition.includes("github.event_name == 'workflow_dispatch' && inputs.perf") ||
+          condition.includes("&& github.event_name == 'push'") || condition === "${{ false }}") continue;
+      const pr = "pull_request" in on && !condition.includes("&& github.event_name != 'pull_request'");
+      const queue = ("merge_group" in on || (file !== "ci.yml" && "workflow_call" in on &&
+        Object.values(workflows.get("ci.yml").jobs).some((caller) => caller.uses?.endsWith("/" + file)))) &&
+        !condition.includes("&& github.event_name != 'merge_group'");
+      if (!pr && !queue) continue;
+      // A group can run a mac-tail job, but train mode bypasses it. In
+      // that case only the direct checks cover the workload before merge.
+      if (!pr && condition.includes("needs.mac-tail.outputs.mac")) continue;
+      if (condition.includes("&& github.event_name != 'pull_request'") && condition.includes("!startsWith(github.workflow_ref")) continue;
+      if (job.steps) steps.push(...job.steps);
+      if (job.uses?.endsWith("/mac-compile-pr-job.yml")) {
+        const build = workflows.get("mac-compile-pr-job.yml").jobs.build;
+        assert.match(build["runs-on"], /^macos-/);
+        steps.push(...build.steps);
+      }
+      if (job.uses?.endsWith("trusted-mac.yml@" + pin) && job.with?.os === "ubuntu-latest") {
+        steps.push(...trusted[job.with.task].steps);
+      }
+    }
+  }
+  return steps.filter((s) => s.run && !s["continue-on-error"] && s.if !== "${{ false }}" &&
+    !s.if?.includes("github.event_name == 'push'"));
+}
+
+// Compare actual command lines after removing train logging.
+function workload(step) {
+  return step.run.split("\n").map((line) => line.trim()
+    .replace(/ 2>&1 \| node "\$GITHUB_WORKSPACE\/scripts\/train\/test-evidence.mjs" .*/, "")
+    .replace(/ \| tee .*/, "")
+    .replace(/ 2>&1$/, "")
+    .replace(/\$RUNNER_TEMP\/[^/]+\/(modelplan-reader-journey)/, "$RUNNER_TEMP/$1")
+    .replace(/^(python3 -m unittest discover -s desktop\/native\/verification\/tests) -p 'test_public_receipts.py'$/, "$1 -p 'test_*.py'")
+    .replace(/^python3 /, "python ")
+    .replace(/ \|\| rc=1$/, ""))
+    .filter((line) => line && !line.startsWith("#") && line !== "set -o pipefail");
+}
+
+const macExceptions = new Map([
+  ["Free disk at start", "Train disk telemetry on the assigned machine."],
+  ["Free disk at end", "Train disk telemetry after the last check."],
+  ["Train legs run on the owner Macs only, for main's train.yml only (D587)", "Protected main admission."],
+  ["Verify the exact main train caller before checkout", "Protected main admission."],
+  ["Infrastructure admission for the main train", "Owner fallback admission after a hosted capacity miss."],
+  ["Refuse the GUI Mac", "Owner non-GUI pool admission."],
+  ["Fetch main for the trusted exclusions", "Train-specific trusted exclusions."],
+  ["Select Xcode (26.6 17F113 on our Macs, fail loudly; image Xcode on hosted)", "Owner toolchain and hosted image selection."],
+  ["Pin Xcode 26.6 (17F113)", "Train measures the release compiler. PR builds use the hosted image."],
+  ["Record OS and selected toolchain", "Record the assigned runner's environment."],
+  ["git reset --hard \"$GITHUB_SHA\"\ngit clean -ffdx", "Reset the shared checkout between independent legs."],
+  ["Prepare isolated temporary files", "Each composite needs a clean scratch directory on the shared runner."],
+  ["Isolate home, caches and temporary files in this job's runner temp", "Keep synthetic homes off the owner runner."],
+  ["Remove the job's scratch", "Clean the assigned runner after evidence collection."],
+  ["Remove this job's generated scratch", "Clean the assigned runner after evidence collection."],
+  ["Remove this job's candidate scratch", "Clean the assigned runner after evidence collection."],
+  ["One scratch path for both packages", "Train headless scratch and seed layout."],
+  ["Warm the builds from this runner's seed", "Owner seed is local to the runner."],
+  ["Require Xcode 26.6 (17F113) on a hosted merge-queue run", "Merge-group-only compiler guard."],
+  ["Publish the build seed (main dispatch only)", "Main dispatch only."],
+  ["Archive latest-Xcode binaries for macOS 14 runtime checks", "Main runtime evidence requires the latest Xcode."],
+  ["Hide the system Dock on the hosted display", "Full GUI suite display setup."],
+  ["Infrastructure: GUI leg hang (rerun once)", "Train retry evidence."],
+  ["Hosted GUI leg: every mapped class ran and passed", "Full share proof for the hosted replacement of an owner leg."],
+  ["GUI test selection (D169; full except on a branch dispatch)", "Train forces the full share, including classes outside the PR selection."],
+  ["Measure the cockpit (cold start, attached and detached open/close, idle CPU)", "WP-17 report requires dedicated measurement time and a window server."],
+  ["Summarize (JSON and markdown) against the budgets", "WP-17 report only."],
+  ["Measurement tool tests", "WP-17 measurement tooling stays with the performance report."],
+  ["Native lane XCTest suites (selection, instruments, cockpit shell and field)", "PR package tests select affected targets. The train runs the entire root suite except GeneratedDecoderTests."],
+  ["Settings models and offscreen AppKit tests (no system effects)", "The PR package plan tests touched packages. The train always exercises Settings."],
+  ["Dock native resource and instrument checks (neutral inputs)", "Offscreen Dock instrument images require the native display."],
+  ["Window/input native contracts", "Native window and input probes need a display."],
+  ["AppKit lifecycle and neutral surface checks", "The native lifecycle probe requires AppKit."],
+  ["B05 primitive contracts", "The primitive executable is exercised in the full native lane."],
+  ["SPI-gated cockpit tests", "The PR package plan selects affected tests. The train runs the fixed cockpit SPI filter even for web changes."],
+  ["Require the mounted official Deck page and the reader route journey", "PR headless and selected GUI classes cover journeys. The train also requires the official Deck, all reader routes and shared resource tests on every merge."],
+  ["Synthetic T2 geometry tests", "The official Dock package is tested when touched. The train always runs the full geometry suite."],
+  ["Generic material seam (no GUI)", "The train exercises the official material seam with a fixed filter, including classes outside the PR selection."],
+  ["Owner-accepted native Dock regression (no GUI)", "The S1 gallery needs the official Dock and a native display."],
+  ["Original vendor marks and native fonts (no GUI)", "The train always tests the native resource package, including changes outside its package graph."],
+  ["Host port lifecycle, identity and factory regressions (no GUI)", "The train runs the complete host-port and factory filters beyond the selected PR classes."],
+  ["Compile and test without posting input or requesting permissions", "The StatusMenu test SPI is exercised in the native pointer helper leg."],
+  ["Scoped menu locator and native receipt tests (no input/AX query)", "Native receipt and menu tests require the compiled pointer helper."],
+  ["Compile and test the standalone native adapter with fake matchers only", "The train tests the credential adapter in isolation even when no package input changed."],
+  ["Build two clean universal helpers and prove byte identity", "The immutable universal helper requires clean builds of both architectures."],
+  ["Exercise unchanged packaging validators and real denial protocol", "Real denial requires the built universal helper."],
+  ["Verify the helper hash and record checksums", "Candidate identity depends on the universal binary."],
+  ["Summarize the unapproved candidate identity", "Main-only candidate evidence."],
+  ["Check smoke assertions and release identity negative controls", "The app-smoke negative controls are paired with the packaged app."],
+  ["Fetch the approved prebuilt credential helper", "Packaging needs the approved binary from the producer."],
+  ["Fetch the current plugin CLI pin for the unverified smoke build", "Smoke packaging uses the published CLI."],
+  ["Fetch CLI archives from the reviewed native consent pin", "Release packaging uses the reviewed consent pin."],
+  ["Package the actual Apple silicon app with unverified consent identity", "Smoke packaging requires a native Apple silicon app."],
+  ["Require the bundled helper to be the plugin pin it was packaged from", "Check the packaged smoke binary against the plugin pin."],
+  ["Assert packaged production wiring (known baseline failures remain red)", "Requires the packaged app and its unverified consent identity."],
+  ["Zip the packaged native app for on-device checks", "Train artifact for on-device verification."],
+  ["Build the Apple silicon release app (ad-hoc only)", "Release packaging requires the official edition and pinned archives."],
+  ["Require the one-app name, identifier and official edition", "Inspect the packaged official release."],
+  ["Require the bundled helper to be the pinned CLI release", "Inspect the release bundle against the consent pin."],
+  ["Reject known private SPI in the built release binary", "The release guard inspects the built binary."],
+  ["Archive checked Apple silicon neutral app", "Archive the checked release for downstream evidence."],
+  ["Assemble and seal candidate, archive, and generate U14 manifest", "Candidate identity and manifest require the assembled app."],
+  ["Source policy and part E regression checks", "Source policy runs before merge. The Mac runner tests cover the synthetic bundle harness."],
+  ["Build actual bundle, launch synthetic app, collect AX and offscreen evidence", "Requires a packaged candidate and native accessibility evidence."],
+  ["Build the official cockpit and its pins", "The PR build generates both bundles. The performance run uses the official build for measurement."],
+  ["Canonical web/native pin regression (no GUI)", "PR builds generate pins. The train also executes the web tests against the native regression configuration."],
+  ["Native protocol, bundle and actual EngineClient regressions (no GUI)", "The train runs every CockpitWeb test with the real CLI beyond the touched-package plan."],
+  ["Compile production without test SPI", "Release configuration is compiled independently of the PR debug build."],
+  ["Compile wired verification host (not execution)", "The wired host requires the native SPI configuration."],
+  ["Compile actual product and guard its Dock/menu cockpit action (no windows)", "The train requires the full real-CLI entry, runtime and card journeys beyond selected PR classes."],
+  ["Emit captures through the real Go test seam", "Go generator tests run before merge. The train also regenerates captures for the Swift decoder."],
+  ["App integration tests, GUI leg (window-server classes; the rest run in native-headless)", "The PR selector leaves unrelated, owner-only, unstable, deferred and over-cap classes in the train."],
+  ["third-party notices: shipped coverage, generated notices and Swift manifests", "Linux checks the notices. The additional Swift manifest check requires the Mac toolchain."],
+]);
+
+// The native verification step has two independent discoveries. Both must
+// survive in one Linux job with the correct toolchain, even though the Swift
+// part of the step has a train-only remainder.
+function verificationChecks({ workflows }, step) {
+  const suite = workload(step).filter((line) => line.startsWith("python -m unittest discover "));
+  const linux = workflows.get("ci.yml");
+  if (!("pull_request" in linux.on) || !suite.length) return false;
+  return Object.values(linux.jobs).some((job) => {
+    if (job["runs-on"] !== "ubuntu-24.04" || job.if?.includes("&& github.event_name != 'pull_request'")) return false;
+    const index = job.steps.findIndex((s) => s.run && !s["continue-on-error"] && s.if !== "${{ false }}" &&
+      suite.every((line) => workload(s).includes(line)));
+    if (index < 0) return false;
+    const setup = job.steps.slice(0, index);
+    return setup.filter((s) => s.uses?.startsWith("actions/setup-python@")).at(-1)?.with["python-version"] === "3.9" &&
+      setup.some((s) => s.uses?.startsWith("actions/setup-go@"));
+  });
+}
+
+function macCoverage(inputs, exceptions = macExceptions) {
+  const checks = beforeMergeSteps(inputs);
+  const commands = new Set(checks.flatMap(workload));
+  const nodeTests = new Set([...commands].filter((line) => line.startsWith("node --test "))
+    .flatMap((line) => line.split(" ").slice(2)));
+  const steps = trainMacSteps(inputs);
+  const shared = steps.filter(({ leg }) => [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].includes(leg));
+  const used = new Set();
+  const problems = [];
+  const prBuild = checks.find((s) => s.run.includes("scripts/mac-compile/run.sh") && s.env?.PHASE === "build");
+  const gui = checks.some((s) => s.run.split("\n").some((line) => line.trim() === "bash desktop/native/tools/ci/pr-gui-classes.sh"));
+  for (const { leg, step } of steps) {
+    const name = step.name ?? step.uses ?? step.run.trim();
+    // Standard actions stage the checkout, tools, caches and evidence.
+    // A new action outside these operations needs its own proof or reason.
+    if (step.uses && /^actions\/(checkout|setup-node|setup-python|setup-go|upload-artifact|cache)@/.test(step.uses)) continue;
+    const lines = step.run ? workload(step) : [];
+    if (lines.some((line) => line.startsWith("python -m unittest discover -s desktop/native/verification ")) &&
+        !verificationChecks(inputs, step)) {
+      problems.push(leg + ": missing Ubuntu 24.04 discovery with Python 3.9 and Go");
+      continue;
+    }
+    if (step.run?.includes("AppIntegration") && step.run.includes("--leg") && step.run.includes("gui") && !gui) {
+      problems.push(leg + ": missing PR GUI selection");
+      continue;
+    }
+    if (lines.length && lines.every((line) => commands.has(line) ||
+        (line.startsWith("node --test ") && nodeTests.has(line.slice("node --test ".length))))) continue;
+    if (step.run && /^(?:mkdir -p \.\.\/\.tmp\n)?go build -o \.\.\/\.tmp\/u11-cli \.\/cmd\/modelplan\s*$/.test(step.run) &&
+        commands.has('go -C cli build -o "$RUNNER_TEMP/u11-cli" ./cmd/modelplan')) continue;
+    if (prBuild && step.run?.startsWith("swift build --package-path desktop/native") &&
+        /^swift build --package-path desktop\/native(?:\/ModelPlanAppIntegration)? (?:--scratch-path "\$HEADLESS_SCRATCH" )?--jobs 2(?: --build-tests)?\s*$/.test(step.run)) continue;
+    if (step.run?.includes('"$partition" plan --static') && checks.some((s) => s.name === name &&
+        lines.filter((line) => line.includes(" plan --static") || line.startsWith("swift test ")).every((line) => workload(s).includes(line)) &&
+        s.run.includes('"$partition" verify') && s.run.includes("--leg headless"))) continue;
+    if (leg === "fallback" && shared.some((s) => s.step.run && step.run &&
+        workload(s.step).join("\n") === lines.join("\n"))) continue;
+    if (step.run && checks.some((s) => s.name === name && lines.every((line) => workload(s).includes(line) ||
+        line.startsWith("echo \"HEADLESS_BIN=")))) continue;
+    if (exceptions.get(name)?.trim()) used.add(name);
+    else problems.push(leg + ": " + name);
+  }
+  for (const name of exceptions.keys()) if (!used.has(name)) problems.push("obsolete exception: " + name);
+  return problems;
+}
+
+test("#3603: every executable Mac step has pre-merge evidence or a reason", () => {
+  assert.deepEqual(macCoverage(macCoverageInputs()), []);
+});
+
+test("#3603: a new executable step inside a train composite is refused", () => {
+  const inputs = macCoverageInputs();
+  const { job, step } = Object.values(SHARED_MAC_LEGS)[0];
+  const action = inputs.train[job].steps.find((s) => s.name === step).uses;
+  inputs.actions.get(action).push({ name: "Extra suite", run: "swift test --filter ExtraSuite" });
+  assert.deepEqual(macCoverage(inputs), [job + ": Extra suite"]);
+});
+
+test("#3603: losing one Linux discovery breaks verification coverage", () => {
+  const inputs = macCoverageInputs();
+  const steps = inputs.workflows.get("ci.yml").jobs.checks.steps;
+  const verification = steps.find((step) => step.run?.includes("desktop/native/verification/tests"));
+  verification.run = verification.run.split("\n").filter((line) => !line.includes("desktop/native/verification/tests")).join("\n");
+  assert.deepEqual(macCoverage(inputs), [
+    "native: missing Ubuntu 24.04 discovery with Python 3.9 and Go",
+    "u11-native:native: Public numerical receipt privacy",
+  ]);
+});
+
+test("#3603: a floating runner image cannot guarantee the Python 3.9 build", () => {
+  const inputs = macCoverageInputs();
+  inputs.workflows.get("ci.yml").jobs.checks["runs-on"] = "ubuntu-latest";
+  assert.deepEqual(macCoverage(inputs), ["native: missing Ubuntu 24.04 discovery with Python 3.9 and Go"]);
+});
+
+test("#3603: an exception for an absent step is refused", () => {
+  const exceptions = new Map(macExceptions).set("Retired suite", "Old toolchain");
+  assert.deepEqual(macCoverage(macCoverageInputs(), exceptions), ["obsolete exception: Retired suite"]);
+});
+
 test("#2540: the four added checks keep their environment and files to themselves and can upload again on a rerun", () => {
   const read = (path) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + path, import.meta.url), "utf8")).doc;
   const train = read(".github/workflows/train.yml");
@@ -399,15 +698,16 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  const calls = [...text.matchAll(/\n  ([a-z0-9-]+):\n    name: (train-[a-z0-9-]+)\n    needs: (?:\[plan, nongui-pool\]|plan)\n(?:    if: [^\n]+\n)?    uses: modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@([0-9a-f]{40})\n    with:\n      task: ([a-z0-9-]+|\$\{\{ [^\n]+ && 'native' \|\| 'native-hosted-gui' \}\})\n      os: ([a-z0-9.-]+|\$\{\{ [^\n]+ && 'macos-latest' \|\| 'macos-15' \}\})\n/g)];
+  const plan = parseWorkflowYaml(text).doc.jobs;
+  const calls = Object.entries(plan).filter(([id, job]) => id !== "fallback" && job.uses?.includes("/trusted-mac.yml@"));
   const named = { native: "native (macos-latest)", "native-headless": "native-headless (macos-latest)", perf: "perf (macos-latest)", transport: "transport", sequences: "sequences" };
-  const native = calls.find((m) => m[1] === "native");
-  assert.match(native[4], /&& 'native' \|\|/, "#2507: the owner task, or its hosted replacement");
-  assert.match(native[5], /&& 'macos-latest' \|\|/);
-  native[4] = "native"; native[5] = "macos-latest";
-  assert.deepEqual(calls.map((m) => m[2] + " / " + named[m[4]]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
-  for (const m of calls) assert.equal(m[5], "macos-latest", m[1]);
-  assert.equal(new Set(calls.map((m) => m[3])).size, 1, "one pin");
+  const owner = calls.filter(([id]) => id !== "native");
+  assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => !SHARED_MAC_LEGS[l.key]).map((l) => l.job).sort());
+  for (const [id, job] of owner) assert.equal(job.with.os, "macos-latest", id);
+  assert.equal(plan.native.name + " / " + plan.native.with.task + " (" + plan.native.with.os + ")",
+    POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
+  for (const [, job] of calls) assert.match(job.uses, /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}$/);
+  assert.equal(new Set(calls.map(([, job]) => job.uses)).size, 1, "one pin");
   const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
@@ -415,10 +715,13 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.equal(calls.length + hostedCalls.length + 3, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and one inventory read");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
-  assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
+  const live = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.doesNotMatch(live, /pull_request|merge_group|schedule/);
+  assert.deepEqual(plan["nongui-pool"].secrets, { RUNNER_INVENTORY_TOKEN: "${{ secrets.RUNNER_INVENTORY_TOKEN }}" });
+  assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
-  assert.match(text, /'native-hosted-gui' \}\}\n      os: [^\n]+\n      gui_classes: full\n/);
+  for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
 });
 
 test("train-ok.yml listens to the train and to every hosted-leg workflow, and runs main's script with only what it writes", () => {

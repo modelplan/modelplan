@@ -99,7 +99,11 @@ func (b *builder) previewed(m member, now time.Time) member {
 
 // widgetRow is one tile; twin is the word that tells two subscriptions of one provider apart.
 func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
-	row := b.base(m)
+	failed := m.State == rows.QuotaStateFailed
+	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
+	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
+	showBalance := m.api() && (m.balance() || failed && balance)
+	row := b.base(m, showBalance && !unreadable)
 	row.Plan = twin
 	if !m.reading {
 		row.Card = b.card(m)
@@ -126,14 +130,12 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 			row.Counted = &counted
 		}
 	}
-	failed := m.State == rows.QuotaStateFailed
-	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	switch {
 	case m.reading:
 		row.Tile = wire.SurfaceTileReading
 		caption(text("读取中", "Reading"))
 		return row
-	case failed && m.left == nil && !(balance && b.balanceKept(m)):
+	case unreadable:
 		row.Tile, row.Mark, row.Emphasis, row.MarkDimmed, row.NeedsUser = wire.SurfaceTileUnreadable, wire.SurfaceMarkQuestion, wire.SurfaceEmphasisNone, true, true
 		row.Value = same("—")
 		caption(text("读不到", "No data"))
@@ -144,7 +146,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		plain := *row.SpokenPlain
 		*row.SpokenPlain = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(plain.ZH, m.name.ZH), strings.TrimPrefix(plain.EN, m.name.EN)))
 	}
-	if m.api() && (m.balance() || failed && balance) {
+	if showBalance {
 		row.Tile, row.Value = wire.SurfaceTileAmount, same(rows.Money(*m.account.Credits, true))
 		if m.old() {
 			return old(wire.SurfaceTileKept)
@@ -154,16 +156,6 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		return row
 	}
 	if m.left == nil {
-		if usd, ok := b.spentToday(m); ok {
-			paid := same(usdText(usd))
-			row.Tile, row.Value = wire.SurfaceTileAmount, paid
-			caption(text("今天", "today"))
-			row.Detail = row.Label
-			row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", row.Card.Today), runningWords(m))
-			said := plus(m.name, text("，按量付费", ", pay as you go"), runningWords(m))
-			row.SpokenPlain = &said
-			return row
-		}
 		row.Tile, row.Value, row.Emphasis, row.SpokenPlain = wire.SurfaceTileNothing, same("—"), wire.SurfaceEmphasisNone, nil
 		return row
 	}
@@ -228,7 +220,7 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 func (b *builder) spokenPlain(m member) *rows.Text {
 	quiet := *b
 	quiet.plain = true
-	said := quiet.spoken(m)
+	said := quiet.spoken(m, false)
 	b.next = quiet.next
 	return &said
 }
@@ -240,7 +232,7 @@ func (b *builder) balanceKept(m member) bool {
 		(until == nil || until.After(b.in.Now))
 }
 
-// spentToday is what a pay-as-you-go account without a balance has used today.
+// Glance shows estimated spend only for the matching pay-as-you-go account.
 func (b *builder) spend(m member, amounts map[string]float64) rows.Text {
 	usd, ok := b.spent(m, amounts)
 	if !ok {
@@ -249,42 +241,12 @@ func (b *builder) spend(m member, amounts map[string]float64) rows.Text {
 	return same("$" + strings.TrimSuffix(strconv.FormatFloat(usd, 'f', 2, 64), ".00"))
 }
 
-func (b *builder) spentToday(m member) (float64, bool) {
-	return b.spent(m, b.in.SpentToday)
-}
-
 func (b *builder) spent(m member, amounts map[string]float64) (usd float64, ok bool) {
 	if !m.api() || m.account.SubscriptionRef == nil || m.old() {
 		return 0, false
 	}
 	usd, ok = amounts[*m.account.SubscriptionRef]
 	return usd, ok && usd >= 0 && !math.IsInf(usd, 0)
-}
-
-// usdText is an estimated spend in the words of the cockpit: "≈$3.4", from $100 whole dollars, from $1000 "≈$1.2k".
-func usdText(usd float64) string {
-	digits := func(v float64, n int) string {
-		if out := strconv.FormatFloat(v, 'g', n, 64); !strings.Contains(out, "e") {
-			return out
-		}
-		return strconv.FormatFloat(v, 'f', 0, 64)
-	}
-	switch thousands := usd / 1000; {
-	case usd == 0:
-		return "≈$0"
-	case usd < 0.01:
-		return "<$0.01"
-	case usd < 100:
-		return "≈$" + digits(usd, 2)
-	case usd < 999.5:
-		return "≈$" + strconv.FormatFloat(math.Round(usd), 'f', 0, 64)
-	case thousands < 100:
-		return "≈$" + digits(thousands, 2) + "k"
-	case thousands < 999.5:
-		return "≈$" + digits(thousands, 3) + "k"
-	default:
-		return "≈$" + digits(thousands/1000, 2) + "M"
-	}
 }
 
 // twinWords tell the subscriptions of one provider apart, by member: the user's own name, else the first word of the plan
@@ -341,28 +303,14 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	c := &wire.SurfaceCard{Name: m.name, Plan: planLine(m), Windows: []wire.SurfaceWindow{}, Reserve: b.reserve(m)}
 	c.LastOK, _ = b.lastOK(m)
 	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
-		c.Cause = cause(m)
-		code, _ := failure(m)
-		switch code {
-		case rows.CodeLoginExpired, rows.CodeHTTP401:
-			c.NextStep = wordf("重新登录 %s 后再读", "Sign in to %s again", text(strings.TrimSuffix(m.row.Name.ZH, " CLI"), strings.TrimSuffix(m.row.Name.EN, " CLI")))
-		case rows.CodeFileUnreadable:
-			c.NextStep = text("系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan", "System Settings › Privacy & Security › Full Disk Access › ModelPlan")
-		case rows.CodeFileLinked:
-			// A link is refused whatever access the app has, so the card says that and asks for no permission.
-			c.NextStep = rows.Describe(code).Text
-		default:
-			if rows.Describe(code).State == rows.StateNeedsKeychain {
-				c.NextStep = text("在订阅管理中查看该工具的钥匙串访问权限", "Review this tool’s Keychain access in Subscriptions.")
-			} else if rows.Describe(code).Class == rows.ClassUserMustAct && m.row.NextStep != nil {
-				c.NextStep = m.row.NextStep.Text
-			}
+		last := failure(m)
+		c.Cause = *last.Text
+		if last.Class == rows.ClassUserMustAct && last.NextStep != nil {
+			c.NextStep = *last.NextStep
 		}
 	}
 	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {
 		c.Balance = same(rows.Money(*m.account.Credits, false))
-	} else if m.api() && m.left == nil {
-		c.Today, c.SevenDays = b.spend(m, b.in.SpentToday), b.spend(m, b.in.SpentSevenDays)
 	}
 	if m.left != nil {
 		// Each window is judged by its own verdict: one can be kept while another is current, and the member then reads as
@@ -394,11 +342,12 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 			break
 		}
 	}
-	c.ResetEvent = b.confirmedReset([]member{m})
-	if _, next := b.nextAnnouncement([]member{m}); c.ResetEvent == (rows.Text{}) && !next.at.IsZero() {
+	if _, next := b.nextAnnouncement([]member{m}); !next.at.IsZero() {
 		when := b.announcedTime(next)
 		when.ZH = strings.TrimPrefix(when.ZH, "周")
 		c.ResetEvent = wordf("官宣 %s 重置（待确认）", "announced reset %s (unconfirmed)", when)
+	} else {
+		_, c.ResetEvent = b.confirmedReset([]member{m})
 	}
 	return c
 }
@@ -422,9 +371,6 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 		s.State = text("读不到额度", "quota can't be read")
 	case m.api() && said == nil:
 		s.State = text("按量付费", "pay as you go")
-		if c.Today != (rows.Text{}) {
-			s.Value = wordf("今天 %s", "today %s", c.Today)
-		}
 		if c.Balance != (rows.Text{}) {
 			s.Value = wordf("余额 %s", "balance %s", c.Balance)
 		}

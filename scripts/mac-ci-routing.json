@@ -81,7 +81,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs."
+      "reason": "Hosted macos-15 first; only admitted dispatches and standalone pushes on protected main can use an idle non-GUI owner Mac during a confirmed hosted shortage (#4149). Linux still covers PRs."
     },
     {
       "workflow": "u6-engine-store-core.yml",
@@ -89,7 +89,7 @@
       "route": "pooled",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Hosted macos-15 first; admitted branch dispatches and standalone main pushes use an idle non-GUI owner Mac only during a confirmed hosted shortage (#2430). Linux still covers PRs."
+      "reason": "Hosted macos-15 first; only admitted dispatches and standalone pushes on protected main can use an idle non-GUI owner Mac during a confirmed hosted shortage (#4149). Linux still covers PRs."
     }
   ]
 }

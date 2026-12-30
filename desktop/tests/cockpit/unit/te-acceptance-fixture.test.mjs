@@ -159,6 +159,24 @@ test('#3720 Usage All has two subscriptions without totals and sessions for only
   }
 });
 
+test('Where captures one assigned session and three unassigned sources including the longest catalogue name', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/provider-descriptors.json', import.meta.url)));
+  const providers = catalogue.providers.filter(provider => provider.sessionDisplay);
+  const { sessions, bindings, tokens, sessionCount } = teEdgeFixture('where-unassigned').history.usage.today;
+  assert.equal(sessionCount, 4);
+  assert.deepEqual(sessions.map(session => session.source), ['codex', 'claude', 'copilot', 'local-cli']);
+  assert.ok(sessions[0].subscriptionRef);
+  assert.ok(sessions.slice(1).every(session => session.subscriptionRef === null));
+  assert.ok(sessions.some(session => session.title.length > 30));
+  for (const locale of ['en', 'zh']) {
+    const longest = Math.max(...providers.map(provider => provider[locale].length));
+    assert.equal(providers.find(provider => provider.id === sessions[2].source)[locale].length, longest);
+  }
+  assert.ok(!providers.some(provider => [provider.id, ...provider.aliases].includes(sessions[3].source)));
+  assert.deepEqual(bindings.map(binding => binding.state), ['bound', 'unbound', 'unbound', 'unbound']);
+  assert.equal(tokens.total, sessions.reduce((sum, session) => sum + session.tokens.total, 0));
+});
+
 test('the after-remove capture scene holds nothing of the removed tool, and its totals are the parts left (#3621)', () => {
   const before = teEdgeFixture('deck');
   const data = teEdgeFixture('after-remove');

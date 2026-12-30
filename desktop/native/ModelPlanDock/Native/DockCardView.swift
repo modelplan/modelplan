@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import CryptoKit
 
 @MainActor private final class DockCardButton:NSButton {
@@ -44,6 +45,8 @@ import CryptoKit
     public var muted:NSColor = .secondaryLabelColor
     /// Ink-3: a header age over an hour old (master spec header, D474).
     public var tertiary:NSColor = .tertiaryLabelColor
+    /// TE cards use the widget finish. Other styles supply a flat background.
+    public var aluminiumDark: Bool?
     /// Plate corner radius and its 1 pt inset seam (nil: no seam).
     public var plateRadius:CGFloat=8,seam:NSColor?=nil
     /// The inset readout window behind the rows (nil: rows sit on the plate).
@@ -208,6 +211,7 @@ import CryptoKit
     private var tintRects=[(rect:CGRect,color:NSColor)]()
     public override init(frame:NSRect){super.init(frame:frame)}
     required init?(coder:NSCoder){fatalError()}
+    private let plate = TECompactPlate()
     public override var isFlipped:Bool{true}
     public override func hitTest(_ point:NSPoint)->NSView?{
         guard let hit=super.hitTest(point) else{return nil}
@@ -645,7 +649,8 @@ import CryptoKit
         var y: CGFloat = 55
         let basis = value.rows.first { $0.id == "te.basis" }?.value
         for (id, size, weight, colour) in [("te.conclusion", CGFloat(14), NSFont.Weight.bold, style.ink),
-                                           ("te.basis", CGFloat(10), NSFont.Weight.medium, style.muted)] {
+                                           ("te.basis", CGFloat(10), NSFont.Weight.medium, style.muted),
+                                           ("te.retryAnswer", CGFloat(10), NSFont.Weight.medium, style.muted)] {
             if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
                 let fieldID = text == value.sourceAndAge ? "source" : id
                 let label = field(fieldID, text, x: left, y: y, width: right - left, size: size, weight: weight, colour: colour)
@@ -838,16 +843,24 @@ import CryptoKit
         buttons.removeAll();bars.removeAll();labels.removeAll();rowViews.removeAll();brandView=nil;cockpitRow?.retire();cockpitRow=nil;windowRect=nil;noticeRect=nil;highlightRects=[];tintRects=[]
     }
     public override func draw(_ dirtyRect:NSRect){
-        // Flat plate with a 1 pt inset seam; dark readout window with its own seam (face.css #card.c7).
         NSColor.clear.setFill();bounds.fill(using:.copy)
-        style.background.setFill();NSBezierPath(roundedRect:bounds,xRadius:style.plateRadius,yRadius:style.plateRadius).fill()
-        if let seam=style.seam{
-            seam.setStroke()
-            let edge=NSBezierPath(roundedRect:bounds.insetBy(dx:0.5,dy:0.5),xRadius:max(0,style.plateRadius-0.5),yRadius:max(0,style.plateRadius-0.5))
-            edge.lineWidth=1;edge.stroke()
+        if let dark = style.aluminiumDark,
+           let image = plate.image(.card, size: bounds.size, radius: style.plateRadius, dark: dark,
+                                   scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1, keys: []) {
+            image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        } else {
+            style.background.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: style.plateRadius, yRadius: style.plateRadius).fill()
+            if let seam = style.seam {
+                seam.setStroke()
+                let radius = max(0, style.plateRadius - 0.5)
+                let edge = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+                edge.lineWidth = 1
+                edge.stroke()
+            }
         }
         // #3048: the TE card's glass is a full-bleed gasket, so it follows the plate while the card's height moves.
-        let glass=style.teFont == nil ? windowRect : windowRect.map{_ in bounds.insetBy(dx:1.5,dy:1.5)}
+        let glass = style.aluminiumDark == nil ? windowRect : bounds.insetBy(dx: 1.5, dy: 1.5)
         for rect in [glass,noticeRect].compactMap({$0}){
             guard let fill=style.window else{break}
             fill.setFill();NSBezierPath(roundedRect:rect,xRadius:style.windowRadius,yRadius:style.windowRadius).fill()

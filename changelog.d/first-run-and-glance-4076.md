@@ -1,0 +1,1 @@
+First launch keeps permissions granted or refused during setup. Glance removes expired wallet balances from the display and VoiceOver while a refresh is pending. Its Subscriptions row opens Settings even when another tool awaits permission.

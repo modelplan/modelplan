@@ -28,6 +28,30 @@ const product = { test: (title, ...rest) => test(`reads product files: ${title}`
 // unavailable parser is itself a failure. The structural (parsed) assertions run only when it is present.
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 
+function reportYaml(file) {
+  const text = fs.readFileSync(new URL("../../.github/" + file, import.meta.url), "utf8");
+  const parsed = parseWorkflowYaml(text);
+  assert.ok(parsed.doc, parsed.error);
+  return parsed.doc;
+}
+
+product.test("the feedback form accepts every field in the Swift feedback link", { skip: !HAVE_YAML }, () => {
+  const swift = fs.readFileSync(new URL("../../desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/FeedbackIssue.swift", import.meta.url), "utf8");
+  const template = swift.match(/static let template = "([^"]+)"/)[1];
+  assert.equal(template, "beta-feedback.yml");
+  const form = reportYaml("ISSUE_TEMPLATE/" + template);
+  const fields = Array.from(swift.matchAll(/Field\(name: "([^"]+)"/g), match => match[1]);
+  assert.deepEqual(fields, ["title", "app", "cli", "macos", "readers", "what-happened", "diagnostics"]);
+  for (const field of fields.slice(1)) {
+    assert.ok(form.body.some(item => item.id === field), field);
+  }
+  assert.deepEqual(form.body.filter(item => item.validations?.required).map(item => item.id), ["area", "what-happened"]);
+  assert.match(form.body.find(item => item.id === "agent").attributes.label, /Plugin or Skill and version .*插件.*版本/);
+  assert.deepEqual(form.labels, ["user-report", "bug"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/data-problem.yml").labels, ["user-report", "data", "area:data"]);
+  assert.deepEqual(reportYaml("ISSUE_TEMPLATE/feature.yml").labels, ["user-report", "enhancement"]);
+});
+
 test("train perf retries a reset during npm ci once and fails closed otherwise", { skip: !HAVE_YAML }, (t) => {
   const workflow = parseWorkflowYaml(fs.readFileSync(new URL(TRUSTED_MAC_PATH, new URL("../../", import.meta.url)), "utf8"));
   const step = workflow.doc.jobs.perf.steps.find((item) => item.name === "Build the official cockpit and its pins");
@@ -344,6 +368,9 @@ test("#3044: a draft starts the capture only with the label pictures and a head 
   // A ready pull request starts as before, and another label adds no run.
   for (const action of ["opened", "reopened", "ready_for_review", "synchronize"]) assert.equal(starts({ action, draft: false }), true, action);
   assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1"] }), false);
+  assert.equal(starts({ action: "labeled", label: "pictures", draft: false, labels: ["pictures"] }), true);
+  assert.equal(starts({ action: "labeled", label: "priority:P1", draft: false, labels: ["priority:P1", "pictures"] }), false);
+  assert.equal(starts({ action: "labeled", label: "pictures", draft: false, labels: ["pictures"], head: "someone/modelplan" }), false);
   assert.equal(starts({ event: "workflow_dispatch" }), true);
 });
 
@@ -433,15 +460,21 @@ test("macrevb-579-3 regressions: every matrix/runs-on expression form is recogni
 product.test("v1 install guide matches the supported package and update policy", async () => {
   const { readFile } = await import("node:fs/promises");
   const guide = await readFile(new URL("../../docs/install-beta.md", import.meta.url), "utf8");
-  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b/i;
-  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast"]) {
+  const obsolete = /\buniversal\b|\bmacOS\s*14\b|\bSparkle\b|\bappcast\b|unnotarized|ad-hoc|Open Anyway|no automatic updates|no update feed/i;
+  for (const stale of ["universal", "macOS 14", "Sparkle", "appcast", "unnotarized", "ad-hoc",
+    "Open Anyway", "no automatic updates", "no update feed"]) {
     assert.match(stale, obsolete);
   }
   assert.doesNotMatch(guide, obsolete);
   assert.match(guide, /Apple silicon only/i);
   assert.match(guide, /macOS 15 or later/i);
-  assert.match(guide, /no automatic updates/i);
-  assert.match(guide, /no update feed/i);
+  assert.match(guide, /^# Install the notarized ModelPlan Mac beta$/m);
+  assert.match(guide, /signed with a Developer ID Application certificate and notarized by Apple/i);
+  assert.match(guide, /notarization ticket is stapled to the app/i);
+  assert.match(guide, /double-click \*\*ModelPlan\.app\*\*/i);
+  assert.match(guide, /checks the beta update feed automatically and offers available updates/i);
+  assert.match(guide, /You choose whether to install each update/i);
+  assert.doesNotMatch(guide, /installs? updates automatically|automatically installs? updates/i);
 });
 
 test("U11 may use the ordinary owner Macs, never the GUI Mac, with the same owner gate and a hosted macos-15 fallback (D62)", () => {
@@ -515,10 +548,10 @@ test("#3053: the hosted GUI leg has no way to end as a success without its tests
 test("#3053: a hosted-only dispatch starts no owner Mac", { skip: !HAVE_YAML }, () => {
   const { on, jobs } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/desktop.yml", import.meta.url), "utf8")).doc;
   assert.deepEqual(on.workflow_dispatch.inputs.gui_pool.options, ["default", "hosted", "hosted-only", "owner-mac"]);
-  const force = jobs["gui-pool"].steps.at(-1).env.FORCE;
+  const force = jobs["gui-pool"].steps.find((s) => s.id === "pick").env.FORCE;
   const value = (gui_pool, mode = "") => new Function("inputs", "vars", "return " + force.replace(/^\$\{\{|\}\}$/g, ""))({ gui_pool }, { MAC_CI_GUI_POOL: mode });
   assert.deepEqual(["default", "hosted", "hosted-only", "owner-mac"].map((v) => value(v)), ["", "hosted", "hosted", "owner-mac"]);
-  assert.equal(jobs["gui-pool"].steps.at(-1).env.HOSTED_ONLY, "${{ inputs.gui_pool == 'hosted-only' }}");
+  assert.equal(jobs["gui-pool"].steps.find((s) => s.id === "pick").env.HOSTED_ONLY, "${{ inputs.gui_pool == 'hosted-only' }}");
   assert.match(jobs["native-owner-gui"].if, /outputs\.owner_gui == 'true'/, "select.mjs reports owner_gui=false then (pool-select.test.mjs)");
   assert.match(jobs.native.if, /outputs\.pool == 'owner-mac'/, "forced hosted never selects it");
 });
@@ -695,8 +728,9 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(partition, /runs-on: ubuntu-latest/);
   assert.match(partition, /Check the Linux reader and engine budgets\n        if: github\.event_name == 'schedule'/);
   const macReader = fs.readFileSync(new URL("../../.github/workflows/reader-perf-macos.yml", import.meta.url), "utf8");
-  assert.match(macReader, /schedule:\n    - cron: "23 9 \* \* \*"/);
-  assert.match(macReader, /workflow_dispatch:/);
+  // #4046: the daily run is paused, so the only trigger is a manual one.
+  const macReaderOn = /^on:\n((?:(?: .*)?\n)+)/m.exec(macReader)[1];
+  assert.deepEqual([...macReaderOn.matchAll(/^  ([a-z_]+):/gm)].map((m) => m[1]), ["workflow_dispatch"]);
   assert.match(macReader, /runs-on: macos-15/);
   assert.match(macReader, /timeout-minutes: 50/);
   assert.match(macReader, /persist-credentials: false/);
@@ -717,6 +751,8 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   const sh = /run: \|\n((?:          .*\n|\n)+)/.exec(scope)[1].replace(/^          /gm, "");
   const dir = fs.mkdtempSync("/tmp/d169-scope-");
   fs.mkdirSync(`${dir}/desktop/native/tools/ci`, { recursive: true });
+  const manifestPath = "desktop/native/tools/ci/native-test-partition.json";
+  fs.copyFileSync(manifestPath, `${dir}/${manifestPath}`);
   // gh answers the runs query with $RUNS and a run's jobs query with $JOBS_<id>, filtered by the step's own --jq
   // expression (real jq).
   fs.writeFileSync(`${dir}/gh`, '#!/bin/bash\n[ -n "${GH_FAIL:-}" ] && exit 1\nurl="$2"\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && f="$2"; shift; done\n' +
@@ -742,12 +778,16 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     for (const REF of ["refs/heads/main", "refs/heads/release/v1", "refs/tags/v1"]) assert.equal(go({ ...branch, REF }), "run=true classes=full", REF);
     assert.equal(go({ EVENT: "merge_group", REF: "refs/heads/gh-readonly-queue/main/pr-1-a" }), "run=true classes=full");
     assert.equal(go({ EVENT: "schedule", REF: "refs/heads/main" }), "run=true classes=full");
+    const ownerClasses = Object.values(JSON.parse(fs.readFileSync(manifestPath)).packages).flatMap((pkg) => pkg.ownerGui ?? []);
+    const summary = fs.readFileSync(`${dir}/summary`, "utf8").split("\n");
+    assert.ok(summary.includes("Owner GUI classes owed before a public release (not run tonight)"));
+    assert.deepEqual(summary.filter((line) => line.startsWith("- ")), ownerClasses.map((name) => "- " + name));
     const runs = (...r) => JSON.stringify({ workflow_runs: r });
     const self = { id: 7, status: "in_progress", conclusion: null };
     const night = (RUNS, jobs = {}) => go({ EVENT: "schedule", REF: "refs/heads/main", GITHUB_RUN_ID: "7", RUNS, ...jobs });
     const jobs = (...j) => JSON.stringify({ jobs: j.map(([name, conclusion]) => ({ name, conclusion })) });
-    const guiPassed = jobs(["gui-scope", "success"], ["native (macos-latest) / native (macos-latest)", "success"]);
-    const guiSkipped = jobs(["gui-scope", "success"], ["native (macos-latest) / native (macos-latest)", "skipped"], ["native-owner-gui (macos-latest)", "skipped"]);
+    const guiPassed = jobs(["gui-scope", "success"], ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"]);
+    const guiSkipped = jobs(["gui-scope", "success"], ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "skipped"]);
     assert.equal(night(runs(self)), "run=true classes=full", "only this run at the head");
     const ok5 = { id: 5, status: "completed", conclusion: "success" };
     assert.equal(night(runs(self, ok5), { JOBS_5: guiPassed }), "run=false classes=full", "same main head already passed its GUI leg");
@@ -757,16 +797,14 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
     assert.equal(night(runs(self, a, ok5), { JOBS_5: guiSkipped }), "run=true classes=full", "a skipped-GUI success does not count");
     assert.equal(night(runs(self, ok5)), "run=true classes=full", "unreadable jobs -> run");
     assert.equal(night(runs(self, ok5), { JOBS_5: guiPassed, JOBS_FAIL: "1" }), "run=true classes=full", "jobs query fails -> run");
-    // The hosted pool's GUI leg is the pair native-hosted + native-owner-gui; one of them alone is not a pass.
-    const hosted = ["native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"], owner = ["native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", "success"];
-    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(hosted, owner) }), "run=false classes=full", "hosted pair passed");
-    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(hosted, [owner[0], "failure"]) }), "run=true classes=full", "only half the pair");
+    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native (macos-latest)", "success"]) }), "run=true classes=full", "an owner job cannot substitute for hosted");
+    assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native-hosted (macos-15) / native-hosted-gui (macos-15)", "failure"]) }), "run=true classes=full", "retry a hosted failure");
     assert.equal(night(runs(self, ok5), { JOBS_5: jobs(["native (macos-latest) / native-headless (macos-latest)", "success"]) }), "run=true classes=full", "a non-GUI task is not a GUI pass");
     // An older GUI pass still counts when a newer skipped success sits next to it.
     assert.equal(night(runs(self, ok5, { id: 6, status: "completed", conclusion: "success" }), { JOBS_5: guiSkipped, JOBS_6: guiPassed }), "run=false classes=full");
     assert.equal(night(runs(self, a), { JOBS_4: guiPassed }), "run=false classes=full", "a Linux budget failure does not invalidate a passed GUI leg");
     assert.equal(night(runs(self, a), { JOBS_4: guiSkipped }), "run=true classes=full", "an unsuccessful GUI leg is retried");
-    // glm-866-2: an earlier nightly still queued or running at the same head already holds the GUI Mac for it.
+    // glm-866-2: an earlier nightly still queued or running at the same head already covers the hosted share.
     for (const status of ["queued", "in_progress", "waiting"])
       assert.equal(night(runs(self, { id: 5, status, conclusion: null })), "run=false classes=full", status);
     assert.equal(go({ EVENT: "schedule", REF: "refs/heads/main", GH_FAIL: "1" }), "run=true classes=full", "unreadable -> run");
@@ -1540,6 +1578,9 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   const split = `--shard=${"$"}{{ matrix.shard }}/${"$"}{{ strategy.job-total }}`;
   assert.equal(shard.split(split).length - 1, 2, "the run and the listing pass --shard=<i>/<matrix size>");
   assert.equal(shard.split("--shard=").length - 1, 2, "no other --shard split");
+  assert.ok(shard.includes(`timeout-minutes: 25
+        run: npm run test:webkit --prefix desktop/cockpit -- ${split} --reporter=dot,../tests/cockpit/shard-reporter.mjs`),
+    "the timed run adds the reporter alongside Playwright's CI output");
   assert.match(shard, /^      matrix:\n        shard: \[[\d, ]+\]\n {4}steps:$/m, "one matrix key, so strategy.job-total is the shard count");
   assert.match(shard, /^    name: webkit-shard \/ \$\{\{ matrix\.shard \}\}$/m, "shard jobs are named so the gate table matches them");
   assert.match(shard, /^    timeout-minutes: \d+$/m);
@@ -1615,13 +1656,16 @@ test("D254 pr-scope reads NUL-separated paths: tab, quote, newline and unicode n
       git("add", "-A"); git("commit", "-qm", "pr");
       git("checkout", "-q", "-B", "merge", "main"); git("merge", "-q", "--no-ff", "-m", "m", "pr");
       const out = `${dir}.out`; fs.writeFileSync(out, "");
-      const r = spawnSync("bash", ["-c", sh], { cwd: dir, env: { PATH: process.env.PATH, MAC_PATHS: macPaths, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, ...extraEnv }, encoding: "utf8" });
+      const r = spawnSync("bash", ["-c", sh], { cwd: dir, env: { PATH: process.env.PATH, GITHUB_WORKSPACE: process.cwd(), MAC_PATHS: macPaths, RUNNER_TEMP: tmp, GITHUB_OUTPUT: out, ...extraEnv }, encoding: "utf8" });
       return { status: r.status, out: fs.readFileSync(out, "utf8").trim() };
     };
     for (const name of ["desktop/native/with\ttab.swift", 'desktop/native/with"quote.swift', "desktop/native/with\nnewline.swift", "desktop/native/\u00fcn\u00efcode-\u4e2d.swift"])
       assert.deepEqual(scope([name]), { status: 0, out: "mac=true" }, JSON.stringify(name));
     assert.deepEqual(scope(["docs/a.txt", "desktop/native/only.md"]), { status: 0, out: "mac=false" }, "no Mac path, markdown only");
     assert.deepEqual(scope(["docs/with\ttab.txt"]), { status: 0, out: "mac=false" });
+    const distribution = "desktop/native/tools/distribution/test_developer_id.py";
+    assert.deepEqual(scope([distribution]), { status: 0, out: "mac=false" });
+    assert.deepEqual(scope([distribution, "desktop/native/a.swift"]), { status: 0, out: "mac=true" });
     // A failing diff stops the step instead of emitting mac=false.
     const bad = scope(["desktop/native/a.swift"], { GIT_DIR: `${dir}/nowhere` });
     assert.notEqual(bad.status, 0);

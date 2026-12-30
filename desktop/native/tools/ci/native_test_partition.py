@@ -336,8 +336,8 @@ def check(root: Path, manifest: dict, *, proposed_rocket: dict[str, list[str]] |
     return errors
 
 
-def _strip_code(text: str) -> str:
-    """Comments and string literal contents removed, so braces inside them cannot unbalance a body."""
+def _strip_code(text: str, *, keep_official_path: bool = False) -> str:
+    """Mask comments and strings without moving offsets. The page audit keeps only the path marker."""
     trivia = re.compile(STRING_RE.pattern + r"|//[^\n]*|/\*")
     comment_delimiter = re.compile(r"/\*|\*/")
     parts, end = [], 0
@@ -351,7 +351,13 @@ def _strip_code(text: str) -> str:
                 end = delimiter.end()
             if depth:
                 end = len(text)
-        parts.append(re.sub(r"[^\n]", " ", text[match.start():end]))
+        blank = re.sub(r"[^\n]", " ", text[match.start():end])
+        if keep_official_path and not match.group().startswith("/"):
+            path = ".tmp/official"
+            offset = match.group().find(path)
+            if offset >= 0:
+                blank = blank[:offset] + path + blank[offset + len(path):]
+        parts.append(blank)
     parts.append(text[end:])
     return "".join(parts)
 
@@ -399,6 +405,7 @@ class SwiftFunction:
     skips: set[str]
     file_private: bool
     test_setup: bool
+    reads_official: bool
 
 
 def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]) -> dict[tuple[Path, int], SwiftFunction]:
@@ -429,12 +436,13 @@ def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]
             close = _body_end(code, content)
             function_id = (file, content)
             test_id = f"{test_class}/{name}" if declaration.end(1) in tests else None
-            function_calls, skips = scan(content, close, function_id)
+            function_calls, skips, reads_official = scan(content, close, function_id)
             file_private = bool(FILE_PRIVATE_RE.search(top[:declaration.start()]))
             test_setup = bool(test_class and name in SETUP_METHODS and not args.strip()
                               and re.search(r"\bthrows\b", header.group())
                               and INSTANCE_OVERRIDE_RE.search(top[:declaration.start()]))
-            functions[function_id] = SwiftFunction(scope, name, test_id, function_calls, skips, file_private, test_setup)
+            functions[function_id] = SwiftFunction(scope, name, test_id, function_calls, skips, file_private,
+                                                   test_setup, reads_official)
             first, last = declaration.start(), close - start + 1
             code_without_declarations[first:last] = " " * (last - first)
         calls, skips, seen = [], set(), set()
@@ -447,7 +455,7 @@ def _swift_functions(file: Path, root: Path, code: str, classes: dict[str, Path]
                 calls.append((match[1], match[2]))
         # "?" stands for a receiver that is an expression, not a name.
         calls += [("?", match[1]) for match in MEMBER_CALL_RE.finditer(text) if match.start(1) not in seen]
-        return calls, skips
+        return calls, skips, ".tmp/official" in text
 
     scan(0, len(code), None)
     return functions
@@ -505,11 +513,12 @@ def _partition_code(code: str) -> str:
     return "".join(output)
 
 
-def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
+def skip_problems(root: Path, pkg: dict, classes: dict[str, Path], *,
+                  official_tests: set[str] | None = None) -> list[str]:
     """Trace syntactically named calls within the test target; Swift still decides reachability at runtime."""
-    sources = {file: _partition_code(_strip_code(file.read_text()))
+    sources = {file: _partition_code(_strip_code(file.read_text(), keep_official_path=official_tests is not None))
                for file in sorted((root / pkg["testSources"]).rglob("*.swift"))}
-    if not any(any(api in code for api in SKIP_APIS) for code in sources.values()):
+    if official_tests is None and not any(any(api in code for api in SKIP_APIS) for code in sources.values()):
         return []
     functions = {}
     for file, code in sources.items():
@@ -563,8 +572,14 @@ def skip_problems(root: Path, pkg: dict, classes: dict[str, Path]) -> list[str]:
                 continue
             visited.add((current, uncertain, guess))
             target = functions[current]
+            # Follow named overloads, but don't attribute an unrelated type's method to a guessed receiver.
+            if official_tests is not None and not guess and target.reads_official:
+                official_tests.add(function.test_id)
             (guessed if guess else ambiguous if uncertain else certain).update(target.skips)
             for qualifier, name in target.calls:
+                # The scanner indexes functions, not initializers. JourneySurfaces.init loads the official Deck.
+                if official_tests is not None and not guess and name in ("officialBundle", "JourneySurfaces"):
+                    official_tests.add(function.test_id)
                 # A test class inherits XCTestCase directly: its `super` is never another class's member.
                 if qualifier == "super" and type_of(current) in classes:
                     qualifier = "XCTestCase"

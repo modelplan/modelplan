@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
-import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
+import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, retryJobs, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
 
@@ -66,6 +66,34 @@ export function runnerOk(job, kind) {
   return false;
 }
 export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name === leg.hostedFallback.job;
+
+// #4149: a failed step is evidence even if shutdown cancelled the rest of the job.
+export function headlessLoss(job) {
+  return job.name === POLICY.legs.find((l) => l.key === "native-headless").job &&
+    job.status === "completed" && runnerOk(job, "owner-nongui") &&
+    ["failure", "cancelled"].includes(job.conclusion) && Array.isArray(job.steps) &&
+    !job.steps.some((step) => step.conclusion === "failure");
+}
+
+// #4149: no owner Mac took the leg, and the sweep (start-publisher.mjs) or a person released it: it measured nothing.
+export function headlessReleased(job) {
+  return job.name === POLICY.legs.find((l) => l.key === "native-headless").job && job.conclusion === "cancelled" &&
+    !job.runner_id && !job.runner_name && !job.steps?.length && !!job.labels?.includes("modelplan-mac-nongui");
+}
+
+// A cancelled workflow can also be a deliberate stop. Only retry its sole gap
+// when GitHub recorded the runner disconnecting or shutting down.
+export async function interruptedHeadless(gh, run, jobs) {
+  if (run.run_attempt !== 1) return null;
+  const gaps = retryJobs(withoutPublisherJob(jobs));
+  if (gaps.length !== 1 || !headlessLoss(gaps[0])) return null;
+  const job = gaps[0];
+  if (run.conclusion !== "cancelled") return job;
+  const notes = await gh.get("/check-runs/" + job.id + "/annotations");
+  if (!Array.isArray(notes) || notes.some((a) => /cancelled by|canceled by|manually cancel|concurrency/i.test(a.message))) return null;
+  return notes.some((a) => /runner.*(?:lost communication|lost contact|shut(?:ting)? down|shutdown)/i.test(a.message)) ? job : null;
+}
+
 // What the owner Mac said about a leg in this run: whether it passed it, and a failure that no later owner pass cleared. A
 // job whose runner disappeared records no failed step, and a refusal at admission is no result.
 export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
@@ -110,7 +138,7 @@ const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool|fallback-inventory)
 const OK = new Set(["success", "skipped", "neutral"]);
 
 // --- one train run ---------------------------------------------------------------------------------------------------
-// state: pass | fail | reduced (historical coverage) | deferred | pending | unverified (only capacity misses) | void (no main train).
+// state: pass | fail | reduced (historical coverage) | deferred | pending | unverified (capacity misses or a lost runner) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
 // cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
 // deferred (#2507): the keys of the owner legs that a hosted Mac replaced. The evidence their policy entry lists is owed
@@ -192,6 +220,9 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
   }
   v.state = "fail";
+  // #3757: only a successful ordinary plan can omit the report. Older trains lack this step.
+  const ordinary = run.event === "workflow_dispatch" && plan?.head_sha === sha && plan.run_id === run.id &&
+    plan.status === "completed" && plan.conclusion === "success" && Array.isArray(plan.steps);
   const failedJobs = new Set(current.filter((j) => j.outsideChecks).map((j) => j.shared));
   for (const job of failedJobs) {
     v.failed.push({ key: job, cls: "infrastructure", why: "shared job failed outside its named checks" });
@@ -211,6 +242,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (missed && trainUnstarted(missed)) { mine = [owner]; row.attempt = owner.run_attempt; row.hostedMiss = missed.id; row.job = owner.name; }
     }
     if (mine.length !== 1) {
+      const markers = ordinary && leg.ordinaryPlanStep ? plan.steps.filter((s) => s.name === leg.ordinaryPlanStep) : [];
+      if (!found.length && leg.report && !carried.some(match) &&
+          markers.length === 1 && markers[0].conclusion === "success" &&
+          v.legs.some((l) => l.key === "native" && l.deferred)) {
+        Object.assign(row, { report: true, deferred: true });
+        v.deferred.push(leg.key);
+        continue;
+      }
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
     }
@@ -279,6 +318,16 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (!admitted) v.failed.push({ key: leg.key, cls: "infrastructure", why: "passed on " + where(j) + ", not " + runner });
       continue;
     }
+    if (leg.key === "native-headless" && runnerOk(j, "owner-nongui")) {
+      if (headlessLoss(j)) {
+        v.failed.push({ key: leg.key, cls: "infrastructure", notRun: true, why: "owner runner lost before a result" });
+        continue;
+      }
+      if (j.conclusion === "cancelled" && j.steps?.some((s) => s.conclusion === "failure")) {
+        v.failed.push({ key: leg.key, cls: "product", why: "failed on " + where(j) + " before cancellation" });
+        continue;
+      }
+    }
     // A failure on a runner the policy does not accept (a hosted fallback refusing the leg) is not a product result.
     v.failed.push({ key: leg.key, cls: j.conclusion === "failure" && admitted ? "product" : "infrastructure", why: j.conclusion + " on " + where(j), ...(j.shared ? { shared: true, step: j.step } : {}) });
   }
@@ -297,7 +346,8 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   if (!v.reasons.length) {
     if (!v.failed.length) v.state = "pass";
-    else if (v.failed.every((f) => f.cls === "not-acquired")) v.state = "unverified";
+    else if (v.failed.every((f) => f.cls === "not-acquired") ||
+        (v.attempt === 1 && v.failed.length === 1 && v.failed[0].notRun)) v.state = "unverified";
   }
   // #2507: a pass with an owner leg that no Mac is known to have run is its own state. It never authorizes a build or moves green.
   if (v.state === "pass" && v.unproven.length) v.state = "deferred";

@@ -15,6 +15,7 @@ import { REFERENCE_FILE, assertApproved, readReference, recordTable, recordedHas
 import { classify, differences, fidelityVerdict, loadPlanned, validatePlanned } from '../fidelity/classify.mjs';
 import { PARTS, assertFullSize, dragArea, locate } from '../fidelity/harness.mjs';
 import { MEASURE } from '../fidelity/tokens-lib.mjs';
+import { renderHTML, renderMarkdown } from '../fidelity/report.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const table = () => JSON.parse(readFileSync(TABLE_FILE, 'utf8'));
@@ -205,6 +206,16 @@ const PLANNED = [
   { issue: 2607, section: 'frame', scenario: 's1', t: 40, crop: 'knob', maxRatio: 0.1 },
 ];
 const OPTIONS = { wanted: ['s1'], approved: 'abc'.repeat(21) + 'a' };
+
+test('#3076: both fidelity reports identify the prototype as evidence and give the review order', () => {
+  const report = reportOf({ scenarios: [] });
+  report.meta.frameTimes = [];
+  for (const render of [renderMarkdown, renderHTML]) {
+    const output = render(report);
+    assert.match(output, /Prototype evidence for pages without a state table/);
+    assert.match(output, /state table, approved pictures and params\.json in that order/);
+  }
+});
 
 test('#2640: planned and new differences are told apart, by exact values', () => {
   const all = classify(differences(reportOf()), validatePlanned(PLANNED));

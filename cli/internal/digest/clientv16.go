@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -287,6 +289,66 @@ func isoDay(raw json.RawMessage) bool {
 	}
 	_, err := time.Parse("2006-01-02", s)
 	return err == nil
+}
+
+// Keep the public feed and the typed model in sync when an optional snapshot is bad.
+func (d *Digest) readFormerScores(models map[string]*Model) {
+	raw := d.publication.FormerScores
+	if !present(raw) {
+		return
+	}
+	var scores map[string]json.RawMessage
+	if json.Unmarshal(raw, &scores) != nil || scores == nil {
+		d.Dropped = append(d.Dropped, "formerScores")
+		d.publication.FormerScores = nil
+		return
+	}
+	originalCount := len(scores)
+	for _, id := range slices.Sorted(maps.Keys(scores)) {
+		score := parseFormerScore(scores[id])
+		if models[id] == nil || score == nil {
+			delete(scores, id)
+			d.Dropped = append(d.Dropped, "formerScores["+id+"]")
+			continue
+		}
+		models[id].FormerScore = score
+	}
+	if len(scores) == originalCount {
+		return
+	}
+	if len(scores) == 0 {
+		d.publication.FormerScores = nil
+	} else {
+		d.publication.FormerScores, _ = json.Marshal(scores)
+	}
+}
+
+func parseFormerScore(raw json.RawMessage) *FormerScore {
+	o, ok := fields(raw, []string{"benchmarkVersion", "asOf", "efforts", "recommended"}, nil)
+	if !ok || !isoDay(o["asOf"]) {
+		return nil
+	}
+	var score FormerScore
+	var efforts []json.RawMessage
+	if json.Unmarshal(o["benchmarkVersion"], &score.BenchmarkVersion) != nil || score.BenchmarkVersion == "" ||
+		json.Unmarshal(o["asOf"], &score.AsOf) != nil || json.Unmarshal(o["recommended"], &score.Recommended) != nil ||
+		json.Unmarshal(o["efforts"], &efforts) != nil {
+		return nil
+	}
+	keys := make(map[string]bool, len(efforts))
+	for _, effort := range efforts {
+		var e FormerEffort
+		if _, ok := fields(effort, []string{"effort", "ability", "cost", "time"}, nil); !ok ||
+			json.Unmarshal(effort, &e) != nil || e.Effort == "" || keys[e.Effort] || e.Cost < 0 || e.Time < 0 {
+			return nil
+		}
+		score.Efforts = append(score.Efforts, e)
+		keys[e.Effort] = true
+	}
+	if !keys[score.Recommended] {
+		return nil
+	}
+	return &score
 }
 
 func validRates(o map[string]json.RawMessage) bool {

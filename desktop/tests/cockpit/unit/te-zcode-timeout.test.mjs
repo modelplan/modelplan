@@ -9,7 +9,7 @@ import {linkCompiledStudy} from '../compiled-study-link.mjs';
 // The fixture's last read and timeout fall on the same UTC day.
 process.env.TZ='UTC';
 linkCompiledStudy();
-const {quotaTimeline}=await import('../quota-display-fixture.mjs');
+const {quotaTimeline,failed}=await import('../quota-display-fixture.mjs');
 const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
 const {quotaRowsHTML,createQuotaPage,conclusions}=await import(compiled+'skins/te/pages/quota.js');
@@ -27,6 +27,7 @@ function scene(change=()=>{},name_=timedOut,count=1){
  const found=table.cases.find(entry=>entry.name===name_);
  assert.ok(found,'Go writes the verdict for this reading');
  const account={...structuredClone(found.account),quotaDisplay:structuredClone(found.display)};
+ if(account.lastFailure)account.lastFailure=failed('zai',account.lastFailure.code,account.lastFailure.at);
  change(account);
  const name={en:'ZCode',zh:'ZCode'};
  const data={projection:{rows:[{...found.row,name,surfaces:['dock'],accounts:[account]}]},subscriptions:[]};
@@ -53,14 +54,15 @@ function surfaces(seen,locale){
  };
 }
 
-// The All rows are narrow and take the short words (#2512); the header keeps the long ones.
+// Deck All starts with the header wording and keeps it in the title when the short dated line fits.
 test('#2592 after a timeout the digits turn old and the quota status says it cannot be read, in Deck All and the header',()=>{
  for(const [locale,long,short] of [['en',"Can't read · last read ","Can't read · "],['zh-CN','读不到 · 上次成功 ','读不到 · ']]){
   const seen=scene(),drawn=surfaces(seen,locale);
   for(const [surface,html] of Object.entries(drawn)){
-   const status=(surface==='single'?long:short)+clock(seen.observed);
+   const status=long+clock(seen.observed);
    assert.ok(html.includes(`>${status}</small>`),`${locale} ${surface}: ${status}`);
   }
+  assert.ok(drawn.deckAll.includes(`title="${long}${clock(seen.observed)}" data-compact="${short}${clock(seen.observed)}"`));
   assert.match(drawn.deckAll,/class="te-reading stale /,locale+' turns the digits old');
   assert.match(drawn.deckAll,/data-reading="zai#api_key_api:s"\s+data-remaining="60"/,locale+' keeps the numbers');
   assert.doesNotMatch(drawn.deckAll,/data-reading-value=/,locale+' draws no number as current');
@@ -77,8 +79,8 @@ test('#2592 an old reading with no failed read still says how old it is',()=>{
 });
 
 const said={
- en:{reason:"Can't reach the service",lastOk:'last ok ',greyed:'Greyed numbers are from then',retry:'Retry now',unread:'Nothing can be read now',calm:'No known changes'},
- 'zh-CN':{reason:'连不上服务',lastOk:'上次成功 ',greyed:'灰色数字是上次读到的',retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化'},
+ en:{reason:"Can't reach the service",step:'No action needed; it retries on its own',lastOk:'last ok ',greyed:'Greyed numbers are from then',retry:'Retry now',unread:'Nothing can be read now',calm:'No known changes'},
+ 'zh-CN':{reason:'连不上服务',step:'会自动重试，不用处理',lastOk:'上次成功 ',greyed:'灰色数字是上次读到的',retry:'现在重试',unread:'现在都读不到',calm:'没有已知变化'},
 };
 
 // The lower half of the Quota page: of one subscription when one is selected, else of All.
@@ -92,8 +94,8 @@ test('#2592 after a timeout the lower half of one subscription says why and offe
  for(const locale of ['en','zh-CN']){
   const seen=scene(),words=said[locale],selected=seen.rows[0];
   const html=lower(seen,locale,{selected});
-  // The owner's words (#2990): the cause, the last good read and the retry; the user need not act, so there is no "?".
-  assert.equal(html,`<h2>${words.reason}<small>${words.lastOk}${clock(seen.observed)}</small></h2><button type="button" data-primary data-act="retry">${words.retry}</button>`,locale);
+  // The cause, last good read, engine step and retry. The user need not act, so there is no "?".
+  assert.equal(html,`<h2>${words.reason}<small>${words.lastOk}${clock(seen.observed)}</small></h2><p>${words.step}</p><button type="button" data-primary data-act="retry">${words.retry}</button>`,locale);
   assert.ok(!html.includes(words.calm)&&!html.includes('data-role="quota-tape"'),locale+' draws no conclusion line or strip');
   const top=quotaRowsHTML(context(seen,locale),selected,seen.rows,now,true);
   for(const window of ['s','w'])assert.ok(top.includes(`data-reading="zai#api_key_api:${window}"`),locale+' keeps window '+window);
