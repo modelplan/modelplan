@@ -1,0 +1,1 @@
+Dates and daily figures in the macOS app no longer depend on the calendar system set on the Mac: with a Hebrew calendar the hover card no longer crashes, and with a Buddhist calendar today, 7 days and 30 days find their usage again. The hover card's spend line is now marked as an estimate (≈$), like the Usage page.
