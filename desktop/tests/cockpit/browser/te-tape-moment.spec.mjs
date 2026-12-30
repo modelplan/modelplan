@@ -164,6 +164,16 @@ for (const words of LOCALES) {
     await page.mouse.up();
   });
 
+  test(`inside a used-up month on the 30-day strip (${locale})`, async ({ page }) => {
+    const spent = [sub('codex', { windows: [win('month', { left: 0 })] })];
+    await open(page, scene(spent, { scope: 'codex', range: '30d' }), locale);
+    // Four days ahead of a month that resets in twelve; the strip is 30 days where the others are seven.
+    await choose(page, 96 * 168 / 720);
+    await expect(line(page).locator('[data-role=tape-state]')).toHaveAttribute('title',
+      locale === 'en' ? /^Month(ly)? used up, resets / : /^.*月已用完，.+ 恢复$/);
+    await expectWhole(page);
+  });
+
   test(`a paged title keeps the chosen time whole (${locale})`, async ({ page }) => {
     const six = ['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity'].map(id => sub(id));
     await open(page, scene(six), locale);

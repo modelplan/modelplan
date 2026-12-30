@@ -266,7 +266,8 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
 }
 
 /** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
-/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes. */
+/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes,
+ *  except at a chosen moment (`verb`, #4237). */
 export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false, verb = false): string {
   if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后${verb ? '恢复' : ''}` : `PAYG · ${verb ? 'resets ' : ''}in ${duration}`;
   const note = locale === 'zh-CN' ? '超额按量' : 'Overage';

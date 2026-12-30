@@ -908,7 +908,7 @@ extension G1SettingsJourneys {
             try await g1Wait("7-day range lever") { mount.lastFrame?.sliderPosition == 1 }
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2 && !!\(tape)")
             window.makeFirstResponder(web)
-            _ = try await web.evaluateJavaScript("\(tape).focus()")
+            _ = try await web.callAsyncJavaScript("\(tape).focus(); return true", arguments: [:], in: nil, contentWorld: .page)
             var pressed = 0
             for (name, hours, fact) in [("used", 18, english ? "used up, resets" : "已用完"),
                                         ("peak", 39, english ? "peak hours" : "高峰时段"),
