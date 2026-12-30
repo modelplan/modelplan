@@ -170,8 +170,9 @@ import ModelPlanWire
             if blocked { actions.removeAll { $0 != "paths" } }
             if checkForUpdates == nil { actions.removeAll { $0 == "update" } }
             let account = editor.context.subscriptions.first { $0.id == row.id }?.name.value(language)
-            let location = row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
-            let storage = row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
+            let addingHistory = self.pending?.id == row.id && self.pending?.action == "add-history"
+            let location = addingHistory ? nil : row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
+            let storage = !addingHistory && row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
             // A second route can still supply a reading while the saved key needs replacing.
             let refused = row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
             let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
@@ -441,7 +442,7 @@ import ModelPlanWire
                            isDeclared: declared, keyRefused: keyRefused, routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
                            savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
                            notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID),
-                           canAddHistory: !firstRun && controller.canMutate && !attached && !removed && !isDismissed &&
+                           canAddHistory: !firstRun && controller.canMutate && !mayRead && !removed && !isDismissed &&
                                tool?.canReadHistoryOnly == true && !controller.savedLoginFollowsTool(toolID))
             }
         }.enumerated().sorted {

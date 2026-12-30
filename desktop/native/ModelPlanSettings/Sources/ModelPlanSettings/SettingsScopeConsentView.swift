@@ -966,6 +966,10 @@ import ModelPlanWire
             guard let self else { return }
             if let item = self.management[tool], let window = self.window, let action = item.addAction {
                 item.perform(action, window)
+                if action == "add-history", self.management[tool]?.pending == true {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    self.rowsView?.scrollToRow(tool)
+                }
             } else if self.management[tool] == nil {
                 _ = self.controller.requestToolChoice(tool, on: true)
             }

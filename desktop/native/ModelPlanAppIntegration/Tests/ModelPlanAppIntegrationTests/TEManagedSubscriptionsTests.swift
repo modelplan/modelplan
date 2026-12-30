@@ -64,7 +64,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
     @MainActor static func manager(_ state: WireConsentState, error: EngineClientError? = nil,
                                     language: SettingsLanguage = .english, directory: URL? = nil,
                                     ready: @escaping @MainActor () -> Bool = { true },
-                                    checkError: EngineClientError? = nil, cleanupPending: Bool = false) async throws
+                                    checkError: EngineClientError? = nil, cleanupPending: Bool = false, dark: Bool? = nil) async throws
         -> (TEManagedSubscriptions, ScopeConsentEntry, SettingsJourneyClient) {
         _ = NSApplication.shared
         let root = directory ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -76,7 +76,10 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                                            source: state == .denied ? .denied : .fresh, tool: "codex", readRoute: .runtimeRpc)]
         }
         let editor = SettingsEditor(store: try SettingsStore(url: root.appendingPathComponent("preferences.json")), context: context)
-        try await editor.store.update { $0.language = language }
+        try await editor.store.update {
+            $0.language = language
+            if let dark { $0.te.appearance = dark ? .night : .day }
+        }
         await editor.reload()
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
@@ -108,7 +111,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
     }
 
-    @MainActor func testDetectedAddAsksForHistoryOnlyAndKeepsSignedOutToolBlocked() async throws {
+    private static func historyRows() throws -> WireRowsSnapshot {
         var snapshot = try Self.capture("WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
         let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
@@ -122,7 +125,8 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             row["consent"] = "implicit"
             row["surfaces"] = ["menu", "settings"]
             row["accounts"] = [[String: Any]]()
-            row["reason"] = ["code": reason, "text": ["en": reason, "zh": reason]]
+            let words = ReaderCause.words(reason, tool: tool).reason
+            row["reason"] = ["code": reason, "text": ["en": words.english, "zh": words.chinese]]
             row["expiresAt"] = "2099-01-01T00:00:00Z"
             row.removeValue(forKey: "stateAfterExpiry")
             row.removeValue(forKey: "nextStep")
@@ -130,22 +134,37 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
         projection["rows"] = [detected("opencodego", reason: "key_missing"), detected("kiro", reason: "not_signed_in")]
         snapshot["projection"] = projection
-        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
+    }
+
+    static func historyFacts(_ state: WireConsentState) throws -> WireConsentFacts {
+        let history = try WireConsentScope(scope: "opencodego.local_history", tool: "opencodego", route: .localLog,
+            detected: true, retired: false, state: state, defaultCheck: false, cleanupPending: false)
+        let key = try WireConsentScope(scope: "opencodego.account_usage.api_key", tool: "opencodego", route: .apiKeyApi,
+            detected: false, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        let login = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        return try .init(consentTextVersion: 17, scopes: [history, key, login])
+    }
+
+    @MainActor static func historyPage(_ language: SettingsLanguage, state: WireConsentState, dark: Bool = false)
+        async throws -> (SubscriptionPage, TEManagedSubscriptions, ScopeConsentEntry, SettingsJourneyClient) {
+        let (manager, entry, client) = try await Self.manager(.unset, language: language, dark: dark)
+        entry.readerKeys = AppServerReaderKeyBackend(client: client, store: EngineStore()) { _ in
+            XCTFail("Add must not ask for a key")
+            return false
+        }
+        entry.acceptedFacts(try historyFacts(state))
+        entry.controller.receiveAcceptedRows(try historyRows())
+        let page = try SubscriptionPage(manager, entry: entry)
+        page.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return (page, manager, entry, client)
+    }
+
+    @MainActor func testDetectedAddAsksForHistoryOnlyAndKeepsSignedOutToolBlocked() async throws {
         for language in SettingsLanguage.allCases {
-            let (manager, entry, client) = try await Self.manager(.unset, language: language)
-            entry.readerKeys = AppServerReaderKeyBackend(client: client, store: EngineStore()) { _ in
-                XCTFail("Add must not ask for a key")
-                return false
-            }
-            let history = try WireConsentScope(scope: "opencodego.local_history", tool: "opencodego", route: .localLog,
-                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
-            let key = try WireConsentScope(scope: "opencodego.account_usage.api_key", tool: "opencodego", route: .apiKeyApi,
-                detected: false, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
-            let login = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
-                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
-            entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: [history, key, login]))
-            entry.controller.receiveAcceptedRows(rows)
-            let page = try SubscriptionPage(manager, entry: entry)
+            let (page, manager, entry, client) = try await Self.historyPage(language, state: .unset)
+            let history = try XCTUnwrap(entry.controller.facts?.scopes.first { $0.scope == "opencodego.local_history" })
             defer { page.close() }
             try page.press("connect")
             XCTAssertFalse(try page.button("add.kiro").isEnabled)
@@ -174,6 +193,58 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertFalse(entry.controller.isReading(history.scope))
             let grants = await client.grantRequests
             XCTAssertTrue(grants.isEmpty)
+        }
+    }
+
+    @MainActor func testRefusedHistoryAddAsksAgainAndOnlyConfirmAllowsIt() async throws {
+        for language in SettingsLanguage.allCases {
+            let (page, _, entry, client) = try await Self.historyPage(language, state: .denied)
+            defer { page.close() }
+            let scope = "opencodego.local_history"
+            let english = language == .english
+            let missingKey = english ? "No OpenCode Go subscription key was found, so no OpenCode Go quota is shown."
+                                     : "没有找到 OpenCode Go 订阅密钥，因此不显示 OpenCode Go 额度。"
+            try page.press("connect")
+            XCTAssertTrue(try page.words("opencodego").contains(missingKey))
+            try page.press("add.opencodego")
+            guard case .confirmation(let prompt) = entry.controller.phase else { return XCTFail("Missing history consent") }
+            XCTAssertEqual(prompt.intent.allowIDs, [scope])
+            XCTAssertTrue(prompt.intent.denyIDs.isEmpty)
+            XCTAssertTrue(prompt.intent.keychainIDs.isEmpty)
+            let words = try page.words("opencodego")
+            let disclosure = english ? "Reads local session history on this Mac for Usage and the 7/30-day views"
+                                     : "读取本机的会话历史，用于用量页和 7/30 天视图"
+            let question = english ? "Confirm this change to reading permissions?" : "确认这次读取权限变更？"
+            let index = try XCTUnwrap(words.firstIndex(of: disclosure))
+            XCTAssertEqual(words.dropFirst(index + 1).first, question)
+            XCTAssertFalse(words.contains(english ? "The API key is kept in the macOS Keychain and used only for quota"
+                                                  : "密钥存在 macOS 钥匙串，只用来问额度"))
+            XCTAssertFalse(words.contains(english ? "The API key is kept in a restricted local file and used only for quota"
+                                                  : "密钥存于本机受限文件，只用来问额度"))
+            XCTAssertFalse(words.contains(english ? "See the native consent details for this tool’s reading locations"
+                                                  : "在原生授权说明里查看这家的读取位置"))
+            for action in ["confirm", "cancel"] {
+                let control = try page.button(action + ".opencodego")
+                XCTAssertTrue(control.visibleRect.contains(control.bounds))
+            }
+            XCTAssertFalse(entry.controller.isReading(scope))
+            try page.press("cancel.opencodego")
+            XCTAssertEqual(entry.controller.facts?.scopes.first { $0.scope == scope }?.state, .denied)
+            XCTAssertFalse(entry.controller.isReading(scope))
+            let before = await client.grantRequests
+            XCTAssertTrue(before.isEmpty)
+            try page.press("add.opencodego")
+            try page.press("confirm.opencodego")
+            try await page.wait { if case .waitingForFacts = entry.controller.phase { return true }; return false }
+            let grants = await client.grantRequests
+            XCTAssertEqual(grants.map(\.allow), [[scope]])
+            XCTAssertFalse(entry.controller.isReading(scope))
+            entry.acceptedFacts(try Self.historyFacts(.allowed))
+            XCTAssertTrue(entry.controller.isReading(scope))
+            let toggle = try XCTUnwrap(page.find("subscriptions.visible.opencodego") as? NSSwitch)
+            XCTAssertEqual(toggle.state, .on)
+            XCTAssertTrue(toggle.isEnabled)
+            XCTAssertTrue(try page.words("opencodego").contains(missingKey))
         }
     }
 

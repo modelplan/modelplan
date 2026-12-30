@@ -1,0 +1,34 @@
+{
+  "id": "4165-subscriptions-add-history",
+  "surfaces": [],
+  "filter": "DesignCapture4042/testSubscriptionsAddHistory",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4165.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEManagedSubscriptionsTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntrySettingsJourneyTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "subscriptions-add-history-closed-light-en.png",
+    "subscriptions-add-history-closed-light-zh-CN.png",
+    "subscriptions-add-history-closed-dark-en.png",
+    "subscriptions-add-history-closed-dark-zh-CN.png",
+    "subscriptions-add-history-confirm-light-en.png",
+    "subscriptions-add-history-confirm-light-zh-CN.png",
+    "subscriptions-add-history-confirm-dark-en.png",
+    "subscriptions-add-history-confirm-dark-zh-CN.png",
+    "subscriptions-add-history-added-light-en.png",
+    "subscriptions-add-history-added-light-zh-CN.png",
+    "subscriptions-add-history-added-dark-en.png",
+    "subscriptions-add-history-added-dark-zh-CN.png",
+    "subscriptions-add-history-stopped-light-en.png",
+    "subscriptions-add-history-stopped-light-zh-CN.png",
+    "subscriptions-add-history-stopped-dark-en.png",
+    "subscriptions-add-history-stopped-dark-zh-CN.png"
+  ],
+  "verifier": null
+}
