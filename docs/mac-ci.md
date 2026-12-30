@@ -933,7 +933,8 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    head failed, was stopped or still runs, such a later event builds nothing and its run is red.
    Captures that were tried are not made again by an event. To turn such a red run green, re-run that run once the run
    it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
-   when there is none). A re-run of a run that built, and a hand start, build again.
+   when there is none). A re-run of a run that built builds again. A hand start can reuse the same proof only if
+   requested during the earlier run and the body has had no edits since that run began.
 
    For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For each
    layer above the bottom of a native stack on `main`, `readStackMembership` must identify the live direct parent and Git

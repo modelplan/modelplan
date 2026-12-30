@@ -91,9 +91,11 @@ export async function pickLane({ number, runNumber, api = "https://api.github.co
   }
 }
 
-// The earlier build this start takes over, or null to build. A start by hand builds, and so does a re-run of a run that
-// built. A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
+// The earlier build this start takes over, or null to build. A re-run of a run that built builds again.
+// A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
 export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base, paths = []) {
+  if (event === "workflow_dispatch" && attempt === "1")
+    return dispatchReuse(gh, repo, number, sha, runId, captures, base, paths);
   if (event !== "pull_request") return null;
   const rerun = attempt !== "1";
   if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
@@ -122,6 +124,40 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   if (!isAncestor(".", parent.sha, sha))
     throw new Error(`PR #${number}: cannot prove this head contains current parent #${parent.number}; update the stack`);
   return parent.sha;
+}
+
+// Only the newest build can qualify. Ties at Actions' second precision are ambiguous.
+async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths) {
+  const file = MAC_PR_WORKFLOW.split("/").pop();
+  let run, job, jobs;
+  try {
+    const { workflow_runs } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
+    const runs = macPrRunsOf(workflow_runs, { number, head: sha, repo });
+    const current = runs.find(r => r.id === Number(runId));
+    if (current?.event !== "workflow_dispatch" || current.run_attempt !== 1) return null;
+    for (const candidate of runs) {
+      if (candidate === current) continue;
+      jobs = await gh.all(`/actions/runs/${candidate.id}/jobs?filter=all`, "jobs");
+      if (!jobs.length) return null;
+      job = macBuildJob(jobs);
+      if (job) { run = candidate; break; }
+    }
+    if (run?.status !== "completed" || run.run_attempt !== 1 || !macBuildMatchesBase(job, base)) return null;
+    if (job.conclusion === "success" && run.conclusion !== "success") return null;
+    if (!jobs.every(j => j.status === "completed" && j.run_attempt === 1)) return null;
+    const created = Date.parse(run.created_at), asked = Date.parse(current.created_at);
+    const ended = Math.max(...jobs.map(j => Date.parse(j.completed_at)));
+    if (!(created < asked && asked < ended)) return null;
+    const [owner, name] = repo.split("/");
+    const { repository } = await gh.graphql(`query ($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid lastEditedAt } }
+    }`, { owner, name, number });
+    const pr = repository?.pullRequest;
+    if (pr?.headRefOid !== sha || !(pr.lastEditedAt === null || Date.parse(pr.lastEditedAt) < created)) return null;
+  } catch { return null; }
+  // Judge exactly the evidence checked above. Keep doneBy's red result outside the API fallback.
+  const history = { get: async () => ({ workflow_runs: [run] }), all: async () => jobs };
+  return doneBy(history, repo, number, sha, runId, captures, base, false, paths);
 }
 
 // The earlier run of this workflow that already did this job for this pull request at this head, or null.
