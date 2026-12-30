@@ -100,7 +100,17 @@ extension CommunityCockpitEntryTests {
         XCTAssertNil(app.helpPanelForChecks)
         XCTAssertFalse(dock.helpMapHold)
         XCTAssertTrue(screen.visibleFrame.contains(window.frame))
+        _ = try await web.callAsyncJavaScript("""
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            return true
+            """, arguments: [:], in: nil, contentWorld: .page)
         let image = try await captureSingleWindow(window, scale: 1)
+        let stillOpen = try await web.evaluateJavaScript("!!document.querySelector('dialog.te-keyboard-help[open]')")
+        guard stillOpen as? Bool == true else {
+            throw NSError(domain: "HelpCapture", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The Deck’s \(title) dialog closed before or during the screenshot"
+            ])
+        }
         try DesignCapture3051.writePNG(image, to: file)
     }
 
