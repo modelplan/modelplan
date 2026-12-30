@@ -178,5 +178,6 @@ func failureFor(tool string, code Code, exit *KiroExit) Failure {
 	if exit != nil {
 		text, step = exit.reason(), exit.nextStep()
 	}
-	return Failure{Code: code, Class: Describe(code).Class, Text: &text, NextStep: &step}
+	outcome := Describe(code)
+	return Failure{Code: code, Class: outcome.Class, Action: stepAction(tool, outcome), Text: &text, NextStep: &step}
 }

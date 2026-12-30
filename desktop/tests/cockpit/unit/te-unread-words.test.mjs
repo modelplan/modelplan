@@ -39,9 +39,9 @@ function scene(...names){
  return {data,rows:quotaRows(data,now,true)};
 }
 const plain=html=>html.replaceAll('&#39;',"'").replaceAll('&amp;', '&');
-function page(seen,locale,{selected,glance=false}={}){
+function page(seen,locale,{selected,glance=false,teCanUpdate=false}={}){
  const local=value=>typeof value==='string'?value:value[locale==='zh-CN'?'zh':'en'];
- const c={model:{data:seen.data,now},appearance:{locale},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
+ const c={model:{data:seen.data,now},appearance:{locale,teCanUpdate},glance,rows:seen.rows,range:'7d',models:[],tapeOffset:0,showUsed:false,page:0,local,
   text:key=>teCopy[locale][key],shortTime:clock,since:minutes=>teCountdown(locale,minutes),gap:null,note:'',preview:null,holdingDial:false,modelID:'',
   scope:selected?selected.id:'all',engineBusy:false,detected:[],managedSubscriptions:true,root:{dataset:{reduceMotion:'true'}}};
  return {upper:plain(quotaRowsHTML(c,selected,seen.rows,now,true)),lower:plain(conclusions(c,selected,seen.rows,now,false))};
@@ -191,11 +191,11 @@ test('a retained account keeps its own class and uses only the matching recovery
  assert.doesNotMatch(lower,/data-act="retry"|Refresh later/);
  row.reason={code:'schema_changed',class:'nothing_to_do',text:{en:'Format changed',zh:'格式变了'}};
  row.nextStep={action:'update_cli',text:{en:'Update ModelPlan',zh:'更新 ModelPlan'}};
- Object.assign(failure,{code:'schema_changed',...causeWords('kiro','schema_changed')});
+ Object.assign(failure,{code:'schema_changed',action:'update_cli',...causeWords('kiro','schema_changed')});
  const [changed]=quotaRows(seen.data,now,true);
  assert.equal(changed.row.nextStep.action,'update_cli');
  const body=page({...seen,rows:[changed]},'en',{selected:changed}).lower;
- assert.match(body,/te-badge">\?/);
+ assert.doesNotMatch(body,/te-badge|te-muted/);
  assert.match(body,/data-act="subscriptions"/);
  assert.doesNotMatch(body,/data-act="retry"/);
 });
@@ -248,5 +248,59 @@ test('every cause the user must act on has its own words, never those of a lost 
   assert.match(lower,/te-badge">\?/,code);
   assert.doesNotMatch(lower,network[locale],code+' '+locale);
   if(own[code])assert.match(lower,own[code][locale],code+' '+locale);
+ }
+});
+
+test('#4196 account recovery is the same with and without a kept reading',()=>{
+ for(const [id,code,action] of [['kiro','schema_changed','update_cli'],['codex','parse_error','update_cli'],['codex','network','refresh'],['gemini','unsupported_client','none']]){
+  for(const kept of [false,true])for(const teCanUpdate of [false,true]){
+   const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+   row.id=id;
+   const cause=causeWords(id,code);
+   Object.assign(row.accounts[0].lastFailure,{code,...cause});
+   assert.equal(row.accounts[0].lastFailure.action,action);
+   row.reason=kept?{code:'stale_reading',class:'reading'}:{code,class:cause.class,text:cause.text};
+   row.nextStep={action:kept?'refresh':action,text:cause.nextStep};
+   const rows=quotaRows(seen.data,now,true);
+   const selected=kept?rows[0]:{...rows[0],failed:true,stale:false,windows:[],account:undefined};
+   const {lower}=page({...seen,rows},'en',{selected,teCanUpdate});
+   const expected=action==='none'?undefined:action==='refresh'?'retry':teCanUpdate?'update':'subscriptions';
+   if(kept){
+    assert.doesNotMatch(lower,/te-badge|te-muted|te-outline/);
+    assert.equal((lower.match(/<button/g)??[]).length,expected?1:0);
+   }
+   assert.equal(lower.match(/data-primary data-act="([^"]+)"/)?.[1],expected,code+' kept='+kept+' updater='+teCanUpdate);
+  }
+ }
+});
+
+test('#4196 a kept reading from an outdated tool offers one retry after the tool update',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.id='kiro';
+ row.reason={code:'stale_reading',class:'reading'};
+ const cause=causeWords(row.id,'option_rejected');
+ assert.equal(cause.action,'none');
+ Object.assign(row.accounts[0].lastFailure,{code:'option_rejected',...cause});
+ const rows=quotaRows(seen.data,now,true);
+ for(const locale of locales){
+  const {lower}=page({...seen,rows},locale,{selected:rows[0],teCanUpdate:true});
+  assert.ok(lower.includes(cause.nextStep[locale==='en'?'en':'zh']));
+  assert.doesNotMatch(lower,/te-badge|te-muted|te-outline/);
+  assert.equal((lower.match(/<button/g)??[]).length,1);
+  assert.ok(lower.includes('data-act="retry">'+teCopy[locale].retry+'</button>'));
+ }
+});
+
+test('#4196 an older failure uses only its matching row recovery',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.id='kiro';
+ const {class:kind,text,nextStep}=causeWords(row.id,'schema_changed');
+ row.accounts[0].lastFailure={code:'schema_changed',at:row.accounts[0].lastFailure.at,class:kind,text,nextStep};
+ row.nextStep={action:'update_cli',text:nextStep};
+ for(const [code,expected] of [['schema_changed','update'],['stale_reading','retry']]){
+  row.reason={code,class:kind,text};
+  const rows=quotaRows(seen.data,now,true);
+  const {lower}=page({...seen,rows},'en',{selected:rows[0],teCanUpdate:true});
+  assert.match(lower,new RegExp('data-primary data-act="'+expected+'"'));
  }
 });

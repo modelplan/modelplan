@@ -13,6 +13,14 @@ import ModelPlanShell
     func testLightChinese() async throws { try await capture(.chinese, dark: false) }
     func testDarkChinese() async throws { try await capture(.chinese, dark: true) }
 
+    func testFirstReading() async throws {
+        for dark in [false, true] {
+            for language in SettingsLanguage.allCases {
+                try await capture(language, dark: dark, firstReading: true)
+            }
+        }
+    }
+
     func testSubscriptionsAddEmpty() async throws {
         for dark in [false, true] {
             for language in [SettingsLanguage.english, .chinese] {
@@ -25,7 +33,8 @@ import ModelPlanShell
         [view] + view.subviews.flatMap { views($0) }
     }
 
-    @MainActor private func capture(_ language: SettingsLanguage, dark: Bool, emptyAdd: Bool = false) async throws {
+    @MainActor private func capture(_ language: SettingsLanguage, dark: Bool, emptyAdd: Bool = false,
+                                    firstReading: Bool = false) async throws {
         let out = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"])
         let app = NSApplication.shared
         let previous = app.appearance
@@ -61,6 +70,7 @@ import ModelPlanShell
             .init(id: paused, name: SettingsScopeConsentView.toolName(paused), plan: "Pro", source: .unavailable,
                   cause: .words("never_read", tool: paused, lastCause: "not_signed_in"), tool: paused),
         ]
+        if firstReading { context.subscriptions = [] }
         editor.update(context: context)
         // Use the ready test seam so the detected tool has a real, enabled Add action.
         let entry = ScopeConsentEntry(client: application.composition.client, ready: { true }, makeGrant: { intent in
@@ -72,7 +82,21 @@ import ModelPlanShell
         let scope = try XCTUnwrap(available.consentScopes.first { $0.hasSuffix(".runtime_usage") })
         let detected = try WireConsentScope(scope: scope, tool: available.id, route: .runtimeRpc,
             detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
-        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [detected]))
+        let waiting = SettingsConnectionTool.antigravity.rawValue
+        let allowed = try WireConsentScope(scope: waiting + ".runtime_usage", tool: waiting, route: .runtimeRpc,
+            detected: true, retired: false, state: .allowed, defaultCheck: true, cleanupPending: false)
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: firstReading ? [allowed] : [detected, allowed]))
+        // Supply the app's normal consent and row inputs. The manager decides which actions are available.
+        let cause = ReaderCause.words("runtime_missing", tool: waiting)
+        let hint = try XCTUnwrap(cause.nextStep)
+        let reason = try RowsReason(code: .runtimeMissing, class: cause.kind, text: .init(en: cause.reason.english, zh: cause.reason.chinese))
+        let name = SettingsScopeConsentView.toolName(waiting)
+        let row = try RowsRow(id: waiting, kind: .tool, order: 0, name: .init(en: name.english, zh: name.chinese),
+            surfaces: [.settings], consent: .allowed, state: .failed, reason: reason,
+            nextStep: .init(action: .none, text: .init(en: hint.english, zh: hint.chinese)), accounts: [])
+        entry.controller.receiveAcceptedRows(try WireRowsSnapshot(sequence: 1, projection: .init(
+            rowsVersion: WireProtocol.rowsVersion, rows: [row], rowsSummary: .init(state: .ok, reason: reason, text: reason.text))))
+        XCTAssertTrue(entry.controller.isToolReading(waiting))
         entry.controller.onRetryTool = { _ in }
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: editor, presence: presence, consentEntry: entry)
@@ -85,6 +109,15 @@ import ModelPlanShell
         for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
         @MainActor func button(_ id: String) throws -> NSButton {
             try XCTUnwrap(views(frame).first { $0.accessibilityIdentifier() == id } as? NSButton, id)
+        }
+        if firstReading {
+            try checkHint(frame, tool: waiting, hint: hint.value(language), open: false)
+            try save(frame, prefix: "subscriptions-first-reading-closed", language: language, dark: dark, out: out)
+            try button("subscriptions.details." + waiting).performClick(nil)
+            for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
+            try checkHint(frame, tool: waiting, hint: hint.value(language), open: true)
+            try save(frame, prefix: "subscriptions-first-reading-open", language: language, dark: dark, out: out)
+            return
         }
         try button("subscriptions.connect").performClick(nil)
         for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
@@ -121,7 +154,37 @@ import ModelPlanShell
                 }
             }
         }
+        try checkHint(frame, tool: waiting, hint: hint.value(language), open: false)
         try save(frame, prefix: "subscriptions", language: language, dark: dark, out: out)
+    }
+
+    private func checkHint(_ frame: TEWindowFrame, tool: String, hint: String, open: Bool) throws {
+        let controls = views(frame)
+        func control(_ part: String) throws -> NSView {
+            let id = "subscriptions." + part + "." + tool
+            return try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == id }, id)
+        }
+        let row = try control("row")
+        let name = try control("name")
+        let toggle = try XCTUnwrap(control("visible") as? NSSwitch)
+        let status = try XCTUnwrap(control("status") as? NSTextField)
+        XCTAssertEqual(toggle.state, .on)
+        XCTAssertEqual(status.stringValue, hint)
+        XCTAssertEqual(status.textColor, TEHostedLook(finish: frame.finish).color(.note))
+        XCTAssertEqual(controls.contains { $0.accessibilityIdentifier() == "subscriptions.management." + tool }, open)
+        for action in ["fix", "retry", "permissions", "update", "restore"] {
+            XCTAssertFalse(controls.contains { $0.accessibilityIdentifier() == "subscriptions." + action + "." + tool })
+        }
+        let bounds = status.convert(status.bounds, to: row)
+        let title = name.convert(name.bounds, to: row)
+        XCTAssertEqual(bounds.minX + status.alignmentRectInsets.left, title.minX + name.alignmentRectInsets.left, accuracy: 1)
+        XCTAssertFalse(bounds.intersects(title))
+        XCTAssertFalse(bounds.intersects(toggle.convert(toggle.bounds, to: row)))
+        XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(bounds))
+        let needed = try XCTUnwrap(status.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: bounds.width, height: 10_000))
+        XCTAssertLessThanOrEqual(needed.height, bounds.height + 1, hint)
+        let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
+        XCTAssertTrue(clip.bounds.contains(clip.convert(status.bounds, from: status)), hint)
     }
 
     @MainActor private func captureEmptyAdd(_ editor: SettingsEditor, entry: ScopeConsentEntry,

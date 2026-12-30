@@ -106,6 +106,10 @@ extension TEGlanceContent {
         var finish: @MainActor () -> TEGlanceFinish = { .silver }
         /// The mark's rect in the menu bar of `display` (nil: no drawn copy there).
         var anchor: @MainActor (TEEntryOrigin, CGRect?) -> CGRect? = { _, _ in nil }
+        /// The window to watch while the menu bar has yet to place the mark.
+        var unplacedMarkWindow: @MainActor () -> NSWindow? = { nil }
+        /// The display whose menu bar holds this rect of the mark (nil: none does).
+        var markDisplay: @MainActor (CGRect) -> CGRect? = { _ in nil }
         /// The usable area of `display` (nil display: the main one).
         var visibleFrame: @MainActor (CGRect?) -> CGRect? = { _ in nil }
         /// A press on the menu-bar mark is the mark's own click (routed as `markClick`), never a click-away.
@@ -159,6 +163,14 @@ extension TEGlanceContent {
     /// Where the content goes (above the plate, same bounds).
     let contentHost = NSView(frame: CGRect(origin: .zero, size: TEGlanceGeometry.size))
     private var generation = 0
+    /// One token per opening. The content and animation can change generation while the mark is still parked.
+    @MainActor private final class AnchorWatch {
+        var observers: [NSObjectProtocol] = []
+        deinit {
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        }
+    }
+    private var anchorWatch: AnchorWatch?
     private var monitors: [Any] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var drag: (start: CGPoint, dy: CGFloat, lifted: Bool)?
@@ -173,9 +185,12 @@ extension TEGlanceContent {
     var isVisible: Bool { phase == .opening || phase == .open }
 
     func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?) {
+        anchorWatch = nil
         self.offersDeck = offersDeck
-        let visible = environment.visibleFrame(display) ?? .zero
-        guard let place = TEGlanceGeometry.place(origin: origin, anchor: environment.anchor(origin, display), visible: visible) else { return }
+        let anchor = environment.anchor(origin, display)
+        let visible = visibleArea(display, holding: anchor) ?? .zero
+        guard let place = TEGlanceGeometry.place(origin: origin, anchor: anchor, visible: visible) else { return }
+        let waitingWindow = anchor == nil ? environment.unplacedMarkWindow() : nil
         let panel = self.panel ?? makePanel()
         body.finish = environment.finish()
         // A Glance closing at the same place reverses from where it is; anywhere else it starts at its new origin.
@@ -192,6 +207,7 @@ extension TEGlanceContent {
         placeShadow()
         if let page = content?.view, page.superview === contentHost { panel.makeFirstResponder(page) }
         startWatching()
+        if let waitingWindow { watchAnchor(in: waitingWindow, origin: origin, display: display) }
         guard let content, from == 0 else {
             content?.willShow(offersDeck: offersDeck, ready: {})
             animate(opening: true, from: from)
@@ -208,6 +224,43 @@ extension TEGlanceContent {
             MainActor.assumeIsolated { self?.grow(ticket) }
         }
     }
+    /// An entry that could not name its display takes the one the mark stands on.
+    private func visibleArea(_ display: CGRect?, holding anchor: CGRect?) -> CGRect? {
+        environment.visibleFrame(display ?? anchor.flatMap { environment.markDisplay($0) })
+    }
+    private func watchAnchor(in window: NSWindow, origin: TEEntryOrigin, display: CGRect?) {
+        let watch = AnchorWatch()
+        anchorWatch = watch
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+            watch.observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) {
+                [weak self, weak watch] _ in
+                MainActor.assumeIsolated {
+                    guard let watch else { return }
+                    self?.updateAnchor(watch, origin: origin, display: display)
+                }
+            })
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak watch] in
+            if let watch, self?.anchorWatch === watch { self?.anchorWatch = nil }
+        }
+        // The window may have moved between the first read and subscription.
+        updateAnchor(watch, origin: origin, display: display)
+    }
+
+    private func updateAnchor(_ watch: AnchorWatch, origin: TEEntryOrigin, display: CGRect?) {
+        guard anchorWatch === watch, let panel, drag == nil else { return }
+        let anchor = environment.anchor(origin, display)
+        guard anchor != nil || environment.unplacedMarkWindow() == nil else { return }
+        anchorWatch = nil
+        guard let anchor, let visible = visibleArea(display, holding: anchor),
+              let place = TEGlanceGeometry.place(origin: origin, anchor: anchor, visible: visible),
+              place != placement else { return }
+        placement = place
+        panel.setFrame(place.frame, display: false)
+        placeShadow()
+        (content as? TEGlanceNativeContent)?.refresh()
+    }
+
     /// The open that waits for the page's first draw (its generation ticket); nil once it grew or was replaced.
     private(set) var waitingForContent: Int?
     private func grow(_ ticket: Int) {
@@ -406,6 +459,7 @@ extension TEGlanceContent {
                 return false
             }
             drag = (point, 0, false)
+            anchorWatch = nil
             return false
         case .leftMouseDragged:
             guard var current = drag else { return false }
@@ -498,6 +552,7 @@ extension TEGlanceContent {
         observers.append((NotificationCenter.default, token))
     }
     private func stopWatching() {
+        anchorWatch = nil
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         monitors.removeAll()
         for (center, token) in observers { center.removeObserver(token) }

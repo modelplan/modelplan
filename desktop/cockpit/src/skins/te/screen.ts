@@ -147,14 +147,18 @@ export function refresh(c: TE, deliveredAt: number) {
   };
   const open = !firstRun && !focusedTool;
   const openPage = c.pages.list[c.screenPage];
-  // P2-44: without subscriptions Usage and Where have no columns to name, so they draw the Quota page's empty state.
-  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where');
+  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show", ADR 0002).
+  const hidden = !!pages.hidden(c.detected);
+  const ownLine = hidden || pages.connected();
+  const readersOff = readersOffMessage(c);
+  // P2-44: without subscriptions or local history Usage and Where have no columns to name, so they draw the Quota
+  // page's empty state.
+  const bare = !c.rows.length && (openPage.id === 'usage' || openPage.id === 'where') &&
+    (hidden || !!readersOff || !pages.historyOnly(c.rows));
   const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const pageId = pageView ? openPage.id : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
-  // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show"), not this state (ADR 0002).
-  const ownLine = !!pages.hidden(c.detected) || pages.connected();
-  const emptyQuota = !c.rows.length && !ownLine && !readersOffMessage(c) && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
+  const emptyQuota = !c.rows.length && !ownLine && !readersOff && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
     pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';

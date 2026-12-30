@@ -23,11 +23,12 @@ const causesPath = "../../../desktop/tests/shared/cause-words.json"
 // causeWord is one cause for one tool as the app gets it. The hover card draws the reason of a row without a reading and
 // lastFailure of one that keeps it, so both are held to the same words.
 type causeWord struct {
-	Tools    []string   `json:"tools"` // those that say the same
-	Code     rows.Code  `json:"code"`
-	Class    rows.Class `json:"class"`
-	Text     rows.Text  `json:"text"`
-	NextStep rows.Text  `json:"nextStep"`
+	Tools    []string    `json:"tools"` // those that say the same
+	Code     rows.Code   `json:"code"`
+	Class    rows.Class  `json:"class"`
+	Action   rows.Action `json:"action"`
+	Text     rows.Text   `json:"text"`
+	NextStep rows.Text   `json:"nextStep"`
 	// The row of a tool that was never read and is paused after this cause (#3001).
 	Paused rows.Text `json:"paused"`
 }
@@ -58,9 +59,9 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 			if last.Code != rows.CodeSavedKeyRefused && last.Code != rows.CodeKeySaveUnconfirmed && (paused.Code != rows.CodeNeverRead || paused.LastCause != last.Code) {
 				t.Errorf("%s: the paused row says %+v", where, paused)
 			}
-			word := causeWord{Code: last.Code, Class: last.Class, Text: *last.Text, NextStep: *last.NextStep, Paused: paused.Text}
+			word := causeWord{Code: last.Code, Class: last.Class, Action: last.Action, Text: *last.Text, NextStep: *last.NextStep, Paused: paused.Text}
 			same := slices.IndexFunc(words, func(w causeWord) bool {
-				return w.Code == word.Code && w.Class == word.Class && w.Text == word.Text && w.NextStep == word.NextStep && w.Paused == word.Paused
+				return w.Code == word.Code && w.Class == word.Class && w.Action == word.Action && w.Text == word.Text && w.NextStep == word.NextStep && w.Paused == word.Paused
 			})
 			if same < 0 {
 				same, words = len(words), append(words, word)
@@ -85,7 +86,7 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 			}
 			// One step in both languages: the widget's card says what the account and the row carry, with a kept reading and
 			// without one. The hover card draws those two (CauseWordsTests.swift).
-			if step := bare.Rows[0].NextStep; step == nil || step.Text != word.NextStep {
+			if step := bare.Rows[0].NextStep; step == nil || step.Text != word.NextStep || step.Action != word.Action {
 				t.Errorf("%s: the row's step %+v, its account's %+v", where, step, word.NextStep)
 			}
 			if word.Class == rows.ClassUserMustAct {
@@ -107,7 +108,7 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 			}
 		}
 	}
-	b, err := json.MarshalIndent(map[string]any{"comment": "#3313: class, sentence and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes", "causes": words}, "", " ")
+	b, err := json.MarshalIndent(map[string]any{"comment": "#3313: class, sentence, action and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes", "causes": words}, "", " ")
 	if err != nil {
 		t.Fatal(err)
 	}

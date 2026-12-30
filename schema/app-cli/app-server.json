@@ -4222,6 +4222,18 @@
     "Failure": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "enum": [
+            "open_settings_consent",
+            "open_settings_keychain",
+            "open_tool",
+            "install_runtime",
+            "refresh",
+            "update_cli",
+            "none"
+          ],
+          "type": "string"
+        },
         "at": {
           "format": "date-time",
           "type": "string"

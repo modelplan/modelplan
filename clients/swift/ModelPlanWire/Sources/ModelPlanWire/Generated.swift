@@ -1048,19 +1048,22 @@ public struct RowsFailure: Codable, Sendable {
     public let `at`: WireTimestamp
     public let `class`: RowsClass?
     public let `text`: RowsText?
+    public let `action`: RowsAction?
     public let `nextStep`: RowsText?
     private enum CodingKeys: String, CodingKey {
         case `code`
         case `at`
         case `class`
         case `text`
+        case `action`
         case `nextStep`
     }
-    public init(`code`: RowsCode, `at`: WireTimestamp, `class`: RowsClass? = nil, `text`: RowsText? = nil, `nextStep`: RowsText? = nil) throws {
+    public init(`code`: RowsCode, `at`: WireTimestamp, `class`: RowsClass? = nil, `text`: RowsText? = nil, `action`: RowsAction? = nil, `nextStep`: RowsText? = nil) throws {
         self.`code` = `code`
         self.`at` = `at`
         self.`class` = `class`
         self.`text` = `text`
+        self.`action` = `action`
         self.`nextStep` = `nextStep`
         try validate()
     }
@@ -1072,6 +1075,8 @@ public struct RowsFailure: Codable, Sendable {
         self.`class` = try? c.decodeIfPresent(RowsClass.self, forKey: .`class`)
         if c.contains(.`text`), try c.decodeNil(forKey: .`text`) { throw WireDecodeError.invalidIdentity }
         self.`text` = try? c.decodeIfPresent(RowsText.self, forKey: .`text`)
+        if c.contains(.`action`), try c.decodeNil(forKey: .`action`) { throw WireDecodeError.invalidIdentity }
+        self.`action` = try? c.decodeIfPresent(RowsAction.self, forKey: .`action`)
         if c.contains(.`nextStep`), try c.decodeNil(forKey: .`nextStep`) { throw WireDecodeError.invalidIdentity }
         self.`nextStep` = try? c.decodeIfPresent(RowsText.self, forKey: .`nextStep`)
         try validate()
@@ -1083,6 +1088,7 @@ public struct RowsFailure: Codable, Sendable {
         try c.encode(`at`, forKey: .`at`)
         try c.encodeIfPresent(`class`, forKey: .`class`)
         try c.encodeIfPresent(`text`, forKey: .`text`)
+        try c.encodeIfPresent(`action`, forKey: .`action`)
         try c.encodeIfPresent(`nextStep`, forKey: .`nextStep`)
     }
     private func validate() throws {

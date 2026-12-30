@@ -258,8 +258,10 @@ private actor FeedTimer {
         let changes = f.changes
         f.feed.configure(next)
         XCTAssertEqual(f.title, "page 1", "the last rows stay until the answer")
+        XCTAssertFalse(f.feed.display.countsUsed, "the old rows still count what is left")
         XCTAssertGreaterThan(f.changes, changes)
         try await until("the new preferences are answered") { f.title == "page 2" }
+        XCTAssertTrue(f.feed.display.countsUsed)
         let queries = await f.engine.queries
         let query = try XCTUnwrap(queries.last)
         XCTAssertEqual(query.order, ["b", "a"])

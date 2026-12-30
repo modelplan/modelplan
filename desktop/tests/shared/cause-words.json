@@ -21,6 +21,7 @@
    ],
    "code": "closed",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The quota could not be read; the reason is unknown",
     "zh": "读不到额度，原因未知"
@@ -55,6 +56,7 @@
    ],
    "code": "codex_custom_provider",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Codex uses another model provider, so there are no ChatGPT plan limits to read",
     "zh": "Codex 使用的是其他模型服务商，没有 ChatGPT 套餐额度可读"
@@ -88,6 +90,7 @@
    ],
    "code": "consent_denied",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "Reader consent is denied",
     "zh": "读取授权已拒绝"
@@ -121,6 +124,7 @@
    ],
    "code": "consent_required",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "Reader consent is needed",
     "zh": "需要读取授权"
@@ -155,6 +159,7 @@
    ],
    "code": "file_linked",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "No permission to read",
     "zh": "没有读取权限"
@@ -189,6 +194,7 @@
    ],
    "code": "file_missing",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The file to read is missing",
     "zh": "找不到要读的文件"
@@ -223,6 +229,7 @@
    ],
    "code": "file_unreadable",
    "class": "user_must_act",
+   "action": "refresh",
    "text": {
     "en": "No permission to read",
     "zh": "没有读取权限"
@@ -242,6 +249,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -276,6 +284,7 @@
    ],
    "code": "http_403",
    "class": "user_must_act",
+   "action": "refresh",
    "text": {
     "en": "No permission to read",
     "zh": "没有读取权限"
@@ -310,6 +319,7 @@
    ],
    "code": "http_429",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The provider is limiting requests",
     "zh": "服务商正在限制请求"
@@ -344,6 +354,7 @@
    ],
    "code": "http_5xx",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The provider is temporarily unavailable",
     "zh": "服务商暂时不可用"
@@ -378,6 +389,7 @@
    ],
    "code": "key_save_unconfirmed",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Key save not confirmed",
     "zh": "密钥保存未确认"
@@ -411,6 +423,7 @@
    ],
    "code": "keychain_canceled",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -444,6 +457,7 @@
    ],
    "code": "keychain_confirmation_needed",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -477,6 +491,7 @@
    ],
    "code": "keychain_denied",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -508,6 +523,7 @@
    ],
    "code": "keychain_not_found",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -542,6 +558,7 @@
    ],
    "code": "keychain_temporarily_unavailable",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The Keychain is temporarily unavailable; it will retry on its own",
     "zh": "钥匙串暂时不可用，稍后自动重试"
@@ -575,6 +592,7 @@
    ],
    "code": "keychain_unavailable",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -608,6 +626,7 @@
    ],
    "code": "keychain_unset",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -627,6 +646,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -661,6 +681,7 @@
    ],
    "code": "network",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "Can't reach the service",
     "zh": "连不上服务"
@@ -694,6 +715,7 @@
    ],
    "code": "key_missing",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "Add a key first",
     "zh": "需要先填密钥"
@@ -728,6 +750,7 @@
    ],
    "code": "no_usage_windows",
    "class": "nothing_to_do",
+   "action": "none",
    "text": {
     "en": "No usage windows were reported",
     "zh": "没有返回额度时段"
@@ -760,6 +783,7 @@
    ],
    "code": "no_plan",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "This account has no plan to read",
     "zh": "这个账号没有可读取的套餐"
@@ -794,6 +818,7 @@
    ],
    "code": "not_found",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "The tool command was not found",
     "zh": "找不到工具命令"
@@ -813,6 +838,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -846,6 +872,7 @@
    ],
    "code": "option_rejected",
    "class": "nothing_to_do",
+   "action": "none",
    "text": {
     "en": "This tool version is too old; update it",
     "zh": "这个工具版本太旧，请更新"
@@ -880,6 +907,7 @@
    ],
    "code": "other",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The reading could not be completed",
     "zh": "这次没读到"
@@ -914,6 +942,7 @@
    ],
    "code": "parse_error",
    "class": "nothing_to_do",
+   "action": "update_cli",
    "text": {
     "en": "The reader could not parse the response",
     "zh": "返回的数据读不懂"
@@ -948,6 +977,7 @@
    ],
    "code": "region_refused",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "This address is a third-party relay; its quota cannot be read",
     "zh": "这个地址是第三方转发服务，查不到额度"
@@ -982,6 +1012,7 @@
    ],
    "code": "rpc_error",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The tool background service returned an error",
     "zh": "工具后台服务返回错误"
@@ -1014,6 +1045,7 @@
    ],
    "code": "runtime_missing",
    "class": "nothing_to_do",
+   "action": "install_runtime",
    "text": {
     "en": "The tool runtime is missing",
     "zh": "缺少这个工具的运行环境"
@@ -1048,6 +1080,7 @@
    ],
    "code": "saved_key_refused",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Key no longer works",
     "zh": "密钥已失效"
@@ -1080,6 +1113,7 @@
    ],
    "code": "schema_changed",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The vendor changed its format",
     "zh": "这家的接口变了"
@@ -1114,6 +1148,7 @@
    ],
    "code": "team_unsupported",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Team and enterprise usage cannot be read from this tool",
     "zh": "团队版和企业版的用量无法从这个工具读取"
@@ -1148,6 +1183,7 @@
    ],
    "code": "timeout",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "Can't reach the service",
     "zh": "连不上服务"
@@ -1181,6 +1217,7 @@
    ],
    "code": "unsupported_client",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "The provider no longer serves this tool for this account; use its replacement",
     "zh": "服务商已停止为此账户提供这个工具，请改用替代工具"
@@ -1211,6 +1248,7 @@
    ],
    "code": "unsupported_login",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "This sign-in type is not supported",
     "zh": "还不支持这种登录方式"
@@ -1230,6 +1268,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1249,6 +1288,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1268,6 +1308,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1287,6 +1328,7 @@
    ],
    "code": "schema_changed",
    "class": "nothing_to_do",
+   "action": "refresh",
    "text": {
     "en": "The Codex CLI is too old; please update it",
     "zh": "Codex 命令行过旧，请更新"
@@ -1306,6 +1348,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1325,6 +1368,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1344,6 +1388,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1363,6 +1408,7 @@
    ],
    "code": "unsupported_login",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1382,6 +1428,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1401,6 +1448,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1420,6 +1468,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1439,6 +1488,7 @@
    ],
    "code": "unsupported_login",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1458,6 +1508,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1477,6 +1528,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1496,6 +1548,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1515,6 +1568,7 @@
    ],
    "code": "unsupported_client",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Google ended Gemini CLI for personal, AI Pro and Ultra accounts",
     "zh": "谷歌已停止个人账号和个人付费订阅使用 Gemini CLI"
@@ -1534,6 +1588,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1553,6 +1608,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1572,6 +1628,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1591,6 +1648,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1610,6 +1668,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1629,6 +1688,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1648,6 +1708,7 @@
    ],
    "code": "consent_denied",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "ZCode sign-in found; reading it was not allowed",
     "zh": "已找到 ZCode 登录，但未允许读取"
@@ -1667,6 +1728,7 @@
    ],
    "code": "consent_required",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "ZCode sign-in found; reading it needs your permission",
     "zh": "已找到 ZCode 登录，读取需要你的授权"
@@ -1686,6 +1748,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "GLM key rejected",
     "zh": "GLM 密钥被拒绝"
@@ -1705,6 +1768,7 @@
    ],
    "code": "keychain_canceled",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -1724,6 +1788,7 @@
    ],
    "code": "keychain_confirmation_needed",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -1743,6 +1808,7 @@
    ],
    "code": "keychain_denied",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -1764,6 +1830,7 @@
    ],
    "code": "keychain_not_found",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -1783,6 +1850,7 @@
    ],
    "code": "keychain_unavailable",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -1802,6 +1870,7 @@
    ],
    "code": "keychain_unset",
    "class": "user_must_act",
+   "action": "open_settings_keychain",
    "text": {
     "en": "Keychain access needed",
     "zh": "需要钥匙串访问权限"
@@ -1821,6 +1890,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1840,6 +1910,7 @@
    ],
    "code": "key_missing",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "No GLM key found on this Mac",
     "zh": "本机没有找到 GLM 密钥"
@@ -1859,6 +1930,7 @@
    ],
    "code": "no_plan",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "This key has no GLM Coding Plan",
     "zh": "这个密钥没有开通 GLM 编程套餐"
@@ -1878,6 +1950,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1897,6 +1970,7 @@
    ],
    "code": "unsupported_login",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "Can't read the ZCode sign-in automatically",
     "zh": "无法自动读取 ZCode 登录"
@@ -1916,6 +1990,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1935,6 +2010,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1954,6 +2030,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -1973,6 +2050,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -1992,6 +2070,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2011,6 +2090,7 @@
    ],
    "code": "no_plan",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "This key has no OpenCode Go subscription",
     "zh": "这个密钥没有开通 OpenCode Go 套餐"
@@ -2030,6 +2110,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -2049,6 +2130,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2068,6 +2150,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2087,6 +2170,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -2106,6 +2190,7 @@
    ],
    "code": "option_rejected",
    "class": "nothing_to_do",
+   "action": "none",
    "text": {
     "en": "This kiro-cli is too old",
     "zh": "Kiro 命令行工具版本太旧"
@@ -2125,6 +2210,7 @@
    ],
    "code": "runtime_missing",
    "class": "nothing_to_do",
+   "action": "install_runtime",
    "text": {
     "en": "kiro-cli was not found or could not start",
     "zh": "没有找到 Kiro 命令行工具，或它无法启动"
@@ -2144,6 +2230,7 @@
    ],
    "code": "schema_changed",
    "class": "nothing_to_do",
+   "action": "update_cli",
    "text": {
     "en": "The returned format changed",
     "zh": "返回格式变了"
@@ -2163,6 +2250,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2182,6 +2270,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2201,6 +2290,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -2220,6 +2310,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2239,6 +2330,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2258,6 +2350,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -2277,6 +2370,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2296,6 +2390,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2315,6 +2410,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -2334,6 +2430,7 @@
    ],
    "code": "runtime_missing",
    "class": "nothing_to_do",
+   "action": "none",
    "text": {
     "en": "Antigravity is not open",
     "zh": "Antigravity 没有打开"
@@ -2353,6 +2450,7 @@
    ],
    "code": "unsupported_login",
    "class": "not_applicable",
+   "action": "open_settings_consent",
    "text": {
     "en": "Antigravity's local service could not be verified",
     "zh": "无法确认 Antigravity 的本地服务"
@@ -2372,6 +2470,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2391,6 +2490,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2410,6 +2510,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -2429,6 +2530,7 @@
    ],
    "code": "http_401",
    "class": "user_must_act",
+   "action": "open_settings_consent",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2448,6 +2550,7 @@
    ],
    "code": "login_expired",
    "class": "user_must_act",
+   "action": "open_tool",
    "text": {
     "en": "Sign-in expired",
     "zh": "登录过期"
@@ -2467,6 +2570,7 @@
    ],
    "code": "not_signed_in",
    "class": "not_applicable",
+   "action": "none",
    "text": {
     "en": "Not signed in",
     "zh": "未登录"
@@ -2481,5 +2585,5 @@
    }
   }
  ],
- "comment": "#3313: class, sentence and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes"
+ "comment": "#3313: class, sentence, action and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes"
 }

@@ -8,11 +8,11 @@ import ModelPlanWire
 @MainActor final class TEGlanceNativeContent: TEGlanceContent {
     struct Environment {
         /// The rows as they may be shown now (`TEEngineSurfaces.display`).
-        var surface: @MainActor () -> WireSurface
+        var display: @MainActor () -> (surface: WireSurface, countsUsed: Bool)
         /// The usable area of the display the Glance stands on; nil once it is closed.
         var want: @MainActor (CGRect?) -> Void
         /// The unread alerts. The names are those of the rows, by subscription.
-        var alerts: @MainActor (_ names: [String: String], _ now: Date, _ chinese: Bool) -> TEGlanceAlerts
+        var alerts: @MainActor (_ names: [String: String], _ now: Date, _ chinese: Bool, _ countsUsed: Bool) -> TEGlanceAlerts
         /// Marks as read: the ids of unread records, and an app update.
         var acknowledge: @MainActor ([String], UUID?) -> Void
         var chinese: @MainActor () -> Bool
@@ -96,19 +96,20 @@ import ModelPlanWire
     }
 
     @discardableResult private func redraw() -> WireSurface {
-        let surface = environment.surface()
+        let display = environment.display()
+        let surface = display.surface
         guard shown else { return surface }
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
         for row in surface.rows where !row.memberId.isEmpty { names[row.memberId] = chinese ? row.name.zh : row.name.en }
-        var alerts = environment.alerts(names, now, chinese)
+        var alerts = environment.alerts(names, now, chinese, display.countsUsed)
         if let opened {
             alerts.hasNewerAlerts = !Set(alerts.ids).isSubset(of: opened.ids)
                 || (alerts.update != nil && alerts.update != opened.update)
         }
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
-                                unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
+                                countsUsed: display.countsUsed, unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
         interaction.show(next.elements.compactMap { element in
             element.action.map { TEGlanceInteraction.Control(target: element.target, action: $0) }
         })
@@ -180,7 +181,7 @@ import ModelPlanWire
                 opened = nil
                 environment.acknowledge(read.ids, read.update)
             } else {
-                let unread = environment.alerts([:], environment.now(), environment.chinese())
+                let unread = environment.alerts([:], environment.now(), environment.chinese(), environment.display().countsUsed)
                 opened = (unread.ids, unread.update)
             }
             redraw()
