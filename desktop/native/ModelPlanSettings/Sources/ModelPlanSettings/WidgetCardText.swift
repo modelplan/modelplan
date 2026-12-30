@@ -7,6 +7,7 @@ import ModelPlanDock
 public enum WidgetCardText {
     /// C23 (D474): 今天 everywhere, never 今日.
     public static let today = SettingsText("Today", "今天")
+    public static let lastKnownReading = SettingsText("Last known reading", "上次读数")
     /// DOCK-3.8-51: "1 running" / "1 个在跑".
     public static func running(_ count: Int) -> SettingsText {
         SettingsText("\(count) running", "\(count) 个运行中")

@@ -17,5 +17,5 @@
     "settings-reader-key-refused-black-en-US.png",
     "settings-reader-key-refused-black-zh-CN.png"
   ],
-  "verifier": null
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify3812.py"
 }

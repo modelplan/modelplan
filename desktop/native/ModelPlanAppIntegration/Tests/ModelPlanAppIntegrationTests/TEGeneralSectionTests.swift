@@ -659,10 +659,10 @@ import ModelPlanWire
                                             cause: .words("closed", tool: "cursor"), tool: "cursor")
         for reader in [paused, unpaused] {
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 原因未知")
-            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Unknown reason")
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Unknown cause")
         }
         XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: false)), "原因未知")
-        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: true)), "Unknown reason")
+        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: true)), "Unknown cause")
     }
 
     /// Every word the reader table can draw fits its own column in both languages, so no cell is cut with "…".
@@ -741,13 +741,19 @@ import ModelPlanWire
         func labels(_ view: NSView) -> [String] {
             [view.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap { labels($0) }
         }
-        for (language, summary) in [(SettingsLanguage.chinese, "一台看得见额度、转得动档位的小仪器"),
-                                    (.english, "A small instrument for seeing quota and comparing tiers")] {
+        for (language, summary) in [(SettingsLanguage.chinese, "不被额度卡住，也不让额度白白过期。"),
+                                    (.english, "Don't run out mid-task. Don't let quota go to waste.")] {
             try await speak(editor, language)
             let section = TEAboutSection(editor: editor, finish: .silver)
             section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
             section.page.layoutSubtreeIfNeeded()
             XCTAssertTrue(labels(section.page).contains { $0.hasSuffix(summary) }, "\(labels(section.page))")
+            // The line truncates at its tail, so the whole sentence must fit the width it is laid out in.
+            func fields(_ view: NSView) -> [NSTextField] {
+                [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap { fields($0) }
+            }
+            let line = try XCTUnwrap(fields(section.page).first { $0.stringValue == summary }, summary)
+            XCTAssertLessThanOrEqual(line.intrinsicContentSize.width, line.alignmentRect(forFrame: line.frame).width, summary)
         }
     }
 

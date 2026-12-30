@@ -46,7 +46,7 @@ struct StatusNoticePresentation {
     /// D695: the one TE entry state machine. The mark's click and menu, the widget's tiles and top key and the Deck and
     /// Glance keys all go through it, so a press made while a surface still animates sees where it is going.
     private(set) lazy var teEntry: TEEntryCoordinator = makeTEEntry()
-    let placeCue = TEPlaceCue()
+    var heldDeckArrival: TEDeckArrival?
     var deckLanding: ((CGPoint, CGRect?) -> CockpitDeckPlacement.Result?)?
     var setDeckArrival: ((TEDeckArrival?) -> Void)?
     /// The Glance surface (TE phase 3, part 2). Until one is attached the mark's left click is consumed and Open Glance
@@ -74,7 +74,7 @@ struct StatusNoticePresentation {
         content.route = { [weak glance] entry in glance?.environment.route(entry) }
         (content as? TEGlanceNativeContent)?.panelPress = { [weak self] down in
             guard let self else { return }
-            self.placeCue.press(down ? self.arrival(at: nil) : nil)
+            self.heldDeckArrival = down ? self.arrival(at: nil) : nil
         }
         content.enabled = true
         glance.content = content
@@ -297,7 +297,7 @@ struct StatusNoticePresentation {
     #endif
     private let makeSettingsSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
     private let makeConsole: (@MainActor (EngineDockMenuComposition) -> any EngineRowsConsoleSurface)?
-    private var console: (any EngineRowsConsoleSurface)?
+    private(set) var console: (any EngineRowsConsoleSurface)?
     private var firstRunFlow: CommunityConnectionFlow?
     /// #2976: setup is "active" from launch until the first-run page has been shown once. Normally that is the same moment;
     /// while the consent gate does not pass, no page is shown, the engine does not start, the menu bar icon says "setting
@@ -608,10 +608,10 @@ struct StatusNoticePresentation {
             let point = NSEvent.mouseLocation
             self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
         }
-        composition.dock.teCardAllowed = { [weak self] id in self?.teEntry.opensCard(id) ?? false }
+        wireTEHoverCard()
         composition.dock.teWidgetPlacePress = { [weak self] point in
             guard let self else { return }
-            self.placeCue.press(point.flatMap { self.arrival(at: $0) })
+            self.heldDeckArrival = point.flatMap { self.arrival(at: $0) }
         }
         composition.dock.teWidgetEntryRequested = { [weak self] id, point in
             self?.teWidgetEntry(subscriptionID: id, at: point) ?? false
@@ -1494,7 +1494,7 @@ struct StatusNoticePresentation {
         await coordinator.stop()
     }
     private func withdrawForLifecycle() {
-        placeCue.cancel()
+        heldDeckArrival = nil
         setDeckArrival?(nil)
         guard !terminating else { return }
         if !dockPresentationGateOpen { launchOpen = nil }
@@ -2061,7 +2061,7 @@ struct StatusNoticePresentation {
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = placePerformers()
         performers.closeDeck = { [weak self] in
-            self?.placeCue.cancel()
+            self?.heldDeckArrival = nil
             self?.setDeckArrival?(nil)
             self?.console?.requestClose()
             self?.refreshStatusTooltip()
@@ -2069,9 +2069,6 @@ struct StatusNoticePresentation {
         return TEEntryCoordinator(glanceAvailable: teGlance != nil, performers: performers,
                                   doubleClickMs: { 300 }, deckFacts: { [weak self] in
             guard let self else { return .closed }
-            if self.placeCue.waiting {
-                return .init(showing: true, visibleToUser: false, display: nil, content: self.placeCue.pendingScope ?? .all)
-            }
             guard let console = self.console, console.isShowing else { return .closed }
             // An open asked for while the closed page is still being cleared: the Deck is on its way, not covered.
             let reopening = self.currentCockpitPage?()?.isClearingAfterClose == true && !console.isClosing

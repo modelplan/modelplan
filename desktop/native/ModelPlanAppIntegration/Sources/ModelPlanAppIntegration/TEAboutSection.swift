@@ -62,7 +62,7 @@ import ModelPlanTEShell
             version += t("（" + build + "）", " (" + build + ")")
         }
         let identity = TEWindowIdentity(version: version,
-            summary: t("一台看得见额度、转得动档位的小仪器", "A small instrument for seeing quota and comparing tiers"), finish: finish)
+            summary: t("不被额度卡住，也不让额度白白过期。", "Don't run out mid-task. Don't let quota go to waste."), finish: finish)
         let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
         let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
         let cli = TEWindowValueText(c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language), finish: finish)

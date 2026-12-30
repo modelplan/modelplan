@@ -1128,6 +1128,33 @@ test("#2552: a rerun of the failed walkthrough job is judged with the jobs that 
   }
 });
 
+test("#4229: build-check keeps five walks and geometry across an expired-parts retry and admits old runs", async () => {
+  const ra = run(A);
+  const { walkthrough } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8")).doc.jobs;
+  const legs = walkthrough.strategy.matrix.include.map(m => `walkthrough (${m.leg})`);
+  const check = (walk, records) => buildCheck({
+    gh: fakeGitHub({ trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), [walk.id]: records }, green: A, runsById: { [walk.id]: walk } }),
+    git: lineGit([B, A, G0]), sha: A, walkthroughRun: String(walk.id),
+  });
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const walk = { ...walkOf(A), event, head_sha: event === "schedule" ? A : B, run_attempt: 1 };
+    const record = name => ({ ...walkJobs(walk)[2], name, run_attempt: 1 });
+    const old = [record("resolve"), record("notch-geometry"), ...legs.map(record)];
+    assert.equal((await check(walk, old)).ok, true, "completed pre-change run");
+    const first = [...old, record("package")];
+    const failed = first.find(j => j.name === "walkthrough (synthetic)");
+    failed.conclusion = "failure";
+    const retry = { ...walk, run_attempt: 2 };
+    assert.equal((await check(retry, first)).ok, false);
+    // The expired package is gone. Only the failed leg rebuilds locally on the second attempt.
+    const second = { ...failed, id: nextId++, run_attempt: 2, conclusion: "success" };
+    const accepted = await check(retry, [...first, second]);
+    assert.deepEqual(accepted.problems, []);
+    assert.equal(accepted.walkthrough.attempt, 2);
+    assert.equal((await check({ ...retry, conclusion: "failure" }, [...first, second])).ok, false);
+  }
+});
+
 test("#2818: a walkthrough rerun after its jobs were read withholds the build", async () => {
   const ra = run(A), first = { ...walkOf(A), run_attempt: 1 };
   const check = async (later) => {

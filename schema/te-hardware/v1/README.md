@@ -4,6 +4,8 @@ The host sends `HardwareInput` with a tagged `event`. The page sends `HardwareFr
 
 `pointerGen` identifies a pointer sequence. Knob updates carry the final tier selected by the native controls, along with their source when applicable. The slider reports a detent crossing or a committed selection. Only the committed selection asks the page to change range. Hardware lamp state describes the requested color, with a separate breathing flag. Animation stays local to the renderer.
 
+For the orange `key-page-models-lamp`, the 3D page requests steady light on both bars with `breathing: false`. The flat page omits `breathing` and leaves the lower bar's entry animation to the renderer. This applies whether or not a model is selected.
+
 `legends` and `recommendedTier` carry what the page prints on the machine: the words, brands and tiers of the keys, the range labels and the star on the knob's scale. The page decides them; the renderer only prints them. Both are optional, and a frame without `legends` says nothing about the print.
 
 An optional `fallbackTier` supplies the published resting detent and the starting point for knob input when current and recommended tiers are both absent. It lights no current-tier lamp and prints no recommendation star.
