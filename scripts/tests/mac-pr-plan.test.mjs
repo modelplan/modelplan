@@ -232,6 +232,7 @@ test("#3393: only the upper layer's changes decide whether the plan asks for a M
   assert.match(docs.output, /^mac=false$/m);
   const native = await runPlan(options);
   assert.match(native.output, /^mac=true$/m);
+  assert.match(native.output, /^p0=true$/m, "a branch with the old workflow waits in no lane");
 });
 
 test("#4220: ready_for_review keeps the green build", async () => {
