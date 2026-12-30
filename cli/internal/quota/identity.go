@@ -400,16 +400,43 @@ func (b codexBinding) retainsEvidence() bool {
 		(b.code == "schema_changed" || transientFailure(b.code))
 }
 
+// codexRenewalGap (#4238) is the longest time between two good readings that a rewritten sign-in
+// file may lie in without ending the verified period: one missed five-minute reading.
+const codexRenewalGap = 2 * AccountEvery
+
+// acrossRenewal is the evidence that can outlive a rewrite of Codex's sign-in file, as in a token
+// renewal: verified at most codexRenewalGap ago, under a file that was present then and at the last
+// attempt. It passes every check of current against its own generation. Only updateSessionBinding
+// may use it, which compares the account of the next good reading; every other reader goes through
+// current and has no account until then.
+//
+// Accepted: the file is not opened and nothing is inferred from use, so a change from account A to
+// B and back to A that no account reading saw within the gap looks like a renewal. The same holds
+// for a sign-out or an API key that no account reading saw. A reading that saw one leaves no
+// evidence, which ends the period at once.
+func (b codexBinding) acrossRenewal(admission consent.Admission, now time.Time) codexSessionEvidence {
+	if !b.fileSeen || !b.evidence.FileSeen || now.Sub(b.evidence.Observed) > codexRenewalGap {
+		return codexSessionEvidence{}
+	}
+	b.generation = b.evidence.Generation
+	return b.current(admission, b.generation, now)
+}
+
 func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission consent.Admission, now time.Time) {
 	if IdentityOff() || s.Withheld || s.bindingConflict {
 		return
 	}
 	prior := previous.binding().current(admission, s.LoginGeneration, now)
 	attempt := s.binding()
+	renewed := false
+	if prior.Ref == "" && attempt.fileSeen {
+		prior = previous.binding().acrossRenewal(admission, now)
+		renewed = prior.Ref != ""
+	}
 	if s.Status == "ok" {
 		if s.SubscriptionRef != "" {
 			since := s.ObservedAt
-			if prior.Ref == s.SubscriptionRef && prior.Generation == s.LoginGeneration &&
+			if prior.Ref == s.SubscriptionRef && (renewed || prior.Generation == s.LoginGeneration) &&
 				attempt.current(admission, s.LoginGeneration, now).Ref != "" {
 				since = prior.Since
 			}
@@ -417,8 +444,13 @@ func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission cons
 		}
 		return
 	}
+	// The evidence keeps its own time and generation: a failed attempt verifies nothing.
 	attempt.evidence = prior
-	if attempt.current(admission, s.LoginGeneration, now).Ref != "" {
+	kept := attempt.current(admission, s.LoginGeneration, now)
+	if renewed {
+		kept = attempt.acrossRenewal(admission, now)
+	}
+	if kept.Ref != "" {
 		s.FailedReadBinding = &prior
 	}
 }
