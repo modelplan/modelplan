@@ -136,6 +136,21 @@ func q2Cases() []q2Case {
 			func(d QuotaDisplay) bool {
 				return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true, PlanWindowID: "w"} && d.TightestWindowID == "m" && d.LimitingWindowID == "s"
 			}},
+		{"a scoped window names no plan column that has no value", func(r *Row, a *Account) { scoped(20)(r, a); a.Windows[1].RemainingPercent = nil },
+			func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true} }},
+		{"a scoped window names the week before a tighter month", func(r *Row, a *Account) {
+			scoped(20)(r, a)
+			a.Windows = append(a.Windows, q2Window("month", RoleMonthly, 2_592_000, 40, 20*24*time.Hour))
+		}, func(d QuotaDisplay) bool {
+			return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true, PlanWindowID: "w"}
+		}},
+		{"a scoped window names the month where the week has no value", func(r *Row, a *Account) {
+			scoped(20)(r, a)
+			a.Windows[1].RemainingPercent = nil
+			a.Windows = append(a.Windows, q2Window("month", RoleMonthly, 2_592_000, 40, 20*24*time.Hour))
+		}, func(d QuotaDisplay) bool {
+			return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true, PlanWindowID: "month"}
+		}},
 		{"a scoped window that only ties does not", scoped(70), func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{WindowID: "w"} }},
 		{"a group without a plan-wide window stays empty", func(r *Row, a *Account) { scoped(20)(r, a); a.Windows = slices.Delete(a.Windows, 1, 2) },
 			func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{} }},

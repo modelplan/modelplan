@@ -482,8 +482,10 @@ public enum EngineDeadlineFacts {
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
                let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
+                // The engine's card marks a kept balance. A new snapshot stands without its card until the engine has answered.
+                let held = card.map { text($0.heldNote) } ?? lastKnownNote(member, now: context.now)
                 func reserveDetail(_ detail: String = "") -> String {
-                    [detail, card.map { text($0.heldNote) } ?? ""]
+                    [detail, held]
                         .filter { !$0.isEmpty }.joined(separator: " · ")
                 }
                 switch credits.unit {
@@ -797,6 +799,14 @@ public enum EngineDeadlineFacts {
         }
     }
 
+    /// The mark of a reading that was kept, or whose row or account passed its own end; empty for a current one.
+    private func lastKnownNote(_ member: EngineAccountMember, now: Date) -> String {
+        guard member.account.valueState == .retained || member.row.state != .fresh ||
+            (date(member.row.expiresAt).map { now >= $0 } ?? false) ||
+            (date(member.account.freshUntil).map { now >= $0 } ?? false) else { return "" }
+        return WidgetCardText.lastKnownReading.value(english ? .english : .chinese)
+    }
+
     private func resetCountRow(_ member: EngineAccountMember, now: Date) -> (row: DockCardRow, expiry: Date?)? {
         let row = member.row, account = member.account
         guard row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired,
@@ -807,12 +817,9 @@ public enum EngineDeadlineFacts {
         var details: [String] = []
         if facts.state == .partial { details.append(english ? "Reported subset" : "只含已给出的部分") }
         if facts.truncated { details.append(english ? "Details truncated" : "明细没有列全") }
-        if account.valueState == .retained || row.state != .fresh ||
-            (date(row.expiresAt).map { now >= $0 } ?? false) ||
-            (date(account.freshUntil).map { now >= $0 } ?? false) {
-            details.append(WidgetCardText.lastKnownReading.value(english ? .english : .chinese))
-        }
-        return (.init(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备", value: title, detail: details.joined(separator: " · ")),
+        details.append(lastKnownNote(member, now: now))
+        return (.init(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备", value: title,
+                      detail: details.filter { !$0.isEmpty }.joined(separator: " · ")),
                 date(facts.earliestExpiresAt))
     }
 

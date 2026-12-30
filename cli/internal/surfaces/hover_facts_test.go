@@ -180,3 +180,144 @@ func TestCountOnAPreviewAndWithoutAReset(t *testing.T) {
 		t.Errorf("kept count without a reset %+v", kept.Windows)
 	}
 }
+
+// #3278: what the native card said of a kept, failed or unfinished reading, and of the money of a pay-as-you-go account,
+// now comes finished from the engine. Each row is a fact of that card.
+func TestTheHoverCardKeepsTheFactsOfTheNativeCard(t *testing.T) {
+	models := []rows.WindowInput{model("Flash", 80), model("Pro", 20)}
+	none := rows.Text{}
+	ref := "0000000000000001"
+	paid := func(today, week float64) func(*Input) {
+		return func(q *Input) {
+			q.SpentToday, q.SpentSevenDays = map[string]float64{ref: today}, map[string]float64{ref: week}
+		}
+	}
+	held := func(age rows.Text) rows.Text { return joined(" · ", lastKnownReading, age) }
+	available, balance := text("现在有额度可用", "Quota available"), text("$18.46 钱包余额", "$18.46 Wallet balance")
+	key := sub{tool: "deepseek", key: true}
+	for _, c := range []struct {
+		name              string
+		sub               sub
+		change            func(*rows.Row, *rows.Account)
+		ask               func(*Input)
+		state             string
+		conclusion, basis rows.Text
+		guidance, held    rows.Text
+		main              bool
+		lines             []string
+	}{
+		{name: "kept models say when they were read", sub: sub{tool: "antigravity", age: 30 * time.Minute, windows: models},
+			state: "stale", conclusion: text("Pro上次剩 20%", "Pro was 20%"), basis: text("30 分钟前读到", "read 30 min ago"), held: lastKnownReading, lines: []string{"Pro 20%", "Flash 80%"}},
+		{name: "a kept model's own time comes before the account's", sub: sub{tool: "antigravity", age: 30 * time.Minute, windows: models},
+			change: func(_ *rows.Row, a *rows.Account) { a.Windows[0].ObservedAt = in(-50 * time.Minute) },
+			state:  "stale", conclusion: text("Pro上次剩 20%", "Pro was 20%"), basis: text("50 分钟前读到", "read 50 min ago"), held: lastKnownReading, lines: []string{"Pro 20%", "Flash 80%"}},
+		{name: "kept models after a failure stay in their named rows", sub: sub{tool: "antigravity", age: 2 * hour, failed: "network", windows: models},
+			state: "errorLastGood", conclusion: text("Pro上次剩 20%", "Pro was 20%"), basis: text("连不上服务 · 上次成功 08:30", "Can't reach the service · last ok 08:30"),
+			guidance: text("请检查网络，会自动重试", "Check the connection; it retries on its own"), held: lastKnownReading, lines: []string{"Pro 20%", "Flash 80%"}},
+		{name: "models of a sign-in that ended stay listed", sub: sub{tool: "antigravity", age: 2 * hour, failed: "login_expired", windows: models},
+			state: "errorLastGood", conclusion: text("? 登录过期 · 上次成功 08:30", "? Sign-in expired · last ok 08:30"),
+			guidance: text("重新登录 Antigravity 后再读", "Sign in to Antigravity again"), held: lastKnownReading, lines: []string{"Pro 20%", "Flash 80%"}},
+		{name: "a reading without windows says when it was and what comes next", sub: sub{tool: "codex", age: 6 * hour, windows: []rows.WindowInput{five(30, -hour)}},
+			state: "error", conclusion: text("还没有额度读数", "No quota reading"), basis: text("没有返回额度时段 · 上次成功 04:30", "No usage windows were reported · last ok 04:30"),
+			guidance: text("等下一次读取", "Wait for the next reading")},
+		{name: "a good read without a value says its age", sub: plan("codex", week(60, 3*day)),
+			change: func(_ *rows.Row, a *rows.Account) {
+				a.ValueState, a.ObservedAt = rows.ValueStateNone, in(-5*time.Minute)
+				a.QuotaDisplay = []rows.QuotaDisplay{{State: rows.QuotaStateNone}}
+			},
+			ask:   func(q *Input) { q.Params.Seen = &[]string{ref} },
+			state: "error", conclusion: text("还没有额度读数", "No quota reading"), basis: text("5 分钟前读到", "read 5 min ago")},
+		{name: "a good read without a time says so", sub: plan("codex", week(60, 3*day)),
+			change: func(_ *rows.Row, a *rows.Account) {
+				a.ValueState, a.ObservedAt = rows.ValueStateNone, nil
+				a.QuotaDisplay = []rows.QuotaDisplay{{State: rows.QuotaStateNone}}
+			},
+			ask:   func(q *Input) { q.Params.Seen = &[]string{ref} },
+			state: "error", conclusion: text("还没有额度读数", "No quota reading"), basis: text("还没读取", "Not read yet")},
+		{name: "a first read is reading", sub: plan("codex", week(60, 3*day)),
+			change: func(r *rows.Row, a *rows.Account) {
+				r.State, a.ValueState, a.ObservedAt = rows.StatePending, rows.ValueStateNone, nil
+				a.QuotaDisplay = []rows.QuotaDisplay{{State: rows.QuotaStateNone}}
+			},
+			ask:   func(q *Input) { q.Params.Seen = &[]string{ref} },
+			state: "loading", conclusion: text("正在读取…", "Reading…")},
+		{name: "a day's quota", sub: plan("codex", window("daily", day, 60, hour)), state: "ok", conclusion: available,
+			basis: text("1时后恢复 · 11:30", "resets in 1h · 11:30"), main: true, lines: []string{"Daily 60%"}},
+		{name: "a current balance", sub: wallet, state: "ok", conclusion: balance, basis: text("按量付费 · 没有重置", "Pay as you go · No reset")},
+		{name: "a kept balance the verdict still counts", sub: wallet,
+			change: func(_ *rows.Row, a *rows.Account) {
+				a.ValueState, a.Credits.ObservedAt = rows.ValueStateRetained, in(-5*time.Minute)
+			},
+			state: "ok", conclusion: balance, basis: held(text("5 分钟前读到", "read 5 min ago")), held: lastKnownReading},
+		{name: "a balance past its freshness", sub: wallet,
+			change: func(_ *rows.Row, a *rows.Account) { a.FreshUntil = in(-time.Second) },
+			state:  "ok", conclusion: balance, basis: held(text("1 分钟前读到", "read 1 min ago")), held: lastKnownReading},
+		{name: "a balance after a lost connection says its age, not the failure's", sub: sub{tool: "deepseek", age: 20 * time.Minute, failed: "network", balance: ptr(18.46), keepUntil: in(day)},
+			state: "errorLastGood", conclusion: balance, basis: held(text("20 分钟前读到", "read 20 min ago")), held: lastKnownReading},
+		{name: "small spend", sub: key, ask: paid(0.004, 0.004), state: "ok", conclusion: text("今天 <$0.01", "Today <$0.01"),
+			basis: text("7天 <$0.01 · 按量付费，没有额度", "7 days <$0.01 · pay as you go")},
+		{name: "whole spend", sub: key, ask: paid(3, 21), state: "ok", conclusion: text("今天 $3.00", "Today $3.00"),
+			basis: text("7天 $21 · 按量付费，没有额度", "7 days $21 · pay as you go")},
+		{name: "spend with cents", sub: key, ask: paid(3.4, 21.5), state: "ok", conclusion: text("今天 $3.40", "Today $3.40"),
+			basis: text("7天 $21.50 · 按量付费，没有额度", "7 days $21.50 · pay as you go")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			subs := []sub{c.sub}
+			if c.sub.key {
+				subs = append(subs, wallet) // a tool without any reading has no place of its own (D76)
+			}
+			p := project(subs...)
+			if c.change != nil {
+				c.change(&p.Rows[0], &p.Rows[0].Accounts[0])
+			}
+			var asks []func(*Input)
+			if c.ask != nil {
+				asks = append(asks, c.ask)
+			}
+			card := at(p, now, asks...).Widget.Rows[0].Card
+			if card == nil {
+				t.Fatal("no card")
+			}
+			if card.ReadingState != c.state || card.Conclusion != c.conclusion || card.Basis != c.basis || card.Guidance != c.guidance || card.HeldNote != c.held {
+				t.Errorf("%s %+v / %+v / step %+v / held %+v", card.ReadingState, card.Conclusion, card.Basis, card.Guidance, card.HeldNote)
+			}
+			if (card.MainWindowID != "") != c.main || (card.LegendQuota != none) != c.main {
+				t.Errorf("large bar %q, legend %+v", card.MainWindowID, card.LegendQuota)
+			}
+			var lines []string
+			for _, w := range card.Windows {
+				lines = append(lines, w.Hover.Name.EN+" "+w.Hover.Value.EN)
+			}
+			if !slices.Equal(lines, c.lines) {
+				t.Errorf("lines %q, want %q", lines, c.lines)
+			}
+		})
+	}
+}
+
+// A credit balance that was kept is marked as old on the card and beside the balance, also while the verdict still counts
+// the reading of the quota beside it.
+func TestAKeptCreditBalanceIsMarkedAsOld(t *testing.T) {
+	kept := func(change func(*rows.Row, *rows.Account)) *wire.SurfaceCard {
+		p := project(sub{tool: "codex", age: 5 * time.Minute, windows: []rows.WindowInput{week(60, 3*day)}, credits: credits(12.5, "credits", "")})
+		change(&p.Rows[0], &p.Rows[0].Accounts[0])
+		return at(p, now).Widget.Rows[0].Card
+	}
+	for name, c := range map[string]struct {
+		change func(*rows.Row, *rows.Account)
+		mark   rows.Text
+	}{
+		"current":                    {func(*rows.Row, *rows.Account) {}, rows.Text{}},
+		"kept":                       {func(_ *rows.Row, a *rows.Account) { a.ValueState = rows.ValueStateRetained }, lastKnownReading},
+		"the row is old":             {func(r *rows.Row, _ *rows.Account) { r.State = rows.StateStale }, lastKnownReading},
+		"the row passed its end":     {func(r *rows.Row, _ *rows.Account) { r.ExpiresAt = in(-time.Second) }, lastKnownReading},
+		"the account passed its end": {func(_ *rows.Row, a *rows.Account) { a.FreshUntil = in(0) }, lastKnownReading},
+		"the account has not yet":    {func(_ *rows.Row, a *rows.Account) { a.FreshUntil = in(time.Second) }, rows.Text{}},
+		"both the row and the quota": {func(r *rows.Row, a *rows.Account) { r.State, a.ValueState = rows.StateStale, rows.ValueStateRetained }, lastKnownReading},
+	} {
+		card := kept(c.change)
+		if card.HeldNote != c.mark || card.HoverReserve == nil || card.HoverReserve.Expiry != c.mark {
+			t.Errorf("%s: mark %+v, reserve %+v, want %+v", name, card.HeldNote, card.HoverReserve, c.mark)
+		}
+	}
+}

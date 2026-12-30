@@ -18941,12 +18941,12 @@
         "zh": "没有返回额度时段"
       },
       "guidance": {
-        "en": "",
-        "zh": ""
+        "en": "Wait for the next reading",
+        "zh": "等下一次读取"
       },
       "actionLabel": {
-        "en": "",
-        "zh": ""
+        "en": "Read again",
+        "zh": "重新读取"
       },
       "keptReason": {
         "en": "No usage windows were reported",
@@ -18966,7 +18966,7 @@
       },
       "dimmed": false,
       "dimmedHeadline": false,
-      "wrapBasis": false,
+      "wrapBasis": true,
       "heldMenuLine": {
         "en": "Codex · Last reading",
         "zh": "Codex · 上次读数"
@@ -18976,8 +18976,8 @@
         "zh": "还没有额度读数"
       },
       "basis": {
-        "en": "No usage windows were reported",
-        "zh": "没有返回额度时段"
+        "en": "No usage windows were reported · last ok 04:30",
+        "zh": "没有返回额度时段 · 上次成功 04:30"
       },
       "menuLine": {
         "en": "Codex · No usage windows were reported",
@@ -19409,6 +19409,125 @@
       "balance": {
         "en": "$18.46",
         "zh": "$18.46"
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "keptCredits": {
+      "hoverReserve": {
+        "name": {
+          "en": "Reserve",
+          "zh": "储备"
+        },
+        "value": {
+          "en": "Banked resets 1 · Credits 13",
+          "zh": "额外重置 1 · 点数 13"
+        },
+        "expiry": {
+          "en": "expired · Last known reading",
+          "zh": "已到期 · 上次读数"
+        }
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "stale",
+      "reason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading",
+        "zh": "Codex · 上次读数"
+      },
+      "conclusion": {
+        "en": "Last reading",
+        "zh": "上次读数"
+      },
+      "basis": {
+        "en": "last 04:30",
+        "zh": "上次 04:30"
+      },
+      "menuLine": {
+        "en": "Codex · Showing the last reading",
+        "zh": "Codex · 显示的是上次读到的数"
+      },
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "reserve": {
+        "name": {
+          "en": "Spare resets",
+          "zh": "可重置"
+        },
+        "value": {
+          "en": "1×",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "",
+          "zh": ""
+        }
+      },
+      "lastOk": {
+        "en": "last ok 04:30",
+        "zh": "上次成功 04:30"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
       },
       "resetEvent": {
         "en": "",
@@ -20452,8 +20571,8 @@
       },
       "readingState": "loading",
       "reason": {
-        "en": "",
-        "zh": ""
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
       },
       "guidance": {
         "en": "",
@@ -20464,8 +20583,8 @@
         "zh": ""
       },
       "keptReason": {
-        "en": "",
-        "zh": ""
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
       },
       "legendQuota": {
         "en": "",
@@ -20483,8 +20602,8 @@
       "dimmedHeadline": false,
       "wrapBasis": false,
       "heldMenuLine": {
-        "en": "",
-        "zh": ""
+        "en": "Codex · Last reading",
+        "zh": "Codex · 上次读数"
       },
       "conclusion": {
         "en": "Reading…",
@@ -20495,8 +20614,8 @@
         "zh": ""
       },
       "menuLine": {
-        "en": "",
-        "zh": ""
+        "en": "Codex · Waiting for the first reading",
+        "zh": "Codex · 还没读过"
       },
       "name": {
         "en": "Codex",
@@ -21512,8 +21631,8 @@
         "zh": "Pro上次剩 20%"
       },
       "basis": {
-        "en": "",
-        "zh": ""
+        "en": "read 30 min ago",
+        "zh": "30 分钟前读到"
       },
       "menuLine": {
         "en": "Antigravity · 20% · Showing the last reading",
@@ -114713,7 +114832,7 @@
                   {
                     "hover": {
                       "name": {
-                        "en": "Day",
+                        "en": "Daily",
                         "zh": "日额"
                       },
                       "value": {

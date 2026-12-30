@@ -96,6 +96,7 @@ import ModelPlanWire
         let app=EngineRowsEntry.make(configuration:.init(executableURL:URL(fileURLWithPath:"/synthetic/not-launched"),applicationVersion:"synthetic",allowedEnvironment:[:],offline:true,readOnly:true),
             settingsStore:try store(),createsNativePanels:false,dockEnvironment:normalEntryTestEnvironment,
             makeClient:{_,store in SettingsJourneyClient(store:store,rows:rows)},activateSettings:{})
+        try teAnswerCards(app.composition)
         await app.prepare();app.allowDockPresentation();await app.composition.start()
         defer{app.composition.dock.close()}
         let host=app.composition.dock

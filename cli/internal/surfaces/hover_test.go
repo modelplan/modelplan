@@ -160,7 +160,16 @@ func hoverCards() map[string]*wire.SurfaceCard {
 		row: rows.Row{Reason: rows.Reason{Text: text("引擎原因", "Engine-only reason")}}})
 	cards["expiredMenu"] = empty.card(member{name: same("Codex"),
 		row: rows.Row{Reason: rows.Reason{Text: text("引擎到期原因", "Engine expiry reason")}}})
-	cards["loading"] = &wire.SurfaceCard{Name: same("Codex"), ReadingState: "loading", Conclusion: text("正在读取…", "Reading…"), Windows: []wire.SurfaceWindow{}}
+	first := project(sub{tool: "codex", windows: []rows.WindowInput{week(60, 3*day)}})
+	first.Rows[0].State, first.Rows[0].Reason = rows.StatePending, rows.Reason{Code: rows.CodeNotReadYet, Text: text("还没读过", "Waiting for the first reading")}
+	unread := &first.Rows[0].Accounts[0]
+	unread.ValueState, unread.ObservedAt, unread.Windows, unread.QuotaDisplay = rows.ValueStateNone, nil, nil, []rows.QuotaDisplay{{State: rows.QuotaStateNone}}
+	cards["loading"] = at(first, now, func(q *Input) { q.Params.Seen = &[]string{*unread.SubscriptionRef} }).Widget.Rows[0].Card
+	// The window has passed its reset and a banked reset its end; the credit balance stays, marked as old.
+	lapsed := project(sub{tool: "codex", age: 6 * hour, windows: []rows.WindowInput{five(42.5, -hour)}, credits: credits(12.5, "credits", "")})
+	lapsed.Rows[0].State, lapsed.Rows[0].Accounts[0].ValueState = rows.StateStale, rows.ValueStateRetained
+	lapsed.Rows[0].Accounts[0].ResetCards = &rows.ResetCards{State: rows.ResetCardComplete, Count: ptr(1), EarliestExpiresAt: in(-hour)}
+	cards["keptCredits"] = at(lapsed, now).Widget.Rows[0].Card
 	for name, s := range map[string]sub{
 		"unknown":          {windows: []rows.WindowInput{early, weekly}},
 		"paidEarlyUnknown": {windows: []rows.WindowInput{full(five(0, hour)), weeklyEarly}},

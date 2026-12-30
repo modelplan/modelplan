@@ -975,7 +975,7 @@ actor WP15Engine: EngineClient {
         XCTAssertNil(after.rows.first { $0.id == "te.basis" })
         let kept = try await card(said("Pro was 20%", kept: true), state: .stale)
         XCTAssertEqual(kept.rows.first?.value, "Pro was 20%")
-        XCTAssertNil(kept.rows.first { $0.id == "te.basis" })
+        XCTAssertEqual(kept.rows.first { $0.id == "te.basis" }?.value, "read 30 min ago")
         XCTAssertNil(kept.teMainRowID, "The kept model stays in its named row")
         let none = try await card(nil)
         XCTAssertEqual(none.rows.first?.value, "No quota reading")

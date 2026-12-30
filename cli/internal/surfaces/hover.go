@@ -32,7 +32,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.ReadingState = "error"
 	}
 	c.Dimmed = m.old() || c.ReadingState == "errorLastGood"
-	if c.Dimmed {
+	if c.Dimmed || b.lastKnown(m) {
 		c.HeldNote = lastKnownReading
 	}
 	c.DimmedHeadline = c.Dimmed && c.Balance != (rows.Text{})
@@ -43,6 +43,11 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	if m.runningUntil != nil && !m.old() && b.in.Params.At == nil {
 		c.StateLabel = text("运行中", "running")
+	}
+	if m.row.State == rows.StatePending && !m.waiting {
+		c.ReadingState, c.Conclusion, c.HoverReserve = "loading", text("正在读取…", "Reading…"), nil
+		c.MenuLine = joined(" · ", m.name, c.Reason)
+		return
 	}
 	w := m.window
 	if m.blocker != nil && !m.old() {
@@ -65,11 +70,15 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		w = m.headlined(said).window
 		c.MainWindowID = said.WindowID
 	}
+	// The sentence of a kept model or pool names its row, which the large bar would hide.
+	keptModel := m.old() && m.headline() != nil
+	if keptModel {
+		c.MainWindowID = ""
+	}
 	var amount rows.Text
 	if w != nil {
 		amount = same(strconv.Itoa(int(math.Round(*w.RemainingPercent))) + "%")
 		c.HeldMenuLine = joined(" · ", c.HeldMenuLine, amount)
-		keptModel := m.old() && m.headline() != nil
 		overage := w.Full && *w.RemainingPercent <= 0 && !m.old()
 		if !keptModel && !overage {
 			c.LegendQuota = wordf("额度剩 %s", "quota left %s", amount)
@@ -83,24 +92,16 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	if c.Cause != (rows.Text{}) && c.Balance != (rows.Text{}) && failure(m).Code == rows.CodeNetwork {
 		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
-		c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m))
+		c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m, w))
 		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause)
 		return
 	}
 	if c.Cause != (rows.Text{}) {
-		if w != nil && w.ObservedAt != nil && !w.ObservedAt.After(b.in.Now) {
-			c.LastOK = wordf("上次成功 %s", "last ok %s", b.hoverClock(*w.ObservedAt))
-		}
+		c.LastOK = b.hoverLastOK(m, w)
 		c.WrapBasis = true
 		c.Conclusion = joined(" · ", c.Cause, c.LastOK)
 		last := failure(m)
-		step := rows.Text{}
-		if last.NextStep != nil {
-			step = *last.NextStep
-		}
-		if strings.HasPrefix(step.EN, c.Cause.EN+" · ") && strings.HasPrefix(step.ZH, c.Cause.ZH+" · ") {
-			step = text(strings.TrimPrefix(step.ZH, c.Cause.ZH+" · "), strings.TrimPrefix(step.EN, c.Cause.EN+" · "))
-		}
+		step := stepBeside(last, c.Cause)
 		c.Guidance = step
 		if m.row.State == rows.StateNeedsKeychain && m.row.ID == "claude" {
 			c.ActionLabel = text("允许读取", "Allow reading")
@@ -113,6 +114,9 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		} else if w != nil {
 			c.Basis = c.Conclusion
 			c.Conclusion = wordf("%s上次剩 %s", "%s was %s", hoverName(m, w), amount)
+			if keptModel {
+				c.Conclusion = m.headline().Text
+			}
 		}
 
 		c.MenuLine = joined(" · ", m.name, amount, c.Cause, step)
@@ -129,15 +133,15 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	case c.Balance != (rows.Text{}):
 		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
 		c.Basis = text("按量付费 · 没有重置", "Pay as you go · No reset")
-		if m.old() {
-			c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m))
+		if c.HeldNote != (rows.Text{}) {
+			c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m, w))
 		}
 	case m.api():
 		c.Conclusion = text("按量付费，没有额度", "pay as you go")
-		if today := b.spend(m, b.in.SpentToday); today != (rows.Text{}) {
+		if today := hoverSpend(m, b.in.SpentToday, true); today != (rows.Text{}) {
 			c.Conclusion = wordf("今天 %s", "Today %s", today)
 		}
-		if week := b.spend(m, b.in.SpentSevenDays); week != (rows.Text{}) {
+		if week := hoverSpend(m, b.in.SpentSevenDays, false); week != (rows.Text{}) {
 			c.Basis = wordf("7天 %s", "7 days %s", week)
 		}
 		if c.Conclusion != text("按量付费，没有额度", "pay as you go") {
@@ -145,9 +149,9 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		}
 	case m.headline() != nil:
 		said := m.headline()
-		c.MainWindowID, c.Conclusion = said.WindowID, said.Text
-		if m.old() {
-			c.MainWindowID = ""
+		c.Conclusion = said.Text
+		if keptModel {
+			c.Basis = b.hoverAge(m, w)
 		} else if w != nil && said.State == rows.QuotaStateUsedUp {
 			b.hoverReturn(c, w.ResetsAt)
 		} else if w != nil {
@@ -155,13 +159,27 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		}
 	case w == nil && m.old():
 		c.Conclusion = text("上次读数", "Last reading")
-		c.Basis = b.hoverAge(m)
+		c.Basis = b.hoverAge(m, w)
 	case w == nil:
 		c.Conclusion = text("还没有额度读数", "No quota reading")
 		c.Basis = c.Reason
+		if last := failure(m); c.ReadingState == "error" && last.Code == rows.CodeOK {
+			// A successful read without a usable quota says when it was, not that it succeeded.
+			c.Basis = text("还没读取", "Not read yet")
+			if at := b.hoverReadAt(m, w); at != nil {
+				c.Basis = b.hoverAge(m, w)
+			}
+		} else if c.ReadingState == "error" {
+			c.LastOK, c.WrapBasis = b.hoverLastOK(m, w), true
+			c.Basis = joined(" · ", c.Reason, c.LastOK)
+			c.Guidance = stepBeside(last, c.Reason)
+			if last.Class != rows.ClassUserMustAct && last.Class != rows.ClassNotApplicable {
+				c.ActionLabel = text("重新读取", "Read again")
+			}
+		}
 	case m.old():
 		c.Conclusion = wordf("%s上次剩 %s", "%s was %s", hoverName(m, w), amount)
-		c.Basis = b.hoverAge(m)
+		c.Basis = b.hoverAge(m, w)
 	case m.blocker != nil:
 		c.Conclusion = wordf("%s已用完", "%s used up", hoverName(m, w))
 		b.hoverReturn(c, m.returnsAt)
@@ -198,7 +216,7 @@ func (b *builder) hoverWindow(w *rows.Window, window *wire.SurfaceWindow) {
 		case rows.RoleMonthly:
 			line.Name = text("月额", "Month")
 		case rows.RoleDaily:
-			line.Name = text("日额", "Day")
+			line.Name = text("日额", "Daily")
 		}
 	}
 	if *w.RemainingPercent <= 0 && !w.Full && window.Unit == (rows.Text{}) {
@@ -247,13 +265,7 @@ func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
 			notes = append(notes, t)
 		}
 	}
-	last := a.ValueState == rows.ValueStateRetained || row.State != rows.StateFresh
-	for _, until := range []*time.Time{row.ExpiresAt, a.FreshUntil} {
-		if until != nil {
-			b.wake(*until)
-			last = last || !until.After(b.in.Now)
-		}
-	}
+	last := b.lastKnown(m)
 	if resets != nil {
 		count := same("--")
 		if resets.Count != nil {
@@ -305,6 +317,56 @@ func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
 	}
 	out.Value, out.Expiry = joined(" · ", parts...), joined(" · ", notes...)
 	return out
+}
+
+// lastKnown: the figures of this account are from before, even while the quota's verdict still counts them: the reading was
+// kept, or the row or the account passed its own end. A balance is then never shown as the current one.
+func (b *builder) lastKnown(m member) bool {
+	if b.live != nil {
+		b = b.live
+	}
+	a, row := m.account, m.row
+	if a.ValueState != rows.ValueStateCurrent && a.ValueState != rows.ValueStateRetained {
+		return false
+	}
+	last := a.ValueState == rows.ValueStateRetained || row.State != rows.StateFresh
+	for _, until := range []*time.Time{row.ExpiresAt, a.FreshUntil} {
+		if until != nil {
+			b.wake(*until)
+			last = last || !until.After(b.in.Now)
+		}
+	}
+	return last
+}
+
+// stepBeside is the step of a failure without the cause that stands beside it.
+func stepBeside(last rows.Failure, cause rows.Text) rows.Text {
+	if last.NextStep == nil {
+		return rows.Text{}
+	}
+	step := *last.NextStep
+	if strings.HasPrefix(step.EN, cause.EN+" · ") && strings.HasPrefix(step.ZH, cause.ZH+" · ") {
+		step = text(strings.TrimPrefix(step.ZH, cause.ZH+" · "), strings.TrimPrefix(step.EN, cause.EN+" · "))
+	}
+	return step
+}
+
+// hoverSpend is an estimate at list price from local history, which a kept balance reading does not make old. Today has
+// its cents; the week has them only when there are any.
+func hoverSpend(m member, amounts map[string]float64, today bool) rows.Text {
+	if m.account.SubscriptionRef == nil {
+		return rows.Text{}
+	}
+	usd, ok := amounts[*m.account.SubscriptionRef]
+	switch {
+	case !ok || usd < 0 || math.IsInf(usd, 0) || math.IsNaN(usd):
+		return rows.Text{}
+	case usd > 0 && usd < 0.01:
+		return same("<$0.01")
+	case !today && usd == math.Trunc(usd):
+		return same("$" + strconv.FormatFloat(usd, 'f', 0, 64))
+	}
+	return same("$" + strconv.FormatFloat(usd, 'f', 2, 64))
 }
 
 var lastKnownReading = text("上次读数", "Last known reading")
@@ -387,17 +449,49 @@ func (b *builder) hoverClock(at time.Time) rows.Text {
 	return b.timeOrDate(at)
 }
 
-func (b *builder) hoverAge(m member) rows.Text {
-	at := m.readTime()
-	if at != nil && b.in.Now.Sub(*at) >= time.Hour {
-		clock := b.hoverClock(*at)
-		if m.api() {
-			return clock
-		}
-		return wordf("上次 %s", "last %s", clock)
+// hoverReadAt is when the figure of the card was read: the wallet's own time, or the drawn window's, else the account's.
+func (b *builder) hoverReadAt(m member, w *rows.Window) *time.Time {
+	at := m.account.ObservedAt
+	if c := m.account.Credits; m.api() && c != nil && c.Unit == "money" && c.ObservedAt != nil {
+		at = c.ObservedAt
+	} else if !m.api() && w != nil && w.ObservedAt != nil {
+		at = w.ObservedAt
 	}
-	_, long := b.readAt(m)
-	return long
+	if at == nil || at.After(b.in.Now) {
+		return nil
+	}
+	return at
+}
+
+// hoverLastOK dates the last good reading beside a cause.
+func (b *builder) hoverLastOK(m member, w *rows.Window) rows.Text {
+	at := b.hoverReadAt(m, w)
+	if at == nil {
+		return rows.Text{}
+	}
+	return wordf("上次成功 %s", "last ok %s", b.hoverClock(*at))
+}
+
+// hoverAge is the age of the figure alone; a failure has its own sentence. A wallet's mark already says "last".
+func (b *builder) hoverAge(m member, w *rows.Window) rows.Text {
+	at := b.hoverReadAt(m, w)
+	if at == nil {
+		if m.api() {
+			return rows.Text{}
+		}
+		return text("读取时间未知", "read time unknown")
+	}
+	age := b.in.Now.Sub(*at)
+	if age < time.Hour {
+		minutes := int(age / time.Minute)
+		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
+		return wordf("%s 分钟前读到", "read %s min ago", same(strconv.Itoa(max(1, minutes))))
+	}
+	clock := b.hoverClock(*at)
+	if m.api() {
+		return clock
+	}
+	return wordf("上次 %s", "last %s", clock)
 }
 
 func (b *builder) hoverDuration(at *time.Time) rows.Text {

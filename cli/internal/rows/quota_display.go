@@ -406,6 +406,33 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 		return w.Role == RoleSession || w.Role == RoleDaily ||
 			w.Role == RoleOther && w.DurationSeconds != nil && *w.DurationSeconds <= 86_400
 	}
+	// The plan's own reading of a column: the five hours or the week, then the month, then the one that stops the user first.
+	// Without a value there is nothing to name, and the column keeps the narrower scope.
+	own := func(cell int) string {
+		var monthly, first *judged
+		for i := range windows {
+			w := &windows[i]
+			if !w.planWide || !w.shown {
+				continue
+			}
+			if cell == 0 && w.Role == RoleSession || cell == 1 && w.Role == RoleWeekly {
+				return w.ID
+			}
+			if cell == 1 && w.Role == RoleMonthly && monthly == nil {
+				monthly = w
+			}
+			if short(*w) == (cell == 0) && (first == nil || compare(*w, *first) < 0) {
+				first = w
+			}
+		}
+		if monthly != nil {
+			return monthly.ID
+		}
+		if first != nil {
+			return first.ID
+		}
+		return ""
+	}
 	var tightest *judged
 	for cell := range out.Cells {
 		var primary, scoped *judged
@@ -431,7 +458,7 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 		}
 		out.Cells[cell] = QuotaCell{WindowID: chosen.ID, Scoped: !chosen.planWide}
 		if chosen != primary {
-			out.Cells[cell].PlanWindowID = primary.ID
+			out.Cells[cell].PlanWindowID = own(cell)
 		}
 		if chosen.usable() && (tightest == nil || tighter(*chosen, *tightest) < 0) {
 			tightest = chosen

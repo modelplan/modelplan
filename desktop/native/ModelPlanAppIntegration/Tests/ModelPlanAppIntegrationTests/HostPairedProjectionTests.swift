@@ -498,6 +498,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        try teAnswerCards(app.composition)
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa"
         let composition = app.composition, dock = composition.dock

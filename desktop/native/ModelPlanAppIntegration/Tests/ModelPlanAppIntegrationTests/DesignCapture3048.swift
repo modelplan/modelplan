@@ -215,6 +215,8 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             makeSettingsSurface: { _ in CardSlideNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CardSlideNoWindowSurface() }
+        // The second card has a reserve line, so it is taller.
+        try teAnswerCards(app.composition, ["spent_today", "keptCredits", "kept-balance"])
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()

@@ -110,11 +110,14 @@ function decide(row,account,forecasts,at){
  const countOnly=!api&&plan.length===0&&shown.some(w=>w.count);
  const readingUsable=!countOnly&&!failed&&!['consent','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
  const short=w=>['session','daily'].includes(w.wire.role)||w.wire.role==='other'&&w.wire.durationSeconds!=null&&w.wire.durationSeconds<=86_400;
+ // The plan's own reading of a column, as in Go: the five hours or the week, then the month, then the first to stop the user.
+ const own=group=>(plan.find(w=>w.wire.role===(group?'session':'weekly'))??(group?undefined:plan.find(w=>w.wire.role==='monthly'))??
+  plan.filter(w=>short(w)===group).sort(rank)[0])?.wire.id;
  const chosen=[true,false].map(group=>{
   const options=windows.filter(w=>short(w)===group),primary=options.filter(w=>w.plan).sort(rank)[0];
   if(!primary)return;
   const scoped=options.filter(w=>!w.plan&&!w.count&&usable(w)&&w.left>0&&rank(w,primary)<0).sort(rank)[0];
-  return scoped?{...scoped,planWindowId:primary.wire.id}:primary;
+  return scoped?{...scoped,planWindowId:own(group)}:primary;
  });
  const tightest=chosen.filter(w=>w&&usable(w)).sort(tighter)[0];
  const horizon=Math.min(Infinity,...hard.filter(w=>w.state==='runs_out').map(w=>w.horizon)),strength=Math.min(100,...hard.map(w=>w.left));
@@ -123,7 +126,7 @@ function decide(row,account,forecasts,at){
  return {...(said?{headline:said}:{}),...(words?{balance:words}:{}),state,available:readingUsable&&room,payAsYouGo,readingUsable,
   order:`${Number(payAsYouGo)}${Number(api)}${String(late).padStart(13,'0')}${(100-strength).toFixed(2).padStart(6,'0')}`,
   ...(limiting?{limitingWindowId:limiting.wire.id}:{}),...(tightest?{tightestWindowId:tightest.wire.id}:{}),
-  cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true,planWindowId:w.planWindowId})}:{}),
+  cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true,...(w.planWindowId?{planWindowId:w.planWindowId}:{})})}:{}),
   windows:shown.map(w=>({id:w.wire.id,state:w.state,...(w.state==='runs_out'?{runsOutAt:new Date(w.horizon).toISOString()}:{})}))};
 }
 

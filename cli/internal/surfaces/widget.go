@@ -332,13 +332,9 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	if m.api() && (m.balance() || m.State == rows.QuotaStateFailed && m.account.Credits != nil && m.account.Credits.Balance != nil && b.balanceKept(m)) {
 		c.Balance = same(rows.Money(*m.account.Credits, false))
 	}
-	quotas := []*rows.Window{}
-	if m.left != nil || m.headline() != nil {
-		quotas = b.listed(m)
-	}
 	// Each window is judged by its own verdict: one can be kept while another is current, and the member then reads as
 	// old although that other window is not. The MCP count comes last, as a detail (#3278).
-	shown := slices.Concat(quotas, m.counts())
+	shown := slices.Concat(b.listed(m), m.counts())
 	mixed := slices.ContainsFunc(shown, func(w *rows.Window) bool { return !kept(m.display(w)) })
 	for _, w := range shown {
 		own := m

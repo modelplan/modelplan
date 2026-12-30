@@ -339,6 +339,7 @@ actor S4RowsClient: EngineClient {
             deliveries.append(id)
             titles.append(title)
         }
+        try teAnswerCards(entry.composition)
         await entry.prepare();await entry.composition.start()
         defer { entry.composition.dock.close() }
         guard case .available(let decoded)=entry.composition.rowEvents else { throw Failure(description:"normal entry must admit the explicit reset event fixture") }

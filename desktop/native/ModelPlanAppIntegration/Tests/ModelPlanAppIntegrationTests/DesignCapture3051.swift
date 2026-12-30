@@ -33,6 +33,18 @@ func teCardRow(_ card: WireSurfaceCard, id: String, tool: String) throws -> Wire
         value: empty, unit: empty, detail: empty, mark: .none, emphasis: .value, peak: false, spoken: empty)
 }
 
+/// An engine card for every subscription of a synthetic client that answers no `surfaces/query`, for tests of the card's
+/// window, notices and actions. A card with quota lines stands only while the host proves or keeps those windows.
+@MainActor func teAnswerCards(_ composition: EngineDockMenuComposition, _ names: [String] = ["spent_today"]) throws {
+    let cards = try names.map { try teHoverCard($0) }
+    composition.contentProvider.surfaceRows = { [weak composition] in
+        let members = composition?.accountMembers.members ?? []
+        return members.enumerated().compactMap { index, member in
+            try? teCardRow(cards[index % cards.count], id: member.id, tool: member.rowID)
+        }
+    }
+}
+
 struct WidgetTableRow: Decodable {
     let id: String, zh: String, en: String, code_differs: String?
     let scenes: [String]
