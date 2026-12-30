@@ -608,8 +608,7 @@ extension G1SettingsJourneys {
     }
 
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
-    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  visit: (@MainActor (CockpitWindowController, CockpitShellSession) async throws -> Void)? = nil) async throws -> [[String: Any]] {
+    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         let clock = ISO8601DateFormatter().string(from: now)
@@ -925,11 +924,6 @@ extension G1SettingsJourneys {
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
             try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
-            if let visit {
-                try await edgeLampsSettled(window, mount, web, scenario: "place cue")
-                try await visit(deck, owner.shell)
-                return []
-            }
             if locale == "en-US" { try checkPageAndModelLampReader(mount) }
             images.append(try await image("deck-quota-overview"))
             try await press("key-sub-2")

@@ -9,11 +9,7 @@ public struct TEDeckArrival {
   public let far: Bool
   public let reduced: Bool
   public let offset: CGPoint
-  public internal(set) var duration: TimeInterval
-  public var delay: Duration { far ? .milliseconds(90) : .zero }
-  public var keepsOutline: Bool { far && reduced }
-  public var finished: (@MainActor () -> Void)?
-
+  public let duration: TimeInterval
   public init(landing: CockpitDeckPlacement.Result, point: CGPoint, glance: CGRect?, reduced: Bool) {
     target = landing.frame
     self.reduced = reduced
