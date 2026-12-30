@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import Foundation
 import XCTest
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanWire
 import ModelPlanEngineClient
 import ModelPlanEngineStore
@@ -138,7 +139,143 @@ import ModelPlanEngineStore
                 XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, entry.cause.stepBesideReason?.value(language), state)
                 XCTAssertTrue(card.rows.contains { $0.kind == .quota && $0.value == "34%" }, state)
                 XCTAssertEqual(card.actionLabel, action == "none" ? "" : language == .english ? "Allow reading" : "允许读取")
+                let view = DockCardView(frame: .zero)
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                try view.apply(card, style: style)
+                let fields = view.subviews.compactMap { $0 as? NSTextField }
+                let heading = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.te.conclusion" })
+                let step = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.te.basis" })
+                XCTAssertEqual(heading.frame.minY + heading.firstBaselineOffsetFromTop, 48)
+                XCTAssertTrue(heading.stringValue.hasPrefix(entry.text.text.value(language)))
+                XCTAssertEqual(view.teLinesForChecks("te.conclusion").map { $0.text }.joined(), heading.stringValue)
+                XCTAssertEqual(step.stringValue, entry.cause.stepBesideReason?.value(language))
+                XCTAssertGreaterThanOrEqual(step.frame.minY, heading.frame.maxY)
+                XCTAssertEqual(fields.filter { $0.stringValue.contains(clock) }.count, 1)
+                XCTAssertTrue(fields.contains { $0.stringValue.hasSuffix(clock) })
+                XCTAssertTrue(view.bounds.contains(step.frame))
+                if tool == "gemini" && language == .english {
+                    let reason = view.teLinesForChecks("te.conclusion")
+                    XCTAssertEqual(reason.count, 3, reason.map { $0.text }.joined(separator: "\n"))
+                    XCTAssertGreaterThanOrEqual(heading.frame.height, 54)
+                    XCTAssertEqual(heading.stringValue, entry.text.en)
+                    XCTAssertLessThanOrEqual(try XCTUnwrap(reason.first).width, 197)
+                    for line in reason.dropFirst() {
+                        XCTAssertLessThanOrEqual(line.width, 212, line.text)
+                    }
+                    let clockLine = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.lastOK" })
+                    XCTAssertEqual(view.teLinesForChecks("lastOK").count, 1)
+                    XCTAssertEqual(clockLine.stringValue, card.teLastOK)
+                    XCTAssertEqual(clockLine.textColor, style.muted)
+                    XCTAssertGreaterThanOrEqual(clockLine.frame.minY, heading.frame.maxY)
+                    XCTAssertGreaterThanOrEqual(step.frame.minY, clockLine.frame.maxY)
+                }
             }
+        }
+    }
+
+    func testEveryCauseFitsThreeUnscaledHeadlineLinesInBothLanguages() throws {
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        let view = DockCardView(frame: .zero)
+        for entry in CauseWords.entries {
+            for language in [SettingsLanguage.english, .chinese] {
+                let cause = entry.text.text.value(language)
+                let clock = language == .english ? "last ok 09:20" : "上次成功 09:20"
+                let title = DockCardRow(id: "te.conclusion", kind: .event, label: "", value: "? " + cause + " · " + clock)
+                var card = DockCardContent(subscriptionID: "cause", name: "Tool", rows: [title])
+                card.teLastOK = clock
+                card.teWrapBasis = true
+                try view.apply(card, style: style)
+                let lines = view.teLinesForChecks("te.conclusion")
+                let message = "\(entry.code) \(language)\n" + lines.map { "\($0.width) \($0.text)" }.joined(separator: "\n")
+                XCTAssertLessThanOrEqual(lines.count, 3, message)
+                let text = lines.map { $0.text }.joined()
+                XCTAssertTrue(text == cause || text == cause + " · " + clock, message)
+                for (index, line) in lines.enumerated() {
+                    XCTAssertLessThanOrEqual(line.width, index == 0 ? 197 : 212, message)
+                    XCTAssertFalse(line.text.hasSuffix("…"), message)
+                }
+                let clockRows = text == cause ? 1 : 0
+                XCTAssertEqual(view.bounds.height, 60 + CGFloat(lines.count - 1 + clockRows) * 18, message)
+            }
+        }
+    }
+
+    func testEverySharedStepFitsTheGlassCardAt212PointsInBothLanguages() throws {
+        let host = StaticDockPreviewHost(currentDate: { Date() }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        let view = DockCardView(frame: .zero)
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        for entry in CauseWords.entries {
+            for language in [SettingsLanguage.english, .chinese] {
+                let cause = entry.cause
+                let message = "\(entry.tools) \(entry.code) \(language)"
+                let step = try XCTUnwrap(cause.stepBesideReason?.value(language), message)
+                let input = DockInstrumentInput(id: "step", name: "Tool", windows: [])
+                let row = DockContentRow(input: input, reason: cause.reason.value(language), nextStep: step,
+                                         cardReadingState: .errorLastGood)
+                let clock = language == .english ? "last ok 09:20" : "上次成功 09:20"
+                let (title, reason, instruction) = host.teFailureLines(row, cause: cause, kept: "Weekly was 34%",
+                                                                       lastOK: clock, language: language)
+                let rows = host.teCardLines(conclusion: title, reason: reason, step: instruction,
+                                            failureID: input.id, language: language)
+                var card = DockCardContent(subscriptionID: input.id, name: input.name, rows: rows)
+                card.teLastOK = clock
+                card.teWrapBasis = true
+                try view.apply(card, style: style)
+                let id = reason.isEmpty ? "te.basis" : "te.step"
+                let fields = view.subviews.compactMap { $0 as? NSTextField }
+                let field = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + id }, message)
+                XCTAssertEqual(field.stringValue, step, message)
+                XCTAssertEqual(field.bounds.width - 4, 212, message)
+                XCTAssertTrue(field.cell?.wraps == true, message)
+                XCTAssertTrue(view.bounds.contains(field.frame), message)
+                let lines = view.teLinesForChecks(id)
+                XCTAssertEqual(lines.map { $0.text }.joined(), step, message)
+                for line in lines {
+                    XCTAssertLessThanOrEqual(line.width, 212, message + " " + line.text)
+                    XCTAssertFalse(line.text.hasSuffix("…"), message)
+                }
+                if entry.tools.contains("gemini") && entry.code == "login_expired" && language == .english {
+                    XCTAssertEqual(step, "Sign in to Gemini again")
+                }
+                if language == .english && entry.code == "file_unreadable" {
+                    XCTAssertEqual(lines.count, 2, message)
+                }
+            }
+        }
+    }
+
+    func testCooldownAnswerFollowsTheStepAndPromisesOnlyOneRetry() throws {
+        let host = StaticDockPreviewHost(currentDate: { Date() }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        let entry = try XCTUnwrap(CauseWords.entries.first { $0.code == "network" })
+        let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-11-16T01:04:07Z"), disabledReason: .cooldown)
+        let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro"))
+        host.retryAnswer = { _ in answer.text }
+        for language in [SettingsLanguage.english, .chinese] {
+            let rows = host.teCardLines(conclusion: "Weekly was 34%", reason: entry.text.text.value(language),
+                                        step: entry.nextStep.text.value(language), failureID: "kiro", language: language)
+            XCTAssertEqual(rows.map(\.id), ["te.conclusion", "te.basis", "te.step", "te.retryAnswer"])
+            XCTAssertEqual(rows[2].value, language == .english ? "Check the connection" : "请检查网络")
+            XCTAssertEqual(rows[3].value, answer.text.value(language))
+            var style = DockCardStyle()
+            style.width = 240
+            style.teFont = StaticDockPreviewHost.teWidgetFont
+            let view = DockCardView(frame: .zero)
+            try view.apply(.init(subscriptionID: "kiro", name: "Kiro", rows: rows), style: style)
+            let fields = view.subviews.compactMap { $0 as? NSTextField }
+            let step = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.te.step" })
+            let reply = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.te.retryAnswer" })
+            XCTAssertEqual(reply.textColor, style.muted)
+            XCTAssertGreaterThanOrEqual(reply.frame.minY, step.frame.maxY)
+            XCTAssertEqual(view.teLinesForChecks("te.retryAnswer").map { $0.text }.joined(), answer.text.value(language))
+            XCTAssertTrue(view.bounds.contains(reply.frame))
         }
     }
 

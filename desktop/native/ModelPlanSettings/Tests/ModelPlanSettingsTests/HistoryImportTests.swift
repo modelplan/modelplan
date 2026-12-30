@@ -43,6 +43,17 @@ import ModelPlanWire
         let editor = SettingsEditor(store: store); await editor.reload(); return editor
     }
 
+    func testIncompleteListingAndUnknownStart() throws {
+        let model = HistoryImportModel(commands: Commands())
+        let json = #"{"schemaVersion":1,"phase":"done","days":30,"filesDone":0,"filesTotal":0,"firstRunDone":false,"importedRows":0,"coverage":[],"sources":[{"source":"codex","status":"incomplete","reason":"listing","turns":0}]}"#
+        model.receive(try WireDecoder.decode(WireHistoryImportStatus.self, from: Data(json.utf8)))
+        XCTAssertEqual(HistoryImportText.line(model).english, "Some session folders could not be opened. Press Import now to try again.")
+        XCTAssertEqual(HistoryImportText.line(model).chinese, "有些会话文件夹打不开。请点“立即导入”再试。")
+        model.receive(try status("done", rows: 1))
+        XCTAssertEqual(HistoryImportText.line(model).english, "Imported 1 daily rows.")
+        model.stop()
+    }
+
     func testModelStatesFollowTheEngineStatusOnly() throws {
         let commands = Commands(); let model = HistoryImportModel(commands: commands)
         XCTAssertEqual(model.days, 30); XCTAssertTrue(model.canStart); XCTAssertFalse(model.canRemove)

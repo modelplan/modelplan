@@ -344,15 +344,14 @@
 ## 29. card-all-windows
 
 - 中文字样：周额 / 5时额 / 月额；用完；2时后
-- 英文字样：Weekly / 5-hour / Monthly; used; in 2h
+- 英文字样：Week / 5h / Month; used; in 2h
 - 情形：Card of a subscription with several plan windows
 - 要看到：One row per other window, order week, 5h, month; value or 用完; small bar; reset
 - 操作：none
 - 不能出现：The window already in the headline
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
-- 出处：design v5
+- 出处：design v5; coordinator ruling for #3779 on English window row labels
 - 引擎场景：one
-- 代码与设计不同处：#3779 (#3816): The native card abbreviates the window names. [differs: native]
 
 ## 30. card-reserve
 
@@ -389,7 +388,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
 - 引擎场景：card_run_out
-- 代码与设计不同处：#3779 (#3816): The early run-out headline and legend lack the approved return and time wording. [differs: native]
 
 ## 33. card-used-up
 
@@ -438,7 +436,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
 - 引擎场景：network_kept
-- 代码与设计不同处：#3820: last successful date needs an observation on the failed account. [differs: native]
 
 ## 37. card-failed-must-act-kept
 
@@ -451,7 +448,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
 - 引擎场景：login_kept
-- 代码与设计不同处：#3779 (#3816): The retained reading shows the failure time and retry action instead of the approved sign-in wording. [differs: native]
 
 ## 38. card-failed-must-act-no-reading
 
@@ -501,7 +497,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：#3779 (#3816): The first line gives advice about what is available now. [differs: native]
 
 ## 42. card-prepaid
 
