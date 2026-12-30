@@ -18,6 +18,7 @@
     {
       "source": "synthetic",
       "status": "imported",
+      "reason": "synthetic",
       "turns": 1
     }
   ],

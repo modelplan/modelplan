@@ -1,0 +1,34 @@
+{
+  "id": "3720-usage-all-no-total",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3720UsageAll",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-usage-all-today-silver-en-US.png",
+    "deck-usage-all-today-silver-zh-CN.png",
+    "deck-usage-all-today-black-en-US.png",
+    "deck-usage-all-today-black-zh-CN.png",
+    "deck-usage-all-7d-record-inside-range-silver-en-US.png",
+    "deck-usage-all-7d-record-inside-range-silver-zh-CN.png",
+    "deck-usage-all-7d-record-inside-range-black-en-US.png",
+    "deck-usage-all-7d-record-inside-range-black-zh-CN.png",
+    "deck-usage-all-30d-record-before-range-silver-en-US.png",
+    "deck-usage-all-30d-record-before-range-silver-zh-CN.png",
+    "deck-usage-all-30d-record-before-range-black-en-US.png",
+    "deck-usage-all-30d-record-before-range-black-zh-CN.png"
+  ],
+  "verifier": null
+}

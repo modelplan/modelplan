@@ -767,7 +767,7 @@ class Walkthrough:
             dx, dy = action["by"]
         self.host.helper("down", *start)
         self.host.helper("held", start[0] + dx, start[1] + dy, action.get("seconds", 1.0))
-        self.host.helper("up")
+        self.host.helper("up", start[0] + dx, start[1] + dy)
 
     def op_setDisplay(self, action):
         """Switch the main display to a size, or skip when this host does not offer it."""
@@ -1044,10 +1044,11 @@ class Walkthrough:
         self.host.helper("down", x + width * across, y + down)
 
     def op_dragTo(self, action):
-        self.host.helper("held", *self.point(action["point"]), action.get("seconds", 1))
+        self.held = self.point(action["point"])
+        self.host.helper("held", *self.held, action.get("seconds", 1))
 
     def op_dragEnd(self, _):
-        self.host.helper("up")
+        self.host.helper("up", *self.held)
 
     def op_dismissHints(self, _):
         # A first-use hint is a card (help.card.<anchor>) with one button; there is no fixed count on purpose.

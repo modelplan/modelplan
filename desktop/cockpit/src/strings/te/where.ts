@@ -16,8 +16,8 @@ export const teWhereWords = {
     sessionsMayBeUnlisted: "May not be all", listedSessionCount: "{count} listed",
   },
   "zh-CN": {
-    unlistedModel: ' · 未收录', unknownModel: '未知型号', noLinkedSessions: "没有会话明细",
-    localUnattributed: "本地计数无法归到账号的会话。", allCount: "全部 {count} 个", status: "状态", tokens: "token", model: "型号",
+    unlistedModel: ' · 未收录', unknownModel: '未知模型', noLinkedSessions: "没有会话明细",
+    localUnattributed: "本地计数无法归到账号的会话。", allCount: "全部 {count} 个", status: "状态", tokens: "token", model: "模型",
     independent: "独立对话", home: "主目录", noProject: "没有项目", unnamed: "未命名项目",
     hidden: "项目名已隐藏", running: "运行中", last: "{at}前",
     elapsed: (minutes: number, span: string) => minutes >= 1440 ? `${Math.floor(minutes / 1440)} 天` : minutes >= 60 ? `${Math.floor(minutes / 60)} 小时` : span, count: "{n} 个会话", oneSession: "1 个会话", countSeparator: " ", activeCount: "运行中 {n} 个", activeFirstCount: "运行中的 {n} 个排在前面", projectTotalsUnavailable: "没有项目合计",

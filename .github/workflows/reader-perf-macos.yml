@@ -1,7 +1,5 @@
 name: reader-perf-macos
 on:
-  schedule:
-    - cron: "23 9 * * *"
   workflow_dispatch:
     inputs:
       sha:

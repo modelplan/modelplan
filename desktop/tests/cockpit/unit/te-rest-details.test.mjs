@@ -19,7 +19,7 @@ test('#2233: the activity lamp uses the signed asymmetric B cycle', () => {
 test('#2233: disabled tier keys explain their absence in both languages', () => {
   const button = { disabled: true, dataset: { role: 'te-detent-key' } };
   assert.equal(lockedKeyReason({ appearance: { locale: 'en' } }, button), 'This model has no such tier');
-  assert.equal(lockedKeyReason({ appearance: { locale: 'zh-CN' } }, button), '这个型号没有这一档');
+  assert.equal(lockedKeyReason({ appearance: { locale: 'zh-CN' } }, button), '这个模型没有这一档');
   assert.equal(lockedKeyReason({ appearance: { locale: 'en' } }, { ...button, disabled: false }), '');
 });
 

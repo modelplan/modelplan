@@ -1,0 +1,1 @@
+The full panel is ready again for the next click after the Mac was short of memory or locked: its hidden page now comes back by itself after a quiet minute or shortly after the unlock, even when macOS never reports the memory shortage as over.
