@@ -228,7 +228,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
-    button.setAttribute('aria-pressed', String(index === 3 ? c.more || inMore : !!entry && entry.model.id === c.modelID));
+    button.setAttribute('aria-pressed', String(index === 3 ? !!c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);

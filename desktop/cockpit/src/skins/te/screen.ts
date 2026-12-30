@@ -11,7 +11,7 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, synchronizeActivityLamps } from './controls.js';
 import { emptyState } from './overlays/empty.js';
 import { readersOffMessage } from './pages/quota.js';
-import { fitEntry } from './models-entry.js';
+import { fitEntry, fitModelsHeader } from './models-entry.js';
 import { moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, historyConsentOffer, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
@@ -241,8 +241,12 @@ export function refresh(c: TE, deliveredAt: number) {
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
   if (repaintTop) {
-    fitQuotaLines(c.top);
-    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaLines(c.top));
+    const fitTop = () => {
+      fitQuotaLines(c.top);
+      fitModelsHeader(c.top);
+    };
+    fitTop();
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(fitTop);
   }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' ? c.model?.tape : undefined;

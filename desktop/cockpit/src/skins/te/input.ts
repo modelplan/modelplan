@@ -246,6 +246,10 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   }
   else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('teCheckUpdates');
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
+  else if (action === 'chart-more' && c.screenPage === 3) {
+    c.more = c.more === 'chart' ? false : 'chart';
+    c.preview = null; c.alerts = false;
+  }
   else if (action === 'model3' && c.models.length > 3) {
     c.more = c.screenPage !== 3 || !c.more;
     if (c.screenPage !== 3) c.pages.models.onLeave();
@@ -253,7 +257,8 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   }
   else if (action.startsWith('chart-model:') || action === 'chart-all') {
     const entry = action === 'chart-all' ? undefined : c.chartModels[Number(action.slice('chart-model:'.length))];
-    const leave = c.screenPage === 3 && c.pages.models.wireframe && (!entry || entry.model.id === c.modelID);
+    const leave = c.screenPage === 3 && c.pages.models.wireframe &&
+      (!entry || entry.model.id === c.modelID && !button?.closest('[data-role=te-undrawn]'));
     if (entry || leave) {
       c.allModels3D = leave;
       c.modelID = c.pickedModelID = leave ? '' : entry!.model.id;
@@ -261,7 +266,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     }
   }
   else if (/^model[0-2]$/.test(action) || action.startsWith('extra:')) {
-    const entry = c.models[action.startsWith('extra:') ? 3 + Number(action.slice(6)) : Number(action.slice(5))];
+    const entry = c.models[action.startsWith('extra:') ? (c.more === 'chart' ? 0 : 3) + Number(action.slice(6)) : Number(action.slice(5))];
     if (entry) { c.modelID = c.pickedModelID = entry.model.id; c.more = false; c.preview = null; }
   }
   // #2119: opening Models makes an automatic choice again.

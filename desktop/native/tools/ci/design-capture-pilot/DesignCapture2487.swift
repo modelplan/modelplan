@@ -1051,7 +1051,6 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-compare-hover-preview"))
             try await js("\(used).dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))")
             try await waitDOM("!\(compare) && document.querySelector('.te-compare-head .te-badge')?.textContent.includes('MAX')")
-            images.append(try await image("deck-models-preview-restored"))
             try await press("key-model-1")
             try await js("\(used).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
             try await waitDOM("!!\(compare)")
@@ -1079,7 +1078,7 @@ extension G1SettingsJourneys {
             try await js("\(peer).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))")
             let close = locale == "en-US" ? "Similar" : "接近"
             try await waitDOM("\(compare)?.textContent.includes('Model 2') && document.querySelector('[data-role=comparison-value]')?.textContent === '\(close)'")
-            images.append(try await image("deck-models-compare-close"))
+            if !dark { images.append(try await image("deck-models-compare-close")) }
             fixture = try edgeData("models-unlisted", clock: clock)
             coordinator.refresh()
             try await waitDOM("!!document.querySelector('[data-role=te-model-key][title=Aurora]')")
@@ -1225,6 +1224,37 @@ extension G1SettingsJourneys {
                     column.querySelector('small')?.textContent.startsWith('\(vs)H · '))
                 """)
             images.append(try await image("deck-models-current-h-preview-xh"))
+            if !dark {
+                fixture = try edgeData("models-pending", clock: clock)
+                coordinator.refresh()
+                try await waitDOM("document.querySelector('[data-act=model0]')?.title === 'Astra 6.2'")
+                try await press("key-model-1")
+                let sentence = locale == "en-US" ? "No scores yet. Its usage still counts." : "暂无评分，用量照常统计。"
+                try await waitDOM("document.querySelector('[data-role=te-no-score]')?.textContent === '\(sentence)'")
+                images.append(try await image("deck-models-pending"))
+                try await press("key-page-models")
+                try await waitDOM("\(chart)?.dataset.view === 'wireframe' && document.querySelector('[data-role=te-undrawn] button')?.textContent === 'Astra 6.2'")
+                images.append(try await image("deck-models-undrawn-3d"))
+                try await press("key-page-models")
+                try await waitDOM("\(chart)?.dataset.view === 'ladder'")
+                // The cockpit wire omits lineage and former scores. Supply those two fixtures directly to
+                // the bundled Models page, keeping the live Deck, its keys and its selected model.
+                let data = try JSONSerialization.jsonObject(with: edgeOutput(["models-pending", clock]))
+                let scoreScene = String(decoding: try edgeOutput(["models-score-scene"]), as: UTF8.self)
+                for state in ["successor", "earlier-score"] {
+                    _ = try await web.callAsyncJavaScript(scoreScene, arguments: [
+                        "data": data, "state": state, "locale": locale == "en-US" ? "en" : "zh-CN",
+                        "now": now.timeIntervalSince1970 * 1000
+                    ], in: nil, contentWorld: .page)
+                    if state == "successor" {
+                        try await waitDOM("document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'")
+                        images.append(try await image("deck-models-successor"))
+                    } else {
+                        try await waitDOM("!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')")
+                        images.append(try await image("deck-models-earlier-score"))
+                    }
+                }
+            }
         case "models-off-dock":
             try await press("key-page-models")
             let knob = try XCTUnwrap(mount.input.parts["knob"])

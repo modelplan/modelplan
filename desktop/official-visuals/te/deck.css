@@ -914,14 +914,25 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-map-header { display:flex; flex:none; justify-content:flex-end; align-items:baseline;
   gap:8px; padding-left:8px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
-.te-deck .te-screen-title > .te-map-header:has(button) { flex:0 1 auto; min-width:0 }
-.te-deck .te-map-header:has(button) > small { flex:none }
-.te-deck :is(.te-map-header,.te-earlier-scores) button {
+.te-deck [data-models=true] .te-screen-title:has(.te-map-header button) > b { flex:none; text-overflow:clip }
+.te-deck .te-screen-title[data-wrap-legend] { align-items:flex-start; padding-top:3px }
+.te-deck .te-screen-title[data-wrap-legend] :is(b,small.te-entry-note) { margin-top:4px }
+.te-deck .te-screen-title[data-wrap-legend] .te-map-header > small { position:absolute; left:24px; bottom:3px }
+.te-deck :is(.te-map-header,.te-earlier-scores,[data-role=te-undrawn]) button {
   color:var(--te-ink); background:transparent; font:500 11px/1.2 var(--te-font);
   padding:4px 0; border:0; cursor:pointer; text-decoration:underline;
 }
 .te-deck .te-map-header button:has([data-role=te-model-count]) { flex:none }
 .te-deck .te-map-header button small { color:inherit }
+.te-deck [data-role=te-undrawn] {
+  height:24px; white-space:nowrap; overflow:hidden; color:var(--te-muted);
+  font:500 11px/24px var(--te-font); padding-inline:2px;
+}
+.te-deck [data-role=te-undrawn] button { margin:0; vertical-align:baseline }
+.te-deck [data-role=te-undrawn] [data-act=chart-more] { margin-left:6px }
+.te-deck [data-role=te-undrawn] + .te-effort-map { height:168px }
+.te-deck [data-role=te-undrawn] + .te-effort-map:has(+ .te-earlier-scores) { height:144px }
+.te-deck [data-role=te-undrawn] + .te-effort-map:has(+ .te-focused-consent) { height:140px }
 .te-deck .te-effort-map:has(+ .te-earlier-scores) { height:168px }
 .te-deck .te-earlier-scores { display:flex; gap:10px; overflow-x:auto; white-space:nowrap }
 .te-deck .te-earlier-scores svg { vertical-align:middle; margin-right:4px }

@@ -519,12 +519,14 @@ function pendingPublication() {
 }
 
 test('#4062 both chart views name used models without a point and link only the published successor', () => {
-  for (const [locale, message] of [['en', 'No score yet; usage still counts'], ['zh-CN', '暂无分数，用量照常统计']]) {
+  for (const [locale, message] of [['en', 'No scores yet. Its usage still counts.'], ['zh-CN', '暂无评分，用量照常统计。']]) {
     for (const threeD of [false, true]) {
       const from = pendingPublication();
       const { header, lower, top } = rendered('', { from, locale, threeD, lit: 'old' });
-      assert.match(header, /Astra 6\.2/);
-      assert.match(header, /Sol 6\.1/);
+      assert.doesNotMatch(header, /Astra 6\.2|Sol 6\.1/);
+      assert.match(top, /Astra 6\.2/);
+      assert.match(top, /Sol 6\.1/);
+      assert.match(header, locale === 'en' ? /3 used, 2 without a score/ : /用过 3 个，2 个没有评分/);
       assert.ok(lower.includes(message), lower);
       const link = lower.match(/data-act="(chart-model:\d+)"[^>]*>Astra 6\.3/);
       assert.ok(link);
@@ -539,6 +541,23 @@ test('#4062 both chart views name used models without a point and link only the 
       assert.doesNotMatch(top, /data-model-id="(old|other)"/);
       assert.doesNotMatch(rendered('', { from, locale, threeD, lit: 'other' }).lower, /Astra 6\.3/);
     }
+  }
+});
+
+test('#4062 the count distinguishes a missing score from a missing cost in both languages', () => {
+  for (const [locale, none, some, all] of [
+    ['en', '3 used', '3 used, 2 without a score', '3 used, without a score'],
+    ['zh-CN', '用过 3 个', '用过 3 个，2 个没有评分', '用过 3 个，没有评分'],
+  ]) {
+    const from = pendingPublication();
+    const models = from.data.details.publication.models;
+    const used = models.filter(model => ['old', 'other', 'CodexUsed'].includes(model.id));
+    const count = () => rendered('', { from, locale, lit: 'old' }).header.match(/data-role="te-model-count">([^<]+)/)?.[1];
+    assert.equal(count(), some);
+    for (const model of used) model.efforts = [];
+    assert.equal(count(), all);
+    for (const model of used) model.efforts = [level('medium', 33, null)];
+    assert.equal(count(), none);
   }
 });
 

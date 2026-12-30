@@ -5,11 +5,41 @@ import { comparisonOf, type DisplayModel, type ModelFacts } from '../../display/
 export * from '../../display/model-facts.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
-import { fitName, nameHTML, escapeHTML as html } from './label.js';
+import { fitName, nameHTML, unlistedNameHTML, escapeHTML as html } from './label.js';
+import { teWhereWords } from '../../strings/te/where.js';
 import { abilityChange, multiplier } from './overlays/comparison.js';
 import type { ModelKey } from './quota.js';
 
 type Locale = keyof typeof teModelWords;
+
+export function undrawnLine(missing: readonly DisplayModel[], keys: readonly DisplayModel[], locale: Locale) {
+  if (!missing.length) return '';
+  const names = missing.map((key, index) =>
+    `<span>${index ? ' · ' : ''}<button type="button" data-act="chart-model:${keys.indexOf(key)}">${html(key.fullName)}</button></span>`);
+  return `<div data-role="te-undrawn">${html(teModelWords[locale].notOnChart)} ${names.join('')}<button type="button" data-act="chart-more" hidden></button></div>`;
+}
+
+/** Fit the whole names after layout, including the room needed for the overflow button. */
+export function fitModelsHeader(top: HTMLElement) {
+  const line = top.querySelector<HTMLElement>('[data-role=te-undrawn]');
+  if (!line) return;
+  const title = top.querySelector<HTMLElement>('.te-screen-title')!;
+  // A long count can leave too little room for the legend next to the title and the open-mark note.
+  title.removeAttribute('data-wrap-legend');
+  title.toggleAttribute('data-wrap-legend', title.scrollWidth > title.clientWidth);
+  const names = [...line.querySelectorAll<HTMLElement>('span')];
+  const more = line.querySelector<HTMLButtonElement>('[data-act=chart-more]')!;
+  more.hidden = true;
+  for (const name of names) name.hidden = false;
+  const fits = () => (more.hidden ? names[names.length - 1] : more).getBoundingClientRect().right <= line.getBoundingClientRect().right;
+  for (let i = names.length - 1; i >= 0 && !fits(); i--) {
+    names[i].hidden = true;
+    more.hidden = false;
+    more.textContent = '+' + (names.length - i);
+  }
+  more.disabled = more.hidden;
+  for (const name of names) name.querySelector('button')!.disabled = name.hidden;
+}
 
 /** No current point means no comparison. A successor uses the same action as pressing its chart label. */
 export function missingScore(key: DisplayModel, keys: readonly DisplayModel[], locale: Locale) {
@@ -17,8 +47,10 @@ export function missingScore(key: DisplayModel, keys: readonly DisplayModel[], l
   const next = keys.find(entry => entry.model.id === key.successorID);
   const link = next ? `<p>${html(words.newerModel)} <button type="button" class="te-outline" data-act="chart-model:${keys.indexOf(next)}">${html(next.fullName)}</button></p>` : '';
   const { earlier } = key;
-  const name = nameHTML(key.fullName, 'span', 'te-compare-name');
-  if (!earlier) return `<h2>${name}</h2><p data-role="te-no-score">${html(words.noScoreYet)}</p>${link}`;
+  const name = key.unlisted ? unlistedNameHTML(key.fullName, teWhereWords[locale].unlistedModel) :
+    nameHTML(key.fullName, 'span', 'te-compare-name');
+  const marker = key.unlisted ? `<p><small class="te-unlisted">${html(words.unlisted)}</small></p>` : '';
+  if (!earlier) return `<h2>${name}</h2>${marker}<p data-role="te-no-score">${html(words.noScoreYet)}</p>${link}`;
   return `<h2>${name} · ${html(words.earlierScore)}</h2>
     <p>${html(words.earlierBenchmark(earlier.asOf))}</p>
     <p>${html(effortMark(earlier.effort))} · ${html(words.columns.ability)} ${earlier.ability} · ${html(words.columns.cost)} — · ${html(words.columns.speed)} —</p>
