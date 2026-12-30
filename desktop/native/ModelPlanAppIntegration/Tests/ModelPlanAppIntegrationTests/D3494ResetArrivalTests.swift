@@ -220,10 +220,12 @@ import ModelPlanEngineStore
         let view = DockCardView(frame: .zero)
         try view.apply(content, style: host.teGlassCardStyle)
         let prefix = "dock.card.text.row." + notice.id + "."
-        let lines = view.subviews.compactMap { $0 as? NSTextField }
-            .filter { $0.accessibilityIdentifier()?.hasPrefix(prefix) == true }
-            .sorted { $0.frame.minY < $1.frame.minY }
-        XCTAssertEqual(lines.map(\.stringValue), [notice.label, notice.pill, notice.value, notice.detail].filter { !$0.isEmpty })
+        let fields: [NSTextField] = view.subviews.compactMap { $0 as? NSTextField }
+        let lines: [NSTextField] = fields.filter { ($0.accessibilityIdentifier() ?? "").hasPrefix(prefix) }
+        let ordered: [NSTextField] = lines.sorted { $0.frame.minY < $1.frame.minY }
+        let shown: [String] = ordered.map { $0.stringValue }
+        let parts: [String] = [notice.label, notice.pill, notice.value, notice.detail]
+        XCTAssertEqual(shown, parts.filter { !$0.isEmpty })
     }
 
     func testAnArrivalBeforeTheConfirmationNotifiesThatAccountOnce() async throws {
