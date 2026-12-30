@@ -556,7 +556,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     }
     if (layout) markerNames.set(marker, { caption, layout });
   }
-  const markers = wireframe ? '' : flatPoints.map(marker => {
+  // A chart of one model's levels emits them in effort order, as its unfolded line does, so that the chart's Tab stop
+  // stays on its level (#3217). Names keep their places.
+  const markers = wireframe ? '' : (levels ? [...flatPoints].sort((a, b) => tiers.indexOf(a.point.effort) - tiers.indexOf(b.point.effort)) : flatPoints).map(marker => {
     const { key, point, used } = marker;
     const [x, y] = at(point);
     const isLit = entry && marker.lit;

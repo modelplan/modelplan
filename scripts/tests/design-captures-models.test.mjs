@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { teEdgeFixture } from '../../desktop/tests/cockpit/te-edge-fixture.mjs';
 import { plan, readCaptures } from '../design-captures-plan.mjs';
@@ -8,7 +8,6 @@ import { plan, readCaptures } from '../design-captures-plan.mjs';
 const root = new URL('../../', import.meta.url);
 const registry = readCaptures();
 const states = [
-  'knob-hint-long-name',
   'nine-used', 'overflow', 'ninth-selected', 'show-all', 'five-used-rings',
   'preview-max', 'compare-hover-preview', 'preview-restored', 'compare-hover',
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
@@ -17,7 +16,6 @@ const states = [
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
   'combined-reasons', 'wide-gain', 'no-speed',
   'current-h-preview-xh',
-  'level-focus', 'level-after-enter',
 ];
 
 const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-level'];
@@ -52,30 +50,6 @@ test('Models capture registration covers each state exactly once for both finish
   assert.match(harness, /func testHostedDesignCaptureModels3987\(\).*edgeCaptures\("models-off-dock"\)/);
   const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"(?:, holdingComparison: true)?\)/g)].map(match => match[1]);
   assert.deepEqual(captured, [...states, ...offDock]);
-});
-
-test('#3217: the release note names the knob hint and the level keys, and no flat comparison', () => {
-  const fragment = new URL('changelog.d/te-models-all-scope-one-read-3217.md', root);
-  const note = readFileSync(existsSync(fragment) ? fragment : new URL('CHANGELOG.md', root), 'utf8');
-  assert.match(note, /the knob hint stays inside the screen when the entry hint is hidden, and Tab, Enter and Space work on the chart’s level buttons\./);
-  // With quota only, a second press on Models opens 3D (#4059), so the note must not say the flat chart stays.
-  assert.doesNotMatch(note, /keeps the comparison chart and verdict/);
-});
-
-test('#3217: the Models capture takes the level focus, the level after Enter and the long-name knob hint', () => {
-  const scene = registry.scenarios['2525-te-models'];
-  const harness = readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8');
-  // The level states and the web Deck's hint each have a Deck of their own, in the run of the nine used models.
-  assert.match(harness, /if area == "models-nine" \{\s*for state in \["models-level-focus", "models-knob-hint"\] \{\s*images \+= try await edgeDeck\(capture, area: state,/);
-  const block = (from, to) => harness.split(from)[1]?.split(to)[0] ?? '';
-  const level = block('case "models-level-focus":', 'case "models-off-dock":');
-  const hint = block('if area == "models-knob-hint" {\n            XCTAssertNil', 'return images');
-  for (const [state, taken] of [['level-focus', level], ['level-after-enter', level], ['knob-hint-long-name', hint]]) {
-    assert.ok(taken.includes(`images.append(try await image("deck-models-${state}"))`), state);
-    for (const finish of ['silver', 'black']) {
-      for (const locale of ['en-US', 'zh-CN']) assert.ok(scene.outputs.includes(`deck-models-${state}-${finish}-${locale}.png`), `${state} ${finish} ${locale}`);
-    }
-  }
 });
 
 test('only the two held comparisons require the knob alone to be pressed while the lamps settle', () => {

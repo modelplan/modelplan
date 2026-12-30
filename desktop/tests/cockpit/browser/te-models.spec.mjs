@@ -4823,18 +4823,78 @@ test('#3217: the knob hint uses the heading when the long name hides the entry h
   await expectKnobHint(page, 'en');
 });
 
-for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
-  for (const locale of ['en', 'zh-CN']) {
-    test(`#3217: the knob hint fits the long-name capture (${finish}, ${locale})`, async ({ page }) => {
-      const receive = await openOwnerModels(page, teEdgeFixture('models-knob-hint'), theme);
-      expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
-      await page.locator('[data-act=page3]').press('Enter');
-      await page.locator('[data-act="0"]').press('Enter');
-      await still(page);
-      await expectKnobHint(page, locale);
-    });
+// #3217: the design pictures of three states. A hosted Mac window cannot be relied on to draw keyboard focus in its web
+// view, so the page's own WebKit run takes them. A page timer is an animation with no keyframes: waiting for it, or
+// disabling animations, would end the knob hint before its picture.
+const drawn = deck => deck.evaluate(node => document.fonts.ready.then(() => Promise.all(node.getAnimations({ subtree: true })
+  .filter(animation => animation.effect.getKeyframes().length && Number.isFinite(animation.effect.getComputedTiming().endTime))
+  .map(animation => animation.finished.catch(() => undefined)))));
+
+test.describe('#3217 pictures', () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
+    for (const [locale, tag] of [['en', 'en-US'], ['zh-CN', 'zh-CN']]) {
+      test(`#3217: pictures of the level focus and the level after Enter (${finish}, ${tag})`, async ({ page }, testInfo) => {
+        await openShellModels(page, teEdgeFixture('models-level-focus'), theme, locale);
+        const deck = page.locator('[data-role=te-deck]');
+        await expect(deck).toHaveAttribute('data-finish', finish);
+        const focused = page.locator('svg.te-effort-map [data-level]:focus-visible');
+        const shoot = async (name, level) => {
+          await drawn(deck);
+          await expect(focused).toHaveCount(1);
+          await expect(focused).toHaveAttribute('data-level', level);
+          await expect(focused.locator('circle')).toHaveCSS('outline-style', 'solid');
+          await expect(focused.locator('circle')).toHaveCSS('outline-width', '1px');
+          await deck.screenshot({ path: testInfo.outputPath(`deck-models-${name}-${finish}-${tag}.png`) });
+        };
+        await page.locator('[data-role=te-screen]').focus();
+        await page.keyboard.press('ArrowDown');
+        await expect(focused).toHaveAttribute('data-level', 'low');
+        await page.keyboard.press('ArrowRight');
+        await expect(focused).toHaveAttribute('data-level', 'medium');
+        await expect(focused).toHaveClass(/lit/);
+        await page.keyboard.press('ArrowRight');
+        await shoot('level-focus', 'high');
+        await page.keyboard.press('Enter');
+        await expect.poll(() => page.evaluate(() => window.frames.at(-1).previewTier)).toBe('H');
+        await expect(focused.locator('circle.preview')).toHaveCount(1);
+        await shoot('level-after-enter', 'high');
+      });
+
+      test(`#3217: pictures of the knob hint under long names (${finish}, ${tag})`, async ({ page }, testInfo) => {
+        const receive = await openOwnerModels(page, teEdgeFixture('models-knob-hint'), theme);
+        expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
+        await page.locator('[data-act=page3]').press('Enter');
+        await page.locator('[data-act="0"]').press('Enter');
+        await still(page);
+        const deck = page.locator('[data-role=te-deck]');
+        await expect(deck).toHaveAttribute('data-finish', finish);
+        await expectKnobHint(page, locale);
+        await drawn(deck);
+        await deck.screenshot({ path: testInfo.outputPath(`deck-models-knob-hint-long-name-${finish}-${tag}.png`) });
+        // Still shown once the picture is taken, so the picture has it.
+        await expect(page.locator('[data-role=te-knob-hint]')).toBeVisible();
+      });
+    }
   }
-}
+});
+
+test('#3217: the level buttons stand in effort order on the folded chart too, so the chart\'s Tab stop stays', async ({ page }) => {
+  await openLevels(page);
+  const levels = page.locator('svg.te-effort-map [data-level]');
+  const stop = page.locator('svg.te-effort-map [tabindex="0"]');
+  const order = () => levels.evaluateAll(nodes => nodes.map(node => node.dataset.level));
+  const efforts = await page.locator('[data-role=te-detent-key]').evaluateAll(keys => keys.map(key => key.dataset.act.slice('effort:'.length)));
+  const folded = await order(), first = await stop.getAttribute('data-level');
+  expect(folded.length).toBeGreaterThan(1);
+  expect(folded).toEqual(efforts.filter(effort => folded.includes(effort)));
+  await expect(page.locator('svg.te-effort-map g.lit[data-level]')).toHaveCount(1);
+  await detentKey(page, folded.at(-1)).click();
+  await still(page);
+  await expect(page.locator('svg.te-effort-map g.lit')).toHaveCount(0);
+  expect(await order()).toEqual(folded);
+  await expect(stop).toHaveAttribute('data-level', first);
+});
 
 // #2855, the coordinator ruling on the design check at 2213b9b3: its four required changes.
 // Nothing of the head leaves the glass, is cut, or reaches the column titles under it.

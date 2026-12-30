@@ -2,7 +2,7 @@
 // #2098: what the entry view of the Models page reads, apart from its drawing (the browser cases read that).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
@@ -694,4 +694,13 @@ test('#3217: the counter says "used" when a point of unknown use is drawn beside
     assert.equal(marks(top).ClaudeBetter, 'unknown-model');
     assert.match(header, new RegExp('data-role="te-model-count">' + words + '<'));
   }
+});
+
+test('#3217: the release note names the knob hint and the level keys, and no flat comparison', () => {
+  const root = new URL('../../../../', import.meta.url);
+  const fragment = new URL('changelog.d/te-models-all-scope-one-read-3217.md', root);
+  const note = readFileSync(existsSync(fragment) ? fragment : new URL('CHANGELOG.md', root), 'utf8');
+  assert.match(note, /the knob hint stays inside the screen when the entry hint is hidden, and Tab, Enter and Space work on the chart’s level buttons\./);
+  // With quota only, a second press on Models opens 3D (#4059), so the note must not say the flat chart stays.
+  assert.doesNotMatch(note, /keeps the comparison chart and verdict/);
 });
