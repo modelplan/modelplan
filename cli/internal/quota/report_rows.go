@@ -289,7 +289,14 @@ func forgetReadBeforeAccounts(cache, tool, locator string) error {
 	if !ok {
 		return nil
 	}
+	before := slices.Clone(record.SubscriptionRefs)
 	record.forgetProfile(cache, tool, locator)
+	removed := slices.DeleteFunc(before, func(ref string) bool { return slices.Contains(record.SubscriptionRefs, ref) })
+	if len(removed) > 0 {
+		if err := forgetReminderReads(cache, tool, removed); err != nil {
+			return err
+		}
+	}
 	return writeReadBefore(readBeforePath(cache, tool), record)
 }
 
@@ -435,4 +442,81 @@ func standInRow(in *rows.Input, line rows.AccountInput, seen rows.ProfileState) 
 			}
 		}
 	}
+}
+
+// ReminderRead is the durable part of the engine ledger. The reset is the
+// quota cycle boundary, independent of reading and forecast expiry.
+type ReminderRead struct {
+	Tool     string `json:"tool"`
+	Ref      string `json:"subscriptionRef"`
+	Window   string `json:"window"`
+	Severity string `json:"severity"`
+	Reset    int64  `json:"reset,omitempty"`
+}
+
+const maxReminderReads = 128
+
+var reminderRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
+
+func (r ReminderRead) valid() bool {
+	return len(r.Tool) > 0 && len(r.Tool) <= 32 && reminderRef.MatchString(r.Ref) &&
+		len(r.Window) > 0 && len(r.Window) <= 128 && (r.Severity == "critical" || r.Severity == "warning")
+}
+
+// UpdateReminderReads serializes the engine's read-modify-write with erasure.
+// Check the fence inside the file lock so an older view cannot restore erased data.
+func UpdateReminderReads(cache string, fence consent.Fence, update func([]ReminderRead) []ReminderRead) error {
+	path := filepath.Join(cache, "observed", "reminder-reads.json")
+	unlock, ok := waitForCleanupLocks(250*time.Millisecond, func() (func(), bool) { return consent.TryCacheLock(path) })
+	if !ok {
+		return consent.ErrBusy
+	}
+	defer unlock()
+	if fence != (consent.Fence{}) && !consent.CurrentFence(fence) {
+		return consent.ErrChanged
+	}
+	var reads []ReminderRead
+	raw, status := readBounded(path, 128<<10)
+	if status == "missing" && fence == (consent.Fence{}) {
+		return nil
+	}
+	if status != "missing" && (status != "" || json.Unmarshal(raw, &reads) != nil || len(reads) > maxReminderReads) {
+		return errors.New("reminder reads unavailable")
+	}
+	for _, read := range reads {
+		if !read.valid() {
+			return errors.New("invalid reminder read")
+		}
+	}
+	next := update(slices.Clone(reads))
+	if len(next) > maxReminderReads {
+		next = next[len(next)-maxReminderReads:]
+	}
+	if slices.Equal(reads, next) {
+		return nil
+	}
+	if len(next) == 0 {
+		return os.Remove(path)
+	}
+	for _, read := range next {
+		if !read.valid() {
+			return errors.New("invalid reminder read")
+		}
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, append(data, '\n'))
+}
+
+func forgetReminderReads(cache, tool string, refs []string) error {
+	if cache == "" {
+		return nil
+	}
+	return UpdateReminderReads(cache, consent.Fence{}, func(reads []ReminderRead) []ReminderRead {
+		return slices.DeleteFunc(reads, func(r ReminderRead) bool {
+			return tool == "" || r.Tool == tool && (refs == nil || slices.Contains(refs, r.Ref))
+		})
+	})
 }

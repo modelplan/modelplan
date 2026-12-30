@@ -26,6 +26,9 @@ func eraseReadSchedule(cache, tool string) error {
 	if cache == "" || !consent.ValidTool(tool) {
 		return nil
 	}
+	if err := forgetReminderReads(cache, tool, nil); err != nil {
+		return err
+	}
 	for _, path := range []string{ReadSchedulePath(cache, tool), readBeforePath(cache, tool)} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -43,7 +46,7 @@ func EraseAllReadSchedules(cache string) error {
 	}
 	// No reader lock: a reset is the recovery action and must not wait for a read; a read that
 	// settles after it finds its grant stamp changed and leaves no record.
-	return errors.Join(os.RemoveAll(filepath.Join(cache, "read-schedule")), os.RemoveAll(filepath.Join(cache, firstReadDir)))
+	return errors.Join(os.RemoveAll(filepath.Join(cache, "read-schedule")), os.RemoveAll(filepath.Join(cache, firstReadDir)), forgetReminderReads(cache, "", nil))
 }
 
 // eraseReadScheduleGuarded is eraseReadSchedule for a withdrawal that stores nothing else.

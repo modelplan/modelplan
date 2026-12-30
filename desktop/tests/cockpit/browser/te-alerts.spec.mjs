@@ -121,11 +121,11 @@ for (const route of ['Esc', 'Back']) {
     await expect(first).toBeFocused();
     await key.press('Enter');
     await expect(key).toHaveAttribute('aria-pressed', 'false');
-    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID], [weeklyID]]);
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
   });
 }
 
-test('#3295 a row acknowledges just its own reminder even with a second cycle and an update listed', async ({ page }) => {
+test('#4206 following a row acknowledges the opening batch including the update once', async ({ page }) => {
   const data = reminderFixture();
   const [row] = data.projection.rows, [account] = row.accounts;
   const daily = { ...account.windows[0], id: 'daily', role: 'daily', durationSeconds: 86_400 };
@@ -137,13 +137,13 @@ test('#3295 a row acknowledges just its own reminder even with a second cycle an
   await key.press('Enter');
   await expect(key).toHaveAttribute('data-unread', '3');
   await page.locator('[data-unread-id="' + weeklyID + '"]').click();
-  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
-  expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate'))).toHaveLength(0);
+  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID, dailyID]]);
   await page.keyboard.press('Escape');
   await page.keyboard.press('End');
   await expect(page.locator('[data-unread-id="' + dailyID + '"]')).toBeFocused();
   await page.keyboard.press('Enter');
-  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID], [dailyID]]);
+  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID, dailyID]]);
+  expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate'))).toHaveLength(1);
 });
 
 test('TE reminders acknowledge only the opening quota cycles on the second Alerts press', async ({ page }) => {
@@ -156,10 +156,6 @@ test('TE reminders acknowledge only the opening quota cycles on the second Alert
   await expect(page.locator('[data-role=te-reminder-list]')).toContainText('Codex');
   await expect(key).toHaveAttribute('aria-pressed', 'true');
   expect(await acks(page)).toHaveLength(0);
-  await page.keyboard.press('Escape');
-  await expect(key).toHaveAttribute('data-unread', '1');
-
-  await key.press('Enter');
   const [weekly] = account.windows;
   const daily = { ...weekly, id: 'daily', role: 'daily', durationSeconds: 86_400 };
   account.windows.push(daily);
@@ -397,7 +393,9 @@ test('ghglm-1709-6: acknowledging survives reopening and reload until the consen
     { storeEpoch: 'epoch-next', generation: '42', viewRevision: '5' },
   ]) {
     await key.press('Enter');
+    const beforeClear = await acks(page);
     expect(await receive('clear', context)).toBe(true);
+    expect(await acks(page)).toEqual(beforeClear);
     data.projection.unread.records = [{ ...record, id: context.viewRevision.repeat(32) }];
     expect(await receive('display', { ...context, data })).toBe(true);
     await expect(key).toHaveAttribute('aria-pressed', 'false');
@@ -535,4 +533,77 @@ test('F06: Alerts follows the shared news clock for a published reset', async ({
   await expect(reset).toContainText(data.projection.rows[0].name.en);
   expect(await news(null)).toBe(true);
   await expect(reset).toHaveCount(0);
+});
+
+test('#4206 hiding and clearing an open list leave the batch unread', async ({ page }) => {
+  const receive = await openReminders(page, reminderFixture());
+  await reminderKey(page).press('Enter');
+  expect(await receive('visibility', { visible: false, occluded: false, key: false })).toBe(true);
+  expect(await receive('clear', { generation: '42', viewRevision: '4' })).toBe(true);
+  expect(await acks(page)).toEqual([]);
+});
+
+test('#4206 following a later arrival reads only the opening batch', async ({ page }) => {
+  const data = reminderFixture();
+  const receive = await openReminders(page, data);
+  const key = reminderKey(page);
+  await key.press('Enter');
+  const [row] = data.projection.rows, [account] = row.accounts;
+  const daily = { ...account.windows[0], id: 'daily', role: 'daily', durationSeconds: 86_400 };
+  account.windows.push(daily);
+  data.projection.unread.records.push(unreadRecord(row, account, daily, dailyID));
+  expect(await receive('display', { data })).toBe(true);
+  await page.locator('[data-unread-id="' + dailyID + '"]').click();
+  expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+  data.projection.unread.records.shift();
+  expect(await receive('display', { data })).toBe(true);
+  await expect(key).toHaveAttribute('data-unread', '1');
+});
+
+for (const route of ['key', 'page', 'tool', 'Esc', 'Back', 'Close', 'All', 'Retry', 'Settings']) {
+  test('#4206 deliberate close by ' + route, async ({ page }) => {
+    const data = reminderFixture();
+    if (route === 'Retry' || route === 'Settings') {
+      const failed = data.projection.rows[1];
+      Object.assign(failed, { state: 'failed', consent: 'allowed', surfaces: ['menu', 'settings'] });
+      Object.assign(failed.accounts[0], { valueState: 'none', observedAt: '2026-11-04T10:42:00Z',
+        lastFailure: { code: route === 'Retry' ? 'network' : 'keychain_denied', at: '2026-11-04T12:26:00Z' } });
+    }
+    const receive = await openReminders(page, data);
+    const key = reminderKey(page);
+    await key.press('Enter');
+    await expect(key).toHaveAttribute('data-unread', '1');
+    if (route === 'All') await page.locator('[data-role=te-all]').press('Enter');
+    if (route === 'Retry') await page.locator('[data-act=reminder-retry]').first().press('Enter');
+    if (route === 'Settings') await page.locator('[data-act=reminder-settings]').first().press('Enter');
+    if (route === 'key') await key.press('Enter');
+    if (route === 'page') await page.locator('[data-role=te-page-key]').nth(1).press('Enter');
+    if (route === 'tool') await page.locator('[data-role=te-subscription]').first().press('Enter');
+    if (route === 'Esc') await page.keyboard.press('Escape');
+    if (route === 'Close') await page.locator('[data-role=te-close]').press('Enter');
+    if (route === 'Back') {
+      await page.locator('[data-unread-id="' + weeklyID + '"]').click();
+      await page.locator('[data-back]').click();
+      await expect(key).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Escape');
+    }
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+    data.projection.unread.records = [];
+    expect(await receive('display', { data })).toBe(true);
+    await expect(key).toHaveAttribute('data-unread', '0');
+  });
+}
+
+test('#4206 a 50 percent quota stays listed and read', async ({ page }) => {
+  const data = reminderFixture();
+  data.projection.rows[0].accounts[0].windows[0].remainingPercent = 50;
+  data.projection.unread.records = [];
+  await openReminders(page, data);
+  const key = reminderKey(page);
+  await expect(key).toHaveAttribute('data-unread', '0');
+  await expect(key.locator('.te-reminder-lamp')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.1)');
+  await key.press('Enter');
+  const list = page.locator('[data-role=te-reminder-list]');
+  await expect(list).toContainText('Codex');
+  await expect(list.locator('[data-unread=true]')).toHaveCount(0);
 });

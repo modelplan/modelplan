@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"sync/atomic"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -26,16 +30,16 @@ func TestD667UnreadBatchKeepsArrivalsAndRevokesExpiry(t *testing.T) {
 	arrived := first
 	arrived.WindowID = "daily"
 
-	ledger.update(now, []wire.UnreadRecord{first, expires})
+	ledger.update(now, []unreadObservation{{record: first}, {record: expires}})
 	opened := ledger.snapshot(now)
 	requireD667Windows(t, opened, "session", "weekly")
 	requireD667Windows(t, ledger.snapshot(now), "session", "weekly")
 	batch := []string{opened.Records[0].ID, opened.Records[1].ID}
 
-	ledger.update(now.Add(time.Second), []wire.UnreadRecord{first, expires, arrived})
+	ledger.update(now.Add(time.Second), []unreadObservation{{record: first}, {record: expires}, {record: arrived}})
 	ledger.acknowledge(now.Add(time.Minute), batch)
 	requireD667Windows(t, ledger.snapshot(now.Add(time.Minute)), "daily")
-	ledger.update(now.Add(2*time.Minute), []wire.UnreadRecord{first, arrived})
+	ledger.update(now.Add(2*time.Minute), []unreadObservation{{record: first}, {record: arrived}})
 	requireD667Windows(t, ledger.snapshot(now.Add(2*time.Minute)), "daily")
 	ledger.acknowledge(now.Add(2*time.Minute), batch)
 	requireD667Windows(t, ledger.snapshot(now.Add(2*time.Minute)), "daily")
@@ -45,11 +49,11 @@ func TestD667AnExpiredIDCannotAcknowledgeARecurringRecord(t *testing.T) {
 	now := time.Date(2026, time.December, 15, 12, 0, 0, 0, time.UTC)
 	var ledger unreadLedger
 	record := wire.UnreadRecord{Source: "codex", SubscriptionRef: "0123456789abcdef", WindowID: "weekly", Severity: "critical", ExpiresAt: now.Add(time.Minute)}
-	ledger.update(now, []wire.UnreadRecord{record})
+	ledger.update(now, []unreadObservation{{record: record}})
 	previous := ledger.snapshot(now).Records[0].ID
 	requireD667Windows(t, ledger.snapshot(record.ExpiresAt))
 	record.ExpiresAt = now.Add(time.Hour)
-	ledger.update(now.Add(time.Minute), []wire.UnreadRecord{record})
+	ledger.update(now.Add(time.Minute), []unreadObservation{{record: record}})
 	ledger.acknowledge(now.Add(time.Minute), []string{previous})
 	requireD667Windows(t, ledger.snapshot(now.Add(time.Minute)), "weekly")
 }
@@ -75,8 +79,8 @@ func TestUnreadForecastExpiresWithQuotaDisplay(t *testing.T) {
 		ID: "codex", Kind: rows.KindTool, State: rows.StateFresh, Consent: rows.ConsentAllowed,
 		Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account},
 	}}}
-	records := projectUnreadCandidates(projection, now)
-	if len(records) != 1 || records[0].Severity != wire.UnreadWarning || !records[0].ExpiresAt.Equal(staleAt) {
+	records := projectUnread(projection, now)
+	if len(records) != 1 || records[0].record.Severity != wire.UnreadWarning || !records[0].record.ExpiresAt.Equal(staleAt) {
 		t.Fatalf("forecast reminder must expire with its verdict: %+v", records)
 	}
 	var ledger unreadLedger
@@ -84,7 +88,8 @@ func TestUnreadForecastExpiresWithQuotaDisplay(t *testing.T) {
 	if got := ledger.snapshot(staleAt); len(got.Records) != 0 {
 		t.Fatalf("expired verdict still has an unread reminder: %+v", got)
 	}
-	if got := projectUnreadCandidates(projection, staleAt); len(got) != 0 {
+	ledger.update(staleAt, projectUnread(projection, staleAt))
+	if got := ledger.snapshot(staleAt); len(got.Records) != 0 {
 		t.Fatalf("stale verdict re-created an unread reminder: %+v", got)
 	}
 }
@@ -445,5 +450,162 @@ func TestRowsSubscribeKeepsQuotaUnreadAndResetEventsInOneView(t *testing.T) {
 	}
 	if got.ResetEvents == nil || len(*got.ResetEvents) != 1 || (*got.ResetEvents)[0].ID != "after" {
 		t.Fatalf("subscription paired the newer quota rows and reminders with stale reset events: %v", got.ResetEvents)
+	}
+}
+
+type reminderBackend struct {
+	*SharedBackend
+	view View
+}
+
+func (b reminderBackend) Get(context.Context) (View, error) { return b.view, nil }
+
+func TestUnreadRestart(t *testing.T) {
+	f := newUpgradeFixture(t)
+	grant := func(allow bool) {
+		t.Helper()
+		fence := consent.Capture().Fence()
+		change := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: fence.StoreEpoch, ExpectGeneration: fence.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{testScope}}
+		if allow {
+			change.RequestID = "allow-" + strconv.FormatUint(fence.Generation, 10)
+			change.Allow, change.Deny = change.Deny, nil
+			change.Keychain = map[string]string{testScope: "allow"}
+		}
+		receipt, err := consent.ApplyGrant(consent.Path(), change, consent.GrantHooks{
+			Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+				return consent.Record{ReaderID: "native:claude", Backend: "native"}, nil
+			},
+			Cleanup: func(scope string, forget bool) error {
+				return quota.EraseScope(f.paths(consent.Capture()), scope, forget)
+			},
+		})
+		if err != nil || !receipt.Committed || len(receipt.CleanupPending) > 0 {
+			t.Fatalf("grant: %+v %v", receipt, err)
+		}
+	}
+	grant(true)
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	ref, remaining := "0123456789abcdef", 20.0
+	open := func() (*pipeClient, wire.UnreadState) {
+		engine := f.engine()
+		view, err := engine.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		view.Projection.Rows = []rows.Row{{ID: "claude", Kind: rows.KindTool, Consent: rows.ConsentAllowed, Surfaces: []rows.Surface{rows.SurfaceDock},
+			Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{{ID: "weekly", Current: true, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining}}}}}}
+		client := startClient(t, Config{Backend: reminderBackend{engine, view}})
+		client.initializeWith(t, []string{CapabilityUnreadRecordsV1})
+		client.send(t, 2, "rows/subscribe", wire.Empty{})
+		var reply struct {
+			Data wire.RowsSnapshot `json:"data"`
+		}
+		if err := json.Unmarshal(client.response(t, 2)["result"], &reply); err != nil || reply.Data.Projection.Unread == nil {
+			t.Fatalf("unread missing: %v", err)
+		}
+		return client, *reply.Data.Projection.Unread
+	}
+	client, state := open()
+	requireD667Windows(t, state, "weekly")
+	client.send(t, 3, "unread/acknowledge", wire.UnreadAcknowledgeParams{IDs: []string{state.Records[0].ID}})
+	if reply := client.response(t, 3); reply["error"] != nil {
+		t.Fatal(string(reply["error"]))
+	}
+	client.in.Close()
+	<-client.done
+	path := filepath.Join(f.cache, "observed", "reminder-reads.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reads []quota.ReminderRead
+	if err := json.Unmarshal(raw, &reads); err != nil || len(reads) != 1 || reads[0].Ref != ref {
+		t.Fatalf("saved reads: %s (%v)", raw, err)
+	}
+	client, state = open()
+	requireD667Windows(t, state)
+	client.in.Close()
+	<-client.done
+	grant(false)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("withdrawal kept reminder reads", err)
+	}
+	grant(true)
+	_, state = open()
+	requireD667Windows(t, state, "weekly")
+}
+
+func TestUnreadPause(t *testing.T) {
+	now := time.Now()
+	reset, runOut := now.Add(time.Hour), now.Add(30*time.Minute)
+	ref := "0123456789abcdef"
+	for _, tc := range []struct {
+		name                string
+		first, middle, last float64
+		forecast            bool
+		pause               string
+		want                wire.UnreadSeverity
+	}{
+		{"stale and back", 20, 20, 20, false, "retained", ""},
+		{"expired and back", 20, 20, 20, false, "expired", ""},
+		{"missing and back", 20, 20, 20, false, "missing", ""},
+		{"forecast pause and back", 40, 40, 40, true, "forecast", ""},
+		{"forecast pause above 50 and back", 60, 60, 60, true, "forecast", ""},
+		{"forecast recovery and back", 40, 60, 40, true, "recovered", wire.UnreadWarning},
+		{"recovery and down", 20, 26, 25, false, "", wire.UnreadCritical},
+		{"50 alone", 50, 50, 50, false, "", ""},
+		{"forecast at 40", 50, 50, 40, true, "", wire.UnreadWarning},
+		{"falling to 25", 40, 40, 25, true, "", wire.UnreadCritical},
+		{"new cycle", 20, 20, 20, false, "reset", wire.UnreadCritical},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Server{clientCapabilities: map[string]bool{CapabilityUnreadRecordsV1: true}}
+			read := func(remaining float64, pause string, forecast bool) wire.UnreadState {
+				cycle := reset
+				window := rows.Window{ID: "weekly", Current: true, ValidUntil: &cycle, ResetsAt: &cycle, RemainingPercent: &remaining}
+				account := rows.Account{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{window}}
+				switch pause {
+				case "retained":
+					account.ValueState = rows.ValueStateRetained
+				case "expired":
+					account.Windows[0].ValidUntil = &now
+				case "missing":
+					account.Windows = nil
+				case "recovered":
+					account.Windows[0].Forecast = &rows.WindowForecast{Pace: string(wire.ForecastOnTrack)}
+				}
+				if forecast && pause != "forecast" {
+					account.QuotaDisplay = []rows.QuotaDisplay{{Windows: []rows.QuotaWindowDisplay{{ID: "weekly", State: rows.QuotaStateRunsOut, RunsOutAt: &runOut}}}}
+				}
+				view := View{Projection: rows.Projection{Rows: []rows.Row{{ID: "claude", Kind: rows.KindTool, Consent: rows.ConsentAllowed, Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account}}}}}
+				s.updateUnreadLocked(view, now)
+				return s.unread.snapshot(now)
+			}
+			first := read(tc.first, "", tc.forecast && tc.first != 50)
+			if tc.first == 50 {
+				requireD667Windows(t, first)
+				if len(s.unread.entries) != 0 {
+					t.Fatal("50 alone created an entry")
+				}
+			} else {
+				requireD667Windows(t, first, "weekly")
+				s.unread.acknowledge(now, []string{first.Records[0].ID})
+			}
+			if tc.pause == "reset" {
+				reset = reset.Add(time.Hour)
+			} else {
+				requireD667Windows(t, read(tc.middle, tc.pause, false))
+			}
+			last := read(tc.last, "", tc.forecast)
+			if tc.want == "" {
+				requireD667Windows(t, last)
+				return
+			}
+			requireD667Windows(t, last, "weekly")
+			if last.Records[0].Severity != tc.want {
+				t.Fatalf("got %+v, want %s", last, tc.want)
+			}
+		})
 	}
 }
