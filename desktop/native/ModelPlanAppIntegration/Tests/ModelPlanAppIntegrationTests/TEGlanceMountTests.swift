@@ -313,6 +313,7 @@ import ModelPlanWire
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-other-display-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        _ = try await store.update { $0.motion = .off }
         let helper = root.appendingPathComponent("test-helper")
         try Data("synthetic helper".utf8).write(to: helper)
         let bundle = try CommunityCockpitEntryTests.betaReleaseShapedApp(at: root.appendingPathComponent("package"),

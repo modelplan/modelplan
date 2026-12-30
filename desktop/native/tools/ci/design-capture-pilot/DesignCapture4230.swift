@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanShellInterface
 import QuartzCore
 import ScreenCaptureKit
 import XCTest
@@ -50,7 +51,7 @@ import XCTest
                 session.nextArrival = arrival
                 page.open()
                 let window = try XCTUnwrap(page.window)
-                let shadow = try XCTUnwrap(window.childWindows?.first)
+                let shadow = try XCTUnwrap(window.childWindows?.first as? TEOuterShadowPanel)
                 XCTAssertTrue(page.hasNativeDeck)
                 XCTAssertTrue(page.arriving)
                 let start = shadow.frame
@@ -64,6 +65,7 @@ import XCTest
                         var sample: [String: Any] = ["file": file, "targetMs": target,
                             "requestMs": (CACurrentMediaTime() - release) * 1000]
                         do {
+                            // Both windows can be absent from the shareable list at zero opacity.
                             let content = try await SCShareableContent.current
                             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
                             guard let display = content.displays.first(where: { $0.displayID == number?.uint32Value }),
