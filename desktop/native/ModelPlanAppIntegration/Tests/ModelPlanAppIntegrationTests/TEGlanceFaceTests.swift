@@ -288,6 +288,7 @@ import XCTest
             ("kept-keychain-used-up", try glance("kept_keychain_used_up").0),
             ("kept-keychain-overage", try glance("kept_keychain_overage").0),
             ("kept-keychain-day-window", try glance("kept_keychain_day_window").0),
+            ("dense-kept-week", try glance("dense_kept_week").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
         ]
@@ -349,7 +350,7 @@ import XCTest
                 }
             }
         }
-        for (state, surface) in states where ["all-kept", "peak-one", "empty"].contains(state) {
+        for (state, surface) in states where ["all-kept", "peak-one", "empty", "dense-kept-week"].contains(state) {
             for dark in [false, true] {
                 for chinese in [false, true] {
                     try tooltipPicture(surface, now: now, chinese: chinese, dark: dark, state: state, into: folder)
@@ -358,7 +359,7 @@ import XCTest
         }
     }
 
-    /// The face with the tooltip of its conclusion written beside it. A drawn face has no system tooltip window, so the
+    /// The face with the tooltip of its conclusion or row written beside it. A drawn face has no system tooltip window, so the
     /// picture holds the string the app registers over the dashed area, and says that the test wrote it there.
     private static func tooltipPicture(_ surface: WireSurface, now: Date, chinese: Bool, dark: Bool, state: String,
                                        into folder: URL) throws {
@@ -377,7 +378,18 @@ import XCTest
         CGRect(origin: .zero, size: size).fill()
         drawn.bitmap.draw(in: CGRect(origin: .zero, size: TEGlanceFace.size), from: .zero, operation: .sourceOver, fraction: 1,
                           respectFlipped: true, hints: nil)
-        let area = NSBezierPath(rect: TEGlanceFace.summaryFrame)
+        let frame: CGRect
+        let tip: String?
+        if state == "dense-kept-week" {
+            let row = try XCTUnwrap(surface.rows.first { $0.planIsAge == true && $0.emphasis == .value })
+            let element = try XCTUnwrap(face.elements.first { $0.target == .row(row.memberId) })
+            frame = element.frame
+            tip = try XCTUnwrap(element.tooltip)
+        } else {
+            frame = TEGlanceFace.summaryFrame
+            tip = face.conclusionTip
+        }
+        let area = NSBezierPath(rect: frame)
         area.setLineDash([3, 2], count: 2, phase: 0)
         NSColor.systemPink.setStroke()
         area.stroke()
@@ -386,7 +398,7 @@ import XCTest
                                     withAttributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.black])
         }
         write("Written by the test, not the system tooltip window. Tooltip over the dashed area:", y: 200, size: 11)
-        write(face.conclusionTip ?? "(none: no tooltip is registered there)", y: 250, size: 13)
+        write(tip ?? "(none: no tooltip is registered there)", y: 250, size: 13)
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         let file = folder.appendingPathComponent("glance-face-\(state)-tooltip-\(dark ? "black" : "silver")-\(chinese ? "zh" : "en").png")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
@@ -849,6 +861,47 @@ import XCTest
                     for other in body[(first + 1)...] {
                         XCTAssertFalse(line.frame.insetBy(dx: 0.2, dy: 0.2).intersects(other.frame), "\(place): \(line.text) and \(other.text)")
                     }
+                }
+            }
+        }
+    }
+
+    func testDenseRowShowsKeptWeekAgeBesideCurrentFiveHours() throws {
+        let (surface, now) = try Self.glance("dense_kept_week")
+        XCTAssertEqual(surface.rows.count, 6)
+        let index = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == "antigravity" })
+        let oldIndex = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == "claude" })
+        let row = surface.rows[index]
+        XCTAssertEqual(row.emphasis, .value)
+        XCTAssertEqual(row.short?.emphasis, .value)
+        XCTAssertEqual(row.long?.emphasis, WireSurfaceEmphasis.none)
+        XCTAssertEqual(surface.rows[oldIndex].emphasis, .none)
+        XCTAssertEqual(surface.rows[oldIndex].short?.emphasis, WireSurfaceEmphasis.none)
+        for dark in [false, true] {
+            for chinese in [false, true] {
+                let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: dark, zaiMarkEnabled: true,
+                                        panelWord: Self.panelWord(chinese))
+                XCTAssertEqual(face.elements[index].tooltip, chinese ? "Antigravity · 上次成功 10:29 · 周额度上次读到 09:20"
+                                                                     : "Antigravity · last ok 10:29 · week last read 09:20")
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "dense-kept-week")
+                let age = chinese ? "旧 09:20" : "old 09:20"
+                for position in [index, oldIndex] {
+                    let subscription = surface.rows[position]
+                    let text = chinese ? subscription.name.zh : subscription.name.en
+                    let baseline = 58.5 + CGFloat(position) * 32
+                    let own = drawn.lines.filter { abs($0.frame.minY + 0.8 * $0.size - baseline) < 0.01 }
+                    let name = try XCTUnwrap(own.first { $0.text == text }, text)
+                    let tag = try XCTUnwrap(own.first { $0.text == age }, text)
+                    let short = try XCTUnwrap(subscription.short)
+                    let number = try XCTUnwrap(own.first { $0.text == (chinese ? short.value.zh : short.value.en) }, text)
+                    XCTAssertFalse(tag.cut, text)
+                    XCTAssertFalse(tag.white, text)
+                    XCTAssertEqual(tag.frame.minY + 0.8 * tag.size, baseline, accuracy: 0.01)
+                    let four = TEQuotaInk().width(String(text.prefix(4)) + "…", size: 14, bold: true)
+                    XCTAssertTrue(!name.cut || name.frame.width >= four - 0.5, text)
+                    XCTAssertLessThan(name.frame.maxX, tag.frame.minX, text)
+                    XCTAssertLessThan(tag.frame.maxX, number.frame.minX, text)
+                    XCTAssertEqual(number.white, position == index, text)
                 }
             }
         }

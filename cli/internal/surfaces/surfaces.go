@@ -418,8 +418,9 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	// name needs the room, so an earlier day is its date alone and the tooltip keeps its time (#3320). Kept numbers behind
 	// "?" keep that time too (D943); a "?" row without numbers has none.
 	if b.dense && (row.Mark != wire.SurfaceMarkQuestion || m.left != nil) {
-		if at := b.keptAt(m); at != nil {
+		if at, _ := b.keptAt(m); at != nil {
 			row.Plan = wordf("旧 %s", "old %s", b.timeOrDate(*at))
+			row.PlanIsAge = true
 		}
 	}
 	row.Tooltip = b.tooltip(m, row)
@@ -453,6 +454,17 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		out = joined(" · ", b.returns(&m), read)
 	default:
 		out = joined(" · ", m.name, read)
+	}
+	if row.PlanIsAge {
+		at, window := b.keptAt(m)
+		if latest := m.readTime(); window != nil && latest != nil && !at.Equal(*latest) {
+			_, name := m.words(*window)
+			if window.Role == rows.RoleWeekly {
+				name = text("周", "week")
+			}
+			kept := wordf("%s额度上次读到 %s", "%s last read %s", name, b.readStamp(*at))
+			out = joined(" · ", out, kept)
+		}
 	}
 	if b.rulesMissing(m) {
 		out = joined(" · ", out, peakUnavailable)

@@ -8509,6 +8509,9 @@
         "plan": {
           "$ref": "#/$defs/Text"
         },
+        "planIsAge": {
+          "type": "boolean"
+        },
         "reason": {
           "$ref": "#/$defs/Text"
         },
