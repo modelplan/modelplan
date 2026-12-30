@@ -1023,7 +1023,7 @@ func TestAnnouncedHintIsSavedPerAccount(t *testing.T) {
 // old weekly one does not show that there still is.
 func TestSpendNeedsAFreshDecidingWindow(t *testing.T) {
 	read := func(account, week time.Time, retained bool) quota.Account {
-		a := quota.Account{Source: "codex", Subscription: &quota.Binding{Status: "verified", Ref: "account-a"}, ObservedAt: account,
+		a := quota.Account{Source: "claude-code", Subscription: &quota.Binding{Status: "verified", Ref: "account-a"}, ObservedAt: account,
 			Windows: []quota.Window{
 				{Kind: "five_hour", UsedPercent: f(5), ResetsAt: at(time.Hour), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: now},
 				{Kind: "weekly", UsedPercent: f(10), ResetsAt: at(72 * time.Hour), WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: week}}}
@@ -1039,13 +1039,19 @@ func TestSpendNeedsAFreshDecidingWindow(t *testing.T) {
 		name string
 		a    quota.Account
 		want string // the window the hint names
+		// brief: the task-start brief's verdict. With an old or kept account reading it stays as the
+		// windows give it.
+		brief string
 	}{
-		{"both fresh", read(now, now, false), "five_hour"},
-		{"old week", read(now, old, false), ""},
-		{"old account reading", read(old, now, false), ""},
-		{"kept account reading", read(now, now, true), ""},
+		{"both fresh", read(now, now, false), "five_hour", "spend"},
+		{"old week", read(now, old, false), "", "unknown"},
+		{"old account reading", read(old, now, false), "", "spend"},
+		{"kept account reading", read(now, now, true), "", "spend"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if b := TaskStart(&tc.a, quota.Report{}, fixtureDigest(), now); b == nil || b.Headroom != tc.brief {
+				t.Fatalf("brief headroom, want %q: %+v", tc.brief, b)
+			}
 			es := derive(t, nil, fixtureDigest(), tc.a)
 			got := ""
 			for _, e := range es {

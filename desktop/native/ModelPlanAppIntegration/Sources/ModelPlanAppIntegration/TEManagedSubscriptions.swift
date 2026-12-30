@@ -605,8 +605,9 @@ import ModelPlanWire
         } catch { return .notSent }
         notice.factsAtDispatch = controller.acceptedFactsCallbackToken
         let attempt = await controller.confirm(confirmation.id)
-        if notice.removing, !wasRemoved, attempt == .notSent || attempt == .rejected {
-            _ = try? await editor.commit(TESurfaceEdit.removedSubscription(tool, false))
+        // A refused press leaves the mark as it was: a removal adds none, adding again keeps it (#4078).
+        if notice.removing != wasRemoved, attempt == .notSent || attempt == .rejected {
+            _ = try? await editor.commit(TESurfaceEdit.removedSubscription(tool, wasRemoved))
         }
         return attempt
     }
@@ -666,13 +667,15 @@ import ModelPlanWire
             let factsAtPress = controller.acceptedFactsCallbackToken
             let pathAtPress = controller.quotaConsentScope(forTool: tool)?.scope
             Task {
-                await controller.allowQuota(forTool: tool) {
+                let wasRemoved = self.markedRemoved(tool)
+                let attempt = await controller.allowQuota(forTool: tool) {
                     guard let pathAtPress, controller.acceptedFactsCallbackToken == factsAtPress,
                           controller.quotaConsentScope(forTool: tool)?.scope == pathAtPress else {
                         throw ScopeConsentCommandFailure.intentMismatch
                     }
                     if self.markedRemoved(tool) { try await self.editor.commit(TESurfaceEdit.removedSubscription(tool, false)) }
                 }
+                if wasRemoved, attempt != .sent { _ = try? await self.editor.commit(TESurfaceEdit.removedSubscription(tool, true)) }
                 self.refresh?()
             }
         case "allow":

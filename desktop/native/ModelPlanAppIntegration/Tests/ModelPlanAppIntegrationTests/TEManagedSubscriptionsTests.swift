@@ -496,6 +496,49 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         XCTAssertNil(page.editor.snapshot?.preferences.te.removedSubscriptions)
     }
 
+    /// #4078: adding a removed subscription again changes nothing when the grant is refused or never sent.
+    @MainActor func testARefusedReAddKeepsTheSubscriptionRemoved() async throws {
+        let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
+        for error in [refused, nil] as [EngineClientError?] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            var ready = true
+            let (panel, entry, client) = try await Self.manager(.denied, error: error, directory: root, ready: { ready })
+            panel.announce = { _, _ in }
+            try await panel.editor.commit(TESurfaceEdit.removedSubscription("codex", true))
+            let window = Self.window()
+            defer { window.close() }
+            let prompt = try XCTUnwrap(entry.controller.requestDeckQuota(forTool: "codex", disclosedSources: ["runtime"]))
+            // Without an engine to take it, the grant is not sent at all.
+            ready = error != nil
+            await panel.confirm(prompt.id, rowID: "0000000000000011", window: window)
+            ready = true
+            let calls = await client.grantCount()
+            XCTAssertEqual(calls, error == nil ? 0 : 1)
+            XCTAssertEqual(panel.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
+            XCTAssertEqual(try Self.row(panel)["attached"] as? Bool, false)
+            let (restarted, _, _) = try await Self.manager(.denied, directory: root)
+            XCTAssertEqual(try Self.row(restarted)["attached"] as? Bool, false)
+        }
+    }
+
+    /// #4078: the same on the first-run page, whose one press clears the mark just before its grant.
+    @MainActor func testARefusedFirstRunReAddKeepsTheSubscriptionRemoved() async throws {
+        let client = PageClient(), (page, entry) = try await firstRunPage(client)
+        try await page.editor.commit(TESurfaceEdit.removedSubscription("codex", true))
+        entry.acceptedFacts(try Self.facts([("codex.runtime_usage", "runtime_rpc", "denied", false),
+                                            ("codex.account_usage.saved_login", "saved_login_api", "denied", true)]))
+        await client.failGrants(.rpc(code: -32020, context: try WireErrorContext(sessionId: "synthetic")))
+        page.perform(tool: "codex", action: "allow", window: NSWindow())
+        var sent = 0
+        for _ in 0..<300 where sent == 0 { try await Task.sleep(for: .milliseconds(10)); sent = await client.grants.count }
+        XCTAssertEqual(sent, 1)
+        for _ in 0..<300 where page.editor.snapshot?.preferences.te.removedSubscriptions == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(page.editor.snapshot?.preferences.te.removedSubscriptions, ["codex"])
+    }
+
     @MainActor func testRemovalSurvivesClosePrivacyClearAndRestart() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
