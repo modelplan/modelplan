@@ -386,7 +386,7 @@ test("the Glance fallback plate scenario names a test of its harness, and every 
 
 // Runs the Mac job's capture step with stubbed tools for a non-2417 PR that lists both scenarios. The step runs in the
 // pull request's checkout. The scripts are in $TRUSTED and the head's archive is in $SCENES.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
@@ -458,7 +458,7 @@ test("the Mac job bootstraps the scene reader before main has the directory and 
   }
 });
 
-function stagedRun(t, { realVerifier = false } = {}) {
+function stagedRun(t, { realVerifier = false, basePilot = false } = {}) {
     const step = jobSteps().find((item) => item.name === "Capture the declared scenarios");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-step-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -493,6 +493,14 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
       fs.cpSync(sceneFiles, path.join(stepEnv(dir).SCENES, SCENE_DIR), { recursive: true });
       for (const file of ["design-capture-pilot/verify.py", "design-capture-pilot/verify2487.py"]) {
         fs.copyFileSync(new URL(`../../${ci}/${file}`, import.meta.url), path.join(stepEnv(dir).SCENES, ci, file));
+      }
+      if (basePilot) {
+        // The verifier on #4232's base ignores --picture-names.
+        const file = registry.scenarios["2417-settings-alerts"].verifier;
+        const base = execFileSync("git", ["show", `c0753163e2f1bca228b8c2df903d62cf11d3632c:${file}`], {
+          cwd: fileURLToPath(new URL("../../", import.meta.url)),
+        });
+        fs.writeFileSync(path.join(stepEnv(dir).SCENES, file), base);
       }
     } else {
       stub("python3", 'if [ "$2" = --picture-names ]; then echo pilot.png; else echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"; fi');
@@ -630,8 +638,8 @@ test("a verifier rejecting an incomplete inventory still leaves the finished pic
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed", id)), [made]);
 });
 
-function assertVerifierFailure(t, id, swift, reason, pictures) {
-  const { result, out, dir } = runStep(t, id, { swift }, { realVerifier: true });
+function assertVerifierFailure(t, id, swift, reason, pictures, basePilot = false) {
+  const { result, out, dir } = runStep(t, id, { swift }, { realVerifier: true, basePilot });
   assert.equal(result.status, 1, out);
   assert.ok(out.includes(`::error title=Design capture ${id}::${id}: verifier: ${reason}`), out);
   const steps = jobSteps();
@@ -659,21 +667,71 @@ for (const empty of [false, true]) {
   });
 }
 
-test("the pilot verifier rejects an incomplete inventory and keeps the unregistered pictures", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const id = "2417-settings-alerts";
-  assert.ok(registry.scenarios[id].outputs.every((name) => !name.endsWith(".png")));
+function pilotInventory() {
   const scenes = ["about-current", "about-checking", "about-available", "about-automatic-off", "about-updater-unavailable",
     "about-after-read", "diagnostics", "menubar-unread", "menubar-read", "te-deck-closed-unread", "te-deck-alerts-unread",
     "te-deck-closed-read", "te-deck-alerts-read"];
   const ids = scenes.flatMap((scene) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${scene}-${finish}-${locale}`)));
-  const pictures = ids.slice(1).map((name) => `${name}.png`);
-  const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+  return ids.map((scenarioID) => {
+    const name = `${scenarioID}.png`;
+    const teFinish = scenarioID.includes("-black-") ? "black" : "silver";
+    const dark = teFinish === "black" || scenarioID.startsWith("te-deck-");
+    return {
+      scenarioID, teFinish, runAttempt: 1,
+      appearance: dark ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua",
+      locale: scenarioID.endsWith("-zh-CN") ? "zh-CN" : "en-US",
+      sha256: { [name]: createHash("sha256").update(name).digest("hex") },
+    };
+  });
+}
+
+for (const basePilot of [true, false]) {
+  const version = basePilot ? "base" : "updated";
+  const id = "2417-settings-alerts";
+  const captures = pilotInventory();
+  const pictures = captures.map(({ scenarioID }) => `${scenarioID}.png`);
+  const swift = `case "$*" in *SettingsGeneral*) echo "error: settings failed"; exit 1;; esac
+    cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
     for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
-    jq -n --arg head "$MODELPLAN_DESIGN_CAPTURE_SHA" --argjson captures '${JSON.stringify(ids.map((scenarioID) => ({ scenarioID })))}' \
-      '{subjectPR: 4242, headSHA: $head, harnessSHA: $head, runAttempt: 1, captures: $captures}' > manifest.json`;
-  assertVerifierFailure(t, id, swift, "Capture directory does not match the pilot inventory", pictures);
-});
+    jq -n --arg head "$MODELPLAN_DESIGN_CAPTURE_SHA" --argjson captures '${JSON.stringify(captures)}' \
+      '{subjectPR: 4242, headSHA: $head, harnessSHA: $head, runAttempt: 1, captures: ($captures | map(.headSHA = $head))}' > manifest.json`;
+
+  test(`#4232: a later failure keeps the ${version} pilot's verified pictures and supporting files`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    assert.equal(pictures.length, 52);
+    const { result, out, dir } = runStep(t, `${id}, settings-general`, { swift }, { realVerifier: true, basePilot });
+    assert.equal(result.status, 1, out);
+    assert.match(out, /Design capture settings-general::.*settings failed/);
+    assert.doesNotMatch(out, /::error title=Design capture 2417-settings-alerts/);
+    const scene = path.join(dir, "design-captures-passed", id);
+    assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures, "manifest.json", "contact-sheet.html"].sort());
+    for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
+    const manifest = JSON.parse(fs.readFileSync(path.join(scene, "manifest.json"), "utf8"));
+    assert.equal(manifest.captures.length, 52);
+    assert.match(fs.readFileSync(path.join(scene, "contact-sheet.html"), "utf8"), /Design captures for PR #4242/);
+    assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: complete\n/);
+  });
+
+  test(`#4232: the ${version} pilot verifier rejects an incomplete inventory and keeps the unregistered pictures`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    assert.ok(registry.scenarios[id].outputs.every((name) => !name.endsWith(".png")));
+    assertVerifierFailure(t, id, `${swift}\nrm ${pictures[0]}`, "Capture directory does not match the pilot inventory", pictures.slice(1), basePilot);
+  });
+
+  test(`#4232: the ${version} pilot keeps finished pictures when Swift fails before the manifest`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const { result, out, dir } = runStep(t, id, {
+      swift: `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+        echo finished > ${pictures[0]}
+        touch ${pictures[1]}
+        ln -s ${pictures[0]} ${pictures[2]}
+        echo unrelated > unrelated.png
+        exit 1`,
+    }, { realVerifier: true, basePilot });
+    assert.equal(result.status, 1, out);
+    assert.match(out, /Design capture 2417-settings-alerts::.*swift test failed/);
+    assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed", id)), [pictures[0]]);
+    assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: partial \(1\/52\) \(failed\)/);
+  });
+}
 
 test("a scene that made nothing fails without staging an upload", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const { result, out, dir } = runStep(t, "settings-general", { swift: "true" });

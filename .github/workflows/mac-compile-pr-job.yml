@@ -381,6 +381,12 @@ jobs:
               # The pilot verifier owns the inventory for scenes without listed PNGs.
               pictures=$(python3 "$SCENES/$verifier" --picture-names) || pictures=
             fi
+            if [ -z "$pictures" ] && [ "$id" = 2417-settings-alerts ]; then
+              # Older heads ignore --picture-names. Their 13 scenes each have four
+              # variants, even when Swift stops before it can write a manifest.
+              pictures=$(printf '%s\n' \
+                {about-{current,checking,available,automatic-off,updater-unavailable,after-read},diagnostics,menubar-{unread,read},te-deck-{closed,alerts}-{unread,read}}-{silver,black}-{en-US,zh-CN}.png)
+            fi
             expected=0
             made=0
             missing_picture=
