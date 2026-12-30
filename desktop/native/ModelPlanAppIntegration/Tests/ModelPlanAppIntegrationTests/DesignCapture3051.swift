@@ -621,7 +621,7 @@ struct WidgetTableRow: Decodable {
 
     static func providerID(for code: String) throws -> String {
         switch code {
-        case "schema_changed": return "kiro"
+        case "schema_changed", "option_rejected": return "kiro"
         case "unsupported_client": return "gemini"
         case "keychain_denied", "saved_key_refused": return "zai"
         case "network", "file_unreadable", "parse_error": return "codex"

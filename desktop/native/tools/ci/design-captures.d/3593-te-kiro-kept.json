@@ -39,7 +39,11 @@
     "deck-retired-kept-silver-en-US.png",
     "deck-retired-kept-silver-zh-CN.png",
     "deck-retired-kept-black-en-US.png",
-    "deck-retired-kept-black-zh-CN.png"
+    "deck-retired-kept-black-zh-CN.png",
+    "deck-option-rejected-kept-silver-en-US.png",
+    "deck-option-rejected-kept-silver-zh-CN.png",
+    "deck-option-rejected-kept-black-en-US.png",
+    "deck-option-rejected-kept-black-zh-CN.png"
   ],
   "verifier": null
 }

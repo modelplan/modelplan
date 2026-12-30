@@ -19,6 +19,8 @@ function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']
   const asks = kind === 'user_must_act' || (!kind && selected.failed) ||
     (!kept && (update || (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none'))));
   if (update) return { asks, action: canUpdate ? 'update' : 'subscriptions' };
+  // A local tool update still needs a refresh to replace the kept reading.
+  if (kept && code === 'option_rejected') return { asks, action: 'retry' };
   if (recovery === 'none' || kind === 'reading') return { asks, action: undefined };
   if (code === 'file_unreadable') return { asks, action: 'permission' };
   if (recovery === 'open_settings_keychain' || (recovery === 'open_settings_consent' && code !== 'http_401') ||
@@ -75,7 +77,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const expired = !kept && (code === 'login_expired' || code === 'http_401');
   const hint = expired ? words.expiredUntilSignIn : stepHint;
   const mark = asks ? '<span class="te-badge">?</span> ' : '';
-  const title = asks || format ? `<span class="te-cause-text">${label}</span>` : label;
+  const title = asks || format || code === 'unsupported_client' ? `<span class="te-cause-text">${label}</span>` : label;
   const button = action === 'subscriptions' ? subscriptions : action === 'permission' ? words.openSystemSettings :
     action === 'update' ? c.text('checkUpdates') : quiet ? c.text('retry') : words.retry;
   const primary = action ? `<button type="button" data-primary data-act="${action}">${button}${quiet || action === 'subscriptions' ? '' : ' ⏎'}</button>` : '';

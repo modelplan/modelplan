@@ -169,7 +169,7 @@ extension G1SettingsJourneys {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "kiro-kept" {
-                    for variant in ["kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept"] {
+                    for variant in ["kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept", "option-rejected-kept"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "cause-words" {
@@ -506,7 +506,7 @@ extension G1SettingsJourneys {
         let codes = ["kiro-format-update": "schema_changed", "kiro-format-no-updater": "schema_changed",
                      "kiro-kept": "schema_changed", "kiro-kept-no-updater": "schema_changed",
                      "parse-kept": "parse_error", "parse-kept-no-updater": "parse_error",
-                     "retired-kept": "unsupported_client",
+                     "retired-kept": "unsupported_client", "option-rejected-kept": "option_rejected",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
                      "unread-keychain": "keychain_denied", "unread-network": "network"]
         var rows: [[String: Any]]
@@ -652,7 +652,7 @@ extension G1SettingsJourneys {
         let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
-        let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept"
+        let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
             || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
@@ -956,14 +956,20 @@ extension G1SettingsJourneys {
                     images.append(try await image("rows-end"))
                 }
             }
-        case "kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept":
+        case "kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept", "option-rejected-kept":
             try await press("key-sub-1")
-            let action = area == "retired-kept" ? "" : area.hasSuffix("-no-updater") ? "subscriptions" : "update"
+            let action: String
+            switch area {
+            case "retired-kept": action = ""
+            case "option-rejected-kept": action = "retry"
+            default: action = area.hasSuffix("-no-updater") ? "subscriptions" : "update"
+            }
             try await waitDOM("""
                 (() => {
                     const panel = document.querySelector('.te-lower');
                     if (!panel?.querySelector('h2') || !panel.querySelector('p') || panel.querySelector('.te-badge, .te-muted')) return false;
                     const buttons = panel.querySelectorAll('button');
+                    if ('\(action)' === 'retry' && buttons[0]?.textContent !== '\(locale == "en-US" ? "Retry now" : "现在重试")') return false;
                     return '\(action)' ? buttons.length === 1 && buttons[0].dataset.act === '\(action)' : buttons.length === 0;
                 })()
                 """)

@@ -274,6 +274,23 @@ test('#4196 account recovery is the same with and without a kept reading',()=>{
  }
 });
 
+test('#4196 a kept reading from an outdated tool offers one retry after the tool update',()=>{
+ const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
+ row.id='kiro';
+ row.reason={code:'stale_reading',class:'reading'};
+ const cause=causeWords(row.id,'option_rejected');
+ assert.equal(cause.action,'none');
+ Object.assign(row.accounts[0].lastFailure,{code:'option_rejected',...cause});
+ const rows=quotaRows(seen.data,now,true);
+ for(const locale of locales){
+  const {lower}=page({...seen,rows},locale,{selected:rows[0],teCanUpdate:true});
+  assert.ok(lower.includes(cause.nextStep[locale==='en'?'en':'zh']));
+  assert.doesNotMatch(lower,/te-badge|te-muted|te-outline/);
+  assert.equal((lower.match(/<button/g)??[]).length,1);
+  assert.ok(lower.includes('data-act="retry">'+teCopy[locale].retry+'</button>'));
+ }
+});
+
 test('#4196 an older failure uses only its matching row recovery',()=>{
  const seen=scene('old reading, network'),row=seen.data.projection.rows[0];
  row.id='kiro';
