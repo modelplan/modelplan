@@ -2350,7 +2350,8 @@ struct StatusNoticePresentation {
         if !lifecyclePaused, content.status == .ready,
            let alert = MenuAlertLine.text(presented, redBelow: Double(composition.latestSettings?.effective.redBelow ?? SettingsPreferences().redBelow),
                                       yellowBelow: Double(composition.latestSettings?.effective.yellowBelow ?? SettingsPreferences().yellowBelow),
-                                          now: composition.currentDate(), language: language) {
+                                          now: composition.currentDate(), language: language,
+                                          countsUsed: composition.latestSettings?.effective.showUsedPercent ?? false) {
             menuItems.append(.init(title: alert, accessibilityID: "status.alert"))
         }
         // MENU-50: one problem line. Feedback and the paused state come first (paused with a retry is the retry); then

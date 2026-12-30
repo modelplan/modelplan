@@ -31,13 +31,21 @@ public enum AlertSentence {
     }
 
     /// A quota window: red (at the red line or used up) or amber (forecast to run out). `remaining` is the percent left.
+    /// With `countsUsed` the number is the share used. `saysUsed` writes that beside it ("36% used" / "已用 36%"), for a
+    /// place where nothing else does. Used up has no number, and counting what is left has no word.
     public static func quota(subscription: SettingsText, window: SettingsText, remaining: Double,
-                             runOutMinutes: Double?, resetMinutes: Double?, countsUsed: Bool = false) -> AlertSentenceText {
+                             runOutMinutes: Double?, resetMinutes: Double?, countsUsed: Bool = false,
+                             saysUsed: Bool = false) -> AlertSentenceText {
         let usedUp = remaining <= 0
         let r = countsUsed ? Int(floor((100 - remaining) + 0.5)) : Int(remaining.rounded())
-        let head = usedUp
-            ? SettingsText("\(subscription.english) \(window.english) used up", "\(subscription.chinese) \(window.chinese) 已用完")
-            : SettingsText("\(subscription.english) \(window.english) \(r)%", "\(subscription.chinese) \(window.chinese) \(r)%")
+        let head: SettingsText
+        if usedUp {
+            head = SettingsText("\(subscription.english) \(window.english) used up", "\(subscription.chinese) \(window.chinese) 已用完")
+        } else if countsUsed && saysUsed {
+            head = SettingsText("\(subscription.english) \(window.english) \(r)% used", "\(subscription.chinese) \(window.chinese) 已用 \(r)%")
+        } else {
+            head = SettingsText("\(subscription.english) \(window.english) \(r)%", "\(subscription.chinese) \(window.chinese) \(r)%")
+        }
         var out: SettingsText?, outShort: SettingsText?
         if !usedUp, let m = runOutMinutes, m.isFinite {
             let t = duration(minutes: m)

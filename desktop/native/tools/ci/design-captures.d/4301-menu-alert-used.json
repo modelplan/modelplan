@@ -1,0 +1,19 @@
+{
+  "id": "4301-menu-alert-used",
+  "surfaces": [],
+  "filter": "DesignCapture4301/testHostedDesignCapture4301MenuAlertUsed",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4301.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/StatusMenuPicture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WP15WidgetCardStateTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/IgnitionEntryTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "menu-alert-used-en.png",
+    "menu-alert-used-zh.png"
+  ],
+  "verifier": null
+}
