@@ -313,6 +313,9 @@ func (p Paths) pastedKey(provider string) (ManualKey, bool, error) {
 		state, mode := consent.Current()
 		if p.diagnosticsOnly || !manualKeyReadAllowed(p.Cache, provider, state, mode) || p.Admission != nil &&
 			(p.Admission.Fence() != state.Fence() || !manualKeyReadAllowed(p.Cache, provider, p.Admission.State(), p.Admission.Mode())) {
+			if admission := admissionFor(p); !p.diagnosticsOnly && admission.Fence() == state.Fence() && p.manualKeyNeedsDecision(admission, provider) {
+				return ManualKey{}, false, errManualKeyNeedsDecision
+			}
 			return ManualKey{}, false, nil
 		}
 	}

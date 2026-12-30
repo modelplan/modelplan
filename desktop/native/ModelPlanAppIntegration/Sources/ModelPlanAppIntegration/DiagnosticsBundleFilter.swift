@@ -203,7 +203,7 @@ public enum DiagnosticsBundleFilter {
         "reason": .value(.oneOf([
             "ready", "not_detected", "not_selected", "consent_required", "consent_denied", "consent_outdated",
             "privacy_off", "privacy_passive", "cleanup_pending", "native_off", "file_unreadable", "keychain_required",
-            "last_login_expired", "history_off",
+            "last_login_expired", "history_off", "not_verified",
         ])),
     ])
     static let doctorShape: Shape = .object([

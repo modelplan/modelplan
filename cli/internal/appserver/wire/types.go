@@ -319,7 +319,7 @@ type ReaderRouteFact struct {
 	Consent  string `json:"consent" schema:"pattern=^(unset|granted|denied|outdated)$"`
 	Presence string `json:"presence" schema:"pattern=^(present|absent|unknown)$"`
 	Admitted bool   `json:"admitted"`
-	Reason   string `json:"reason" schema:"pattern=^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$"`
+	Reason   string `json:"reason" schema:"pattern=^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted|not_verified)$"`
 }
 
 type ConsentFacts struct {

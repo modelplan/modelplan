@@ -455,7 +455,7 @@ func TestMixedLegacyOpenCodeGoKeyRoute(t *testing.T) {
 		t.Errorf("undecided key route = %+v, want %+v", got, want)
 	}
 	d529Set(t, []string{scope}, nil)
-	want.Consent, want.Presence, want.Reason = "granted", "unknown", "not_admitted"
+	want.Consent, want.Presence, want.Reason = "granted", "unknown", "not_verified"
 	if got := OpenCodeGoRouteDiagnostics(p)[0]; got != want {
 		t.Errorf("granted key route = %+v, want %+v", got, want)
 	}

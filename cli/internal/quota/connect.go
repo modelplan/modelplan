@@ -327,6 +327,9 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 			// D529: the OpenCode store scope is its own route to the same request.
 			allowed = policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
 		}
+		if x.Backend == BackendNative && p.manualKeyNeedsDecision(admission, x.Provider) {
+			allowed = false // the key scope waits for the user's decision; no lower route stands in
+		}
 		if !allowed {
 			x.Blocked = "reader-consent-or-privacy"
 		}

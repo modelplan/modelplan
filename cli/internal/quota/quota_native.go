@@ -764,6 +764,9 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// The saved key file is unsafe or unreadable: fail this provider closed. Neither the saved key
 				// nor a detected key is sent anywhere, so a different account's usage cannot be shown.
 				e = codexbarEntry{Status: "error", ErrorCode: "file_unreadable", ObservedAt: now.UTC()}
+				if errors.Is(manualErr, errManualKeyNeedsDecision) {
+					e.ErrorCode = "consent_required"
+				}
 			} else if hasManual && !nativePastedKeyAdmitted(p, x.Provider) {
 				// A retained key needs its own scope even when another route admitted the provider.
 				e = codexbarEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}

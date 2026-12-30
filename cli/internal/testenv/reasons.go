@@ -187,7 +187,7 @@ func checkRouteReasonFact(fact map[string]any) error {
 		return errors.New("invalid route admission")
 	}
 	switch fact["reason"] {
-	case "ready", "not_detected", "not_selected", "last_login_expired", "consent_required", "consent_denied", "consent_outdated", "keychain_required", "native_off", "privacy_off", "privacy_passive", "history_off", "cleanup_pending", "file_unreadable", "no_key", "not_admitted":
+	case "ready", "not_detected", "not_selected", "last_login_expired", "consent_required", "consent_denied", "consent_outdated", "keychain_required", "native_off", "privacy_off", "privacy_passive", "history_off", "cleanup_pending", "file_unreadable", "no_key", "not_admitted", "not_verified":
 		return nil
 	default:
 		return errors.New("route admission reason is not a fixed code")

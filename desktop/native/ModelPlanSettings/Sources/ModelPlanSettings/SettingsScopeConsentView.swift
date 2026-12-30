@@ -284,6 +284,7 @@ import ModelPlanWire
         case "privacy_off", "privacy_passive": reason = .init("Privacy mode blocks this path", "隐私模式禁用此路径")
         case "history_off": reason = .init("History reading off", "历史读取已关闭")
         case "cleanup_pending": reason = .init("Cleanup pending", "等待清理")
+        case "not_verified": reason = .init("Not verified", "尚未核实")
         default: reason = .init("Unavailable", "不可用")
         }
         return .init("\(title.english) · \(presence.english) · \(grant.english) · \(admission.english) · \(reason.english)",
