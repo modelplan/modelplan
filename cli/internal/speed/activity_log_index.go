@@ -2,15 +2,16 @@
 package speed
 
 import (
-	"github.com/modelplan/modelplan/cli/internal/confine"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/confine"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/zcodepath"
 )
 
 // ActivityDiscoveryInterval is the longest a new log in a directory where logs appear (a
@@ -134,7 +135,7 @@ func HistoryRoots() []string {
 		codex = filepath.Join(home, ".codex")
 	}
 	var roots []string
-	for _, root := range activityRoots(claude, codex, filepath.Join(home, ".zcode")) {
+	for _, root := range activityRoots(claude, codex, filepath.Join(zcodepath.BaseDir(home), ".zcode")) {
 		if root.enabled && filepath.IsAbs(root.dir) {
 			roots = append(roots, root.dir)
 		}

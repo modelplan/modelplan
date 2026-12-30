@@ -405,7 +405,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
   } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed',
-    'models-pending', 'models-unscored-levels', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario)) {
+    'models-pending', 'models-unscored-levels', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored',
+    'models-level-focus', 'models-knob-hint'].includes(scenario)) {
     const crowded = ['models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario);
     const used = scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
@@ -485,6 +486,24 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       data.details.publishedModels = [];
       data.details.recentSessions = [];
       for (const subscription of data.details.subscriptions) subscription.reportedModels = [];
+    }
+    if (scenario === 'models-level-focus' || scenario === 'models-knob-hint') {
+      const pair = scenario === 'models-knob-hint';
+      const models = pair ? [catalog[0], catalog[2]] : [catalog[0]];
+      if (pair) {
+        for (const model of models) model.name = model.name.replace('Model', 'Aurora Frontier Research Model');
+      } else {
+        models[0].efforts = models[0].efforts.slice(0, 3);
+      }
+      data.details.publication.models = data.details.publishedModels = models;
+      data.projection.rows = [row];
+      data.subscriptions = [data.subscriptions[0]];
+      data.history.subscriptions = data.history.subscriptions.filter(subscription => subscription.subscriptionRef === ref);
+      data.details.subscriptions = [data.details.subscriptions[0]];
+      data.details.subscriptions[0].reportedModels = models.map(model => model.id);
+      data.details.recentSessions = data.details.recentSessions.filter(session => models.some(model => model.id === session.model))
+        .map(session => ({ ...session, subscriptionRef: ref, source: row.id }));
+      today.sessions = today.sessions.filter(session => session.subscriptionRef === ref);
     }
     if (scenario === 'models-recommended') withoutCurrentEfforts(data);
     else withEffortComparisons(data);

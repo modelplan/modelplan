@@ -222,6 +222,8 @@ export function refresh(c: TE, deliveredAt: number) {
     }
   }
   const repaintTop = c.top.dataset.html !== topHTML;
+  const focusedLevel = repaintTop && document.activeElement instanceof SVGElement && c.top.contains(document.activeElement)
+    ? document.activeElement.dataset.level : undefined;
   const focusedChartModel = repaintTop && document.activeElement instanceof SVGElement &&
     c.top.contains(document.activeElement) && document.activeElement.dataset.role === 'te-model-point' ?
     document.activeElement.dataset.modelId : undefined;
@@ -243,6 +245,9 @@ export function refresh(c: TE, deliveredAt: number) {
     if (nextWindowScroll) bindRowRange(c.top, nextWindowScroll, 'quota-home');
     c.top.dataset.html = topHTML;
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
+    if (focusedLevel) {
+      c.top.querySelector<SVGElement>(`[data-level="${CSS.escape(focusedLevel)}"]`)?.focus({ preventScroll: true });
+    }
   }
   if (repaintTop) {
     const fitTop = () => {

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { POLICY, runnerOk, trainVerdict, hostedLegs, nextGreen, statusFor, confirmNewest, GATES_APP_ID,
   allLegs, latestPerSha, publish, buildCheck, releaseProofOutputs, parseExternal, WALKTHROUGH_JOBS } from "../train/train.mjs";
 import { client } from "../merge-gates/github.mjs";
@@ -2307,6 +2307,57 @@ test("#3422: the journey writes the lines the step reads, and both steps that ru
   assert.ok(swift.includes(provenLine("\\(route.id)", "\\(answer)", "\\(surface.rawValue)")));
   for (const path of ["../../" + JOURNEY_ACTION, "../../.github/workflows/desktop.yml"]) {
     assert.ok(checksSurfaces(fs.readFileSync(new URL(path, import.meta.url), "utf8")), path);
+  }
+});
+
+// The release step's own command on this checkout's registry and journey step, with GitHub's answers invented: the exit
+// status the workflow stops on, and what a person reads there.
+test("#3057: the release command refuses a candidate while its milestone has an open issue, and passes it once closed", (t) => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "staged-candidate-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const train = run(head);
+  const { routes } = JSON.parse(fs.readFileSync(new URL("../../" + REGISTRY, import.meta.url), "utf8"));
+  const log = routes.flatMap((r) => (r.journey.cases ?? []).flatMap((c) => linesOf(c))).join("\n");
+  const stub = join(dir, "github.mjs");
+  fs.writeFileSync(stub, `import fs from "node:fs";
+const world = JSON.parse(fs.readFileSync(process.env.STAGED_WORLD, "utf8"));
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+globalThis.fetch = async (url) => {
+  const at = new URL(url).pathname.replace(/^\\/repos\\/[^/]+\\/[^/]+/, "");
+  if (at === "/milestones") return json(world.milestones);
+  if (at === "/issues") return json(world.open);
+  if (/^\\/actions\\/workflows\\/[^/]+\\/runs$/.test(at)) return json({ total_count: 1, workflow_runs: [world.train] });
+  if (/^\\/actions\\/runs\\/\\d+\\/(attempts\\/\\d+\\/)?jobs$/.test(at)) return json({ total_count: world.jobs.length, jobs: world.jobs });
+  if (/^\\/actions\\/jobs\\/\\d+\\/logs$/.test(at)) return new Response(world.log);
+  return json({ message: "Not Found" }, 404);
+};
+`);
+  const records = sharedJobs(train);
+  const release = (open) => {
+    const world = join(dir, "world.json"), summary = join(dir, "summary");
+    const milestones = [{ number: 1, title: "beta.7", open_issues: open.length, closed_issues: 4 }];
+    fs.writeFileSync(world, JSON.stringify({ milestones, open, train, jobs: records, log }));
+    fs.writeFileSync(summary, "");
+    const r = spawnSync(process.execPath, ["--import", pathToFileURL(stub).href, join(root, "scripts/train/candidate-routes.mjs"),
+      "--sha", head, "--version", "1.0.0-beta.7"], { cwd: root, encoding: "utf8",
+      env: { PATH: process.env.PATH, STAGED_WORLD: world, GITHUB_TOKEN: "synthetic", GITHUB_STEP_SUMMARY: summary } });
+    return { status: r.status, out: r.stdout + r.stderr, summary: fs.readFileSync(summary, "utf8") };
+  };
+  const unproven = routes.filter((r) => !r.journey.cases?.length).map((r) => `- unproven: ${r.id}: no journey case`);
+  assert.ok(unproven.length, "the registry has a route without a journey case to name");
+
+  const refused = release([{ number: 41 }, { number: 42 }]);
+  assert.equal(refused.status, 1, refused.out);
+  assert.deepEqual(refused.out.split("\n").filter((l) => l.startsWith("::error::")), ["::error::milestone beta.7 has open issues: #41, #42"]);
+
+  const passed = release([]);
+  assert.equal(passed.status, 0, passed.out);
+  assert.doesNotMatch(passed.out, /::error::/);
+  assert.match(passed.out, new RegExp(`^Every required route is proven at ${head}: `, "m"));
+  for (const { out, summary } of [refused, passed]) {
+    for (const line of unproven) assert.ok(out.includes(line) && summary.includes(line), line);
   }
 });
 
