@@ -102,7 +102,10 @@ extension G1SettingsJourneys {
     }
     #endif
 
-    func testHostedDesignCapture4142DateReset() async throws { try await edgeCaptures("date-reset") }
+    func testHostedDesignCapture4142DateReset() async throws {
+        continueAfterFailure = true
+        try await edgeCaptures("date-reset")
+    }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
     /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
     func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
@@ -731,6 +734,15 @@ extension G1SettingsJourneys {
         try await g1Wait("official Deck render", seconds: 30) { coordinator.presentedPageRendered }
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
         func press(_ id: String) async throws {
+            if dateReset {
+                // g1Wait records a timeout before throwing. Keep the current screen as evidence.
+                guard (try? await g1Wait("\(area)-\(suffix): \(id) ready") {
+                    guard let part = mount.input.parts[id] else { return false }
+                    return mount.input.canUse(part) && !deck.engineBusy
+                }) != nil else { return }
+                XCTAssertTrue(mount.input.parts[id]?.accessibilityPerformPress() == true, "\(area)-\(suffix): \(id)")
+                return
+            }
             let part = try XCTUnwrap(mount.input.parts[id])
             try await g1Wait("\(id) ready") { mount.input.canUse(part) && !deck.engineBusy }
             XCTAssertTrue(part.accessibilityPerformPress())
@@ -743,9 +755,12 @@ extension G1SettingsJourneys {
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
                    holdingComparison: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
+            if dateReset {
+                try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
+            }
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
-                                       holdingComparison: holdingComparison)
+                                       holdingComparison: holdingComparison, allowUnsettled: dateReset)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: area == "no-usage-source" ? 2 : scale)
             let renderedFinish = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
@@ -756,41 +771,77 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         var images: [[String: Any]] = []
         switch area {
-        case "date-reset-confirmed-today":
-            try await waitDOM("window.modelPlanCockpit?.state() === 'ready' && !!document.querySelector('[data-role=quota-tape]') && !document.querySelector('.te-tape-announced')")
-            images.append(try await image("deck-date-reset-confirmed-today"))
-        case "date-reset-today", "date-reset-today-30d":
+        case "date-reset-confirmed-today", "date-reset-today", "date-reset-today-30d":
+            // Check all details together so one missing element costs at most one timeout per picture.
+            func checkDetails(_ picture: String, _ script: String) async throws {
+                let end = ContinuousClock.now + .seconds(20)
+                while true {
+                    let missing = (try? await web.callAsyncJavaScript(script, arguments: [:], in: nil,
+                        contentWorld: .page)) as? [String] ?? ["DOM evaluation"]
+                    if missing.isEmpty { return }
+                    if ContinuousClock.now >= end {
+                        for detail in missing { XCTFail("\(picture)-\(suffix): \(detail)") }
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+            }
+            try await waitDOM("window.modelPlanCockpit?.state() === 'ready'")
             let monthly = area == "date-reset-today-30d"
             let range = monthly ? "30d" : "7d"
-            try await waitDOM("window.modelPlanCockpit?.state() === 'ready' && Date.now() === \(UInt64(now.timeIntervalSince1970 * 1000))")
-            try await g1Wait("date reset range lever at \(range)") { mount.lastFrame?.sliderPosition == (monthly ? 2 : 1) }
-            try await waitDOM("""
-                (() => {
-                  const tape = document.querySelector('[data-role=quota-tape][data-range="\(range)"]');
-                  const mark = tape?.querySelector('.te-tape-announced');
-                  if (!mark || !document.querySelector('[data-role=te-all][aria-pressed=true]')) return false;
-                  const lane = mark.closest('.te-tape-lane');
-                  const label = lane.querySelector('span');
-                  const heading = document.querySelector('.te-quota-conclusion');
-                  const announced = heading?.querySelector('[data-announced]');
-                  const expected = '\(locale == "en-US" ? "announced reset Wed (unconfirmed)" : "官方公告 周三 重置（待确认）")';
-                  if (announced?.textContent !== expected || !heading.textContent.includes(label.textContent.trim()) ||
-                      heading.scrollWidth > heading.clientWidth || !tape.querySelector('.te-tape-reset')) return false;
+            let picture = "deck-" + area
+            let confirmed = area == "date-reset-confirmed-today"
+            if !confirmed {
+                // g1Wait already reports the failed lever position.
+                try? await g1Wait("\(picture)-\(suffix): range lever at \(range)") {
+                    mount.lastFrame?.sliderPosition == (monthly ? 2 : 1)
+                }
+            }
+            try await checkDetails(picture, """
+                const missing = [];
+                const check = (name, ok) => { if (!ok) missing.push(name); };
+                const tape = document.querySelector('[data-role=quota-tape]');
+                const mark = tape?.querySelector('.te-tape-announced');
+                check('frozen clock', Date.now() === \(UInt64(now.timeIntervalSince1970 * 1000)));
+                check('tape range \(range)', tape?.dataset.range === '\(range)');
+                if (\(confirmed)) {
+                  check('no announcement for confirmed date', !mark);
+                  return missing;
+                }
+                check('All selected', document.querySelector('[data-role=te-all]')?.getAttribute('aria-pressed') === 'true');
+                check('announced mark', mark);
+                const lane = mark?.closest('.te-tape-lane');
+                const label = lane?.querySelector('span');
+                check('mark lane', lane);
+                const heading = document.querySelector('.te-quota-conclusion');
+                const announced = heading?.querySelector('[data-announced]');
+                const expected = '\(locale == "en-US" ? "announced reset Wed (unconfirmed)" : "官方公告 周三 重置（待确认）")';
+                check('announced text: ' + announced?.textContent, announced?.textContent === expected);
+                check('lane name in heading', label && heading?.textContent.includes(label.textContent.trim()));
+                check('heading width ' + heading?.scrollWidth + '/' + heading?.clientWidth,
+                      heading && heading.scrollWidth <= heading.clientWidth);
+                check('reset tick (.te-tape-reset)', tape?.querySelector('.te-tape-reset'));
+                check('mark day 30', new Date(Number(mark?.dataset.tapeEvent)).getDate() === 30);
+                const line = tape?.querySelector('.te-tape-now');
+                check('now line', line);
+                if (mark && lane && label && line) {
                   const box = mark.getBoundingClientRect(), bounds = lane.getBoundingClientRect();
-                  const line = tape.querySelector('.te-tape-now').getBoundingClientRect();
-                  const day = new Date(Number(mark.dataset.tapeEvent));
-                  return day.getDate() === 30 &&
-                    box.left >= Math.max(line.right, label.getBoundingClientRect().right) && box.right <= bounds.right &&
-                    box.top >= bounds.top && box.bottom <= bounds.bottom &&
-                    document.querySelector('[data-act=tape-previous]')?.disabled === true &&
-                    document.querySelector('[data-act=tape-next]')?.disabled === false;
-                })()
+                  check('mark clear of now line and label',
+                        box.left >= Math.max(line.getBoundingClientRect().right, label.getBoundingClientRect().right));
+                  check('mark inside lane', box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom);
+                }
+                check('Previous disabled', document.querySelector('[data-act=tape-previous]')?.disabled === true);
+                check('Next enabled', document.querySelector('[data-act=tape-next]')?.disabled === false);
+                return missing;
                 """)
-            images.append(try await image("deck-" + area))
+            images.append(try await image(picture))
             if area == "date-reset-today" {
                 try await press("key-alert")
                 let date = locale == "en-US" ? "~Dec 30" : "约 12月30日"
-                try await waitDOM("document.querySelector('[data-role=te-reminder-list]')?.textContent.includes('\(date)')")
+                try await checkDetails("alerts-date-reset-today", """
+                    return document.querySelector('[data-role=te-reminder-list]')?.textContent.includes('\(date)')
+                        ? [] : ['Alerts date \(date)'];
+                    """)
                 images.append(try await image("alerts-date-reset-today"))
             }
         case "quota-counted-used":
@@ -1490,7 +1541,7 @@ extension G1SettingsJourneys {
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
     private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
                                   hullCovered: Bool = false, holdingComparison: Bool = false,
-                                  seconds: Double = 10) async throws {
+                                  seconds: Double = 10, allowUnsettled: Bool = false) async throws {
         /// What differs now; nil when all lamps agree.
         func difference() async -> String? {
             let page = (try? await web.callAsyncJavaScript(edgePageLamps, arguments: [:], in: nil, contentWorld: .page)) as? [String: String]
@@ -1527,6 +1578,7 @@ extension G1SettingsJourneys {
                 try await Task.sleep(for: .seconds(1))
                 let after = await difference() == nil ? "agree" : "still differ"
                 XCTFail("\(scenario): lamps not settled after \(seconds) s: \(last). Hull draws: \(draws); after one more redraw request: \(mount.metal.drawCount), lamps \(after)")
+                if allowUnsettled { return }
                 throw HostedDesignCapture.CaptureError.invalidImage
             }
             try await Task.sleep(for: .milliseconds(50))

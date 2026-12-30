@@ -613,8 +613,11 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     midnight.setHours(0, 0, 0, 0);
     const shift = now - Date.parse(scenes.now);
     const account = display.projection.rows[0].accounts[0];
+    // The Glance scene and the Deck fixture use different IDs and reset times for the weekly window.
+    const week = account.windows.find(window => window.role === 'weekly');
     account.quotaDisplay[0].events = candidates.filter(event => !confirmed || event.kind !== 'announced').map(event => ({
-      ...event, at: event.dateOnly ? midnight.toISOString() : new Date(Date.parse(event.at) + shift).toISOString(),
+      ...event,
+      ...(event.kind === 'reset' ? { windowId: week.id, at: week.resetsAt } : { at: midnight.toISOString() }),
       expiresAt: new Date(Date.parse(event.expiresAt) + shift).toISOString(),
     }));
   }
