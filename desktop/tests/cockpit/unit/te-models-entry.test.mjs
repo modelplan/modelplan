@@ -13,7 +13,7 @@ const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/q
 const { compare } = await import(src + 'skins/te/overlays/comparison.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { setHiddenMembers } = await import(src + 'members.js');
-const { allowsAction } = await import(src + 'skins/te/input.js');
+const { act, allowsAction } = await import(src + 'skins/te/input.js');
 
 const now = Date.parse('2026-11-04T12:30:00Z');
 const [first, second] = ['00000000000000b0', '00000000000000b1'];
@@ -507,6 +507,83 @@ const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = fal
     modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
   return { ...page, header: page.header('') };
 };
+
+function pendingPublication() {
+  const from = mixed();
+  const { publication, subscriptions, recentSessions } = from.data.details;
+  const pending = { id: 'old', name: 'Astra 6.2', developerId: 'openai', lineageId: 'astra',
+    lineageStatus: 'older', evaluation: 'pending', recommended: '', efforts: [] };
+  Object.assign(publication.models[0], { lineageId: 'astra', lineageStatus: 'current', name: 'Astra 6.3' });
+  publication.models.push(pending, { ...pending, id: 'other', name: 'Sol 6.1', lineageId: 'sol' });
+  subscriptions[0].reportedModels.push('old', 'other');
+  for (const model of ['old', 'other']) recentSessions.push({ ...recentSessions[0], model, sessionRef: model });
+  return from;
+}
+
+test('#4062 both chart views name used models without a point and link only the published successor', () => {
+  for (const [locale, message] of [['en', 'No current score. Its usage still counts.'], ['zh-CN', '暂无当前评分，用量照常统计。']]) {
+    for (const threeD of [false, true]) {
+      const from = pendingPublication();
+      const { header, lower, top } = rendered('', { from, locale, threeD, lit: 'old' });
+      assert.doesNotMatch(header, /Astra 6\.2|Sol 6\.1/);
+      assert.match(top, /Astra 6\.2/);
+      assert.match(top, /Sol 6\.1/);
+      assert.match(header, locale === 'en' ? /3 used, 2 without a score/ : /用过 3 个，2 个没有评分/);
+      assert.ok(lower.includes(message), lower);
+      assert.ok(lower.includes(locale === 'en' ? 'Newer model' : '较新模型'));
+      const link = lower.match(/data-act="(chart-model:\d+)"[^>]*>Astra 6\.3/);
+      assert.ok(link);
+      const chartModels = modelKeys(from.data, from.rows, '30d', now, true, true, true, false, true);
+      const glass = { cloneNode: () => ({}) };
+      const c = { active: true, root: { hasAttribute: () => false }, screenPage: 3, rows: from.rows,
+        pages: { models: { wireframe: threeD } }, chartModels, modelID: 'old', top: glass, lower: glass, refresh() {} };
+      act(c, link[1]);
+      assert.equal(c.pickedModelID, 'CodexUsed');
+      assert.equal(c.modelID, 'CodexUsed');
+      assert.doesNotMatch(lower, /comparison-value|te-answer|te-verdict|★/);
+      assert.doesNotMatch(top, /data-model-id="(old|other)"/);
+      assert.doesNotMatch(rendered('', { from, locale, threeD, lit: 'other' }).lower, /Astra 6\.3/);
+    }
+  }
+});
+
+test('#4062 the count distinguishes a missing score from a missing cost in both languages', () => {
+  for (const [locale, none, some, all] of [
+    ['en', '3 used', '3 used, 2 without a score', '3 used, without a score'],
+    ['zh-CN', '用过 3 个', '用过 3 个，2 个没有评分', '用过 3 个，没有评分'],
+  ]) {
+    const from = pendingPublication();
+    const models = from.data.details.publication.models;
+    const used = models.filter(model => ['old', 'other', 'CodexUsed'].includes(model.id));
+    const count = () => rendered('', { from, locale, lit: 'old' }).header.match(/data-role="te-model-count">([^<]+)/)?.[1];
+    assert.equal(count(), some);
+    for (const model of used) model.efforts = [];
+    assert.equal(count(), all);
+    for (const model of used) model.efforts = [level('medium', 33, null)];
+    assert.equal(count(), none);
+  }
+});
+
+test('#4062 former scores stay outside current comparisons and lose precedence to current scores', () => {
+  const from = pendingPublication();
+  const { publication } = from.data.details;
+  const score = { benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }] };
+  publication.formerScores = { old: score, CodexUsed: score };
+  for (const threeD of [false, true]) {
+    const { top, lower } = rendered('', { from, threeD, lit: 'old' });
+    assert.match(top, /<circle [^>]*r="4\.5" fill="none" stroke="currentColor" stroke-width="1\.5" stroke-dasharray="2\.4 2\.31"/);
+    assert.match(top, /Astra 6\.2 · earlier score/);
+    assert.match(lower, /Earlier benchmark, 2026-10-01; not comparable with new scores/);
+    assert.match(lower, /H · Ability 41 · Cost — · Speed —/);
+    assert.match(lower, /Cost, speed, other levels and the former recommendation were not published/);
+    assert.doesNotMatch(lower, /te-verdict|te-answer|comparison-value|★/);
+    assert.doesNotMatch(rendered('', { from, threeD, lit: 'CodexUsed' }).lower, /Earlier benchmark/);
+  }
+  const zh = rendered('', { from, locale: 'zh-CN', lit: 'old' });
+  assert.match(zh.top, /Astra 6\.2 · 旧版分数/);
+  assert.match(zh.lower, /旧版评测，2026-10-01，不能和新分数直接比/);
+  assert.match(zh.lower, /能力 41 · 成本 — · 速度 —/);
+});
 
 test('#3217: with quota only, a second press on Models still draws a chart', () => {
   const from = mixed();

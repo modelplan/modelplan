@@ -2,7 +2,7 @@
 import { comparableAcrossModels, displayEffort, shortModelName } from '../../../../shared/runtime/model-display.js';
 import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
-import { teCommonWords } from '../../../strings/te/common.js';
+import { teCommonWords, tePageNames } from '../../../strings/te/common.js';
 import { teModelWords } from '../../../strings/te/models.js';
 import { effortMark } from '../dot.js';
 import { bar } from '../page.js';
@@ -112,7 +112,10 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey, read =
 
 export function moreModelsHTML(c: TE) {
   const marker = teWhereWords[c.appearance.locale].unlistedModel;
-  return `<h2>${c.text('moreModels')}</h2>${c.models.slice(3).map((entry, index) =>
+  // The chart's overflow can include a name on one of the first three keys.
+  const choices = c.more === 'chart' ? c.models : c.models.slice(3);
+  const heading = c.more === 'chart' ? tePageNames[c.appearance.locale][3] : c.text('moreModels');
+  return `<h2>${heading}</h2>${choices.map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${entry.unlisted ? unlistedNameHTML(entry.model.name, marker) + unlistedHTML(marker) :
         modelNameHTML(entry.model.name, c.models.map(key => key.model.name))}</button>`).join('')}`;
 }

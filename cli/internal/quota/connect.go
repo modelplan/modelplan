@@ -898,6 +898,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
 		keys = []string{"rows"}
 	}
+	if name == "daily-long.json" {
+		keys = append(keys, "subagents")
+	}
 	if name == "imported.json" {
 		keys = []string{"rows", "projects"} // the per-day project sums go with the rows (HIST-IMP-10)
 	}

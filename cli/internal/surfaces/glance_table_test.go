@@ -270,6 +270,72 @@ func TestDenseKeptWeekTooltip(t *testing.T) {
 	}
 }
 
+// #4297: one kept window beside a current one says so at every row count. With two to four rows its time takes the plan
+// line, and the spoken text names the kept figure and the time it was read.
+func TestKeptWindowBesideACurrentOneAtEveryRowCount(t *testing.T) {
+	words := tableFacts(t, "kept-dense-old", "")[0] // 旧 09:20 / old 09:20
+	on := func(stamp string) rows.Text {
+		return text(strings.Replace(words.ZH, "09:20", stamp, 1), strings.Replace(words.EN, "09:20", stamp, 1))
+	}
+	for name, c := range map[string]struct {
+		age          time.Duration
+		plan         rows.Text
+		spoken, tail rows.Text
+	}{
+		"today": {read0920, words, text("。周额度剩 71%，上次成功 09:20", ". weekly quota 71% left, last read 09:20"),
+			text("周额度上次读到 09:20", "week last read 09:20")},
+		"an earlier day": {day + read0920, on("12/14"), text("。周额度剩 71%，上次成功 12/14 09:20", ". weekly quota 71% left, last read 12/14 09:20"),
+			text("周额度上次读到 12/14 09:20", "week last read 12/14 09:20")},
+	} {
+		for count := 2; count <= len(sixTools); count++ {
+			kept := lasting("codex")
+			kept.plan = "prolite"
+			kept.windows[1].ObservedAt = in(-c.age)
+			subs := sixWith(kept)[:count]
+			glance := at(project(subs...), now).Glance
+			row := drawnRow(t, glance, "codex")
+			if row.Plan != c.plan || !row.PlanIsAge {
+				t.Errorf("%s, %d rows: plan %+v (age %v), want %+v", name, count, row.Plan, row.PlanIsAge, c.plan)
+			}
+			// The five hours stay the current number.
+			if row.Emphasis != wire.SurfaceEmphasisValue || row.Short == nil || row.Short.Emphasis != wire.SurfaceEmphasisValue {
+				t.Errorf("%s, %d rows: the current row turned grey: %+v", name, count, row)
+			}
+			if want := plus(c.spoken, opensDeck); !strings.HasSuffix(row.Spoken.ZH, want.ZH) || !strings.HasSuffix(row.Spoken.EN, want.EN) {
+				t.Errorf("%s, %d rows: spoken %+v, want to end %+v", name, count, row.Spoken, want)
+			}
+			if row.Tooltip == nil || !strings.HasSuffix(row.Tooltip.ZH, c.tail.ZH) || !strings.HasSuffix(row.Tooltip.EN, c.tail.EN) {
+				t.Errorf("%s, %d rows: tooltip %+v, want to end %+v", name, count, row.Tooltip, c.tail)
+			}
+			if other := drawnRow(t, glance, "claude"); other.PlanIsAge || other.Plan != (rows.Text{}) || strings.Contains(other.Spoken.EN, "last read") {
+				t.Errorf("%s, %d rows: a current row changed: %+v", name, count, other)
+			}
+		}
+	}
+}
+
+// The same rule in the other direction, and what it leaves alone: a wholly kept row keeps its words.
+func TestKeptFiveHoursAndWhollyKeptRows(t *testing.T) {
+	five5 := lasting("codex")
+	five5.windows[0].ObservedAt = in(-read0920)
+	five5.windows[1] = runsOut(week(20, 4*day), friday1530)
+	row := drawnRow(t, at(project(five5, lasting("claude")), now).Glance, "codex")
+	if want := text("旧 09:20", "old 09:20"); row.Plan != want || !strings.Contains(row.Spoken.EN, "5-hour quota 62% left, last read 09:20") {
+		t.Errorf("kept five hours beside the week: %+v / %+v", row.Plan, row.Spoken)
+	}
+	old := lasting("codex")
+	old.age = read0920
+	whole := drawnRow(t, at(project(old, lasting("claude")), now).Glance, "codex")
+	if want := text("上次 09:20", "last 09:20"); whole.Plan != want || whole.PlanIsAge || strings.Contains(whole.Spoken.EN, "weekly quota") {
+		t.Errorf("wholly kept row: %+v (age %v) / %+v", whole.Plan, whole.PlanIsAge, whole.Spoken)
+	}
+	used := at(project(func() sub { s := lasting("codex"); s.windows[1].ObservedAt = in(-read0920); return s }(), lasting("claude")), now,
+		func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }).Glance
+	if got := drawnRow(t, used, "codex").Spoken; !strings.Contains(got.EN, "weekly quota 29% used, last read 09:20") || !strings.Contains(got.ZH, "周额度已用 29%，上次成功 09:20") {
+		t.Errorf("counted as used: %+v", got)
+	}
+}
+
 func TestGlanceTableFailedReading(t *testing.T) {
 	want := tableFacts(t, "failed-reading-no-action", "")[0]
 	row := glanceRow(t, "failed-reading-no-action")

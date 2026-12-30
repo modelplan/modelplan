@@ -894,7 +894,7 @@ class Walkthrough:
         failure = None
         for _ in range(3):
             try:
-                self.op_clickIn({"target": action["deck"], "at": [100 / 580, 32 / 528], "button": "right"})
+                self.op_click({"target": action["widget"], "button": "right"})
                 self.await_target(menu, 5)
                 self.op_hover({"target": menu})
                 self.await_target(item, 5)
