@@ -7364,15 +7364,18 @@ public enum WireHistoryImportPhase: Codable, Sendable, Equatable {
 public struct WireHistoryImportSource: Codable, Sendable {
     public let `source`: String
     public let `status`: WireHistoryImportSourceStatus
+    public let `reason`: String?
     public let `turns`: Int
     private enum CodingKeys: String, CodingKey {
         case `source`
         case `status`
+        case `reason`
         case `turns`
     }
-    public init(`source`: String, `status`: WireHistoryImportSourceStatus, `turns`: Int) throws {
+    public init(`source`: String, `status`: WireHistoryImportSourceStatus, `reason`: String? = nil, `turns`: Int) throws {
         self.`source` = `source`
         self.`status` = `status`
+        self.`reason` = `reason`
         self.`turns` = `turns`
         try validate()
     }
@@ -7380,6 +7383,8 @@ public struct WireHistoryImportSource: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`source` = try c.decode(String.self, forKey: .`source`)
         self.`status` = try c.decode(WireHistoryImportSourceStatus.self, forKey: .`status`)
+        if c.contains(.`reason`), try c.decodeNil(forKey: .`reason`) { throw WireDecodeError.invalidIdentity }
+        self.`reason` = try? c.decodeIfPresent(String.self, forKey: .`reason`)
         self.`turns` = try c.decode(Int.self, forKey: .`turns`)
         try validate()
     }
@@ -7388,6 +7393,7 @@ public struct WireHistoryImportSource: Codable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`source`, forKey: .`source`)
         try c.encode(`status`, forKey: .`status`)
+        try c.encodeIfPresent(`reason`, forKey: .`reason`)
         try c.encode(`turns`, forKey: .`turns`)
     }
     private func validate() throws {
@@ -7399,6 +7405,7 @@ public enum WireHistoryImportSourceStatus: Codable, Sendable, Equatable {
     case `imported`
     case `skippedNoConsent`
     case `nothingFound`
+    case `incomplete`
     case `off`
     case unknown(String)
     public init(rawValue: String) {
@@ -7406,6 +7413,7 @@ public enum WireHistoryImportSourceStatus: Codable, Sendable, Equatable {
         case "imported": self = .`imported`
         case "skipped_no_consent": self = .`skippedNoConsent`
         case "nothing_found": self = .`nothingFound`
+        case "incomplete": self = .`incomplete`
         case "off": self = .`off`
         default: self = .unknown(rawValue)
         }
@@ -7415,6 +7423,7 @@ public enum WireHistoryImportSourceStatus: Codable, Sendable, Equatable {
         case .`imported`: return "imported"
         case .`skippedNoConsent`: return "skipped_no_consent"
         case .`nothingFound`: return "nothing_found"
+        case .`incomplete`: return "incomplete"
         case .`off`: return "off"
         case .unknown(let value): return value
         }
@@ -8732,6 +8741,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
     case `cursorAccountUsageSavedLogin`
     case `copilotRuntimeUsage`
     case `kimiAccountUsageSavedLogin`
+    case `kimiAccountUsageApiKey`
     case `grokAccountUsageSavedLogin`
     case `kiroRuntimeUsage`
     case `antigravityRuntimeUsage`
@@ -8750,6 +8760,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case "cursor.account_usage.saved_login": self = .`cursorAccountUsageSavedLogin`
         case "copilot.runtime_usage": self = .`copilotRuntimeUsage`
         case "kimi.account_usage.saved_login": self = .`kimiAccountUsageSavedLogin`
+        case "kimi.account_usage.api_key": self = .`kimiAccountUsageApiKey`
         case "grok.account_usage.saved_login": self = .`grokAccountUsageSavedLogin`
         case "kiro.runtime_usage": self = .`kiroRuntimeUsage`
         case "antigravity.runtime_usage": self = .`antigravityRuntimeUsage`
@@ -8770,6 +8781,7 @@ public enum WireRefreshDecisionScope: Codable, Sendable, Equatable {
         case .`cursorAccountUsageSavedLogin`: return "cursor.account_usage.saved_login"
         case .`copilotRuntimeUsage`: return "copilot.runtime_usage"
         case .`kimiAccountUsageSavedLogin`: return "kimi.account_usage.saved_login"
+        case .`kimiAccountUsageApiKey`: return "kimi.account_usage.api_key"
         case .`grokAccountUsageSavedLogin`: return "grok.account_usage.saved_login"
         case .`kiroRuntimeUsage`: return "kiro.runtime_usage"
         case .`antigravityRuntimeUsage`: return "antigravity.runtime_usage"

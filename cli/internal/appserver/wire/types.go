@@ -507,6 +507,7 @@ type HistoryImportStartParams struct {
 type HistoryImportSource struct {
 	Source string                    `json:"source"`
 	Status HistoryImportSourceStatus `json:"status"`
+	Reason string                    `json:"reason,omitempty" null:"forbidden"`
 	Turns  int                       `json:"turns" schema:"minimum=0"`
 }
 

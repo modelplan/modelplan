@@ -317,6 +317,16 @@ import ModelPlanTEWindowLayout
                 _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
             }
         }
+        owner.rememberModels3D = { [weak application] in
+            Task { @MainActor in
+                guard let editor = application?.settingsHost.application.editor else { return }
+                while editor.isSaving {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                }
+                guard editor.snapshot?.preferences.te.models3DSeen != true else { return }
+                _ = try? await editor.commit(TESurfaceEdit.models3DSeen)
+            }
+        }
         owner.retryReadings = { [weak application] in application?.refreshRows() }
         owner.feedback = { [weak application, weak owner] in application?.openFeedback(from: owner?.currentPage?.window) }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
@@ -487,7 +497,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     let shell = CockpitShellSession()
     var appearance: CockpitAppearance
     private let ownerDeckSkin: CockpitAppearance.Skin?
-    private(set) var teFeel = TESurfacePreferences()
+    var rememberModels3D: (() -> Void)?
+    private weak var modelsLampView: TEShellView?
+    private(set) var teFeel = TESurfacePreferences() {
+        didSet {
+            if oldValue.models3DSeen != teFeel.models3DSeen {
+                modelsLampView?.models3DSeen = teFeel.models3DSeen == true
+            }
+        }
+    }
     var usesTE: Bool { ownerDeckSkin != nil }
     private let teStartup = Date()
     private var teStartupWindow: Bool { usesTE && teFeel.selfTest && (0..<5).contains(Date().timeIntervalSince(teStartup)) }
@@ -646,6 +664,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         do {
             let deck = try makeDeck(appearance, bundle)
             deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
+            modelsLampView = deck.metal
+            deck.metal.models3DSeen = teFeel.models3DSeen == true
+            deck.metal.onFirstModels3D = { [weak self] in self?.rememberModels3D?() }
             return deck
         } catch {
             let reason = CockpitFailureLog.errorName(error)

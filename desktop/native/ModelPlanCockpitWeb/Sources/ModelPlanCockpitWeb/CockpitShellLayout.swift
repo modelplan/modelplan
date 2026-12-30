@@ -109,7 +109,7 @@ public struct CockpitShellLayout: Equatable, Sendable {
     /// P2-50: the Glance (expanded, or pulled down and let go), set by the console just before the open it asks for and
     /// consumed by that open.
     public var nextGlance: CockpitDeckPlacement.Entry?
-    /// #2636: consumed by the actual window open, including an open waiting on the page.
+    /// The window consumes the arrival plan when it opens.
     public var nextArrival: TEDeckArrival?
     /// P2-50: the Glance this open of the panel grew from; while it is set the attached panel keeps that place (rule 3).
     /// Cleared when the panel closes, is dragged or is put back. Never a record.

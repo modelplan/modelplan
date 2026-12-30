@@ -90,9 +90,8 @@ import QuartzCore
   }
 
   func stopMotion() {
-    if let activeArrival, activeArrival.closing {
-      self.activeArrival = nil
-      activeArrival.plan.finished?()
+    if activeArrival?.closing == true {
+      activeArrival = nil
     } else if arriving {
       animation.completeMotion()
     }

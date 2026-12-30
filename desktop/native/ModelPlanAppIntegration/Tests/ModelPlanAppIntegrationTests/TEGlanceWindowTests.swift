@@ -26,7 +26,8 @@ import XCTest
     }
     private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(2)
+        // How fast it opens is measured elsewhere; a busy test Mac once stood still for more than 3 s here.
+        let deadline = Date().addingTimeInterval(15)
         while glance.phase != phase, Date() < deadline { wait(0.02) }
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
@@ -38,6 +39,98 @@ import XCTest
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                          windowNumber: window, context: nil, characters: characters, charactersIgnoringModifiers: characters,
                          isARepeat: false, keyCode: code)!
+    }
+
+    private func parkedGlance() -> (TEGlanceWindow, NSWindow) {
+        let glance = glance()
+        let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        mark.isReleasedWhenClosed = false
+        let screen = StatusItemAnchor.Display(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: visibleArea)
+        glance.environment.unplacedMarkWindow = { mark }
+        glance.environment.anchor = { _, display in
+            EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: mark.frame, display: display,
+                                                       displays: [screen], menuHeight: 24)
+        }
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        return (glance, mark)
+    }
+
+    private func placeMark(_ mark: NSWindow) {
+        mark.setFrame(CGRect(x: 1200, y: 958, width: 28, height: 24), display: false)
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: mark)
+    }
+
+    func testGlanceWaitsForTheMarkAcrossSeveralTurns() async throws {
+        let (glance, mark) = parkedGlance()
+        defer { glance.closeAtOnce() }
+        let panel = try XCTUnwrap(glance.panel)
+        let fallback = panel.frame
+        for _ in 0..<3 {
+            await withCheckedContinuation { next in
+                DispatchQueue.main.async { next.resume() }
+            }
+            NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: mark)
+            XCTAssertEqual(panel.frame, fallback)
+        }
+        mark.setFrame(CGRect(x: 0, y: 958, width: 36, height: 24), display: false)
+        NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: mark)
+        XCTAssertEqual(panel.frame, fallback)
+        placeMark(mark)
+        XCTAssertEqual(panel.frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
+        mark.setFrameOrigin(CGPoint(x: 900, y: 958))
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: mark)
+        XCTAssertEqual(panel.frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
+    }
+
+    /// The entry named no display because the mark had no place yet; the mark then appears on the second one.
+    func testGlanceOpensOnTheDisplayWhereTheMarkAppears() {
+        let glance = glance(), first = visibleArea
+        defer { glance.closeAtOnce() }
+        let left = StatusItemAnchor.Display(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: first)
+        let right = StatusItemAnchor.Display(frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080),
+                                             visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1050))
+        let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        mark.isReleasedWhenClosed = false
+        var place = CGRect.zero
+        glance.environment.unplacedMarkWindow = { place.isEmpty ? mark : nil }
+        glance.environment.anchor = { _, display in
+            EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: place, display: display,
+                                                       displays: [left, right], menuHeight: 24)
+        }
+        glance.environment.markDisplay = {
+            StatusItemAnchor.menuBarDisplay(of: $0, displays: [left, right], menuHeight: 24)?.frame
+        }
+        glance.environment.visibleFrame = { $0 == right.frame ? right.visibleFrame : first }
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        place = CGRect(x: 2800, y: 1055, width: 28, height: 24)
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: mark)
+        XCTAssertEqual(glance.placement?.frame, CGRect(x: 2630, y: 620, width: 368, height: 424))
+        glance.closeAtOnce()
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        XCTAssertEqual(glance.placement?.frame, CGRect(x: 2630, y: 620, width: 368, height: 424), "also when the mark stands there at once")
+    }
+
+    func testClosingGlanceStopsWaitingForTheMark() throws {
+        let (glance, mark) = parkedGlance()
+        let panel = try XCTUnwrap(glance.panel)
+        let fallback = panel.frame
+        glance.closeAtOnce()
+        placeMark(mark)
+        XCTAssertEqual(panel.frame, fallback)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    func testDraggingGlanceStopsWaitingForTheMark() throws {
+        let (glance, mark) = parkedGlance()
+        defer { glance.closeAtOnce() }
+        waitFor(.open, glance)
+        let panel = try XCTUnwrap(glance.panel)
+        let fallback = panel.frame
+        let point = CGPoint(x: 176, y: 400)
+        _ = glance.dragEvent(mouse(.leftMouseDown, point, window: panel.windowNumber))
+        _ = glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 340), window: panel.windowNumber))
+        placeMark(mark)
+        XCTAssertEqual(panel.frame, fallback)
     }
 
     func testD696GlanceOpensUnderTheMarkAndSettlesOpen() throws {

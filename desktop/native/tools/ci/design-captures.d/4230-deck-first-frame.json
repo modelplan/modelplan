@@ -1,0 +1,18 @@
+{
+  "id": "4230-deck-first-frame",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "DesignCapture4230/testHostedDesignCapture4230FirstFrame",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4230.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "frames.json"
+  ],
+  "verifier": null
+}

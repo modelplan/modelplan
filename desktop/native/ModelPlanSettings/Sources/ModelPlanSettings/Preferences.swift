@@ -115,6 +115,7 @@ public struct TESurfacePreferences: Codable, Equatable, Sendable {
     public var selfTest = true
     public var runLamp: TERunLamp?
     public var tourSeen: Bool?
+    public var models3DSeen: Bool?
     public var dismissedSubscriptions: [String]?
     /// Tool IDs explicitly removed from Subscriptions. A denial alone can also mean Stop reading.
     public var removedSubscriptions: [String]?
