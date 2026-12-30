@@ -20,6 +20,8 @@ type CockpitQueryParams struct {
 // CockpitData contains display DTOs only. Consent context belongs in Envelope.
 // Go groups verified bindings so the page never interprets accounts as plans.
 type CockpitData struct {
+	// SummaryMessage accompanies projection.rowsSummary.text for displayMessagesV1 clients.
+	SummaryMessage *DisplayMessage `json:"summaryMessage,omitempty" null:"forbidden"`
 	// CalculatedOn is this device's local calendar day ("2026-12-15") that "today" and every range of details and
 	// history were counted against. A client that shows a kept reply on another day, or a reply without it (an older
 	// engine), does not know these numbers as today's.
@@ -29,6 +31,19 @@ type CockpitData struct {
 	Projection    RowsProjection        `json:"projection"`
 	Subscriptions []CockpitSubscription `json:"subscriptions"`
 }
+
+// DisplayMessage is a domain key with named semantic arguments. Text is supplied only by
+// the existing display-name and next-step projections.
+type DisplayMessage struct {
+	Key  rows.SummaryMessageKey `json:"key"`
+	Args DisplayMessageArgs     `json:"args"`
+}
+
+type DisplayMessageArgs struct {
+	Tools  *rows.Text `json:"tools,omitempty" null:"forbidden"`
+	Action *rows.Text `json:"action,omitempty" null:"forbidden"`
+}
+
 type CockpitSubscription struct {
 	SubscriptionRef string           `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
 	Accounts        []CockpitAccount `json:"accounts"`

@@ -17,7 +17,6 @@ export const rocketGeometry: CockpitGeometry = {
 
 export const rocketTourTargets = {
   shutter: ['[data-shutter]'],
-  expand: ['[data-bigfield]'],
   cap: ['.fd-chs .fd-cap:not([hidden])', '.fd-chs .fd-travel'],
 } as const;
 

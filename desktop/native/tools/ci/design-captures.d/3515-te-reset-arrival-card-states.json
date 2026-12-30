@@ -1,0 +1,35 @@
+{
+  "id": "3515-te-reset-arrival-card-states",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/"
+  ],
+  "filter": "DesignCapture3515/testHostedDesignCapture3515ResetArrivalCard",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": true,
+  "outputs": [
+    "card-arrived-announced-silver-en-US.png",
+    "card-arrived-announced-silver-zh-CN.png",
+    "card-arrived-announced-black-en-US.png",
+    "card-arrived-announced-black-zh-CN.png",
+    "card-arrived-confirmed-silver-en-US.png",
+    "card-arrived-confirmed-silver-zh-CN.png",
+    "card-arrived-confirmed-black-en-US.png",
+    "card-arrived-confirmed-black-zh-CN.png",
+    "card-arrived-earlier-day-silver-en-US.png",
+    "card-arrived-earlier-day-silver-zh-CN.png",
+    "card-arrived-earlier-day-black-en-US.png",
+    "card-arrived-earlier-day-black-zh-CN.png",
+    "card-arrived-old-reading-silver-en-US.png",
+    "card-arrived-old-reading-silver-zh-CN.png",
+    "card-arrived-old-reading-black-en-US.png",
+    "card-arrived-old-reading-black-zh-CN.png",
+    "card-confirmed-cannot-tell-silver-en-US.png",
+    "card-confirmed-cannot-tell-silver-zh-CN.png",
+    "card-confirmed-cannot-tell-black-en-US.png",
+    "card-confirmed-cannot-tell-black-zh-CN.png"
+  ],
+  "verifier": null
+}

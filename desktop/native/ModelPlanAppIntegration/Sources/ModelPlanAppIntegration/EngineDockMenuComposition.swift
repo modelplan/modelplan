@@ -237,10 +237,13 @@ public struct EngineMenuRefreshResult {
     func isHidden(_ memberID: String) -> Bool { latestSettings?.snapshot.preferences.subscriptions.hiddenIDs.contains(memberID) ?? false }
     public var settingsDidChange: ((SettingsApplication) -> Void)?
     public func applySettings(_ value: SettingsApplication) {
-        latestSettings = value
-        updateReadExclusions(value.snapshot.preferences.subscriptions.hiddenIDs)
-        setLanguage(value.snapshot.preferences.language.rawValue)
         let preferences = value.snapshot.preferences
+        // An unrelated save (such as recording the first run) must not replace a newer list already in flight.
+        if latestSettings?.snapshot.preferences.subscriptions.hiddenIDs != preferences.subscriptions.hiddenIDs {
+            updateReadExclusions(preferences.subscriptions.hiddenIDs)
+        }
+        latestSettings = value
+        setLanguage(preferences.language.rawValue)
         teSurfaces.configure(preferences)
         teSurfaces.setWidget(wanted: preferences.showDock)
         dock.apply(value)
@@ -288,10 +291,16 @@ public struct EngineMenuRefreshResult {
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
-        dock.tePrimaryModel = { [weak store] ref, now in
-            guard let data = store?.snapshot.cockpit, data.subscriptions.contains(where: { $0.subscriptionRef == ref }),
-                  let model = data.details?.subscriptions.first(where: { $0.subscriptionRef == ref })?.mainModel else { return nil }
-            return Self.primaryModel(model, now: now)
+        adapter.cardSpend = { [weak store] ref, now in
+            let data = store?.snapshot.cockpit
+            func amount(_ range: CockpitRange) -> String? {
+                guard let sum = CockpitCostTotals.subscription(data, ref: ref, range: range, now: now),
+                      sum.tokens > 0, let usd = sum.estimatedUSD, usd.isFinite, usd >= 0 else { return nil }
+                if usd > 0 && usd < 0.01 { return "<$0.01" }
+                let format = range == .today || usd.rounded() != usd ? "$%.2f" : "$%.0f"
+                return String(format: format, locale: Locale(identifier: "en_US_POSIX"), usd)
+            }
+            return (amount(.today), amount(.sevenDays))
         }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
@@ -460,7 +469,7 @@ public struct EngineMenuRefreshResult {
         Dictionary(uniqueKeysWithValues: presentedContent.snapshot.subscriptions.map { ($0.id, $0.isUnstable) })
     }
     func installResetEvents(settings: SettingsStore, live: Bool, isolatedLedger: URL? = nil,
-                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String) -> Void) {
+                            openNotice: @escaping @MainActor (WireDesktopNoticeForm, String, String?) -> Void) {
         let base: URL
         if let isolatedLedger {
             base = isolatedLedger.deletingLastPathComponent()
@@ -591,10 +600,13 @@ public struct EngineMenuRefreshResult {
         do { _ = try await client.consent(timeout: nil) }
         catch { /* The accepted event stream owns consent state and failures. */ }
     }
-    public func refresh(prepared: (@MainActor @Sendable (WireRequestID) -> Void)? = nil,
+    /// `proceed` is asked right before the request goes, after every wait in front of it; false sends nothing.
+    public func refresh(proceed: (@MainActor () -> Bool)? = nil,
+                        prepared: (@MainActor @Sendable (WireRequestID) -> Void)? = nil,
                         onResult: (@MainActor (Result<EngineMenuRefreshResult, Error>) -> Void)? = nil) async {
         // A refresh pressed right after a hide must not reach the engine ahead of it.
         await sendReadExclusions()
+        guard proceed?() ?? true else { return }
         var replies:[(WireRequestID,[WireRefreshScheduled])]=[]
         let token=onResult == nil ? nil : store.observeRefreshReplies { replies.append(($0,$1)) }
         defer { if let token { store.removeRefreshReplyObserver(token) } }

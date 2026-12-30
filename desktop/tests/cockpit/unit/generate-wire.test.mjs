@@ -10,6 +10,7 @@ const repo = new URL('../../../../', import.meta.url);
 const wire = {
   generator: 'desktop/cockpit/generate-wire.mjs',
   inputs: ['schema/app-cli/app-server.json', 'schema/app-cli/provider-descriptors.json',
+    'schema/app-cli/display-messages.json',
     // Hand-owned here: this generator only checks that no other file sits beside its own outputs.
     'desktop/cockpit/generated/hardware.ts', 'desktop/cockpit/generated/te-params.ts'],
   outputs: ['desktop/cockpit/generated/wire.ts', 'desktop/cockpit/generated/providers.ts'],

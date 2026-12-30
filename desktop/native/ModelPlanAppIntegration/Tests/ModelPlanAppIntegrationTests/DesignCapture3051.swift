@@ -61,7 +61,6 @@ struct WidgetTableRow: Decodable {
             case "card-used-up": return row.tile == .usedUp && row.unit.en == "h"
             case "card-used-up-unknown": return row.tile == .usedUp
             case "card-overage": return row.tile == .paidUse
-            case "card-paid-api": return !card.sevenDays.en.isEmpty
             case "card-peak": return card.peakUntil != nil
             case "card-permission-keychain": return card.cause.en.contains("Keychain")
             case "card-announced-reset", "card-confirmed-reset": return !card.resetEvent.en.isEmpty
@@ -75,13 +74,14 @@ struct WidgetTableRow: Decodable {
     static let captureRows = [
         "tile-current-s-m", "tile-used-up", "tile-used-up-unknown", "tile-overage", "tile-failed-must-act-kept-reading",
         "tile-old", "tile-monthly-only", "widget-twins", "widget-many", "widget-overflow", "widget-none", "",
-        "tile-counted-used", "tile-peak", "tile-paid-api", "widget-all-hidden", "widget-reading",
+        "tile-counted-used", "tile-peak", "", "widget-all-hidden", "widget-reading",
         "tile-failed-must-act-no-reading", "",
     ]
 
     /// Move the scene's readings and finished rows by the same interval. The capture supplies the envelope only.
     /// `later`: the next delivery of the same rows.
-    static func live(_ name: String, at now: Date = Date(), later: Bool = false) throws -> (WireRowsSnapshot, WireSurfaces) {
+    static func live(_ name: String, at now: Date = Date(), later: Bool = false,
+                     cardFixture: String? = nil) throws -> (WireRowsSnapshot, WireSurfaces) {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<6 { root.deleteLastPathComponent() }
         func object(_ path: String) throws -> [String: Any] {
@@ -108,6 +108,29 @@ struct WidgetTableRow: Decodable {
         var projection = try XCTUnwrap(scene["projection"] as? [String: Any])
         projection["resetEvents"] = scene["resetEvents"] ?? [Any]()
         projection["forecasts"] = scene["forecasts"] ?? [Any]()
+        // The finished tiles stay as supplied. Give the pictured account the same
+        // window forecasts the provider uses for a "lasts" headline.
+        if cardFixture == "lasts" || cardFixture == "monthly-only" {
+            let rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+            let source = cardFixture == "lasts" ? "codex" : "grok"
+            let row = try XCTUnwrap(rows.first { $0["id"] as? String == source })
+            let account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            let ref = try XCTUnwrap(account["subscriptionRef"] as? String)
+            let windows = try XCTUnwrap(account["windows"] as? [[String: Any]])
+            projection["forecasts"] = try windows.map { window -> [String: Any] in
+                ["source": source, "subscriptionRef": ref, "windowId": try XCTUnwrap(window["id"]),
+                 "runsOutAt": NSNull(), "pace": "on_track", "basis": "none", "observedAt": try XCTUnwrap(window["observedAt"])]
+            }
+        } else if cardFixture == "long-names" {
+            var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+            let index = try XCTUnwrap(rows.firstIndex { $0["id"] as? String == "claude" })
+            var accounts = try XCTUnwrap(rows[index]["accounts"] as? [[String: Any]])
+            _ = try XCTUnwrap(accounts.first)
+            rows[index]["name"] = ["en": "Claude Code of the research group", "zh": "研究小组的 Claude Code 工具"]
+            accounts[0]["plan"] = ["id": "max", "name": ["en": "Enterprise Business Unlimited", "zh": "企业无限订阅计划"]]
+            rows[index]["accounts"] = accounts
+            projection["rows"] = rows
+        }
         snapshot["projection"] = projection
         if later { snapshot["sequence"] = try XCTUnwrap(snapshot["sequence"] as? Int) + 1 }
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
@@ -150,9 +173,7 @@ struct WidgetTableRow: Decodable {
     /// Needs no output directory: the capture's pictures are exactly the registry's outputs, every scene states.json names
     /// is pictured, and the engine rows of every scene decode with nothing refused or dropped. It draws nothing.
     func testCaptureListMatchesTheRegistryAndEveryEngineScene() throws {
-        let registry = try XCTUnwrap(json("desktop/native/tools/ci/design-capture-registry.json") as? [String: Any])
-        let scenarios = try XCTUnwrap(registry["scenarios"] as? [String: Any])
-        let scenario = try XCTUnwrap(scenarios["3051-te-widget-states"] as? [String: Any])
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/3051-te-widget-states.json") as? [String: Any])
         let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
         let pictures = try shots().map(\.file)
         let written = pictures + ["states.json"]
@@ -175,7 +196,7 @@ struct WidgetTableRow: Decodable {
             switch scene.rows {
             case .table(let id):
                 pictured.insert(id)
-                let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall)
+                let (rows, finished) = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
                 XCTAssertEqual(rows.projection.invalidRowCount, 0, id)
                 XCTAssertFalse(finished.widget.rows.isEmpty, id)
                 if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
@@ -200,6 +221,8 @@ struct WidgetTableRow: Decodable {
             "tile-announced-reset", "tile-refill", "tile-running", "tile-orange-line",
             "card-failed-must-act-no-reading", "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
+            // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
+            "card-arrived-reset",
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-refill",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
         ]
@@ -216,6 +239,7 @@ struct WidgetTableRow: Decodable {
                         let view = app.composition.dock.dockView
                         let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
                         XCTAssertTrue(words.contains("$18.46"))
+                        XCTAssertTrue(words.contains(language == .english ? "old" : "旧"))
                         let file = "widget-\(sizeName)-kept-balance-\(finish.name)-\(locale.prefix(2)).png"
                         try write(try draw(view), to: folder.appendingPathComponent(file))
                     }
@@ -260,6 +284,10 @@ struct WidgetTableRow: Decodable {
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
                             let host = app.composition.dock
                             let member = try scene.cardMember()
+                            if scene.name == "lasts" {
+                                try host.setWorkingSignals([.init(subscriptionID: member, bindingVerified: true, fresh: true,
+                                                                  observedOutput: true, expiresAt: self.wall.addingTimeInterval(240))])
+                            }
                             if scene.name == "reset-on-account" {
                                 let card = try XCTUnwrap(host.cardContent(for: member))
                                 let row = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("reset-event:") })
@@ -267,11 +295,54 @@ struct WidgetTableRow: Decodable {
                                 let english = language == .english
                                 let words = english ? state.en : state.zh
                                 let time = EngineResetEventWording(english: english).time(self.wall.addingTimeInterval(-600), now: self.wall)
-                                XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: time))
+                                let cardTime = english ? time.replacingOccurrences(of: " ", with: "\u{00A0}") : time
+                                XCTAssertEqual(row.value, words.replacingOccurrences(of: "{time}", with: cardTime))
                             }
                             if scene.name == "peak" { try self.assertPeakRow(host, language: language) }
                             try presentSyntheticHostCard(host, id: member)
-                            try self.write(try self.draw(card: host.card), to: out.appendingPathComponent(name))
+                            let fields = host.card.subviews.compactMap { $0 as? NSTextField }
+                            if scene.name == "lasts" {
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "running" : "运行中") })
+                                let surface = try teWidgetScene(WidgetTableRow.scene("card-current"))
+                                let row = try XCTUnwrap(surface.rows.first { $0.memberId == member })
+                                let window = try XCTUnwrap(row.card?.windows.first { $0.emphasis == .value })
+                                let quota = window.value.en
+                                XCTAssertTrue(fields.contains { $0.stringValue == (language == .english ? "quota left \(quota)%" : "额度剩 \(quota)%") })
+                            }
+                            let english = language == .english
+                            if scene.name == "lasts" || scene.name == "monthly-only" {
+                                let monthly = scene.name == "monthly-only"
+                                let expected = english ? (monthly ? "Monthly" : "Weekly") + " lasts to its reset"
+                                    : (monthly ? "月额度" : "周额度") + "够用到下次重置"
+                                XCTAssertTrue(fields.contains { $0.stringValue == expected }, fields.map(\.stringValue).joined(separator: "\n"))
+                            } else if scene.name == "long-names" {
+                                let name = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.name" })
+                                let plan = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.plan" })
+                                XCTAssertEqual(name.bounds.width - 4, 120)
+                                XCTAssertGreaterThan(name.attributedStringValue.size().width, 120)
+                                XCTAssertGreaterThan(plan.attributedStringValue.size().width, plan.bounds.width - 4)
+                            } else if scene.name == "prepaid" || scene.name == "kept-balance" {
+                                let title = english ? "$18.46 Wallet balance" : "$18.46 钱包余额"
+                                let basis = scene.name == "kept-balance"
+                                    ? (english ? "Last known reading · 01:17" : "上次读数 · 01:17")
+                                    : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
+                                for (id, text) in [("te.conclusion", title), ("te.basis", basis)] {
+                                    let field = try XCTUnwrap(fields.first { $0.stringValue == text }, text)
+                                    let lines = host.card.teLinesForChecks(id)
+                                    XCTAssertEqual(lines.map(\.text), [text])
+                                    XCTAssertLessThanOrEqual(try XCTUnwrap(lines.first).width, field.bounds.width - 4, text)
+                                    XCTAssertTrue(host.card.bounds.contains(field.frame), text)
+                                }
+                            } else if scene.name == "overage" {
+                                XCTAssertEqual(host.card.bounds.height, 60)
+                            } else if scene.name == "reset-on-account" {
+                                let parts = fields.compactMap { $0.accessibilityIdentifier() }
+                                    .filter { $0.hasPrefix("dock.card.text.row.reset-event:") }
+                                XCTAssertEqual(parts.compactMap { $0.components(separatedBy: ".").last }, ["label", "pill", "value", "detail"])
+                            }
+                            let image = try self.draw(card: host.card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
                         }
                     }))
                 }
@@ -285,6 +356,7 @@ struct WidgetTableRow: Decodable {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
                     shots.append(Shot(file: name, take: { out in
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
+                            if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             try self.write(try self.draw(card: card), to: out.appendingPathComponent(name))
                         }
                     }))
@@ -293,8 +365,10 @@ struct WidgetTableRow: Decodable {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
                     shots.append(Shot(file: name, take: { out in
                         try await self.withApp(scene, appearance: finish.appearance, size: .medium, language: language) { app in
-                            try self.write(try self.draw(card: try self.emptyCard(app.composition.dock)),
-                                           to: out.appendingPathComponent(name))
+                            let card = try self.emptyCard(app.composition.dock)
+                            let image = try self.draw(card: card)
+                            try Self.checkGlass(image, dark: finish.appearance == .night)
+                            try self.write(image, to: out.appendingPathComponent(name))
                         }
                     }))
                 }
@@ -358,6 +432,7 @@ struct WidgetTableRow: Decodable {
         @MainActor func cardMember() throws -> String {
             guard case .table(let id) = rows else { return DesignCapture3051.ref(0) }
             let surface = try teWidgetScene(WidgetTableRow.scene(id))
+            if name == "lasts" { return try XCTUnwrap(surface.rows.first { $0.rowId == "codex" }).memberId }
             return try WidgetTableRow.cardRow(id, in: surface).memberId
         }
     }
@@ -402,11 +477,10 @@ struct WidgetTableRow: Decodable {
             ("reserve", .table("card-reserve")),
             ("overage", .table("card-overage")),
             ("prepaid", .table("card-prepaid")),
-            ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "failed",
+            ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
                                         value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")])),
             ("monthly-only", .table("card-monthly-only")),
             ("long-names", .table("card-long-names")),
-            ("pay-as-you-go", .table("card-paid-api")),
             ("peak", .table("card-peak")),
             ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),
         ]
@@ -428,17 +502,21 @@ struct WidgetTableRow: Decodable {
             p.te.appearance = appearance; p.showPercentages = true
             for _ in 0..<16 { p.onboarding.next() }
         }
+        // Put the kept wallet's 80-minute-old observation at 01:17 local time.
+        let wall = scene.name == "kept-balance"
+            ? try XCTUnwrap(Calendar.current.date(bySettingHour: 2, minute: 37, second: 0, of: self.wall))
+            : self.wall
         var subs: [Sub] = []
         let rows: WireRowsSnapshot
         let finished: WireSurfaces?
         switch scene.rows {
         case .table(let id):
-            let live = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall)
+            let live = try WidgetTableRow.live(WidgetTableRow.scene(id), at: wall, cardFixture: scene.name)
             rows = live.0
             finished = live.1
         case .subs(let value):
             subs = value
-            rows = try snapshot(value)
+            rows = try snapshot(value, at: wall)
             if let name = scene.empty {
                 finished = try engineWidget(teWidgetScene(name).rows)
             } else {
@@ -553,7 +631,7 @@ struct WidgetTableRow: Decodable {
                 let kept = sub.value == "retained"
                 return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
                                       label: kept ? ("旧", "old") : ("余额", "Balance"),
-                                      value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
+                                      value: (amount, amount), under: kept ? ("", "") : ("余额", "Balance"), spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
                 return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),
@@ -612,10 +690,12 @@ struct WidgetTableRow: Decodable {
         row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
         row["id"] = "gemini"; row["vendorKey"] = "google"; row["name"] = ["en": "Gemini CLI", "zh": "Gemini CLI"]
         row["consent"] = consent; row["surfaces"] = ["menu", "settings"]; row["accounts"] = [[String: Any]]()
-        row["state"] = consent == "unset" ? "needs_consent" : "needs_action"
-        row["reason"] = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]]
+        row["state"] = consent == "unset" ? "needs_consent" : code == "no_usage_windows" ? "empty" : "needs_action"
+        let words = try engineWords(code, tool: "gemini")
+        row["reason"] = ["code": code, "class": try XCTUnwrap(words["class"]), "text": try XCTUnwrap(words["text"])]
+        row["nextStep"] = ["action": "none", "text": try XCTUnwrap(words["nextStep"])]
         row["expiresAt"] = "2099-01-01T00:00:00Z"
-        row.removeValue(forKey: "stateAfterExpiry"); row.removeValue(forKey: "nextStep")
+        row.removeValue(forKey: "stateAfterExpiry")
         return try decoded(root, projection, rows: [row])
     }
 
@@ -624,7 +704,8 @@ struct WidgetTableRow: Decodable {
         case "schema_changed": return "kiro"
         case "unsupported_client": return "gemini"
         case "keychain_denied", "saved_key_refused": return "zai"
-        case "network": return "codex"
+        case "network", "file_unreadable": return "codex"
+        case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
         }
     }
@@ -638,7 +719,8 @@ struct WidgetTableRow: Decodable {
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
 
-    private func snapshot(_ subs: [Sub]) throws -> WireRowsSnapshot {
+    private func snapshot(_ subs: [Sub], at date: Date? = nil) throws -> WireRowsSnapshot {
+        let wall = date ?? self.wall
         let (root, projection, template) = try captured()
         let accountTemplate = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
         let windowTemplate = try XCTUnwrap((accountTemplate["windows"] as? [[String: Any]])?.first)
@@ -665,7 +747,6 @@ struct WidgetTableRow: Decodable {
             account["plan"] = ["id": sub.plan.lowercased().replacingOccurrences(of: " ", with: "-"),
                                "name": ["en": sub.plan, "zh": sub.plan]]
             account["lastFailure"] = NSNull()
-            if let failure = sub.failure { account["lastFailure"] = ["code": failure, "at": stamp(-60)] }
             account["observedAt"] = stamp(-sub.age)
             let firstReset = sub.windows.first?.resetHours.map { $0 * 3600 }
             account["freshUntil"] = sub.value == "current" ? far : stamp(firstReset ?? 3_600)
@@ -715,22 +796,23 @@ struct WidgetTableRow: Decodable {
                 row["nextStep"] = NSNull(); row["expiresAt"] = far
                 row["stateAfterExpiry"] = ["state": "stale", "reason": stale, "nextStep": NSNull()]
             } else {
-                // The card words a failure from the app's own cause table, so this engine text is not what it shows.
-                var reason = stale
-                if let code = sub.failure { reason = ["code": code, "text": ["en": "Synthetic reason", "zh": "合成原因"]] }
-                row["reason"] = reason
+                row["reason"] = stale
                 row["nextStep"] = ["action": "refresh", "text": ["en": "Refresh when permitted", "zh": "在允许时刷新"],
                                    "availableAt": NSNull(), "disabledReason": NSNull()]
                 row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
             }
-            if let code = sub.failure, let words = Self.causeWords[code] {
+            if let code = sub.failure {
+                let words = try engineWords(code, tool: sub.provider)
                 if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
-                row["reason"] = ["code": code, "text": words]
-                if code == "unsupported_client" { row["nextStep"] = NSNull() }
-                if code == "keychain_denied" || code == "saved_key_refused" {
-                    row["nextStep"] = ["action": code == "keychain_denied" ? "open_settings_keychain" : "open_settings_consent",
-                                       "text": ["en": "Review access in Subscriptions", "zh": "在订阅中检查权限"]]
-                }
+                let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
+                row["reason"] = ["code": code, "class": kind, "text": said]
+                let action = code == "keychain_denied" ? "open_settings_keychain"
+                    : code == "schema_changed" ? "update_cli"
+                    : code == "saved_key_refused" ? "open_settings_consent"
+                    : code == "unsupported_client" ? "none"
+                    : code == "login_expired" ? "open_tool" : "refresh"
+                row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
+                account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "nextStep": step]
             }
             row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
@@ -772,20 +854,51 @@ struct WidgetTableRow: Decodable {
         return result
     }
 
-    private static let causeWords = [
-        "unsupported_client": ["en": "The provider no longer serves this tool for this account; use its replacement",
-                               "zh": "服务商已停止为此账户提供这个工具，请改用替代工具"],
-        "keychain_denied": ["en": "ZCode may keep its sign-in key in the Keychain. Allow ModelPlan to read it in Settings; when macOS asks, choose Always Allow.",
-                            "zh": "ZCode 的登录密钥可能保存在钥匙串中。请在设置中允许 ModelPlan 读取；macOS 询问时请选择“始终允许”。"],
-        "saved_key_refused": ["en": "The saved key no longer works", "zh": "保存的密钥已失效"],
-        "schema_changed": ["en": "The data format has changed", "zh": "数据格式变了"],
-        "network": ["en": "Can't reach the service", "zh": "连不上服务"]
-    ]
+    /// The engine's own class, sentence and step of a cause, from the list Go writes
+    /// (cli/internal/surfaces/cause_words_test.go). A missing entry would picture a different cause.
+    private func engineWords(_ code: String, tool: String) throws -> [String: Any] {
+        let file = try XCTUnwrap(json("desktop/tests/shared/cause-words.json") as? [String: Any])
+        let entries = try XCTUnwrap(file["causes"] as? [[String: Any]])
+        return try XCTUnwrap(entries.first {
+            $0["code"] as? String == code && ($0["tools"] as? [String])?.contains(tool) == true
+        }, "\(tool) \(code)")
+    }
+
+    /// #2883: Kiro's card over a kept reading, with the longer cause and the time of the last good read.
+    func drawKiroKeptCard(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let kept = Sub(provider: try Self.providerID(for: "schema_changed"), windows: [week(34)], state: "failed",
+                       value: "retained", age: 4_800, failure: "schema_changed")
+        let scene = WidgetScene(name: kept.provider, rows: .subs([kept]))
+        try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            try presentSyntheticHostCard(host, id: Self.ref(0))
+            try write(try draw(card: host.card),
+                      to: folder.appendingPathComponent("card-kiro-kept-\(dark ? "black" : "silver")-\(locale).png"))
+        }
+    }
 
     func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         let suffix = "\(dark ? "black" : "silver")-\(locale).png"
+        // With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
+        func drawFailedCard(_ failed: WireRowsSnapshot, named name: String) async throws {
+            let row = try XCTUnwrap(failed.projection.rows.first)
+            let cause = ReaderCause(row.reason, nextStep: row.nextStep)
+            var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
+            input.dataState = .unavailable
+            var card = DockContentRow(input: input, reason: cause.reason.value(language),
+                                      nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
+            card.failureCause = cause
+            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
+                try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
+            }
+        }
+        for (code, name) in [("file_unreadable", "card-permission-system"), ("login_expired", "card-failed-signed-out")] {
+            try await drawFailedCard(failureRows(code, kept: false), named: name)
+        }
         for (code, name) in [("unsupported_client", "retired"), ("keychain_denied", "keychain"), ("network", "network")] {
             let provider = try Self.providerID(for: code)
             let state = code == "unsupported_client" ? "needs_action" : code == "keychain_denied" ? "needs_keychain" : "failed"
@@ -795,19 +908,16 @@ struct WidgetTableRow: Decodable {
             try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
                 let host = app.composition.dock
                 try presentSyntheticHostCard(host, id: Self.ref(0))
+                if code == "unsupported_client" {
+                    let words = try engineWords(code, tool: provider)
+                    let cause = try XCTUnwrap(words["text"] as? [String: String])
+                    let lines = host.card.teLinesForChecks("te.conclusion").map { $0.text }
+                    XCTAssertEqual(lines.joined(), cause[language == .english ? "en" : "zh"], lines.joined(separator: "\n"))
+                }
                 try write(try draw(card: host.card), to: folder.appendingPathComponent("card-long-kept-\(name)-\(suffix)"))
             }
             if code == "network" { continue }
-            // With no previous reading there is no account to hover. Supply the same cause to the card host.
-            let row = try XCTUnwrap(snapshot([failed]).projection.rows.first)
-            let title = language == .english ? row.name.en : row.name.zh
-            let reason = language == .english ? row.reason.text.en : row.reason.text.zh
-            var input = DockInstrumentInput(id: Self.ref(0), name: title, windows: [])
-            input.dataState = .unavailable
-            let card = DockContentRow(input: input, reason: reason, nextStep: "", cardReadingState: .error)
-            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
-                try write(try draw(card: view), to: folder.appendingPathComponent("card-long-failed-\(name)-\(suffix)"))
-            }
+            try await drawFailedCard(snapshot([failed]), named: "card-long-failed-\(name)")
             let empty = WidgetScene(name: name, rows: .subs([failed]), empty: "causes")
             try await withApp(empty, appearance: finish, size: .medium, language: language) { app in
                 let view = try emptyCard(app.composition.dock)
@@ -864,9 +974,7 @@ struct WidgetTableRow: Decodable {
         let content = try XCTUnwrap(host.emptyCardContent(), "The empty widget has no card")
         let card = DockCardView(frame: .zero)
         card.appearance = NSAppearance(named: .darkAqua)
-        var style = StaticDockPreviewHost.prototypeCardStyle
-        style.showsActions = false
-        try card.apply(content, style: style)
+        try card.apply(content, style: host.teGlassCardStyle)
         return card
     }
 
@@ -899,6 +1007,19 @@ struct WidgetTableRow: Decodable {
     static func cardImage(_ card: NSView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
+        if card.subviews.contains(where: { $0.accessibilityIdentifier() == "dock.card.text.te.conclusion" }) {
+            // #3364: measure the actual text, including fallback runs, at each backing scale.
+            for field in card.subviews.flatMap({ [$0] + $0.subviews }).compactMap({ $0 as? NSTextField }) where !field.stringValue.isEmpty {
+                let rect = field.attributedStringValue.boundingRect(
+                    with: CGSize(width: field.usesSingleLineMode ? 10000 : field.bounds.width - 4, height: 10000),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading])
+                let visible = card.bounds.intersection(card.convert(field.bounds, from: field))
+                for scale: CGFloat in [1, 2] {
+                    XCTAssertGreaterThanOrEqual(floor(visible.height * scale), ceil(rect.height * scale),
+                                                "\(field.stringValue) at \(scale)x")
+                }
+            }
+        }
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
         let pixels = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -921,6 +1042,41 @@ struct WidgetTableRow: Decodable {
         }
         fill(card)
         return try XCTUnwrap(context.makeImage())
+    }
+
+    /// The content card alone, at 2x. The shadow is a separate window.
+    static func checkGlass(_ image: CGImage, dark: Bool, overlaps: Bool = false) throws {
+        let pixels = NSBitmapImageRep(cgImage: image)
+        let lastX = pixels.pixelsWide - 1, lastY = pixels.pixelsHigh - 1
+        let glass: [CGFloat] = dark ? [6, 6, 7] : [10, 10, 11]
+        let edge: [CGFloat] = overlaps ? [106, 106, 102] : glass
+
+        func check(_ x: Int, _ y: Int, _ expected: [CGFloat]) throws {
+            let message = "pixel (\(x), \(y)), dark \(dark), overlaps \(overlaps)"
+            let color = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), message)
+            XCTAssertEqual(color.alphaComponent, 1, accuracy: 1 / 255, message)
+            for (component, byte) in zip([color.redComponent, color.greenComponent, color.blueComponent], expected) {
+                XCTAssertEqual(component * 255, byte, accuracy: 1, message)
+            }
+        }
+
+        // The two outer pixels make up the one-point edge. The next pixel is glass.
+        for inset in 0...2 {
+            let expected = inset < 2 ? edge : glass
+            for x in [inset, lastX - inset] { try check(x, lastY / 2, expected) }
+            for y in [inset, lastY - inset] { try check(lastX / 2, y, expected) }
+        }
+        for x in [0, lastX] {
+            for y in [0, lastY] {
+                let dx = x == 0 ? 1 : -1, dy = y == 0 ? 1 : -1
+                let outside = try XCTUnwrap(pixels.colorAt(x: x, y: y))
+                XCTAssertEqual(outside.alphaComponent, 0, "The six-point corner is rounded")
+                // The diagonal at 2.25 pt was inside the old rim. At 3.25 pt it
+                // is inside the glass even when the Deck edge is present.
+                if !overlaps { try check(x + 4 * dx, y + 4 * dy, glass) }
+                try check(x + 6 * dx, y + 6 * dy, glass)
+            }
+        }
     }
 
     private func write(_ image: CGImage, to file: URL) throws {

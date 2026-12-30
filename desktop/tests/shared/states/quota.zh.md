@@ -69,11 +69,11 @@
 
 - 中文字样：连不上服务 · 上次成功 09:20
 - 英文字样：Can't reach the service · last ok 09:20
-- 情形：Read before; network or vendor-format failure; last reading still valid
-- 要看到：Grey numbers with the old mark; cause line; no "?"
-- 操作：现在重试 / Retry now
-- 不能出现："?" mark, run-out warning
-- 出处：decision (D943); owner 2026-12-24
+- 情形：Last reading still valid after a network failure, a format failure an app update can fix, a service ending, or a tool version that is too old
+- 要看到：Grey numbers with the old mark, cause and last successful read. Show the recovery step when supplied. Retry for a network failure or after updating an outdated tool.
+- 操作：现在重试 / Retry now; 检查更新 / Check for updates (repairable format failure or ended service); 订阅管理 / Subscriptions (same cases without an updater)
+- 不能出现："?" mark, run-out warning, extra line about grey numbers, second button
+- 出处：Coordinator decision 2026-12-30, #4196; D943 for network failures. On main the Deck can offer Retry for a format failure or omit the action for an ended service.
 
 ## 8. failed-no-valid-reading-must-act
 
@@ -156,7 +156,6 @@
 - 操作：打开系统设置 ⏎ / Open System Settings
 - 不能出现：run-out warning
 - 出处：design v5
-- 代码与设计不同处：Code on main differs: the selected page shows no grey numbers, and English writes "› Enable ModelPlan".
 
 ## 16. no-permission-keychain
 
@@ -313,7 +312,6 @@
 - 操作：Point at each band
 - 不能出现：Included use before the reset
 - 出处：#3829
-- 代码与设计不同处：With paid extra use, main shows one included band across all 30 days, including the five days before the reset.
 
 ## 31. announced-reset
 

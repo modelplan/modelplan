@@ -25,10 +25,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
+import { NONGUI_NOTICE } from "../ci-pool/select.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
-import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
+import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, retryJobs, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
 
@@ -66,6 +67,60 @@ export function runnerOk(job, kind) {
   return false;
 }
 export const isHostedFallback = (leg, job) => !!leg?.hostedFallback && job?.name === leg.hostedFallback.job;
+
+// #4149: a failed step is evidence even if shutdown cancelled the rest of the job.
+export function headlessLoss(job) {
+  return job.name === POLICY.legs.find((l) => l.key === "native-headless").job &&
+    job.status === "completed" && runnerOk(job, "owner-nongui") &&
+    ["failure", "cancelled"].includes(job.conclusion) && Array.isArray(job.steps) &&
+    !job.steps.some((step) => step.conclusion === "failure");
+}
+
+// #4211: report the physical job, including an earlier owner attempt when a hosted retry passed.
+// GitHub timestamps on skipped and unassigned jobs do not measure runner time.
+async function headlessEvidence(gh, run, jobs) {
+  const job = jobs.find((j) => j.name === POLICY.legs.find((leg) => leg.key === "native-headless").job);
+  if (!job) return null;
+  const pick = jobs.find((j) => j.name === "nongui-pool / pick");
+  const assigned = !!job.runner_name && job.conclusion !== "skipped";
+  const pool = !assigned ? "unassigned" : runnerOk(job, "owner-nongui") ? "owner" :
+    runnerOk(job, "pooled-headless") ? "hosted" : "unknown";
+  let reason = "selection unavailable";
+  if (run.run_attempt > 1 && pool === "hosted") reason = "train retry uses hosted macOS";
+  else if (pick?.id) {
+    try {
+      const notes = await gh.get("/check-runs/" + pick.id + "/annotations");
+      const message = notes?.find((note) => note.message?.startsWith(NONGUI_NOTICE))?.message;
+      if (message) reason = message.slice(NONGUI_NOTICE.length).replace(/[\r\n|<>]/g, " ").slice(0, 300);
+    } catch { /* Reporting must never change the train verdict. */ }
+  }
+  const seconds = (from, to) => {
+    const elapsed = Date.parse(to) - Date.parse(from);
+    return assigned && elapsed >= 0 ? elapsed / 1000 + "s" : "unknown";
+  };
+  const lost = !assigned || job.status !== "completed" ? "unknown" : headlessLoss(job) ? "yes" : "no";
+  return `train ${run.id}/${run.run_attempt} native-headless pool=${pool} reason=${reason} wait=${seconds(job.created_at, job.started_at)} runtime=${seconds(job.started_at, job.completed_at)} lost=${lost}`;
+}
+
+// #4149: no owner Mac took the leg, and the sweep (start-publisher.mjs) or a person released it: it measured nothing.
+export function headlessReleased(job) {
+  return job.name === POLICY.legs.find((l) => l.key === "native-headless").job && job.conclusion === "cancelled" &&
+    !job.runner_id && !job.runner_name && !job.steps?.length && !!job.labels?.includes("modelplan-mac-nongui");
+}
+
+// A cancelled workflow can also be a deliberate stop. Only retry its sole gap
+// when GitHub recorded the runner disconnecting or shutting down.
+export async function interruptedHeadless(gh, run, jobs) {
+  if (run.run_attempt !== 1) return null;
+  const gaps = retryJobs(withoutPublisherJob(jobs));
+  if (gaps.length !== 1 || !headlessLoss(gaps[0])) return null;
+  const job = gaps[0];
+  if (run.conclusion !== "cancelled") return job;
+  const notes = await gh.get("/check-runs/" + job.id + "/annotations");
+  if (!Array.isArray(notes) || notes.some((a) => /cancelled by|canceled by|manually cancel|concurrency/i.test(a.message))) return null;
+  return notes.some((a) => /runner.*(?:lost communication|lost contact|shut(?:ting)? down|shutdown)/i.test(a.message)) ? job : null;
+}
+
 // What the owner Mac said about a leg in this run: whether it passed it, and a failure that no later owner pass cleared. A
 // job whose runner disappeared records no failed step, and a refusal at admission is no result.
 export function ownerRecord(leg, { jobs, sha, runAttempt, refused = () => false }) {
@@ -110,7 +165,7 @@ const SELECTOR_JOB = /^(?:nongui-pool|gui-inventory|gui-pool|fallback-inventory)
 const OK = new Set(["success", "skipped", "neutral"]);
 
 // --- one train run ---------------------------------------------------------------------------------------------------
-// state: pass | fail | reduced (historical coverage) | deferred | pending | unverified (only capacity misses) | void (no main train).
+// state: pass | fail | reduced (historical coverage) | deferred | pending | unverified (capacity misses or a lost runner) | void (no main train).
 // Each failed leg has a class: product (it ran where the policy wants and failed), infrastructure (not admitted,
 // cancelled, timed out, wrong runner or commit) or missing (the leg has no job, or a skipped one, in this attempt).
 // deferred (#2507): the keys of the owner legs that a hosted Mac replaced. The evidence their policy entry lists is owed
@@ -192,6 +247,9 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
     v.reasons.push("plan job " + (plan ? plan.conclusion : "missing"));
   }
   v.state = "fail";
+  // #3757: only a successful ordinary plan can omit the report. Older trains lack this step.
+  const ordinary = run.event === "workflow_dispatch" && plan?.head_sha === sha && plan.run_id === run.id &&
+    plan.status === "completed" && plan.conclusion === "success" && Array.isArray(plan.steps);
   const failedJobs = new Set(current.filter((j) => j.outsideChecks).map((j) => j.shared));
   for (const job of failedJobs) {
     v.failed.push({ key: job, cls: "infrastructure", why: "shared job failed outside its named checks" });
@@ -211,6 +269,14 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (missed && trainUnstarted(missed)) { mine = [owner]; row.attempt = owner.run_attempt; row.hostedMiss = missed.id; row.job = owner.name; }
     }
     if (mine.length !== 1) {
+      const markers = ordinary && leg.ordinaryPlanStep ? plan.steps.filter((s) => s.name === leg.ordinaryPlanStep) : [];
+      if (!found.length && leg.report && !carried.some(match) &&
+          markers.length === 1 && markers[0].conclusion === "success" &&
+          v.legs.some((l) => l.key === "native" && l.deferred)) {
+        Object.assign(row, { report: true, deferred: true });
+        v.deferred.push(leg.key);
+        continue;
+      }
       v.failed.push({ key: leg.key, cls: "missing", why: mine.length ? "more than one job for " + leg.job : (found.length ? "only in a superseded attempt" : "no job " + leg.job) });
       continue;
     }
@@ -279,6 +345,16 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
       if (!admitted) v.failed.push({ key: leg.key, cls: "infrastructure", why: "passed on " + where(j) + ", not " + runner });
       continue;
     }
+    if (leg.key === "native-headless" && runnerOk(j, "owner-nongui")) {
+      if (headlessLoss(j)) {
+        v.failed.push({ key: leg.key, cls: "infrastructure", notRun: true, why: "owner runner lost before a result" });
+        continue;
+      }
+      if (j.conclusion === "cancelled" && j.steps?.some((s) => s.conclusion === "failure")) {
+        v.failed.push({ key: leg.key, cls: "product", why: "failed on " + where(j) + " before cancellation" });
+        continue;
+      }
+    }
     // A failure on a runner the policy does not accept (a hosted fallback refusing the leg) is not a product result.
     v.failed.push({ key: leg.key, cls: j.conclusion === "failure" && admitted ? "product" : "infrastructure", why: j.conclusion + " on " + where(j), ...(j.shared ? { shared: true, step: j.step } : {}) });
   }
@@ -297,7 +373,8 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   }
   if (!v.reasons.length) {
     if (!v.failed.length) v.state = "pass";
-    else if (v.failed.every((f) => f.cls === "not-acquired")) v.state = "unverified";
+    else if (v.failed.every((f) => f.cls === "not-acquired") ||
+        (v.attempt === 1 && v.failed.length === 1 && v.failed[0].notRun)) v.state = "unverified";
   }
   // #2507: a pass with an owner leg that no Mac is known to have run is its own state. It never authorizes a build or moves green.
   if (v.state === "pass" && v.unproven.length) v.state = "deferred";
@@ -555,10 +632,21 @@ export async function publish({ gh, app = null, git, dryRun = false, say = () =>
     if (green) await app.patch("/git/refs/heads/" + policy.greenRef, { sha: next, force: false });
     else await app.post("/git/refs", { ref: "refs/heads/" + policy.greenRef, sha: next });
   }
-  summary?.(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged" + (held ? ": " + held : "") + ")") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
+  if (!summary) return { green, next, held, records };
+  const evidence = [];
+  for (const { train } of records) {
+    if (train.state === "void" || train.state === "pending") continue;
+    for (let attempt = 1; attempt <= train.attempt; attempt++) {
+      const jobs = cache.get(train.run + "#" + attempt);
+      const line = await headlessEvidence(gh, { id: train.run, run_attempt: attempt }, jobs ?? []);
+      if (line) evidence.push(line);
+    }
+  }
+  summary(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged" + (held ? ": " + held : "") + ")") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
     "| commit | tree | run/attempt | state | detail |", "|---|---|---|---|---|",
     ...records.map((e) => "| " + e.sha.slice(0, 12) + " | " + String(e.tree).slice(0, 12) + " | " + e.train.run + "/" + e.train.attempt + " | " + e.state + " | " + describe(e).replaceAll("|", "\\|") + " |"),
     ...records.filter((e) => trainNotes(e.train)).map((e) => "\n" + e.sha.slice(0, 12) + ":" + trainNotes(e.train)),
+    "", ...evidence.map((line) => "- " + line),
     "", "<details><summary>evidence</summary>", "", FENCE + "json", JSON.stringify(records, null, 1), FENCE, "</details>"].join("\n"));
   return { green, next, held, records };
 }

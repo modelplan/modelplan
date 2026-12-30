@@ -5,9 +5,58 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
+import { linkCompiledStudy } from '../compiled-study-link.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, retryAnswers } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
+
+test('the native USD balance uses the engine dollar sign in both languages (#3271)', () => {
+  const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/M5CreditsDisplayFormat.swift');
+  const currency = swift.slice(swift.indexOf('static func currencyText('), swift.indexOf('static func moneyText('));
+  // Foundation's zh_CN default adds US to the engine's $18.46.
+  assert.match(currency, /formatter\.currencyCode = code\s+if code == "USD" \{ formatter\.currencySymbol = "\$" \}/);
+});
+
+test('the outside-tier capture waits for the lit High point and its equal-cost peer in both languages', async t => {
+  linkCompiledStudy();
+  const src = '../../../cockpit/.tmp/compiled/src/';
+  const { modelMap } = await import(src + 'skins/te/models.js');
+  const { modelKeys, quotaRows } = await import(src + 'skins/te/quota.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + '\nreturn reviewScene')();
+  const wait = harness.split('let mark = below ? "NONE" : "EXTR"')[1].split('XCTAssertEqual')[0];
+  assert.ok(wait.includes('[data-role=te-lit-model]'));
+  assert.ok(wait.includes('[data-model-id=comparison-2]'));
+  assert.doesNotMatch(wait, /data-model-id=comparison-0/);
+  assert.match(wait, /Model 1 ★H.*!document\.querySelector\('\[data-role=te-preview-point\]'\)/);
+  assert.match(wait, /equalCost\)\?\.dataset\.cost === '3'/);
+  const now = Date.parse(edgeClock);
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  t.after(() => { delete globalThis.document; });
+  for (const tier of ['extreme', 'none']) {
+    const data = reviewScene(teEdgeFixture, tier, edgeClock);
+    const keys = modelKeys(data, quotaRows(data, now), '7d', now, true, true, true);
+    assert.equal(keys[0].current, tier);
+    assert.equal(keys[0].model.efforts.find(level => level.effort === 'high').cost, 3);
+    for (const locale of ['en', 'zh-CN']) {
+      const chart = modelMap(keys, keys[0], null, false, locale).html;
+      assert.match(chart, /data-role="te-lit-model"[^>]*aria-label="Model 1 · [^"]*×1\.0/);
+      assert.match(chart, /data-model-id="comparison-2"[^>]*data-cost="3"[^>]*aria-label="Model 3 · [^"]*×1\.0/);
+      assert.doesNotMatch(chart, /data-role="te-preview-point"/);
+    }
+  }
+});
+
+test('the Models capture waits for the page’s empty and unscored messages in both languages', async () => {
+  const { teModelWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/models.js');
+  const harness = native('tools/ci/design-capture-pilot/DesignCapture2487.swift');
+  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty']]) {
+    const line = harness.split('let ' + variable + ' = locale == "en-US" ? ')[1].split('\n')[0];
+    assert.equal(line, '"' + teModelWords.en[key] + '" : "' + teModelWords['zh-CN'][key] + '"');
+  }
+});
 
 test('the replacement handshake preserves located reset readings only at the disconnected floor (#3950)', () => {
   const notifier = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineResetNotifier.swift');
@@ -103,7 +152,7 @@ test('#2014 the slow factor for review recordings is off by default and applied 
   const geometry = using(/\bslow\b/, glance + 'Geometry.swift');
   assert.equal(geometry.length, 4);
   assert.match(geometry[0], /^static func duration\(.*slow: Double = 1\) -> Double \{$/);
-  assert.equal(geometry[1], 'return full * (opening ? 1 - p : p) * slow');
+  assert.equal(geometry[1], 'return remaining == 0 ? 0 : full * max(0.4, remaining) * slow');
   assert.match(geometry[2], /^static func progress\(.*slow: Double = 1\) -> CGFloat \{$/);
   assert.equal(geometry[3], 'let length = duration(opening: opening, from: from, reduceMotion: reduceMotion, slow: slow)');
 });

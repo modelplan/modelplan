@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（63 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（62 个状态）
 
 ## 1. tile-current-s-m
 
@@ -135,19 +135,7 @@
 - 出处：decision (D943)
 - 引擎场景：waiting
 
-## 12. tile-paid-api
-
-- 中文字样：≈$3.4；今天
-- 英文字样：≈$3.4; today
-- 情形：Pay-per-use API account, no wallet balance
-- 要看到：Today's spend and its word under it; no bar
-- 操作：Click: Deck on it
-- 不能出现：Bar, percentage, reset
-- 放不下时：Amount: S 40 / M 46 / L 52 pt, never cut. Word under the amount, never dropped: S 41 / M 48 / L 55 pt.
-- 出处：design v5; design ruling 2026-12-25 (#3331)
-- 引擎场景：spent_today
-
-## 13. tile-overage
+## 12. tile-overage
 
 - 中文字样：5.9天；恢复；超额
 - 英文字样：5.9d; back; Overage
@@ -159,7 +147,7 @@
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：paid_use
 
-## 14. tile-prepaid
+## 13. tile-prepaid
 
 - 中文字样：¥12.50；余额
 - 英文字样：¥12.50; Balance
@@ -171,7 +159,7 @@
 - 出处：coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：eight
 
-## 15. tile-monthly-only
+## 14. tile-monthly-only
 
 - 中文字样：月；(L) 12天后
 - 英文字样：mo; (L) in 12d
@@ -183,7 +171,7 @@
 - 出处：design v5
 - 引擎场景：months
 
-## 16. tile-peak
+## 15. tile-peak
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -195,7 +183,7 @@
 - 出处：design v5
 - 引擎场景：peak_third
 
-## 17. tile-announced-reset
+## 16. tile-announced-reset
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -207,7 +195,7 @@
 - 出处：design v5
 - 引擎场景：announced
 
-## 18. tile-refill
+## 17. tile-refill
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -219,7 +207,7 @@
 - 出处：decision (D875)
 - 引擎场景：refill
 
-## 19. tile-running
+## 18. tile-running
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -231,7 +219,7 @@
 - 出处：design v5; decision (D905)
 - 引擎场景：normal
 
-## 20. tile-orange-line
+## 19. tile-orange-line
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -243,7 +231,7 @@
 - 出处：design v5
 - 引擎场景：normal
 
-## 21. key-unread
+## 20. key-unread
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -255,7 +243,7 @@
 - 出处：design v5
 - 引擎场景：unread_alerts
 
-## 22. widget-one
+## 21. widget-one
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -267,7 +255,7 @@
 - 出处：design v5
 - 引擎场景：one
 
-## 23. widget-many
+## 22. widget-many
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -279,7 +267,7 @@
 - 出处：design v5
 - 引擎场景：eight
 
-## 24. widget-overflow
+## 23. widget-overflow
 
 - 中文字样：+2
 - 英文字样：+2
@@ -292,7 +280,7 @@
 - 引擎场景：nine
 - 代码与设计不同处：v5 stacks every cell with no limit.
 
-## 25. widget-twins
+## 24. widget-twins
 
 - 中文字样：Max / Pro / 工作
 - 英文字样：Max / Pro / Work
@@ -304,7 +292,7 @@
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：twins
 
-## 26. widget-none
+## 25. widget-none
 
 - 中文字样：+；接入
 - 英文字样：+; Add
@@ -316,7 +304,7 @@
 - 出处：design v5; decision (D943)
 - 引擎场景：empty
 
-## 27. widget-all-hidden
+## 26. widget-all-hidden
 
 - 中文字样：—；已隐藏
 - 英文字样：—; Hidden
@@ -328,7 +316,7 @@
 - 出处：decision (Quota table, owner 2026-12-24) for the sentence only; coordinator 2026-12-24 (D946)
 - 引擎场景：all_hidden
 
-## 28. widget-reading
+## 27. widget-reading
 
 - 中文字样：读取中
 - 英文字样：Reading
@@ -340,7 +328,7 @@
 - 出处：design v5; design ruling 2026-12-25 (#3331)
 - 引擎场景：loading
 
-## 29. card-current
+## 28. card-current
 
 - 中文字样：周额度够用到下次重置；4天6时后恢复 · 二 14:00；额度剩 34%；本周期时间剩 61%
 - 英文字样：Weekly lasts to its reset; resets in 4d 6h · Tue 14:00; quota left 34%; time left 61%
@@ -353,20 +341,19 @@
 - 引擎场景：normal
 - 代码与设计不同处：#3779 (#3816): The native card uses the shorter quota and time labels. [differs: native]
 
-## 30. card-all-windows
+## 29. card-all-windows
 
 - 中文字样：周额 / 5时额 / 月额；用完；2时后
-- 英文字样：Weekly / 5-hour / Monthly; used; in 2h
+- 英文字样：Week / 5h / Month; used; in 2h
 - 情形：Card of a subscription with several plan windows
 - 要看到：One row per other window, order week, 5h, month; value or 用完; small bar; reset
 - 操作：none
 - 不能出现：The window already in the headline
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order. Every window is listed; the card grows 18 pt per row.
-- 出处：design v5
+- 出处：design v5; coordinator ruling for #3779 on English window row labels
 - 引擎场景：one
-- 代码与设计不同处：#3779 (#3816): The native card abbreviates the window names. [differs: native]
 
-## 31. card-reserve
+## 30. card-reserve
 
 - 中文字样：储备；1 次 · 16天23时后到期
 - 英文字样：Reserve; 1 · expires in 16d 23h
@@ -378,7 +365,7 @@
 - 出处：design v5
 - 引擎场景：one
 
-## 32. card-peak
+## 31. card-peak
 
 - 中文字样：高峰；现在，到 18:00
 - 英文字样：Peak; now, until 18:00
@@ -390,7 +377,7 @@
 - 出处：design v5
 - 引擎场景：card_peak
 
-## 33. card-run-out
+## 32. card-run-out
 
 - 中文字样：! 周额度预计早用完约 2 天；4天7时后恢复；额度剩 30%；本周期时间剩 61%
 - 英文字样：! Weekly out ~2 days early; Back in 4d 7h; quota left 30%; time left 61%
@@ -401,9 +388,8 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); return time ruling in #3779
 - 引擎场景：card_run_out
-- 代码与设计不同处：#3779 (#3816): The early run-out headline and legend lack the approved return and time wording. [differs: native]
 
-## 34. card-used-up
+## 33. card-used-up
 
 - 中文字样：周额度已用完，1天2时后恢复
 - 英文字样：Weekly used up, back in 1d 2h
@@ -415,7 +401,7 @@
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 - 引擎场景：used_up
 
-## 35. card-used-up-unknown
+## 34. card-used-up-unknown
 
 - 中文字样：周额度已用完；恢复时间未知
 - 英文字样：Weekly used up; Reset time unknown
@@ -427,7 +413,7 @@
 - 出处：ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC)
 - 引擎场景：all_used_up_unknown
 
-## 36. card-old
+## 35. card-old
 
 - 中文字样：周额度上次剩 34%；25 分钟前读到
 - 英文字样：Weekly was 34%; read 25 min ago
@@ -439,20 +425,19 @@
 - 出处：design v5; line 3 wording changed (questions.md 6); coordinator 2026-12-24 (D946)
 - 引擎场景：old_week
 
-## 37. card-failed-no-action-kept
+## 36. card-failed-no-action-kept
 
 - 中文字样：周额度上次剩 34%；连不上服务 · 上次成功 09:20
 - 英文字样：Weekly was 34%; Can't reach the service · last ok 09:20
-- 情形：Read before; network or format failure; reading still valid
+- 情形：Last reading still valid after a network failure, a format failure an app update can fix, a service ending, or a tool version that is too old
 - 要看到：Grey bars; last value; cause and last good read; no "?"
-- 操作：none (retry is in the Deck)
+- 操作：none (the Deck offers Retry now for network or a tool that is too old, and Check for updates for a repairable format failure or ended service, or Subscriptions without an updater)
 - 不能出现："?", "!"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
+- 出处：Coordinator decision 2026-12-30, #4196; line 2 design v5
 - 引擎场景：network_kept
-- 代码与设计不同处：#3820: last successful date needs an observation on the failed account. [differs: native]
 
-## 38. card-failed-must-act-kept
+## 37. card-failed-must-act-kept
 
 - 中文字样：? 登录过期 · 上次成功 09:20；重新登录 Gemini 后再读
 - 英文字样：? Sign-in expired · last ok 09:20; Sign in to Gemini again
@@ -463,9 +448,8 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); second line design v5
 - 引擎场景：login_kept
-- 代码与设计不同处：#3779 (#3816): The retained reading shows the failure time and retry action instead of the approved sign-in wording. [differs: native]
 
-## 39. card-failed-must-act-no-reading
+## 38. card-failed-must-act-no-reading
 
 - 中文字样：? 登录过期 · 上次成功 12/18；重新登录 Gemini 后再读
 - 英文字样：? Sign-in expired · last ok 12/18; Sign in to Gemini again
@@ -478,7 +462,7 @@
 - 引擎场景：login_lost
 - 代码与设计不同处：#3779: last successful date needs an observation on the failed account. [differs: native]
 
-## 40. card-permission-system
+## 39. card-permission-system
 
 - 中文字样：? 没有读取权限；系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan
 - 英文字样：? No permission to read; System Settings › Privacy & Security › Full Disk Access › ModelPlan
@@ -490,7 +474,7 @@
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 引擎场景：system_permission
 
-## 41. card-permission-keychain
+## 40. card-permission-keychain
 
 - 中文字样：需要钥匙串访问权限；在订阅管理中查看该工具的钥匙串访问权限
 - 英文字样：Keychain access needed; Review this tool’s Keychain access in Subscriptions.
@@ -502,19 +486,7 @@
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：causes
 
-## 42. card-paid-api
-
-- 中文字样：今天 $3.40；7天 $21 · 按量付费，没有额度
-- 英文字样：Today $3.40; 7 days $21 · pay as you go
-- 情形：Pay-per-use account
-- 要看到：Today and 7 days spend
-- 操作：Click: Deck on it
-- 不能出现：Bars, reset
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：design v5
-- 引擎场景：spent_today
-
-## 43. card-overage
+## 41. card-overage
 
 - 中文字样：超额按量 · 2时后恢复
 - 英文字样：Overage · resets in 2h
@@ -525,9 +497,8 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：overage
-- 代码与设计不同处：#3779 (#3816): The first line gives advice about what is available now. [differs: native]
 
-## 44. card-prepaid
+## 42. card-prepaid
 
 - 中文字样：¥12.50 钱包余额；按量付费；没有重置
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset
@@ -540,7 +511,7 @@
 - 引擎场景：wallet_only
 - 代码与设计不同处：#3779 (#3816): The wallet row lacks the wallet balance and no-reset wording. [differs: native]
 
-## 45. card-monthly-only
+## 43. card-monthly-only
 
 - 中文字样：月额度够用到下次重置；12天后恢复 · 12/28 10:00
 - 英文字样：Monthly lasts to its reset; resets in 12d · Dec 28 10:00
@@ -553,7 +524,7 @@
 - 引擎场景：monthly_only
 - 代码与设计不同处：#3779 (#3816): The monthly headline uses the shorter reset wording. [differs: native]
 
-## 46. card-announced-reset
+## 44. card-announced-reset
 
 - 中文字样：官宣 五 20:42 重置（待确认）
 - 英文字样：announced reset Fri 20:42 (unconfirmed)
@@ -566,7 +537,7 @@
 - 引擎场景：announced
 - 代码与设计不同处：main adds a reset-event notice row to the card; v5 card has none.
 
-## 47. card-confirmed-reset
+## 45. card-confirmed-reset
 
 - 中文字样：{时间} 额外重置（已确认）
 - 英文字样：extra reset {time} (confirmed)
@@ -579,7 +550,7 @@
 - 引擎场景：confirmed_reset
 - 代码与设计不同处：main only.
 
-## 48. card-reset-on-account
+## 46. card-reset-on-account
 
 - 中文字样：本账号 {time} 起已重置
 - 英文字样：Reset on this account since {time}
@@ -591,7 +562,19 @@
 - 出处：coordinator 2026-12-26 (#3553)
 - 引擎场景：reset-on-account
 
-## 49. card-long-names
+## 47. card-arrived-reset
+
+- 中文字样：官方额度重置；已公告 / 已确认；本账号 12月25日 12:00 起已重置；本机已读到新的每周周期
+- 英文字样：Official limit reset; Announced / Confirmed; Reset on this account since Dec 25 12:00; This Mac now reads the new weekly period
+- 情形：The engine reports a direct reset on this account, with or without public confirmation. A later announcement has ended or there is none.
+- 要看到：Official limit reset, public status and arrival time. The second line appears only with a readable current weekly window.
+- 操作：none
+- 不能出现：News dot for this reset, countdown, awaiting confirmation
+- 放不下时：The title wraps with the English date and clock together.
+- 出处：#3494, #3752
+- 引擎场景：arrived-announced,arrived-confirmed
+
+## 48. card-long-names
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -603,7 +586,7 @@
 - 出处：design v5
 - 引擎场景：run_out_long_name
 
-## 50. card-suppressed
+## 49. card-suppressed
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -616,7 +599,7 @@
 - 引擎场景：empty
 - 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
 
-## 51. strip-rest
+## 50. strip-rest
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -629,7 +612,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
 
-## 52. strip-hover
+## 51. strip-hover
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -642,7 +625,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
 
-## 53. strip-keyboard-focus
+## 52. strip-keyboard-focus
 
 - 中文字样：挂件（已收起）
 - 英文字样：Widget (tucked away)
@@ -655,7 +638,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main strip is not focusable as a key (keyboard rules unused, #2848). [differs: native]
 
-## 54. strip-run-out
+## 53. strip-run-out
 
 - 中文字样：会提前用完
 - 英文字样：runs out early
@@ -668,7 +651,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
 
-## 55. strip-used-up
+## 54. strip-used-up
 
 - 中文字样：已用完
 - 英文字样：used up
@@ -681,7 +664,7 @@
 - 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
 
-## 56. strip-failed
+## 55. strip-failed
 
 - 中文字样：读不到
 - 英文字样：unreadable
@@ -694,7 +677,7 @@
 - 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
 
-## 57. strip-old
+## 56. strip-old
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -706,7 +689,7 @@
 - 出处：design v5
 - 引擎场景：old
 
-## 58. strip-unread
+## 57. strip-unread
 
 - 中文字样：2 条未读
 - 英文字样：2 unread
@@ -719,7 +702,7 @@
 - 引擎场景：unread_alerts
 - 代码与设计不同处：main: no unread mark on the strip. [differs: native]
 
-## 59. strip-refill
+## 58. strip-refill
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -732,7 +715,7 @@
 - 引擎场景：refill
 - 代码与设计不同处：main: notice pulse.
 
-## 60. strip-label
+## 59. strip-label
 
 - 中文字样：挂件（已收起）：2 条未读；Codex 会提前用完；Claude 已用完
 - 英文字样：Widget (tucked away): 2 unread; Codex runs out early; Claude used up
@@ -745,7 +728,7 @@
 - 引擎场景：strip_marks
 - 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读提醒". [differs: native]
 
-## 61. a11y-cell
+## 60. a11y-cell
 
 - 中文字样：Codex，周额度剩 34%，4天14时后重置，运行中
 - 英文字样：Codex, weekly quota 34% left, resets in 4d 14h, running
@@ -757,10 +740,10 @@
 - 出处：design v5
 - 引擎场景：spoken
 
-## 62. a11y-cell-states
+## 61. a11y-cell-states
 
-- 中文字样：预计 1天2时后用完；周额度用完，1天2时后恢复；读不到 · 上次成功 09:20；读不到额度。重新登录 Gemini 后再读；按量付费，今天 $3.40
-- 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go, today $3.40
+- 中文字样：预计 1天2时后用完；周额度用完，1天2时后恢复；读不到 · 上次成功 09:20；读不到额度。重新登录 Gemini 后再读；按量付费
+- 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go
 - 情形：Spoken label: run-out, used up, old, failed, paid
 - 要看到：Same order as the tile; old adds the read time
 - 操作：Press: Deck on it
@@ -770,7 +753,7 @@
 - 引擎场景：strip_marks,network_kept,login_lost,spent_today
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
-## 63. a11y-key-and-add
+## 62. a11y-key-and-add
 
 - 中文字样：打开完整面板；收起完整面板；接入订阅
 - 英文字样：Open the Deck; Close the Deck; Add a subscription

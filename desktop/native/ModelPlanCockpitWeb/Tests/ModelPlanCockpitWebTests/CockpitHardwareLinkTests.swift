@@ -131,6 +131,34 @@ import XCTest
     .knobDrag(.init(partId: "knob", pointerGen: gen, mode: .rim, phase: phase, tier: tier))
   }
 
+  func testOutsideTierFrameReplacesThePreviousLampsAndCarriesTheKnobStops() throws {
+    let rig = try Rig()
+    var message = rig.frameMessage(.h)
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame.removeValue(forKey: "currentTier")
+    frame["recommendedTier"] = "H"
+    frame["disabled"] = []
+    frame["lamps"] = [["partId": "key-model-more-lamp", "state": "off"]]
+    let stops: [[String: Any]] = [
+      ["tier": "L", "angle": -120], ["tier": "M", "angle": -60], ["tier": "H", "angle": 0],
+      ["tier": "XH", "angle": 60], ["tier": "MAX", "angle": 120], ["label": "EXTR", "angle": 180],
+    ]
+    frame["knobLadder"] = ["stops": stops, "currentIndex": 5] as [String: Any]
+    message["frame"] = frame
+    XCTAssertTrue(rig.post(message))
+    XCTAssertEqual(rig.shell.frames.count, 2)
+    let shown = try XCTUnwrap(rig.shell.frames.last)
+    XCTAssertEqual(shown.lamps.map(\.partId), ["key-model-more-lamp"])
+    XCTAssertEqual(shown.lamps.first?.state, .off)
+    XCTAssertEqual(shown.knobLadder?.currentIndex, 5)
+    XCTAssertEqual(shown.knobLadder?.stops.last, HardwareKnobStop(label: "EXTR", angle: 180))
+  }
+
+  func testOnlyFrameScalarsMayFollowFourContainers() throws {
+    XCTAssertThrowsError(try FlatReply.parse(#"{"frame":{"knobLadder":{"stops":[{"angle":[180]}]}}}"#))
+    XCTAssertThrowsError(try FlatReply.parse(#"{"plugins":{"a":{"b":[{"c":1}]}}}"#))
+  }
+
   func testTourSurvivesFrameDeliveryAndIsClearedByNextFrame() throws {
     let rig = try Rig()
     let rectangles = [

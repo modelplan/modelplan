@@ -55,6 +55,9 @@ func tableScenes() []scene {
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
 	keptWeek := lasting("antigravity")
 	keptWeek.windows[1].ObservedAt = in(-read0920)
+	older := reset("older", "confirmed", now.Add(-2*time.Hour))
+	older.PublishedAt = now.Add(-2 * time.Hour)
+	older.RowID, older.ConfirmedAt, older.ConfirmedAtBasis = "claude", in(-2*time.Hour), "publication"
 	two := []sub{lasting("codex"), lasting("claude")}
 	// The card shows a return in 4d 7h, with 30% of the quota and 61% of the week left.
 	cardRunOut := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(30, 4*day+7*hour+10*time.Minute), 190200*time.Second)}}
@@ -104,6 +107,9 @@ func tableScenes() []scene {
 		// Each account was last read on its own day, which its "?" row names (#2990). The one the network fails has no row.
 		{Name: "causes", input: []sub{lost("zai", rows.CodeNetwork), lost("codex", rows.CodeLoginExpired),
 			aged(lost("claude", rows.CodeHTTP403), 4*day), aged(lost("cursor", rows.CodeKeychainDenied), 5*day), lost("kimi", rows.CodeHTTP401)}},
+		// A saved key that is refused, beside kept numbers and without any: the sentence must fit both places (#3313).
+		{Name: "saved_key_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeSavedKeyRefused, read0920), lasting("claude")}},
+		{Name: "saved_key_lost", input: []sub{lost("zai", rows.CodeSavedKeyRefused), lasting("claude")}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},
@@ -123,7 +129,7 @@ func tableScenes() []scene {
 			input: []sub{{tool: "claude", plan: "max", windows: []rows.WindowInput{five(62, 130*time.Minute), runsOut(week(30, 4*day), 53*hour)}}, lasting("codex")}},
 		{Name: "card_run_out", input: []sub{cardRunOut},
 			Forecasts: wire.ProjectForecasts(project(cardRunOut), func(string) bool { return true }, now)},
-		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done}},
+		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done, older}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
 			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},

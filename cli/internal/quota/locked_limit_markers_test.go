@@ -94,6 +94,7 @@ func TestIssue3180ClaudeSavedLoginShowsALockedLimitAsSpent(t *testing.T) {
 		return `{"kind":"weekly_scoped","group":"weekly","percent":30,` + at(week) + extra + `,"scope":{"model":{"display_name":"Opus"}}}`
 	}
 	withScoped := map[string]lockedWant{"five_hour/": {60, five}, "weekly/": {45, week}, "weekly/Opus": {0, week}}
+	critical := `{"kind":"weekly_scoped","severity":"critical","scope":{"model":{"display_name":"Opus"}}}`
 	for _, tt := range []struct {
 		name, body string
 		want       map[string]lockedWant
@@ -103,6 +104,8 @@ func TestIssue3180ClaudeSavedLoginShowsALockedLimitAsSpent(t *testing.T) {
 		{"critical severity", flat("", `,"severity":"Critical"`), both(60, 0)},
 		{"list totals", `{"limits":[{"kind":"session","percent":40,"severity":"critical",` + at(five) + `},{"kind":"weekly_all","percent":55,"severity":"warning","locked_reason":null,` + at(week) + `}]}`, both(0, 45)},
 		{"locked scoped limit", `{"five_hour":{"utilization":40,` + at(five) + `},"seven_day":{"utilization":55,` + at(week) + `},"limits":[` + scoped(`,"locked_reason":"synthetic_lock"`) + `]}`, withScoped},
+		{"critical before measurement", `{"five_hour":{"utilization":40,` + at(five) + `},"seven_day":{"utilization":55,` + at(week) + `},"limits":[` + critical + "," + scoped("") + `]}`, withScoped},
+		{"critical after measurement", `{"five_hour":{"utilization":40,` + at(five) + `},"seven_day":{"utilization":55,` + at(week) + `},"limits":[` + scoped("") + "," + critical + `]}`, withScoped},
 		{"locked list entry of a flat window", `{"five_hour":{"utilization":40,` + at(five) + `},"seven_day":{"utilization":55,` + at(week) + `},"seven_day_opus":{"utilization":30,` + at(week) + `},"limits":[` + scoped(`,"severity":"critical"`) + `]}`, withScoped},
 		{"no marker", flat("", ""), both(60, 45)},
 		{"not spent", flat(`,"severity":"normal","locked_reason":null`, `,"severity":"warning"`), both(60, 45)},

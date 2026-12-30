@@ -54,6 +54,27 @@ import XCTest
         XCTAssertNotNil(try reply([]), "a reply without this tool is no read either")
     }
 
+    /// #3496: the menu's Refresh asks for every tool, so any started quota read is an answer and the earliest time counts.
+    func testTheAnswerForEveryToolNamesTheEarliestRead() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        func every(_ scheduled: [WireRefreshScheduled]) -> RetryNotice? { RetryNotice.reply(scheduled, tool: nil, timeZone: utc) }
+        let codex = try entry("codex.runtime_usage", .cooldown, at: "2026-12-25T14:20:00Z"), kiro = try entry("kiro.runtime_usage", .cooldown)
+        XCTAssertEqual(every([codex, kiro, try entry("codex.local_history")])?.short.english, "Retries at 14:06")
+        XCTAssertNil(every([codex, try entry("kiro.runtime_usage")]))
+        let hidden = try entry("cursor.runtime_usage", .withheld)
+        XCTAssertEqual(every([hidden, try entry("kiro.runtime_usage", .readOnly)])?.text.english, "Not read: reading is not allowed right now")
+        XCTAssertEqual(every([hidden])?.text.english, "Not read: this subscription is hidden")
+
+        // Beside a problem of one tool the time is that of the others and says so. An old reading keeps its own.
+        let both = try XCTUnwrap(every([codex, kiro]))
+        XCTAssertEqual(both.besideProblem(of: ["claude"], timeZone: utc), .init("others: next read 14:06", "其他订阅 14:06 读取"))
+        XCTAssertEqual(both.besideProblem(of: ["kiro"], timeZone: utc), .init("others: next read 14:20", "其他订阅 14:20 读取"))
+        XCTAssertNil(both.besideProblem(of: ["kiro", "codex"], timeZone: utc))
+        XCTAssertEqual(both.next(of: "codex", timeZone: utc), .init("Retries at 14:20", "14:20 自动重试"))
+        XCTAssertNil(both.next(of: "claude", timeZone: utc))
+        XCTAssertEqual(RetryNotice.unanswered.besideProblem(of: ["claude"]), RetryNotice.unanswered.short, "no time to mistake")
+    }
+
     private func makeController() -> ScopeConsentController {
         ScopeConsentController(commands: EngineClientScopeConsentCommands(client: ScopeConsentTestClient(), ready: { true }, makeGrant: { intent in
             try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
@@ -69,13 +90,55 @@ import XCTest
         let answer = RetryNotice.unanswered
         view.rowActions.retry = { controller.setRetryNotice(answer, tool: $0) }
         let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
-                                        causeCode: "rpc_error", tool: "kiro")
+                                        cause: .words("rpc_error", tool: "kiro"), tool: "kiro")
         view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], canSave: true))
         let fix = try XCTUnwrap(views(view).first { $0.accessibilityIdentifier() == "subscriptions.fix." + kiro.id } as? ConnectionButton)
         // The view is offscreen, where ConnectionButton.pressed ignores clicks by design; run its own action.
         try XCTUnwrap(fix.invoke)()
         let notice = views(view).first { $0.accessibilityIdentifier() == "subscriptions.notice." + kiro.id } as? NSTextField
         XCTAssertEqual(notice?.stringValue, answer.text.english)
+    }
+
+    /// Every note a press of "Retry" can leave on a row shows whole at the smallest Settings window, in both languages and
+    /// in both row layouts. The manager's short forms are measured in te-subscriptions.spec.mjs (native-values.mjs).
+    func testEveryNoteShowsCompletelyInItsRow() throws {
+        var notes = RetryNotice.Wait.allCases.map(RetryNotice.waiting) + [RetryNotice.unanswered, RetryNotice.retriesOnItsOwn]
+        notes.append(try XCTUnwrap(reply([entry("kiro.runtime_usage")])))
+        for reason in [WireRefreshDisabledReason.cooldown, .withheld, .offline, .budgetUnknown, .readOnly] {
+            notes.append(try XCTUnwrap(reply([entry("kiro.runtime_usage", reason)])))
+        }
+        let width = SettingsWindowController.minimumPaneWidth - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
+                                        cause: .words("rpc_error", tool: "kiro"), tool: "kiro")
+        let model = SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
+                                               isReading: { _ in false }, name: { .init($0, $0) })
+        let looks: [(any SettingsHostedLook)?] = [nil, PlainHostedLook()]
+        for note in notes {
+            for language in [SettingsLanguage.english, .chinese] {
+                for look in looks {
+                    let view = SubscriptionRowsView(.init(
+                        model: model, language: language, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
+                        lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false, fixAvailable: { _ in true },
+                        notInstalledExpanded: false, notices: [kiro.id: note.text], handlers: .init(), highlightedID: nil, look: look))
+                    view.frame = NSRect(x: 0, y: 0, width: width, height: 600)
+                    // A wrapping label's height follows the width the first pass gives it.
+                    view.layoutSubtreeIfNeeded(); view.layoutSubtreeIfNeeded()
+                    let expected = note.text.value(language)
+                    let elements = views(view)
+                    let field = try XCTUnwrap(elements.first { $0.accessibilityIdentifier() == "subscriptions.notice." + kiro.id } as? NSTextField, expected)
+                    let row = try XCTUnwrap(elements.first { $0.accessibilityIdentifier() == "subscriptions.row." + kiro.id }, expected)
+                    let cell = try XCTUnwrap(field.cell)
+                    XCTAssertEqual(field.stringValue, expected)
+                    let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000))
+                    XCTAssertLessThanOrEqual(needed.height, field.bounds.height + 1, "cut off: \(expected)")
+                    let single = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000)).width
+                    XCTAssertGreaterThanOrEqual(field.bounds.width, min(single, 160) - 1, "squeezed: \(expected)")
+                    let box = view.convert(field.alignmentRect(forFrame: field.frame), from: field.superview)
+                    let bounds = view.convert(row.alignmentRect(forFrame: row.frame), from: row.superview)
+                    XCTAssertTrue(bounds.insetBy(dx: -0.5, dy: -0.5).contains(box), "outside the row: \(expected) \(box) \(bounds)")
+                }
+            }
+        }
     }
 
     private let waits = SettingsText("Asked too recently; it will retry on its own at 14:06", "刚问过，14:06 会自动重试")
@@ -109,7 +172,7 @@ import XCTest
         let controller = makeController()
         controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
         let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable, isUnstable: true,
-                                        causeCode: "never_read", tool: "kiro", lastCauseCode: "not_signed_in")
+                                        cause: .words("never_read", tool: "kiro", lastCause: "not_signed_in"), tool: "kiro")
         let row = try XCTUnwrap(SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
                                                            isReading: { _ in true }, name: { .init($0, $0) }).added.first)
         XCTAssertEqual(row.causeFix?.action.english, "Sign in to kiro-cli")
@@ -122,7 +185,7 @@ import XCTest
         let controller = makeController()
         controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
         XCTAssertFalse(controller.isToolReading("cursor"), "it stands under \"Detected, not added yet\"")
-        controller.setRowForTesting("cursor", state: .failed, code: "never_read", lastCause: "not_signed_in")
+        controller.setRowForTesting("cursor", state: .failed, cause: .words("never_read", tool: "cursor", lastCause: "not_signed_in"))
         try press(controller, [], tool: "cursor", id: "cursor", reason: .readOnly,
                   expected: .init("Not read: reading is not allowed right now", "没有读取：现在不允许读取"))
     }
@@ -133,7 +196,7 @@ import XCTest
             let controller = makeController()
             controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(cursorDefault: reads))
             XCTAssertEqual(controller.isToolReading("cursor"), reads)
-            controller.setRowForTesting("cursor", state: .failed, code: "never_read", lastCause: "not_signed_in")
+            controller.setRowForTesting("cursor", state: .failed, cause: .words("never_read", tool: "cursor", lastCause: "not_signed_in"))
             try press(controller, [], tool: "cursor", id: "cursor", expected: expected)
         }
     }
@@ -143,11 +206,45 @@ import XCTest
         let controller = makeController()
         controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts())
         let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
-                                        causeCode: "never_read", tool: "kiro", lastCauseCode: "not_signed_in")
+                                        cause: .words("never_read", tool: "kiro", lastCause: "not_signed_in"), tool: "kiro")
         try press(controller, [kiro], tool: "kiro", id: kiro.id, expected: waits)
         try press(controller, [kiro], tool: "kiro", id: kiro.id, hidden: [kiro.id], expected: nil)
         try press(controller, [kiro], tool: "kiro", id: kiro.id, reason: .withheld, hidden: [kiro.id],
                   expected: .init("Not read: this subscription is hidden", "没有读取：这项订阅已隐藏"))
+    }
+
+    /// A held press keeps its tool's row with no permissions, readings or subscription: the row names no state, shows the
+    /// note and offers no button. A privacy clear leaves that note and takes every other one.
+    func testAHeldPressKeepsItsRowThroughAPrivacyClear() throws {
+        let controller = makeController()
+        controller.setRetryNotice(.waiting(.reader), tool: "codex")
+        controller.setRetryNotice(.unanswered, tool: "kiro")
+        controller.clearAcceptedPrivateState()
+        XCTAssertEqual(controller.heldRetryTools, ["codex"])
+        XCTAssertEqual(controller.retryNotice(tool: "codex"), RetryNotice.waiting(.reader))
+        XCTAssertNil(controller.retryNotice(tool: "kiro"))
+
+        let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+        view.setSubscriptionRows(SubscriptionRowsContext(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: true))
+        func node(_ id: String) -> NSView? { views(view).first { $0.accessibilityIdentifier() == id } }
+        XCTAssertNotNil(node("subscriptions.row.codex"))
+        XCTAssertEqual((node("subscriptions.notice.codex") as? NSTextField)?.stringValue, RetryNotice.waiting(.reader).text.english)
+        XCTAssertNil(node("subscriptions.status.codex"))
+        XCTAssertNil(node("subscriptions.fix.codex"))
+        controller.setRetryNotice(nil, tool: "codex")
+        XCTAssertNil(node("subscriptions.row.codex"))
+    }
+
+    /// The row the facts already list is not doubled, and keeps the state they give it.
+    func testAHeldPressAddsNoSecondRow() throws {
+        let kiro = SettingsSubscription(id: "kiro#runtime_rpc", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
+                                        cause: .words("rpc_error", tool: "kiro"), tool: "kiro")
+        let model = SubscriptionRowModel.build(subscriptions: [kiro], orderedIDs: [kiro.id], hiddenIDs: [], tools: [], facts: [:],
+                                               isReading: { _ in false }, held: ["kiro", "codex"], name: { .init($0, $0) })
+        XCTAssertEqual(model.added.map(\.tool), ["kiro", "codex"])
+        XCTAssertEqual(model.added.last?.showsStatus, false)
+        XCTAssertEqual(model.added.first?.showsStatus, true)
+        XCTAssertEqual(model.added.first?.causeCode, "rpc_error")
     }
 
     private func rowWithoutAccounts(_ state: RowsState, sequence: UInt64) throws -> WireRowsSnapshot {
@@ -169,8 +266,12 @@ import XCTest
         XCTAssertEqual(controller.retryNotice(tool: "kiro"), started)
         controller.receiveAcceptedRows(try rowWithoutAccounts(.failed, sequence: 2))
         now = now.addingTimeInterval(29)
+        let running = controller.beginRetry(tool: "kiro")
+        XCTAssertEqual(running, started)
+        let repeated = try XCTUnwrap(reply([entry("kiro.runtime_usage", at: "2026-12-25T14:05:10Z")]))
+        controller.setRetryNotice(repeated, tool: "kiro", continuing: running)
         XCTAssertEqual(controller.retryNotice(tool: "kiro"), started)
-        now = now.addingTimeInterval(2)
+        now = now.addingTimeInterval(1)
         XCTAssertNil(controller.retryNotice(tool: "kiro"))
         XCTAssertEqual(controller.toolRowFacts["kiro"]?.state, .failed)
 
@@ -238,7 +339,7 @@ import XCTest
             controller.receiveAcceptedFacts(try ScopeConsentFixtures.facts(cursorDefault: true))
             let view = SettingsScopeConsentView(controller: controller, language: language, compactTools: true)
             let sub = SettingsSubscription(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable,
-                                           causeCode: "never_read", tool: "cursor", lastCauseCode: "not_signed_in")
+                                           cause: .words("never_read", tool: "cursor", lastCause: "not_signed_in"), tool: "cursor")
             let answer = try XCTUnwrap(RetryNotice.reply([entry("cursor.account_usage")], tool: sub.tool))
             view.rowActions.retry = { controller.setRetryNotice(answer, tool: $0) }
             func show(hidden: Set<String>) {
@@ -272,5 +373,60 @@ import XCTest
         XCTAssertNil(controller.retryNotice(tool: "codex"), "only the row that was pressed")
         now = now.addingTimeInterval(241)
         XCTAssertNil(controller.retryNotice(tool: "kiro"))
+    }
+
+    /// #3496: the menu's answer to Refresh ends with the next reading, also when a sign-in or a permission brings that
+    /// reading before the time it named. The answer of one tool waits for a reading of that tool.
+    func testANewerReadingTakesTheMenusAnswerAwayBeforeItsTime() throws {
+        let controller = makeController()
+        let now = Date(timeIntervalSince1970: 1_000)
+        controller.clock = { now }
+        controller.receiveAcceptedRows(try rows("2026-10-29T12:00:00Z"))
+        let waiting = RetryNotice(text: .init("wait", "等"), short: .init("wait", "等"), until: now.addingTimeInterval(240))
+        for tool in [ScopeConsentController.everyTool, "kiro"] { controller.setRetryNotice(waiting, tool: tool) }
+        controller.receiveAcceptedRows(try rows("2026-10-29T12:00:00Z"))
+        XCTAssertEqual(controller.retryNotice(tool: ScopeConsentController.everyTool), waiting, "the same reading answers nothing")
+        controller.receiveAcceptedRows(try rows("2026-10-29T12:01:00Z"))
+        XCTAssertNil(controller.retryNotice(tool: ScopeConsentController.everyTool), "a read has started since")
+        XCTAssertEqual(controller.retryNotice(tool: "kiro"), waiting, "Kiro was not read")
+    }
+
+    /// So does the promised read when a sign-in or a permission brings it forward and it fails: the last reading keeps its
+    /// time and only the failure is new. A failure from before the answer, or of a tool it says nothing about, is no such read.
+    func testAFailedReadTakesTheAnswerThatPromisedItAwayBeforeItsTime() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC")), every = ScopeConsentController.everyTool
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T14:01:00Z"))
+        for (waiting, failedAt, ends) in [("codex", "2026-12-25T14:00:59Z", false), ("codex", "2026-12-25T14:02:00.5Z", true),
+                                          ("kiro", "2026-12-25T14:02:00.5Z", false)] {
+            let controller = makeController()
+            controller.clock = { now }
+            controller.receiveAcceptedRows(try rows("2026-12-25T13:00:00Z", failedAt: "2026-12-25T14:00:07Z"))
+            let scheduled = [try entry(waiting + ".runtime_usage", .cooldown)]
+            controller.setRetryNotice(RetryNotice.reply(scheduled, tool: nil, timeZone: utc), tool: every)
+            controller.setRetryNotice(RetryNotice.reply(scheduled, tool: waiting, timeZone: utc), tool: waiting)
+            controller.setRetryNotice(RetryNotice.unanswered, tool: "cursor")
+            for tool in [every, waiting] { XCTAssertNotNil(controller.retryNotice(tool: tool), "\(waiting) \(failedAt)") }
+            controller.receiveAcceptedRows(try rows("2026-12-25T13:00:00Z", failedAt: failedAt))
+            for tool in [every, waiting] { XCTAssertEqual(controller.retryNotice(tool: tool) == nil, ends, "\(tool): \(waiting) \(failedAt)") }
+            XCTAssertEqual(controller.retryNotice(tool: "cursor"), RetryNotice.unanswered)
+        }
+    }
+
+    private func rows(_ observedAt: String, failedAt: String? = nil) throws -> WireRowsSnapshot {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { url.deleteLastPathComponent() }
+        let file = url.appendingPathComponent("schema/app-cli/captures/WireRowsSnapshot.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var projection = try XCTUnwrap(json["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        account["observedAt"] = observedAt
+        if let failedAt {
+            var failure = try XCTUnwrap(account["lastFailure"] as? [String: Any])
+            failure["code"] = "timeout"; failure["at"] = failedAt
+            account["lastFailure"] = failure
+        }
+        row["accounts"] = [account]; projection["rows"] = [row]; json["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
     }
 }

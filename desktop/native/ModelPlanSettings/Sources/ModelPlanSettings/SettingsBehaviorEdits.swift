@@ -101,6 +101,7 @@ public enum SettingsB21Edit: Sendable {
         case .resetHints:
             p.helpHints = .init()
             p.te.tourSeen = false
+            p.te.models3DSeen = false
         }
         try p.validate()
     }
@@ -111,7 +112,7 @@ public enum SettingsHostIntent: Equatable, Sendable {
     case shortcutPreferencesChanged(openCockpit: ShortcutChord, toggleDock: ShortcutChord)
     case notificationConsentChanged(previous: Bool, enabled: Bool)
     case openPublicLink(SettingsPublicLink), openSystemSettings(SettingsSystemPane), checkForUpdates, previewFirstRun, exportDiagnostics, showExportedDiagnostics
-    case firstRunCompleted(effects: [FirstRunEffect], loginRequest: SettingsActionRequest?)
+    case firstRunShown
 }
 /// A persisted user request, not an authorization to execute a system operation.
 public struct SettingsHostRequest: Equatable, Sendable {

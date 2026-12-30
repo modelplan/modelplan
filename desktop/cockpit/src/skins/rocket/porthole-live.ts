@@ -25,7 +25,6 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
  let sentKey='',live=false,running=false,seq=0,scene:PortholeScene|null=null,last:HudPainted|null=null,chips=0,chipWrites=0;
  const layer=document.createElement('div');layer.className='ck-live';layer.setAttribute('aria-hidden','true');
  const leaders=document.createElementNS('http://www.w3.org/2000/svg','svg');leaders.setAttribute('class','lv-leaders');layer.append(leaders);
- const more=document.createElement('button');more.type='button';more.className='lv-more';more.hidden=true;
  const unscored=document.createElement('p');unscored.className='hud-unscored';
  const locale=()=>document.documentElement.lang==='en'?'en':'zh-CN';
  const open=()=>wantsFrames({active:cockpit.dataset.active,shell:cockpit.dataset.shell,hidden:document.hidden});
@@ -60,7 +59,6 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
  function rebuild(){
   if(!last){scene=null;send();paintUnscored();return;}
   scene=portholeScene(sceneSource(last.data,last.scope,hudIds(),last.now));
-  more.hidden=!live||scene.more===0;more.textContent='+'+scene.more+' ⤢';more.setAttribute('aria-label',ht(locale(),'host.portMore',{n:scene.more}));
   send();paintUnscored();
  }
  function clearChips(){for(const e of layer.querySelectorAll('.lv-chip'))e.remove();leaders.replaceChildren();chips=0;}
@@ -71,9 +69,7 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
   if(!scene)return;
   const byId=new Map(scene.rockets.map(r=>[r.id,r])),rect=rectNow(),p=port.getBoundingClientRect();
   const W=rect.r-rect.l,H=rect.b-rect.t;
-  // Fixed obstacles in scene coordinates: the ⤢ key, the "+n" pill, the planets; the HUD column ends left of the scene.
-  const local=(e:Element|null):Rect[]=>{if(!e||(e as HTMLElement).hidden)return [];const b=e.getBoundingClientRect();return b.width?[{l:b.left-rect.l,t:b.top-rect.t,r:b.right-rect.l,b:b.bottom-rect.t}]:[];};
-  const obstacles=[...local(port.querySelector('.port-big')),...local(more),...planets.map(([l,t,r,b])=>({l,t,r,b}))];
+  const obstacles=planets.map(([l,t,r,b])=>({l,t,r,b}));
   const input:PlateRocket[]=anchors.flatMap(a=>{const r=byId.get(a.id);if(!r)return [];const tight=tightName(r.name);
    return [{id:r.id,rank:r.rank,nose:{x:a.nose[0],y:a.nose[1]},box:{l:a.box[0],t:a.box[1],r:a.box[2],b:a.box[3]},full:chipWidth(r,r.name),tight:tight?chipWidth(r,tight):null,compact:CHIP_H}];});
   const plates=layoutPlates(input,{l:0,t:0,r:W,b:H},obstacles);
@@ -104,7 +100,6 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
  }
  const onHud=(event:Event)=>{last=(event as CustomEvent<HudPainted>).detail??null;rebuild();};
  cockpit.addEventListener('hud-painted',onHud,{signal:signal.signal});
- more.addEventListener('click',e=>{e.stopPropagation();if(e.isTrusted)cockpit.dispatchEvent(new CustomEvent('porthole-more'));},{signal:signal.signal});
  unscored.addEventListener('click',e=>{e.stopPropagation();if(e.isTrusted)cockpit.dispatchEvent(new CustomEvent('porthole-models'));},{signal:signal.signal});
  // Open, close, hide and show: the page asks for frames only while the porthole can be seen (D631: closed = no render).
  const watch=new MutationObserver(()=>send());watch.observe(cockpit,{attributes:true,attributeFilter:['data-active','data-shell']});
@@ -114,11 +109,11 @@ export function mountPortholeLive(field:HTMLElement,cockpit:HTMLElement):{dispos
   live(raw:string){try{const v=JSON.parse(raw) as {available?:unknown};if(typeof v?.available!=='boolean')return false;
    // The stills stay until the host has drawn a scene (its first anchors), so a scene the host refuses never leaves an empty port.
    live=v.available;if(!live){field.dataset.live='off';port.dataset.live='off';}
-   if(live){field.append(layer);port.append(more);}else{layer.remove();more.remove();running=false;}
+   if(live){field.append(layer);}else{layer.remove();running=false;}
    rebuild();return true;}catch{return false;}},
   anchors(raw:string){if(!live||!scene)return false;const a=parseAnchors(raw,new Set(scene.rockets.map(r=>r.id)));if(!a||a.seq!==seq)return false;field.dataset.live='on';port.dataset.live='on';drawChips(a.rockets,a.planets);return true;},
   state():LiveState{return {live,running,seq,rockets:scene?.rockets.length??0,chips,chipWrites};},
  });
  post({type:'loaded'});
- return {dispose(){signal.abort();watch.disconnect();resize.disconnect();if(running)post({type:'stop'});layer.remove();more.remove();unscored.remove();delete field.dataset.live;delete port.dataset.live;delete window.modelPlanPorthole;}};
+ return {dispose(){signal.abort();watch.disconnect();resize.disconnect();if(running)post({type:'stop'});layer.remove();unscored.remove();delete field.dataset.live;delete port.dataset.live;delete window.modelPlanPorthole;}};
 }

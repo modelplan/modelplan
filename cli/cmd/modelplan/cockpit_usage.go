@@ -15,6 +15,15 @@ import (
 // Only admitted sources count. Labels and titles cross only while project labels are on; the bucket kinds
 // (independent chats, home, none) never carry a label.
 func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[string][]wire.CockpitAccount, labels bool, models []digest.Model, tiers []digest.SpeedTier, windows ...digest.MultiplierWindow) *wire.CockpitUsage {
+	return cockpitUsageOptions{}.project(perf, allowed, groups, labels, models, tiers, windows...)
+}
+
+type cockpitUsageOptions struct {
+	coverage      bool
+	publicationID string
+}
+
+func (options cockpitUsageOptions) project(perf speed.PerfView, allowed map[string]bool, groups map[string][]wire.CockpitAccount, labels bool, models []digest.Model, tiers []digest.SpeedTier, windows ...digest.MultiplierWindow) *wire.CockpitUsage {
 	var pricer speed.Pricer
 	if publishesPrices(models) {
 		pricer = newPublicationPricer(models, tiers, windows...)
@@ -94,14 +103,25 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 	for limit := speed.RankCap; ; limit /= 2 {
 		u := view.UsageCappedWithProjectScopes(pricer, limit, verified)
 		out := &wire.CockpitUsage{Measure: u.Measure, Today: conv(u.Today), Recent7d: conv(u.Recent7d), Recent30d: conv(u.Recent30d)}
+		if options.coverage {
+			out.AccountingVersion = 1
+			if pricer != nil {
+				out.PricingPublicationID = options.publicationID
+			}
+		}
 		for scopedLimit := limit; ; scopedLimit /= 2 {
-			out.Today.SubscriptionProjects = cockpitProjectScopes(u.Today.ProjectScopes, labels, scopedLimit, models)
-			out.Recent7d.SubscriptionProjects = cockpitProjectScopes(u.Recent7d.ProjectScopes, labels, scopedLimit, models)
-			out.Recent30d.SubscriptionProjects = cockpitProjectScopes(u.Recent30d.ProjectScopes, labels, scopedLimit, models)
-			modelLimit := min(max(1, scopedLimit), 128)
-			out.Today.UnboundModels = cockpitScopedModels(u.Today.UnboundModels, models, modelLimit)
-			out.Recent7d.UnboundModels = cockpitScopedModels(u.Recent7d.UnboundModels, models, modelLimit)
-			out.Recent30d.UnboundModels = cockpitScopedModels(u.Recent30d.UnboundModels, models, modelLimit)
+			scope := func(target *wire.CockpitUsageWindow, source speed.UsageWindow) {
+				target.SubscriptionProjects = options.cockpitProjectScopes(source.ProjectScopes, labels, scopedLimit, models)
+				ranked, omitted := cockpitScopedModels(source.UnboundModels, models, min(max(1, scopedLimit), 128))
+				target.UnboundModels = ranked
+				if options.coverage {
+					target.OtherSubscriptionProjects = len(source.ProjectScopes) - len(*target.SubscriptionProjects)
+					target.OtherUnboundModels = omitted
+				}
+			}
+			scope(&out.Today, u.Today)
+			scope(&out.Recent7d, u.Recent7d)
+			scope(&out.Recent30d, u.Recent30d)
 			if b, err := json.Marshal(out); err == nil && len(b) <= cockpitUsageBudget {
 				return out
 			}
@@ -117,7 +137,7 @@ func cockpitUsage(perf speed.PerfView, allowed map[string]bool, groups map[strin
 	}
 }
 
-func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit int, models []digest.Model) *[]wire.CockpitUsageProjectScope {
+func (options cockpitUsageOptions) cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit int, models []digest.Model) *[]wire.CockpitUsageProjectScope {
 	scopes = scopes[:min(len(scopes), 128)]
 	out := make([]wire.CockpitUsageProjectScope, 0, len(scopes))
 	for _, scope := range scopes {
@@ -130,7 +150,11 @@ func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit i
 		}
 		entry := wire.CockpitUsageProjectScope{SubscriptionRef: scope.SubscriptionRef, SessionCount: scope.SessionCount,
 			Projects: projects, OtherProjects: len(scope.Projects) - count}
-		if uses := cockpitScopedModels(scope.Models, models, min(max(1, limit), 128)); len(uses) != 0 {
+		uses, omitted := cockpitScopedModels(scope.Models, models, min(max(1, limit), 128))
+		if options.coverage {
+			entry.OtherModels = omitted
+		}
+		if len(uses) != 0 {
 			entry.Models = &uses
 		}
 		out = append(out, entry)
@@ -138,7 +162,7 @@ func cockpitProjectScopes(scopes []speed.UsageProjectScope, labels bool, limit i
 	return &out
 }
 
-func cockpitScopedModels(observations map[speed.UsageModelKey]speed.UsageModelObservation, models []digest.Model, limit int) []wire.CockpitUsageScopedModel {
+func cockpitScopedModels(observations map[speed.UsageModelKey]speed.UsageModelObservation, models []digest.Model, limit int) ([]wire.CockpitUsageScopedModel, int) {
 	byModel := map[string]wire.CockpitUsageScopedModel{}
 	for key, observed := range observations {
 		id := cockpitModelID(key.Model, key.Source, models)
@@ -176,7 +200,7 @@ func cockpitScopedModels(observations map[speed.UsageModelKey]speed.UsageModelOb
 	for _, key := range keys {
 		out = append(out, byModel[key])
 	}
-	return out
+	return out, len(byModel) - len(out)
 }
 
 // cockpitUsageBudget: the encoded size the usage ranking may take in a cockpit update (a quarter of the 1 MiB

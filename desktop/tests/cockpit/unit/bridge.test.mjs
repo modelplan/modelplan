@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CockpitBridge,MAX_MESSAGE_BYTES } from '../../../cockpit/.tmp/compiled/src/bridge.js';
+import { summaryText } from '../../../cockpit/.tmp/compiled/src/display/messages.js';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { reminderUnreadIDs } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { engineProviders, PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
@@ -50,6 +51,32 @@ test('real Go cockpit encoding is the typed display input, ready once',()=>{
   const data=capture();assert.equal(f.bridge.receive(f.send('display',{data}),source),true);
   assert.deepEqual(f.retained(),data);assert.notEqual(f.retained(),data);
   assert.equal(f.bridge.state,'ready');
+});
+test('a newer summary key keeps the entire display and its delivered bilingual summary',()=>{
+  const f=fixture(),data=capture();
+  data.summaryMessage={key:'summary.new',args:{}};
+  assert.equal(f.bridge.receive(f.send('display',{data}),source),true);
+  assert.deepEqual(f.retained().projection,data.projection);
+  assert.deepEqual(f.retained().subscriptions,data.subscriptions);
+  assert.deepEqual(summaryText(f.retained()),data.projection.rowsSummary.text);
+});
+test('a newer summary key still requires a valid message and display',()=>{
+  const f=fixture(),data=capture();
+  for(const summaryMessage of [
+    {key:42,args:{}},{key:'summary.new'},{key:'summary.new',args:null},
+    {key:'summary.new',args:{tools:{en:'missing translation'}}},{key:'summary.new',args:{},extra:true},
+  ])assert.equal(f.bridge.receive(f.send('display',{data:{...data,summaryMessage}}),source),false);
+  assert.equal(f.bridge.receive(f.send('display',{data:{...data,summaryMessage:{key:'summary.new',args:{}},extra:true}}),source),false);
+  assert.equal(f.retained(),null);
+});
+test('the Deck rejects messages from the retired field window without consuming their sequence',()=>{
+  const f=fixture();
+  const display=JSON.parse(f.send('display',{data:capture()}));
+  const {data,...envelope}=display;
+  assert.equal(f.bridge.receive(JSON.stringify({...envelope,type:'select',model:'m2'}),source),false);
+  assert.equal(f.bridge.receive(JSON.stringify({...envelope,type:'fieldClosed'}),source),false);
+  assert.equal(f.bridge.receive(JSON.stringify(display),source),true);
+  assert.deepEqual(f.retained(),data);
 });
 test('unknown, malformed, over-limit and unauthorized bridge messages have no effects',()=>{
   const f=fixture(),before=f.calls.length,base=JSON.parse(f.send('display',{data:capture()}));
@@ -115,12 +142,6 @@ test('openWebsite carries a typed page and value, never a URL (CKP-MFD-24)',()=>
   assert.equal(f.bridge.action('openWebsite','plans/openai'),false,'the plans page is no longer a website link');
   assert.equal(f.bridge.action('openWebsite','methodology/effort-ladder'),true);
   const last=f.events.at(-1);assert.equal(last.action,'openWebsite');assert.equal(last.page,'methodology');assert.equal(last.value,'effort-ladder');assert.equal(last.url,undefined);
-});
-test('D63 openField may name the clicked rocket by its published display name, nothing else',()=>{
-  const f=fixture();
-  assert.equal(f.bridge.action('openField'),true);let last=f.events.at(-1);assert.equal(last.action,'openField');assert.equal(last.key,undefined);
-  for(const bad of ['',' ','x'.repeat(65),42])assert.equal(f.bridge.action('openField',bad),false,String(bad));
-  assert.equal(f.bridge.action('openField','Synthetic 5.5'),true);last=f.events.at(-1);assert.equal(last.action,'openField');assert.equal(last.key,'Synthetic 5.5');
 });
 test('openSettingsSubscriptions is one fixed action with no payload (CKP-SHELL-39)',()=>{
   const f=fixture();assert.equal(f.bridge.action('openSettingsSubscriptions'),true);
@@ -451,25 +472,6 @@ test('CKP-SHELL-33: the host ignition message lights and puts out the base bells
   assert.deepEqual(lit,[true,false]);
   for(const bad of [{on:'yes'},{},{on:true,extra:1}])assert.equal(f.bridge.receive(f.send('ignition',bad),source),false);
   assert.deepEqual(lit,[true,false],'a malformed ignition has no effect');
-});
-test('WP-22 macrevb-1062-3: the field\'s selection reaches the view as a public model id or a clear, strictly typed',()=>{
-  const f=fixture(),picked=[];f.bridge.view.selectModel=id=>picked.push(id);
-  assert.equal(f.bridge.receive(f.send('select',{model:'sonnet-5.5'}),source),true);
-  assert.equal(f.bridge.receive(f.send('select',{model:null}),source),true);
-  assert.deepEqual(picked,['sonnet-5.5',null]);
-  for(const bad of [{},{model:''},{model:7},{model:'x'.repeat(129)},{model:'a\u0000b'},{model:'m1',effort:'high'}]){assert.equal(f.bridge.receive(f.send('select',bad),source),false);assert.equal(f.bridge.lastReject,'select.fields');}
-  assert.deepEqual(picked,['sonnet-5.5',null],'a malformed selection (or one carrying a tried effort) has no effect');
-  f.bridge.view.selectModel=()=>{throw Error('view');};
-  assert.equal(f.bridge.receive(f.send('select',{model:'m1'}),source),false);assert.equal(f.bridge.lastReject,'select.view');
-  assert.notEqual(f.bridge.state,'unloaded','a selection the view cannot apply never unloads the page');
-});
-test('WP-22 #1062: the host tells the page the enlarged field closed, strictly typed and without unloading on a view error',()=>{
-  const f=fixture();let closed=0;f.bridge.view.fieldClosed=()=>closed++;
-  assert.equal(f.bridge.receive(f.send('fieldClosed',{}),source),true);assert.equal(closed,1);
-  assert.equal(f.bridge.receive(f.send('fieldClosed',{reason:'esc'}),source),false);assert.equal(f.bridge.lastReject,'fieldClosed.keys');
-  f.bridge.view.fieldClosed=()=>{throw Error('view');};
-  assert.equal(f.bridge.receive(f.send('fieldClosed',{}),source),false);assert.equal(f.bridge.lastReject,'fieldClosed.view');
-  assert.notEqual(f.bridge.state,'unloaded');assert.equal(closed,1);
 });
 test('Alerts Retry is a payload-free action from an active display', () => {
   const f = fixture();

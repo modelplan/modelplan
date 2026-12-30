@@ -48,8 +48,8 @@ func TestCodexScopeRefreshAuthorisesTheSelectedRoute(t *testing.T) {
 			}
 		}
 	}
-	if nativeReaders[toolid.Codex] != nil {
-		t.Error("Codex keeps its own snapshot and has no nativeReaders entry")
+	if nativeFor(toolid.Codex) != nil {
+		t.Error("Codex keeps its own snapshot and has no shared reader")
 	}
 }
 

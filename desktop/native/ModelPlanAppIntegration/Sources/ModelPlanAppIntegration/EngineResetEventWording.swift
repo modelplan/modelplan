@@ -15,6 +15,13 @@ public struct EngineResetEventWording: Sendable {
         event.isResetCredit ? (english ? "Official extra reset" : "官方额外重置") : (english ? "Official limit reset" : "官方额度重置")
     }
 
+    /// Keep the date and clock together on the wrapping card. Notifications use ordinary spaces.
+    func cardTitle(_ event: EngineResetEvent, arrivedAt: Date?, now: Date) -> String {
+        guard english, let since = arrivedAt else { return title(event, arrivedAt: arrivedAt, now: now) }
+        let at = time(since, now: now).replacingOccurrences(of: " ", with: "\u{00A0}")
+        return "Reset on this account since " + at
+    }
+
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
         // #3494: what this account's own reading shows, with or without a public confirmation, and only about this account.
         if let since = arrivedAt {
@@ -146,7 +153,7 @@ public struct EngineResetEventWording: Sendable {
         calendar.isDate(date, inSameDayAs: now) ? clock(date) : day(date) + " " + clock(date)
     }
     /// "今天 16:00" / "明天 16:00" / "12月5日 16:00" (English: Today / Tomorrow / Dec 5).
-    private func dayClock(_ date: Date, now: Date) -> String {
+    func dayClock(_ date: Date, now: Date) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return (english ? "Today " : "今天 ") + clock(date) }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
             return (english ? "Tomorrow " : "明天 ") + clock(date)

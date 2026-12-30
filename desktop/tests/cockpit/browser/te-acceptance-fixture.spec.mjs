@@ -6,7 +6,7 @@ import { appearance, commands, pageId } from '../fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
-async function open(page, scenario) {
+async function open(page, scenario, selection = {}) {
   const { data, load } = acceptanceFixture(scenario);
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(new Date(NOW));
@@ -21,10 +21,44 @@ async function open(page, scenario) {
       ? null : window.modelPlanCockpit.reject(), send(type, payload));
     expect(rejection, type + ' message rejection').toBe(null);
   };
-  await receive('load', { ...load, appearance: { ...appearance, reduceMotion: true } });
+  await receive('load', { ...load, shell: { ...load.shell, ...selection }, appearance: { ...appearance, reduceMotion: true } });
   await receive('visibility', { visible: true, occluded: false, key: true });
   await receive('display', { data });
+  return receive;
 }
+
+test('#3844: four cached subscriptions keep the Glance page pending until nine arrive', async ({ page }) => {
+  const receive = await open(page, 'normal', { scopeRevision: 1, glanceOffset: 7 });
+  const keys = page.locator('[data-role=te-subscription]:not([disabled])');
+  await expect(keys).toHaveCount(4);
+  await expect(keys.first()).toHaveAccessibleName('1 · Codex');
+  await receive('display', { data: acceptanceFixture('nine').data });
+  await expect(page.locator('[data-role=page-index]')).toHaveText('2/3');
+  await expect(keys.first()).toHaveAccessibleName(`1 · ${seed.accounts[4].name}`);
+});
+
+test('#3844: a new All selection cancels a pending Glance page', async ({ page }) => {
+  const receive = await open(page, 'normal', { scopeRevision: 1, glanceOffset: 7 });
+  const { load, data } = acceptanceFixture('nine');
+  await receive('shell', { ...load.shell, scopeRevision: 2 });
+  await receive('display', { data });
+  await expect(page.locator('[data-role=page-index]')).toHaveText('1/3');
+});
+
+test('#3844: the Glance overflow opens All on the page containing the first omitted row', async ({ page }) => {
+  const selection = { scopeRevision: 1, glanceOffset: 7 };
+  const receive = await open(page, 'nine', selection);
+  const bank = page.locator('[data-role=page-index]');
+  await expect(bank).toHaveText('2/3');
+  await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-role=te-next]').click();
+  await expect(bank).toHaveText('3/3');
+  const { load } = acceptanceFixture('nine');
+  await receive('shell', { ...load.shell, ...selection, busy: true });
+  await expect(bank).toHaveText('3/3');
+  await receive('shell', { ...load.shell, ...selection, scopeRevision: 2 });
+  await expect(bank).toHaveText('2/3');
+});
 
 for (const scenario of ['normal', 'where', 'warning', 'unknown-reset', 'gap', 'exhausted', 'pay-as-you-go', 'refilled', 'read-failed',
   'stale', 'extra-reset', 'consent', 'reading', 'empty', 'readers-off', 'one', 'six', 'nine', 'alerts', 'hidden', 'keychain-denied']) {

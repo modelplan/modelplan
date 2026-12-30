@@ -57,7 +57,7 @@ export function testClasses(source) {
 
 // Track the owner at each opening brace. A nested type or method body ends at its own
 // closing brace, so the next method belongs to the enclosing class again.
-function testCases(source) {
+export function testCases(source) {
   // Ignore braces in comments and strings. Leave unsupported syntax in the filter
   // when it could change which declarations the scanner sees.
   if (source.includes('"""') || source.includes('#"')) return null;

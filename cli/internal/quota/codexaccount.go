@@ -14,11 +14,13 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -83,15 +85,16 @@ var firstReadRetries = []time.Duration{20 * time.Second, time.Minute, 5 * time.M
 
 type accountSnap struct {
 	// Only from consecutive reads under this snapshot's own account and grant.
-	ResetReadings []ResetReading        `json:"resetReadings,omitempty"`
-	loginCurrent  func() bool           // In-memory publication fence for a saved sign-in.
-	Admission     *consent.CaptureStamp `json:"admission,omitempty"`
-	SchemaVersion int                   `json:"schemaVersion"`
-	ObservedAt    time.Time             `json:"observedAt"`
-	Status        string                `json:"status"` // ok | error
-	Error         string                `json:"error,omitempty"`
-	Plan          string                `json:"plan,omitempty"`
-	Windows       []Window              `json:"windows,omitempty"`
+	ResetReadings   []ResetReading        `json:"resetReadings,omitempty"`
+	loginCurrent    func() bool           // In-memory publication fence for a saved sign-in.
+	bindingConflict bool                  // The attempted read ruled out the previous subscription.
+	Admission       *consent.CaptureStamp `json:"admission,omitempty"`
+	SchemaVersion   int                   `json:"schemaVersion"`
+	ObservedAt      time.Time             `json:"observedAt"`
+	Status          string                `json:"status"` // ok | error
+	Error           string                `json:"error,omitempty"`
+	Plan            string                `json:"plan,omitempty"`
+	Windows         []Window              `json:"windows,omitempty"`
 	// ScopedWindows means these windows were reconciled only within one grant.
 	ScopedWindows bool `json:"scopedWindows,omitempty"`
 	// LoginChangedAt fences unbound session-log windows as well as the snapshot.
@@ -114,6 +117,9 @@ type accountSnap struct {
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// SessionBindingSince is the first observation of this uninterrupted subscription.
 	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
+	// A failed attempt can outlive the windows in Good. Keep only the original
+	// verification and its grant, separately from the quota display.
+	FailedReadBinding *codexSessionEvidence `json:"failedReadBinding,omitempty"`
 	// ReportedModels (D98): the model ids Codex itself lists for the signed-in account (app-server
 	// model/list), ids only, read with the same refresh and never more often. Empty when Codex did not
 	// answer or is too old to list models; then the published plan list and the developer match decide.
@@ -148,6 +154,16 @@ const (
 	// codexModelsKeep: a list read this long ago is still offered while new attempts fail.
 	codexModelsKeep = 7 * 24 * time.Hour
 )
+
+// codexSessionEvidence is the verification that survived a failed attempt.
+// Its observation time and grant belong to the original successful read.
+type codexSessionEvidence struct {
+	Ref        string                `json:"subscriptionRef"`
+	Generation string                `json:"loginGeneration"`
+	Observed   time.Time             `json:"observedAt"`
+	Since      time.Time             `json:"since"`
+	Admission  *consent.CaptureStamp `json:"admission,omitempty"`
+}
 
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
 // that produced it stands. A saved-sign-in capture is stamped with its own scope and also needs the
@@ -193,6 +209,10 @@ func forgetCodexSavedLoginReading(cache string) error {
 		return nil
 	}
 	changed := discardAmbiguousCodexWindows(s)
+	if b := s.FailedReadBinding; b != nil && b.Admission != nil && b.Admission.Scope == consent.ScopeCodexAccountUsageSavedLogin {
+		s.FailedReadBinding = nil
+		changed = true
+	}
 	if s.UsageAdmission != nil && s.UsageAdmission.Scope == consent.ScopeCodexAccountUsageSavedLogin ||
 		s.UsageRoute == "oauth" || s.UsageAdmission == nil && codexSavedLoginSnap(s.Good) {
 		s.Usage, s.UsageRead = nil, false
@@ -914,13 +934,6 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration = loginGeneration
-		if s.Status == "ok" && s.SubscriptionRef != "" {
-			since := s.ObservedAt
-			if previous != nil && previous.Status == "ok" && previous.SubscriptionRef == s.SubscriptionRef && !previous.loginChanged(loginGeneration) {
-				since = previous.sessionBindingStart()
-			}
-			s.SessionBindingSince = &since
-		}
 		// macrev2-1493-6: a saved-sign-in reading belongs to its own scope, so revoking or
 		// forgetting that scope withdraws it; a runtime reading keeps the runtime scope.
 		scope := consent.ScopeCodexRuntimeUsage
@@ -1007,7 +1020,9 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 				}
 			}
 		}
-		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(consent.Capture(), old))
+		current := consent.Capture()
+		reconcileCodexWindows(previous, s, now, old == nil || codexCaptureAllowed(current, old))
+		s.updateSessionBinding(previous, current, now)
 		s.Failures = nextFailures(previous, s, now)
 		wait := AccountEvery
 		if s.Status != "ok" {
@@ -1209,8 +1224,13 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		failed := &accountSnap{SchemaVersion: 1, ObservedAt: now.UTC(), Status: status, Error: reason, ErrorCode: code, Route: route}
 		if resp != nil {
 			failed.loginCurrent = resp.loginCurrent
+			failed.bindingConflict = resp.noSubscription
 			if resp.identity != "" {
-				failed.SubscriptionRef = lookupSubscription(cache, "codex-account", resp.identity)
+				ref := lookupSubscription(cache, "codex-account", resp.identity)
+				failed.bindingConflict = ref == "" || ref != previous.binding().evidence.Ref
+				if route == "oauth" {
+					failed.SubscriptionRef = ref
+				}
 			}
 		}
 		return errors.Join(safeErr, commit(failed))
@@ -1289,6 +1309,37 @@ func save(cache string, s *accountSnap) error {
 	return writeAtomic(p, b)
 }
 
+// CodexBar 51d986f22 UsageFetcher.swift:decodeResult accepts both RPC key styles.
+// Decode the original object first, then apply only the supported aliases at
+// this level. Never rewrite bucket keys or re-encode raw provider values.
+type codexRPCField struct {
+	snake, camel string
+	target       any
+}
+
+func decodeCodexRPCFields(raw []byte, target any, aliases ...codexRPCField) error {
+	if err := json.Unmarshal(raw, target); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for _, alias := range aliases {
+		value, ok := fields[alias.snake]
+		if !ok {
+			continue
+		}
+		if _, exists := fields[alias.camel]; exists {
+			return errors.New("ambiguous Codex RPC field")
+		}
+		if err := json.Unmarshal(value, alias.target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Wire types: the part of account/rateLimits/read this client uses (Codex app-server v2).
 type rlWindow struct {
 	UsedPercent        *float64 `json:"usedPercent"`
@@ -1296,7 +1347,84 @@ type rlWindow struct {
 	ResetsAt           *int64   `json:"resetsAt"`
 }
 
+func (w *rlWindow) UnmarshalJSON(raw []byte) error {
+	type wire rlWindow
+	return decodeCodexRPCFields(raw, (*wire)(w),
+		codexRPCField{"used_percent", "usedPercent", &w.UsedPercent},
+		codexRPCField{"window_duration_mins", "windowDurationMins", &w.WindowDurationMins},
+		codexRPCField{"resets_at", "resetsAt", &w.ResetsAt},
+	)
+}
+
+// CodexBar a26ca57b UsageFetcher.swift:codexCreditLimit and CodexOAuthUsageFetcher.swift:
+// resolvedIndividualLimit. Keep optional fields raw so a malformed cap cannot spoil the reading.
+type codexIndividualLimit struct {
+	IndividualLimit      json.RawMessage `json:"individualLimit"`
+	IndividualLimitSnake json.RawMessage `json:"individual_limit"`
+}
+
+func (l codexIndividualLimit) raw() json.RawMessage {
+	if len(l.IndividualLimit) > 0 && string(l.IndividualLimit) != "null" {
+		return l.IndividualLimit
+	}
+	if string(l.IndividualLimitSnake) == "null" {
+		return nil
+	}
+	return l.IndividualLimitSnake
+}
+
+func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
+	var fields struct {
+		Limit          json.RawMessage `json:"limit"`
+		Used           json.RawMessage `json:"used"`
+		Remaining      json.RawMessage `json:"remainingPercent"`
+		RemainingSnake json.RawMessage `json:"remaining_percent"`
+		Reset          json.RawMessage `json:"resetsAt"`
+		ResetSnake     json.RawMessage `json:"resets_at"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return Window{}, false
+	}
+	number := func(v json.RawMessage) *float64 {
+		if len(v) == 0 {
+			return nil
+		}
+		n, err := strconv.ParseFloat(strings.TrimSpace(strings.Trim(string(v), `"`)), 64)
+		if err != nil {
+			return nil
+		}
+		return finite(&n, 0, math.MaxFloat64)
+	}
+	limit := number(fields.Limit)
+	if limit == nil || *limit == 0 {
+		return Window{}, false
+	}
+	left := number(fields.Remaining)
+	if left == nil {
+		left = number(fields.RemainingSnake)
+	}
+	var used float64
+	if left != nil && *left <= 100 {
+		used = 100 - *left
+	} else if amount := number(fields.Used); amount != nil {
+		used = min(100, *amount / *limit * 100)
+	} else {
+		return Window{}, false
+	}
+	w := Window{Kind: "monthly", Limit: "credits", UsedPercent: &used, ObservedAt: now.UTC(), ResetMode: "fixed", DurationUnreported: true}
+	reset := number(fields.Reset)
+	if reset == nil {
+		reset = number(fields.ResetSnake)
+	}
+	if reset != nil && *reset >= 1 && *reset <= 253402300799 {
+		at := time.Unix(int64(*reset), 0).UTC()
+		w.ResetsAt = &at
+	}
+	return w, true
+}
+
 type rlSnapshot struct {
+	codexIndividualLimit
 	LimitID   *string    `json:"limitId"`
 	LimitName *string    `json:"limitName"`
 	Primary   *rlWindow  `json:"primary"`
@@ -1308,7 +1436,18 @@ type rlSnapshot struct {
 	RateLimitReachedType json.RawMessage `json:"rateLimitReachedType"`
 }
 
-// rlCredits is a snapshot's usage-credit wallet; the flag is camelCase on the app-server and snake_case on wham/usage.
+func (s *rlSnapshot) UnmarshalJSON(raw []byte) error {
+	type wire rlSnapshot
+	return decodeCodexRPCFields(raw, (*wire)(s),
+		codexRPCField{"limit_id", "limitId", &s.LimitID},
+		codexRPCField{"limit_name", "limitName", &s.LimitName},
+		codexRPCField{"plan_type", "planType", &s.PlanType},
+		codexRPCField{"spend_control_reached", "spendControlReached", &s.SpendControlReached},
+		codexRPCField{"rate_limit_reached_type", "rateLimitReachedType", &s.RateLimitReachedType},
+	)
+}
+
+// rlCredits is a snapshot's usage-credit wallet. Both routes can report has_credits.
 type rlCredits struct {
 	HasCredits bool            `json:"hasCredits"`
 	HasSnake   bool            `json:"has_credits"`
@@ -1321,10 +1460,21 @@ type rlResponse struct {
 	RateLimits           *rlSnapshot            `json:"rateLimits"`
 	RateLimitsByLimitID  map[string]*rlSnapshot `json:"rateLimitsByLimitId"`
 	identity             string                 // from account/read; never cached
+	noSubscription       bool                   // account/read explicitly reported null or an API key
 	withheld             bool                   // the account is hidden: no usage was asked for
 	models               []string               // model/list: model ids only; empty when unanswered
 	RateLimitResetCredit *rlResetCredits        `json:"rateLimitResetCredits"`
 	OrdinaryUsageAllowed json.RawMessage        `json:"ordinaryUsageAllowed"`
+}
+
+func (r *rlResponse) UnmarshalJSON(raw []byte) error {
+	type wire rlResponse
+	return decodeCodexRPCFields(raw, (*wire)(r),
+		codexRPCField{"rate_limits", "rateLimits", &r.RateLimits},
+		codexRPCField{"rate_limits_by_limit_id", "rateLimitsByLimitId", &r.RateLimitsByLimitID},
+		codexRPCField{"rate_limit_reset_credits", "rateLimitResetCredits", &r.RateLimitResetCredit},
+		codexRPCField{"ordinary_usage_allowed", "ordinaryUsageAllowed", &r.OrdinaryUsageAllowed},
+	)
 }
 
 type rlResetCredits struct {
@@ -1332,10 +1482,20 @@ type rlResetCredits struct {
 	Credits        []rlResetCredit `json:"credits"`
 }
 
+func (c *rlResetCredits) UnmarshalJSON(raw []byte) error {
+	type wire rlResetCredits
+	return decodeCodexRPCFields(raw, (*wire)(c), codexRPCField{"available_count", "availableCount", &c.AvailableCount})
+}
+
 type rlResetCredit struct {
 	ID        string `json:"id"`
 	Status    string `json:"status"`
 	ExpiresAt *int64 `json:"expiresAt"`
+}
+
+func (c *rlResetCredit) UnmarshalJSON(raw []byte) error {
+	type wire rlResetCredit
+	return decodeCodexRPCFields(raw, (*wire)(c), codexRPCField{"expires_at", "expiresAt", &c.ExpiresAt})
 }
 
 func askCodex(ctx context.Context, codex string) (*rlResponse, error) {
@@ -1464,13 +1624,13 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	}
 	hidden := hiddenAccountsOf(ctx)
 	hasExclusions := hidden != nil && len(hidden.hidden()) > 0
-	identity := ""
+	identity, noSubscription := "", false
 	// Establish the identity before the limits request. Hidden accounts must
 	// still be screened before any usage is requested.
 	if hasExclusions || !IdentityOff() {
 		raw, err := codexAccountRead(send, wait)
 		if err == nil {
-			identity = codexIdentity(raw)
+			identity, noSubscription = codexIdentity(raw)
 		}
 		if hidden != nil {
 			// An error, or an answer that names no account: either may be the hidden one.
@@ -1478,15 +1638,18 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 				if err == nil {
 					err = codeError("rpc_error", "rpc_error")
 				}
-				return nil, err
+				return &rlResponse{noSubscription: noSubscription}, err
 			}
 			if hidden.codex(identity) {
 				return &rlResponse{identity: identity, withheld: true}, nil
 			}
 		}
 	}
+	// An account observed before a failed request can disprove continuity.
+	// Only matching reads on both sides can verify a successful request.
+	observed := &rlResponse{identity: identity, noSubscription: noSubscription}
 	if err := send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": map[string]any{}}); err != nil {
-		return nil, codeError("closed", "closed")
+		return observed, codeError("closed", "closed")
 	}
 	rpcMessage = ""
 	raw, err := wait(2)
@@ -1504,13 +1667,13 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 		}
 		rpcMessage = ""
 		if snap == nil {
-			return nil, err
+			return observed, err
 		}
 		r.RateLimitsByLimitID = map[string]*rlSnapshot{"codex": snap}
 	} else if blackboxAnswer(ctx, "codex.rpc_rate_limits", 0, "application/json", raw); json.Unmarshal(raw, &r) != nil {
 		// An answer whose fields this reader cannot decode: the CLI speaks another protocol
 		// version (review macrevb-1316-2), so it is schema_changed and another CLI may be tried.
-		return nil, codexProtocolError{codeError("schema_changed", "schema_changed")}
+		return observed, codexProtocolError{codeError("schema_changed", "schema_changed")}
 	}
 	if IdentityOff() {
 		return &r, nil
@@ -1518,7 +1681,7 @@ func askCodexOnce(ctx context.Context, codex string, modelsOnly bool, failedStar
 	// Only bind limits to an account observed on both sides of the request.
 	if identity != "" {
 		if raw, err := codexAccountRead(send, wait); err == nil {
-			if codexIdentity(raw) != identity {
+			if after, _ := codexIdentity(raw); after != identity {
 				return nil, errCodexAccountChanged
 			}
 			r.identity = identity
@@ -1611,19 +1774,29 @@ func askCodexModels(send func(any) error, wait func(int) (json.RawMessage, error
 	}
 }
 
-// codexIdentity: the signed-in ChatGPT account (its e-mail, as Codex reports it), "" for an API
-// key login or none.
-func codexIdentity(raw json.RawMessage) string {
+// codexIdentity distinguishes an explicit non-subscription from an unreadable
+// or incomplete account reply. Neither supplies a ChatGPT email.
+func codexIdentity(raw json.RawMessage) (email string, noSubscription bool) {
 	var a struct {
-		Account *struct {
-			Type  string `json:"type"`
-			Email string `json:"email"`
-		} `json:"account"`
+		Account json.RawMessage `json:"account"`
 	}
-	if json.Unmarshal(raw, &a) != nil || a.Account == nil || a.Account.Type == "apiKey" {
-		return ""
+	if json.Unmarshal(raw, &a) != nil || len(a.Account) == 0 {
+		return "", false
 	}
-	return strings.ToLower(strings.TrimSpace(a.Account.Email))
+	if string(a.Account) == "null" {
+		return "", true
+	}
+	var account struct {
+		Type  string `json:"type"`
+		Email string `json:"email"`
+	}
+	if json.Unmarshal(a.Account, &account) != nil {
+		return "", false
+	}
+	if account.Type == "apiKey" {
+		return "", true
+	}
+	return strings.ToLower(strings.TrimSpace(account.Email)), false
 }
 
 func snapFrom(r *rlResponse, now time.Time) *accountSnap {
@@ -1677,6 +1850,20 @@ func snapFrom(r *rlResponse, now time.Time) *accountSnap {
 		// The refusal of ordinary usage is the account's; the other two marks are the group's.
 		if markerIs(r.OrdinaryUsageAllowed, false) || markerIs(x.SpendControlReached, true) || codexReached(x.RateLimitReachedType) {
 			markFullestSpent(s.Windows[first:], now)
+		}
+	}
+	// The monthly cap is account-wide, even when repeated in multiple model buckets.
+	candidates := []*rlSnapshot{r.RateLimits}
+	for _, key := range keys {
+		candidates = append(candidates, snaps[key])
+	}
+	for _, candidate := range candidates {
+		if candidate == nil {
+			continue
+		}
+		if w, ok := codexMonthlyWindow(candidate.raw(), now); ok {
+			s.Windows = append(s.Windows, w)
+			break
 		}
 	}
 	if c := r.RateLimitResetCredit; c != nil && c.AvailableCount != nil && *c.AvailableCount >= 0 && *c.AvailableCount < 10000 {
@@ -2228,6 +2415,7 @@ func rateLimitsFromErrorBody(message string, now time.Time) *rlSnapshot {
 
 // whamRateLimit is the rate_limit object of ChatGPT's wham/usage response.
 type whamRateLimit struct {
+	codexIndividualLimit
 	Primary   json.RawMessage `json:"primary_window"`
 	Secondary json.RawMessage `json:"secondary_window"`
 }
@@ -2242,6 +2430,7 @@ func whamMainSnapshot(body []byte, now time.Time) *rlSnapshot {
 
 func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot {
 	var b struct {
+		codexIndividualLimit
 		PlanType  *string        `json:"plan_type"`
 		RateLimit *whamRateLimit `json:"rate_limit"`
 		Credits   *struct {
@@ -2266,9 +2455,17 @@ func whamUsageSnapshot(body []byte, now time.Time, balanceOnly bool) *rlSnapshot
 	snap.PlanType = b.PlanType
 	// The account's spent markers sit beside rate_limit; they mark its group.
 	var spend struct {
+		codexIndividualLimit
 		Reached json.RawMessage `json:"reached"`
 	}
 	_ = json.Unmarshal(b.SpendControl, &spend) // another shape marks nothing
+	snap.IndividualLimit = b.raw()
+	if snap.IndividualLimit == nil && b.RateLimit != nil {
+		snap.IndividualLimit = b.RateLimit.raw()
+	}
+	if snap.IndividualLimit == nil {
+		snap.IndividualLimit = spend.raw()
+	}
 	snap.SpendControlReached, snap.RateLimitReachedType = spend.Reached, b.ReachedType
 	if c := b.Credits; c != nil {
 		snap.Credits = &rlCredits{HasCredits: c.HasCredits, Unlimited: c.Unlimited, Balance: c.Balance}

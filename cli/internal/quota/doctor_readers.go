@@ -20,6 +20,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // ReaderRouteDiagnostic is a metadata-only projection of a compiled route.
@@ -316,7 +317,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	}
 	presence := map[string]bool{}
 	antigravityRuntime, _ := consent.Definition(consent.ScopeAntigravityRuntimeUsage)
-	env := detect.Local()
+	env := p.DetectionEnv()
 	env.OpenCodeStoreFilesOnly = true
 	deepseekKey := ManualKeyPresence(p.Cache, deepseekVendor)
 	pending := !env.DeepSeekKeySet && deepseekKey == ManualKeyMigrationNeeded
@@ -340,7 +341,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 		}
 	}
 	rows := []ReaderDiagnostic{}
-	for id, n := range nativeReaders {
+	for id, n := range sharedReaders {
 		x := selected[id]
 		g, _ := p.ReaderAccessGrant(id)
 		_, managed := readerAllowed(p, id)
@@ -497,6 +498,11 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				}
 			}
 			row.Refresh = zaiDiagnosticRefresh(p, zaiSource, row.Refresh, row.State)
+		}
+		// A store file can outlive its key. Keep the last reading's age and
+		// window count without claiming it is current.
+		if id == toolid.OpenCodeGo && row.State == "ok" && row.Routes[1].Admitted && row.Routes[1].Presence == "unknown" {
+			row.State = "stale"
 		}
 		rows = append(rows, row)
 	}
@@ -765,12 +771,20 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	state, mode := admission.State(), admission.Mode()
 	keyScope, storeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	keyEnv := openCodeGoKeyEnv(p)
-	saved := ManualKeyPresence(p.Cache, "opencodego")
-	keyPresent := saved != ""
-	if openCodeGoKeyScopeAllowed(state, mode) {
-		keyPresent = keyPresent || os.Getenv(keyEnv) != ""
-	} else if keyEnv == opencodegoReader.KeyEnv {
-		keyPresent = keyPresent || detect.Local().OpenCodeKeySet
+	var saved string
+	var keyPresent, storePresent bool
+	if e := hiddenOpenCodeGoProjection(p); e != nil {
+		storePresent = e.Admission != nil && e.Admission.Scope == storeScope
+		keyPresent = !storePresent
+	} else {
+		saved = ManualKeyPresence(p.Cache, "opencodego")
+		keyPresent = saved != ""
+		if openCodeGoKeyScopeAllowed(state, mode) {
+			keyPresent = keyPresent || os.Getenv(keyEnv) != ""
+		} else if keyEnv == opencodegoReader.KeyEnv {
+			keyPresent = keyPresent || detect.Local().OpenCodeKeySet
+		}
+		storePresent = p.openCodeGoStorePresent()
 	}
 	key := routeDiagnostic(admission, "api-key", keyScope, keyPresent)
 	// A possible saved key is enough to offer consent. After a grant, the
@@ -780,7 +794,10 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	} else if !keyPresent && !openCodeGoKeyScopeAllowed(state, mode) {
 		key.Presence = "unknown"
 	}
-	store := routeDiagnostic(admission, "stored-key", storeScope, p.openCodeGoStorePresent())
+	store := routeDiagnostic(admission, "stored-key", storeScope, storePresent)
+	if p.diagnosticsOnly && storePresent && hiddenOpenCodeGoProjection(p) == nil {
+		store.Presence = "unknown"
+	}
 	if mode == consent.Passive && store.Consent != "denied" {
 		store.Admitted, store.Reason = false, "privacy_passive"
 	}
@@ -799,7 +816,8 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 			fact.Admitted, fact.Reason = false, "native_off"
 		case mode == consent.Off:
 			fact.Admitted, fact.Reason = false, "privacy_off"
-		case selected && fact.Presence == "present" && ((fact.Route == "api-key" && (source == openCodeGoFromManual || source == openCodeGoFromEnv)) || (fact.Route == "stored-key" && source == openCodeGoFromStore)):
+		case selected && fact.Route == "stored-key" && storePresent && source == openCodeGoFromStore,
+			selected && fact.Route == "api-key" && fact.Presence == "present" && (source == openCodeGoFromManual || source == openCodeGoFromEnv):
 			fact.Admitted, fact.Reason = true, "ready"
 		case fact.Admitted:
 			fact.Admitted, fact.Reason = false, "not_selected"

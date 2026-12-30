@@ -4,14 +4,252 @@ package appserver
 import (
 	"context"
 	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/readers/readertest"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/testenv"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
+
+func TestOpenCodeStoreOnlyRefresh(t *testing.T) {
+	const scope = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+	testenv.IsolateHome(t)
+	t.Setenv("MODELPLAN_READERS", "automatic")
+	t.Setenv("MODELPLAN_NATIVE", "")
+	if _, err := consent.Reset(consent.Path()); err != nil {
+		t.Fatal(err)
+	}
+	decideKeyScope(t, scope, true)
+	t.Setenv("OPENCODE_API_KEY", "")
+	t.Setenv("OPENCODE_DB", "")
+	dir := filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"opencode-go":{"type":"api","key":"synthetic"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	admission := consent.Capture()
+	if admission.State().AllowsScope(consent.ScopeOpenCodeGoAccountUsageAPIKey, admission.Mode()) {
+		t.Fatal("store grant also allowed the API key")
+	}
+	backend := newMemoryBackend()
+	backend.view.Stamp = stampOfFence(admission.Fence())
+	backend.view.Scopes = []string{scope}
+	ref := "0123456789abcdef"
+	route := quota.RouteForSource("native:opencodego")
+	backend.view.Projection.Rows = []rows.Row{{ID: toolid.OpenCodeGo, Accounts: []rows.Account{{Route: route, SubscriptionRef: &ref}}}}
+	for _, trigger := range []string{"startup", "all", "member"} {
+		t.Run(trigger, func(t *testing.T) {
+			cache := t.TempDir()
+			paths := func(a consent.Admission) quota.Paths { return quota.ProductionPathsWithAdmission(cache, "1.0.0", a) }
+			s := NewRefreshScheduler(t.Context(), RefreshConfig{Backend: backend, Paths: paths,
+				Run: func(_ context.Context, _ quota.Paths, got string, _ time.Time) error {
+					if got != scope {
+						t.Errorf("read under %s, want %s", got, scope)
+					}
+					return errors.New("unreachable")
+				}})
+			defer s.Close()
+			switch trigger {
+			case "startup":
+				s.StartAutomatic()
+			case "all":
+				if _, _, err := s.Request(t.Context(), wire.RefreshRequestParams{}); err != nil {
+					t.Fatal(err)
+				}
+			case "member":
+				shared := &SharedBackend{}
+				shared.populateRefreshDeadlines(&backend.view.Projection, paths(admission), admission, backend.view.Scopes, time.Now())
+				if deadline := backend.view.Projection.Rows[0].Accounts[0].RefreshNotBefore; deadline == nil || *deadline == nil {
+					t.Error("stored-key account has no refresh deadline")
+				}
+				member := wire.RefreshMember{RowID: toolid.OpenCodeGo, Route: route, SubscriptionRef: ref}
+				if result, _, err := s.RequestMember(t.Context(), member); err != nil || result.Outcome != wire.MemberRefreshStarted {
+					t.Fatalf("member refresh: %+v %v", result, err)
+				}
+			}
+			waitAutomaticFloor(t, s, toolid.OpenCodeGo, time.Now())
+			if record := readFailureRecord(cache, toolid.OpenCodeGo); record.Streak == 0 || record.Withheld != (trigger == "startup") {
+				t.Fatalf("unexpected failure record: %+v", record)
+			}
+		})
+	}
+}
+
+func automaticOpenCodeStore(t *testing.T) (*RefreshScheduler, *readertest.Transport, string) {
+	t.Helper()
+	const key = consent.ScopeOpenCodeGoAccountUsageAPIKey
+	const store = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+	allowKeyScope(t, key)
+	decideKeyScope(t, store, true)
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("OPENCODE_API_KEY", "")
+	t.Setenv("OPENCODE_DB", "")
+	dir := filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"opencode-go":{"type":"api","key":"synthetic"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend := newMemoryBackend()
+	backend.view.Stamp = stampOfFence(consent.Capture().Fence())
+	backend.view.Scopes = []string{key, store}
+	ref := hiddenRef
+	backend.view.Projection.Rows = []rows.Row{{ID: toolid.OpenCodeGo, Accounts: []rows.Account{
+		{Route: rows.RouteAPIKeyAPI, SubscriptionRef: &ref},
+	}}}
+	cache := t.TempDir()
+	paths := func(a consent.Admission) quota.Paths { return quota.ProductionPathsWithAdmission(cache, "1.0.0", a) }
+	transport := readertest.NewTransport(readertest.Response{
+		StatusCode: http.StatusOK,
+		Body:       `{"usage":{"rolling":{"usagePercent":12,"resetInSec":600}}}`,
+	})
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	http.DefaultTransport = transport
+	s := NewRefreshScheduler(t.Context(), RefreshConfig{Backend: backend, Paths: paths, Run: quota.ExecuteScopeRefresh})
+	t.Cleanup(s.Close)
+	s.Exclude(excludeList(ref))
+	return s, transport, filepath.Join(dir, "auth.json")
+}
+
+func TestAutomaticOpenCodeStoreRespectsHiddenAccountBeforeSelection(t *testing.T) {
+	const store = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+	probe := detect.OpenCodeStoreProbeHook
+	t.Cleanup(func() { detect.OpenCodeStoreProbeHook = probe })
+	s, transport, _ := automaticOpenCodeStore(t)
+	var opens atomic.Int32
+	detect.OpenCodeStoreProbeHook = func() { opens.Add(1) }
+	s.StartAutomatic()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if slices.ContainsFunc(s.Decisions(), func(d wire.RefreshDecision) bool {
+			return d.Scope == wire.RefreshDecisionScope(store) && d.Reason == wire.DecisionWithheld
+		}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("automatic pass did not record the exclusion")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if opens.Load() != 0 || len(transport.Requests()) != 0 {
+		t.Errorf("hidden account: %d store probes, %d requests", opens.Load(), len(transport.Requests()))
+	}
+	s.Exclude(excludeList("fedcba9876543210"))
+	start := time.Now()
+	signalAutomatic(s)
+	waitAutomaticFloor(t, s, toolid.OpenCodeGo, start)
+	if opens.Load() == 0 || len(transport.Requests()) != 1 {
+		t.Fatalf("visible account: %d store probes, %d requests", opens.Load(), len(transport.Requests()))
+	}
+	if !slices.ContainsFunc(s.Decisions(), func(d wire.RefreshDecision) bool {
+		return d.Scope == wire.RefreshDecisionScope(store) && d.Outcome == wire.DecisionSucceeded
+	}) {
+		t.Fatal("visible read did not use the granted store scope")
+	}
+}
+
+func TestOpenCodeStoreRefreshWithBothGrants(t *testing.T) {
+	const key = consent.ScopeOpenCodeGoAccountUsageAPIKey
+	const store = consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
+	allowKeyScope(t, key)
+	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("OPENCODE_API_KEY", "")
+	t.Setenv("OPENCODE_DB", "")
+	decideKeyScope(t, store, true)
+	admission := consent.Capture()
+	for _, scope := range []string{key, store} {
+		if !admission.State().AllowsScope(scope, admission.Mode()) {
+			t.Fatalf("missing grant for %s", scope)
+		}
+	}
+	dir := filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"opencode-go":{"type":"api","key":"synthetic"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	transport := readertest.NewTransport(readertest.Response{
+		StatusCode: http.StatusOK,
+		Body:       `{"usage":{"rolling":{"usagePercent":12,"resetInSec":600}}}`,
+	})
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	http.DefaultTransport = transport
+	cache := t.TempDir()
+	paths := func(a consent.Admission) quota.Paths { return quota.ProductionPathsWithAdmission(cache, "1.0.0", a) }
+	backend, err := NewSharedBackend(SharedConfig{
+		Paths: paths,
+		Detect: func() detect.Report {
+			return detect.Report{Tools: []detect.Tool{{
+				Entry:    detect.Entry{ProviderID: toolid.OpenCodeGo, Preferred: quota.BackendNative, ReaderID: "native:" + toolid.OpenCodeGo},
+				Detected: true,
+			}}}
+		},
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewRefreshScheduler(t.Context(), RefreshConfig{Backend: backend, Paths: paths,
+		Run: func(ctx context.Context, p quota.Paths, scope string, now time.Time) error {
+			if scope != store {
+				t.Errorf("scheduled %s, want %s", scope, store)
+			}
+			return quota.ExecuteScopeRefresh(ctx, p, scope, now)
+		}})
+	defer s.Close()
+	start := time.Now()
+	s.StartAutomatic()
+	waitAutomaticFloor(t, s, toolid.OpenCodeGo, start)
+	if got := transport.Requests(); len(got) != 1 || got[0].Host != "opencode.ai" || got[0].Path != "/zen/go/v1/usage" {
+		t.Fatalf("unexpected OpenCode Go requests: %+v", got)
+	}
+	if plan, err := quota.PlanScopeRefresh(paths(admission), key, time.Now()); err != nil || plan.Admitted {
+		t.Fatalf("the unselected API scope could claim the slot: %+v %v", plan, err)
+	}
+	view, err := backend.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range view.Projection.Rows {
+		if row.ID != toolid.OpenCodeGo {
+			continue
+		}
+		if row.State != rows.StateFresh || len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != 1 {
+			t.Fatalf("unexpected OpenCode Go card: %+v", row)
+		}
+		account := row.Accounts[0]
+		window := account.Windows[0]
+		if window.RemainingPercent == nil || *window.RemainingPercent != 88 {
+			t.Fatalf("expected 88%% left after 12%% used: %+v", window)
+		}
+		if account.RefreshNotBefore == nil || *account.RefreshNotBefore == nil {
+			t.Fatal("stored-key account has no refresh deadline")
+		}
+		if scope := liveMemberScope(paths(admission), row.ID, account.Route, admission.State(), admission.Mode(), view.Scopes); scope != store {
+			t.Fatalf("member refresh selected %q, want %q", scope, store)
+		}
+		return
+	}
+	t.Fatal("missing OpenCode Go card")
+}
 
 func TestAutomaticRefreshStartsGrantedCodexOnce(t *testing.T) {
 	backend, paths, _ := refreshFixture(t, consent.ScopeCodexRuntimeUsage)
