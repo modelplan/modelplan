@@ -1370,4 +1370,5 @@ button.te-first-open { cursor:pointer }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
 .te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }
+.te-deck .te-effort-map [data-level]:focus-visible circle { outline:1px solid var(--te-ink); outline-offset:1px }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map[data-view=wireframe] [role=button]:focus .model-name { text-decoration:underline }

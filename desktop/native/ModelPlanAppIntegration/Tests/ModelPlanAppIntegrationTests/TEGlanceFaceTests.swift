@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanCockpitWeb
+import ModelPlanDock
 import ModelPlanTEShell
 import ModelPlanWire
 import XCTest
@@ -216,6 +217,19 @@ import XCTest
         return TEGlanceAlerts(rows: Array(selected.prefix(limit)), ids: selected.map(\.id), update: nil, chinese: chinese)
     }
 
+    /// Both four-row scenes have the same weekly warning with 56% left.
+    private static func weeklyAlert(_ surface: WireSurface, now: Date, chinese: Bool, countsUsed: Bool) throws -> TEGlanceAlerts {
+        let row = try XCTUnwrap(surface.rows.first { $0.long?.mark == .warning })
+        let record = try WireUnreadRecord(id: String(repeating: "1", count: 32), source: "quota", subscriptionRef: row.memberId,
+                                          windowId: "weekly", severity: .warning, expiresAt: WireTimestamp("2026-12-30T20:00:00Z"))
+        let window = DockQuotaWindowInput(id: record.windowId, period: .week, label: chinese ? "周" : "Week", remainingPercent: 56,
+                                          resetsAt: now.addingTimeInterval(5 * 86400), durationSeconds: 7 * 86400)
+        var input = DockInstrumentInput(id: row.memberId, name: chinese ? row.name.zh : row.name.en, windows: [window])
+        input.dataState = .fresh
+        return TEGlanceAlerts(records: [record], hidden: [], update: nil, inputs: [input], runOuts: [:], names: [:],
+                              now: now, chinese: chinese, countsUsed: countsUsed)
+    }
+
     private static func alertScene() throws -> WireSurface {
         try teWidgetScene(WidgetTableRow.scene("key-unread"))
     }
@@ -274,6 +288,7 @@ import XCTest
             ("kept-keychain-used-up", try glance("kept_keychain_used_up").0),
             ("kept-keychain-overage", try glance("kept_keychain_overage").0),
             ("kept-keychain-day-window", try glance("kept_keychain_day_window").0),
+            ("dense-kept-week", try glance("dense_kept_week").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
         ]
@@ -282,7 +297,14 @@ import XCTest
         let panel = try shows("top-key-alerts").0
         let key = try alertScene(), dense = try teWidgetScene(WidgetTableRow.scene("widget-many"))
         let count = try XCTUnwrap(key.unread)
+        let used = try shows("glance-counted-used").0
+        let usedAlerts = try [false, true].map { try weeklyAlert(used, now: now, chinese: $0, countsUsed: true) }
         let touched: [(String, WireSurface, (inout TEGlanceFace) -> Void)] = [
+            ("counted-used-alerts", used, {
+                $0.countsUsed = true
+                $0.unread = true
+                $0.alerts = usedAlerts[$0.chinese ? 1 : 0]
+            }),
             ("alerts", panel, { $0.unread = count > 0; $0.alerts = alerts(key, count: count, chinese: $0.chinese) }),
             ("alerts-seven", panel, { $0.unread = true; $0.alerts = alerts(dense, count: 7, chinese: $0.chinese) }),
             ("alerts-unreadable", unread, { $0.unread = true; $0.alerts = unreadableAlert(unread.rows[0], chinese: $0.chinese) }),
@@ -297,6 +319,10 @@ import XCTest
         var pictures: [(String, WireSurface, CGPoint, (inout TEGlanceFace) -> Void)] = []
         let home = try deckPlace()
         for (state, surface) in states { pictures.append((state, surface, home, { _ in })) }
+        for size in ["four", "eight"] {
+            let surface = try glance("glance_used_" + size).0
+            pictures.append(("counted-used-" + size, surface, home, { $0.countsUsed = true }))
+        }
         for (state, surface, change) in touched { pictures.append((state, surface, home, change)) }
         // The block in the key's small screen, for a Deck last dragged into each corner of the display.
         for (state, corner) in [("deck-top-right", CGPoint(x: 1, y: 0)), ("deck-bottom-right", CGPoint(x: 1, y: 1)),
@@ -324,7 +350,7 @@ import XCTest
                 }
             }
         }
-        for (state, surface) in states where ["all-kept", "peak-one", "empty"].contains(state) {
+        for (state, surface) in states where ["all-kept", "peak-one", "empty", "dense-kept-week"].contains(state) {
             for dark in [false, true] {
                 for chinese in [false, true] {
                     try tooltipPicture(surface, now: now, chinese: chinese, dark: dark, state: state, into: folder)
@@ -333,7 +359,7 @@ import XCTest
         }
     }
 
-    /// The face with the tooltip of its conclusion written beside it. A drawn face has no system tooltip window, so the
+    /// The face with the tooltip of its conclusion or row written beside it. A drawn face has no system tooltip window, so the
     /// picture holds the string the app registers over the dashed area, and says that the test wrote it there.
     private static func tooltipPicture(_ surface: WireSurface, now: Date, chinese: Bool, dark: Bool, state: String,
                                        into folder: URL) throws {
@@ -352,7 +378,18 @@ import XCTest
         CGRect(origin: .zero, size: size).fill()
         drawn.bitmap.draw(in: CGRect(origin: .zero, size: TEGlanceFace.size), from: .zero, operation: .sourceOver, fraction: 1,
                           respectFlipped: true, hints: nil)
-        let area = NSBezierPath(rect: TEGlanceFace.summaryFrame)
+        let frame: CGRect
+        let tip: String?
+        if state == "dense-kept-week" {
+            let row = try XCTUnwrap(surface.rows.first { $0.planIsAge == true && $0.emphasis == .value })
+            let element = try XCTUnwrap(face.elements.first { $0.target == .row(row.memberId) })
+            frame = element.frame
+            tip = try XCTUnwrap(element.tooltip)
+        } else {
+            frame = TEGlanceFace.summaryFrame
+            tip = face.conclusionTip
+        }
+        let area = NSBezierPath(rect: frame)
         area.setLineDash([3, 2], count: 2, phase: 0)
         NSColor.systemPink.setStroke()
         area.stroke()
@@ -361,7 +398,7 @@ import XCTest
                                     withAttributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.black])
         }
         write("Written by the test, not the system tooltip window. Tooltip over the dashed area:", y: 200, size: 11)
-        write(face.conclusionTip ?? "(none: no tooltip is registered there)", y: 250, size: 13)
+        write(tip ?? "(none: no tooltip is registered there)", y: 250, size: 13)
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         let file = folder.appendingPathComponent("glance-face-\(state)-tooltip-\(dark ? "black" : "silver")-\(chinese ? "zh" : "en").png")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
@@ -377,6 +414,7 @@ import XCTest
         let place = try deckPlace()
         let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: scene) {
             $0.deckPlace = place
+            $0.countsUsed = true
         }
         return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
     }
@@ -467,12 +505,16 @@ import XCTest
         return result
     }
 
-    /// The stored sRGB bytes of the pixel at a point of the approved screen. Not `colorAt`: it names another
+    /// The stored sRGB bytes of the pixel at a point of the window. Not `colorAt`: it names another
     /// colour space for them, and converting that back to sRGB makes a dark grey lighter than it was drawn.
-    private func channels(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> [Int] {
+    private func windowPixel(_ picture: Picture, x: Int, y: Int) -> [Int] {
         var samples = [Int](repeating: 0, count: max(4, picture.bitmap.samplesPerPixel))
-        picture.bitmap.getPixel(&samples, atX: Int((x + TEGlanceFace.screen.minX) * 2), y: Int((y + TEGlanceFace.screen.minY) * 2))
+        picture.bitmap.getPixel(&samples, atX: x, y: y)
         return Array(samples.prefix(3))
+    }
+
+    private func channels(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> [Int] {
+        windowPixel(picture, x: Int((x + TEGlanceFace.screen.minX) * 2), y: Int((y + TEGlanceFace.screen.minY) * 2))
     }
 
     private func red(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> Int { channels(picture, x, y)[0] }
@@ -481,9 +523,8 @@ import XCTest
         XCTAssertEqual(TEGlanceFace.size, CGSize(width: 368, height: 424))
         let all = try Self.fixture()
         let refs = try Self.references()
-        let pictured = Set(Self.picturesByRow.values).union(["top-key-full-panel", "top-key-alerts"])
+        let pictured = Set(Self.picturesByRow.values).union(["top-key-full-panel", "top-key-alerts", "glance-counted-used"])
         let withoutPicture: Set<String> = [
-            "glance-counted-used",
             "rows-2-4", "lanes-rest", "second-column-mixed", "monthly-mcp", "old", "failed-reading-no-action",
             "failed-reading-earlier-day", "failed-without-last-reading", "failed-no-information-no-action",
             "some-unreadable-rest-last", "one-readable-rest-last",
@@ -532,12 +573,35 @@ import XCTest
         }
     }
 
+    /// The header lies outside the screen. Use the solid stroke pixels at 2x, since antialiased edges blend into the body.
+    private func headerContrast(_ picture: Picture, label: CGRect, dark: Bool) -> Double {
+        func luminance(_ x: Int, _ y: Int) -> Double {
+            let rgb = windowPixel(picture, x: x, y: y).map { byte in
+                let value = Double(byte) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+        }
+        let pixels = label.applying(CGAffineTransform(scaleX: 2, y: 2)).integral
+        var ink = dark ? 0.0 : 1.0
+        var body = 0.0
+        for y in Int(pixels.minY)..<Int(pixels.maxY) {
+            for x in Int(pixels.minX)..<Int(pixels.maxX) {
+                let value = luminance(x, y)
+                ink = dark ? max(ink, value) : min(ink, value)
+            }
+            // The bare strip two points to the right of the label, before the Alerts key.
+            body += luminance(Int(pixels.maxX) + 4, y)
+        }
+        body /= Double(pixels.height)
+        return dark ? (ink + 0.05) / (body + 0.05) : (body + 0.05) / (ink + 0.05)
+    }
+
     func testCountedUsedHeaderLabel() throws {
         struct Row: Decodable {
             let id: String
             let en: String
             let zh: String
-            let code_differs: String?
         }
         let table = try JSONDecoder().decode([Row].self, from: Self.read("desktop/tests/shared/states/glance.json"))
         let row = try XCTUnwrap(table.first { $0.id == "glance-counted-used" })
@@ -546,14 +610,35 @@ import XCTest
         for chinese in [false, true] {
             let label = chinese ? row.zh : row.en
             for dark in [false, true] {
-                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: row.id)
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: row.id) {
+                    $0.countsUsed = true
+                }
                 let labels = drawn.lines.filter { $0.text == label }
-                if let mark = row.code_differs, mark.hasSuffix("[differs: native]") {
-                    XCTExpectFailure(mark) {
-                        XCTAssertEqual(labels.count, 1, label)
-                    }
-                } else {
-                    XCTAssertEqual(labels.count, 1, label)
+                XCTAssertEqual(labels.count, 1, label)
+                let heading = try XCTUnwrap(labels.first)
+                XCTAssertFalse(heading.cut)
+                XCTAssertGreaterThanOrEqual(heading.frame.minX, 131.95)
+                XCTAssertEqual(heading.frame.maxX, 184, accuracy: 0.05)
+                XCTAssertLessThan(heading.frame.maxY, TEGlanceFace.screen.minY)
+                XCTAssertGreaterThanOrEqual(headerContrast(drawn, label: heading.frame, dark: dark), 4.5,
+                                            "\(label) on \(dark ? "black" : "silver")")
+                let left = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "left-" + row.id)
+                XCTAssertFalse(texts(left).contains(label))
+                let usedBody = drawn.lines.dropFirst(4)
+                let leftBody = left.lines.dropFirst(3)
+                XCTAssertEqual(usedBody.count, leftBody.count)
+                // Core Text can vary the last digits of a measured width between drawings.
+                for (index, pair) in zip(usedBody, leftBody).enumerated() {
+                    let (used, remaining) = pair
+                    let place = "\(label), \(dark ? "black" : "silver"), line \(index): \(used.text)"
+                    XCTAssertEqual(used.text, remaining.text, place)
+                    XCTAssertEqual(used.size, remaining.size, place)
+                    XCTAssertEqual(used.white, remaining.white, place)
+                    XCTAssertEqual(used.cut, remaining.cut, place)
+                    XCTAssertEqual(used.frame.origin.x, remaining.frame.origin.x, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.origin.y, remaining.frame.origin.y, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.width, remaining.frame.width, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.height, remaining.frame.height, accuracy: 0.001, place)
                 }
             }
         }
@@ -567,7 +652,14 @@ import XCTest
             let barTop: CGFloat = count == 4 ? 25 : 18
             for chinese in [false, true] {
                 for dark in [false, true] {
-                    let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size)
+                    let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size) {
+                        $0.countsUsed = true
+                    }
+                    let columns = try XCTUnwrap(surface.columns)
+                    for word in [columns.short, columns.long] {
+                        let title = chinese ? word.zh : word.en
+                        XCTAssertTrue(drawn.lines.contains { $0.text == title && !$0.cut && $0.frame.maxY < 40 }, title)
+                    }
                     for (index, row) in surface.rows.enumerated() {
                         let top = 40 + CGFloat(index) * pitch
                         for (cell, x) in [(row.short, CGFloat(150)), (row.long, CGFloat(246))] {
@@ -769,6 +861,47 @@ import XCTest
                     for other in body[(first + 1)...] {
                         XCTAssertFalse(line.frame.insetBy(dx: 0.2, dy: 0.2).intersects(other.frame), "\(place): \(line.text) and \(other.text)")
                     }
+                }
+            }
+        }
+    }
+
+    func testDenseRowShowsKeptWeekAgeBesideCurrentFiveHours() throws {
+        let (surface, now) = try Self.glance("dense_kept_week")
+        XCTAssertEqual(surface.rows.count, 6)
+        let index = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == "antigravity" })
+        let oldIndex = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == "claude" })
+        let row = surface.rows[index]
+        XCTAssertEqual(row.emphasis, .value)
+        XCTAssertEqual(row.short?.emphasis, .value)
+        XCTAssertEqual(row.long?.emphasis, WireSurfaceEmphasis.none)
+        XCTAssertEqual(surface.rows[oldIndex].emphasis, .none)
+        XCTAssertEqual(surface.rows[oldIndex].short?.emphasis, WireSurfaceEmphasis.none)
+        for dark in [false, true] {
+            for chinese in [false, true] {
+                let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: dark, zaiMarkEnabled: true,
+                                        panelWord: Self.panelWord(chinese))
+                XCTAssertEqual(face.elements[index].tooltip, chinese ? "Antigravity · 上次成功 10:29 · 周额度上次读到 09:20"
+                                                                     : "Antigravity · last ok 10:29 · week last read 09:20")
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "dense-kept-week")
+                let age = chinese ? "旧 09:20" : "old 09:20"
+                for position in [index, oldIndex] {
+                    let subscription = surface.rows[position]
+                    let text = chinese ? subscription.name.zh : subscription.name.en
+                    let baseline = 58.5 + CGFloat(position) * 32
+                    let own = drawn.lines.filter { abs($0.frame.minY + 0.8 * $0.size - baseline) < 0.01 }
+                    let name = try XCTUnwrap(own.first { $0.text == text }, text)
+                    let tag = try XCTUnwrap(own.first { $0.text == age }, text)
+                    let short = try XCTUnwrap(subscription.short)
+                    let number = try XCTUnwrap(own.first { $0.text == (chinese ? short.value.zh : short.value.en) }, text)
+                    XCTAssertFalse(tag.cut, text)
+                    XCTAssertFalse(tag.white, text)
+                    XCTAssertEqual(tag.frame.minY + 0.8 * tag.size, baseline, accuracy: 0.01)
+                    let four = TEQuotaInk().width(String(text.prefix(4)) + "…", size: 14, bold: true)
+                    XCTAssertTrue(!name.cut || name.frame.width >= four - 0.5, text)
+                    XCTAssertLessThan(name.frame.maxX, tag.frame.minX, text)
+                    XCTAssertLessThan(tag.frame.maxX, number.frame.minX, text)
+                    XCTAssertEqual(number.white, position == index, text)
                 }
             }
         }
@@ -1161,6 +1294,30 @@ import XCTest
     }
 
     // MARK: Alerts, hover, press and focus
+
+    func testTheOpenAlertMatchesItsWeeklyRowInBothPercentageModes() throws {
+        for countsUsed in [false, true] {
+            let (surface, now) = try Self.glance(countsUsed ? "counted_used" : "normal")
+            let index = try XCTUnwrap(surface.rows.firstIndex { $0.long?.mark == .warning })
+            let cell = try XCTUnwrap(surface.rows[index].long)
+            for chinese in [false, true] {
+                let alerts = try Self.weeklyAlert(surface, now: now, chinese: chinese, countsUsed: countsUsed)
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "weekly-alert") {
+                    $0.countsUsed = countsUsed
+                    $0.unread = true
+                    $0.alerts = alerts
+                }
+                let top = 40 + CGFloat(index) * 48
+                let number = try XCTUnwrap(drawn.lines.first {
+                    $0.frame.minX == 246 && $0.frame.midY >= top && $0.frame.midY < top + 24
+                })
+                XCTAssertEqual(number.text, chinese ? cell.value.zh : cell.value.en)
+                let message = try XCTUnwrap(drawn.lines.first { $0.frame.minX == 108 && $0.frame.minY > 264 })
+                XCTAssertEqual(message.text, (chinese ? "周 " : "Week ") + number.text + "%")
+                XCTAssertFalse(message.cut)
+            }
+        }
+    }
 
     func testTheAlertsStandInPlaceOfTheConclusionAndTheStrip() throws {
         let (surface, now) = try Self.shows("top-key-alerts")
