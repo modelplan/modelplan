@@ -523,6 +523,7 @@ func TestUnreadRestart(t *testing.T) {
 	if err := json.Unmarshal(raw, &reads); err != nil || len(reads) != 1 || reads[0].Ref != ref {
 		t.Fatalf("saved reads: %s (%v)", raw, err)
 	}
+	reset = reset.Add(time.Second)
 	client, state = open()
 	requireD667Windows(t, state)
 	client.in.Close()
@@ -607,5 +608,151 @@ func TestUnreadPause(t *testing.T) {
 				t.Fatalf("got %+v, want %s", last, tc.want)
 			}
 		})
+	}
+}
+
+func TestUnreadCycleAnchor(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(7 * 24 * time.Hour)
+	ref, remaining := "0123456789abcdef", 20.0
+	for _, tc := range []struct {
+		name     string
+		mode     rows.ResetMode
+		offsets  []time.Duration
+		newCycle bool
+	}{
+		{"plus one second", rows.ResetModeFixed, []time.Duration{time.Second}, false},
+		{"minus one second", rows.ResetModeFixed, []time.Duration{-time.Second}, false},
+		{"small steps", rows.ResetModeFixed, []time.Duration{30 * time.Second, 60 * time.Second, 90 * time.Second, 120 * time.Second}, true},
+		{"extra reset midweek", rows.ResetModeFixed, []time.Duration{-3 * 24 * time.Hour}, true},
+		{"rolling", rows.ResetModeRolling, []time.Duration{time.Second, 3 * time.Minute, 6 * time.Hour}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var open, read unreadLedger
+			project := func(offset time.Duration) []unreadObservation {
+				end := reset.Add(offset)
+				window := rows.Window{ID: "weekly", Current: true, ValidUntil: &end, ResetsAt: &end, ResetMode: tc.mode, RemainingPercent: &remaining}
+				account := rows.Account{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{window}}
+				row := rows.Row{ID: "codex", Kind: rows.KindTool, Consent: rows.ConsentAllowed, Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account}}
+				return projectUnread(rows.Projection{Rows: []rows.Row{row}}, now)
+			}
+			open.update(now, project(0))
+			read.update(now, project(0))
+			id := open.snapshot(now).Records[0].ID
+			read.acknowledge(now, []string{read.snapshot(now).Records[0].ID})
+			for i, offset := range tc.offsets {
+				open.update(now, project(offset))
+				read.update(now, project(offset))
+				changed := tc.newCycle && i == len(tc.offsets)-1
+				if (open.snapshot(now).Records[0].ID != id) != changed || (len(read.snapshot(now).Records) > 0) != changed {
+					t.Errorf("offset %s: ID changed=%v, read relit=%v, expected new cycle=%v", offset, open.snapshot(now).Records[0].ID != id, len(read.snapshot(now).Records) > 0, changed)
+				}
+			}
+			open.acknowledge(now, []string{id})
+			if (len(open.snapshot(now).Records) > 0) != tc.newCycle {
+				t.Error("opening ID acknowledged the wrong cycle")
+			}
+		})
+	}
+}
+
+func TestUnreadCacheFailure(t *testing.T) {
+	for _, name := range []string{"damaged", "locked", "unwritable", "changed fence"} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			cache := f.cache
+			path := filepath.Join(cache, "observed", "reminder-reads.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			backend := newMemoryBackend()
+			view := backend.view
+			view.unreadCache = cache
+			view.Stamp = stampOf(consent.Capture().Fence())
+			view.Projection.ConsentGeneration = view.Stamp.Generation
+			ref, remaining, reset := "0123456789abcdef", 20.0, time.Now().Add(time.Hour)
+			window := rows.Window{ID: "weekly", Current: true, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining}
+			account := rows.Account{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: []rows.Window{window}}
+			view.Projection.Rows = []rows.Row{{ID: "claude", Kind: rows.KindTool, Consent: rows.ConsentAllowed, Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account}}}
+			source := reminderBackend{f.engine(), view}
+			if name == "damaged" {
+				if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			client := startClient(t, Config{Backend: source})
+			client.initializeWith(t, []string{CapabilityUnreadRecordsV1})
+			client.send(t, 2, "rows/subscribe", wire.Empty{})
+			var reply struct {
+				Data wire.RowsSnapshot `json:"data"`
+			}
+			if err := json.Unmarshal(client.response(t, 2)["result"], &reply); err != nil || reply.Data.Projection.Unread == nil {
+				t.Fatalf("missing projection: %v", err)
+			}
+			state := *reply.Data.Projection.Unread
+			requireD667Windows(t, state, "weekly")
+			var unlock func()
+			if name == "locked" {
+				var ok bool
+				unlock, ok = consent.TryCacheLock(path)
+				if !ok {
+					t.Fatal("lock")
+				}
+				defer func() {
+					if unlock != nil {
+						unlock()
+					}
+				}()
+			}
+			if name == "unwritable" {
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if name == "changed fence" {
+				_, err := consent.ApplyGrant(consent.Path(), consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: view.Stamp.Epoch, ExpectGeneration: view.Stamp.Generation, ConsentTextVersion: consent.TextVersion, Deny: []string{testScope}}, consent.GrantHooks{})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			client.send(t, 3, "unread/acknowledge", wire.UnreadAcknowledgeParams{IDs: []string{state.Records[0].ID}})
+			result := client.response(t, 3)
+			if name == "changed fence" {
+				if got := errorOf(t, result); got.Code != wire.CodeConsentChanged {
+					t.Fatalf("wrong error: %+v", got)
+				}
+				return
+			}
+			if result["error"] != nil {
+				t.Fatalf("acknowledgement refused: %s", result["error"])
+			}
+			if unlock != nil {
+				unlock()
+				unlock = nil
+			}
+			client.server.mu.Lock()
+			client.server.updateUnreadLocked(view, time.Now())
+			state = client.server.unread.snapshot(time.Now())
+			client.server.mu.Unlock()
+			requireD667Windows(t, state)
+			if name == "damaged" || name == "locked" {
+				raw, err := os.ReadFile(path)
+				var reads []quota.ReminderRead
+				if err != nil || json.Unmarshal(raw, &reads) != nil || len(reads) != 1 {
+					t.Fatalf("file not repaired: %s %v", raw, err)
+				}
+			}
+		})
+	}
+}
+
+func TestUnreadMissingFileZeroFence(t *testing.T) {
+	called := false
+	err := quota.UpdateReminderReads(t.TempDir(), consent.Fence{}, func(reads []quota.ReminderRead) []quota.ReminderRead {
+		called = true
+		return reads
+	})
+	if err == nil && !called {
+		t.Fatal("successful update skipped its callback")
 	}
 }

@@ -607,3 +607,35 @@ test('#4206 a 50 percent quota stays listed and read', async ({ page }) => {
   await expect(list).toContainText('Codex');
   await expect(list.locator('[data-unread=true]')).toHaveCount(0);
 });
+
+test('#4206 a user dismissal reads the opening batch before the host clears the Deck', async ({ page }) => {
+  const data = reminderFixture();
+  const receive = await openReminders(page, data);
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
+  await reminderKey(page).press('Enter');
+  const [row] = data.projection.rows, [account] = row.accounts;
+  const daily = { ...account.windows[0], id: 'daily', role: 'daily', durationSeconds: 86_400 };
+  account.windows.push(daily);
+  data.projection.unread.records.push(unreadRecord(row, account, daily, dailyID));
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('visibility', { visible: true, occluded: false, key: false })).toBe(true);
+  expect(await receive('clear', { viewRevision: '4', dismissed: true })).toBe(true);
+  const sent = await page.evaluate(() => window.sent);
+  expect(sent.filter(m => m.action === 'unreadAck').map(m => m.ids)).toEqual([[weeklyID]]);
+  expect(sent.filter(m => m.action === 'teAcknowledgeUpdate').map(m => m.key)).toEqual([offer]);
+  expect(sent.at(-1).type).toBe('cleared');
+  expect(sent.find(m => m.action === 'unreadAck').viewRevision).toBe('3');
+});
+
+test('#4206 privacy, consent, sleep and quit do not read the open batch', async ({ page }) => {
+  const receive = await openReminders(page, reminderFixture());
+  await reminderKey(page).press('Enter');
+  expect(await receive('visibility', { visible: false, occluded: false, key: false })).toBe(true);
+  expect(await receive('clear', { viewRevision: '4', generation: '42', dismissed: true })).toBe(false);
+  expect(await receive('clear', { viewRevision: '4', generation: '42' })).toBe(true);
+  expect(await acks(page)).toEqual([]);
+  const send = await openReminders(page, reminderFixture());
+  await reminderKey(page).press('Enter');
+  expect(await send('unload', {})).toBe(true);
+  expect(await acks(page)).toEqual([]);
+});

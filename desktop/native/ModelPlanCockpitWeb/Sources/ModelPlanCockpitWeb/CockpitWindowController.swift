@@ -120,7 +120,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
     #if MODELPLAN_TEST_ONLY_SPI
     self.verificationCloseOrigin?(reason == .outsidePress ? "outside" : reason.rawValue)
     #endif
-    self.closeAnimated()
+    self.closeAnimated(dismissed: reason == .outsidePress || reason == .escape)
   })
   var menuTrackingDepth = 0
   var menuTrackingHold: DismissalHold?

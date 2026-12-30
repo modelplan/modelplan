@@ -477,22 +477,20 @@ func UpdateReminderReads(cache string, fence consent.Fence, update func([]Remind
 	}
 	var reads []ReminderRead
 	raw, status := readBounded(path, 128<<10)
-	if status == "missing" && fence == (consent.Fence{}) {
-		return nil
-	}
-	if status != "missing" && (status != "" || json.Unmarshal(raw, &reads) != nil || len(reads) > maxReminderReads) {
+	if status != "missing" && status != "" && status != "too_large" {
 		return errors.New("reminder reads unavailable")
 	}
-	for _, read := range reads {
-		if !read.valid() {
-			return errors.New("invalid reminder read")
-		}
+	// A damaged cache cannot establish that any reminder was read. Leave it
+	// alone until a real acknowledgement gives us something to write.
+	if status == "" && (json.Unmarshal(raw, &reads) != nil || len(reads) > maxReminderReads ||
+		slices.ContainsFunc(reads, func(read ReminderRead) bool { return !read.valid() })) {
+		reads = nil
 	}
 	next := update(slices.Clone(reads))
 	if len(next) > maxReminderReads {
 		next = next[len(next)-maxReminderReads:]
 	}
-	if slices.Equal(reads, next) {
+	if slices.Equal(reads, next) && (len(next) > 0 || status == "missing" || fence != (consent.Fence{})) {
 		return nil
 	}
 	if len(next) == 0 {

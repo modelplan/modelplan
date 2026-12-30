@@ -37,7 +37,7 @@ export type HostMessage = Header & (
    *  `hardwareFrame` names in `through` the last input the page took. */
   {readonly type:'hardware'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean; readonly input:HardwareInput} |
   {readonly type:'tick'; readonly nowUnixMs:string; readonly reason:'deadline'|'show'|'wake'|'unlock'|'clockChange'} |
-  {readonly type:'clear'} | {readonly type:'unload'} |
+  {readonly type:'clear'; readonly dismissed?:true} | {readonly type:'unload'} |
   /** Plugin columns (D293): the host's saved plugin choices (CockpitPluginPreferences). */
   {readonly type:'plugins'; readonly plugins:PluginState} |
   /** Plugin columns: a reading the host sampled for a running plugin. */
@@ -72,7 +72,7 @@ export interface CockpitView {
   /** #1756 (TE Deck): show the consent disclosure of this tool, replacing the current page or subscription. */
   consentReview?(tool:string):void;
   render(data:WireCockpitData,now:number):void;
-  clear():void;
+  clear(dismissed?:boolean):void;
   nextDeadline():number|null;
   tick(now:number, reason?: Extract<HostMessage, {type:'tick'}>['reason']):void;
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
@@ -191,7 +191,8 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
     case 'hardware': if(!keys(['visible','occluded','key','input'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')||!conforms(m.input,{$ref:'#/$defs/HardwareInput'},hardwareDefinitions)) return no('hardware.fields'); break;
     case 'tick': if(!keys(['nowUnixMs','reason'])||!timestamp(m.nowUnixMs)||!['deadline','show','wake','unlock','clockChange'].includes(m.reason as string)) return no('tick.fields'); break;
-    case 'clear': case 'unload': if(!keys()) return no('clear.keys'); break;
+    case 'clear': if(!keys([],['dismissed']) || (m.dismissed!==undefined && m.dismissed!==true)) return no('clear.keys'); break;
+    case 'unload': if(!keys()) return no('clear.keys'); break;
     case 'plugins': {
       if(!keys(['plugins'])) return no('plugins.fields.keys');
       const fault=pluginStateFault(m.plugins);if(fault) return no('plugins.fields.'+fault);
@@ -223,6 +224,9 @@ export class CockpitBridge {
   private hardwareClose=false;
   private loaded=false;
   private ended=false;
+  // Only the synchronous clear of the displayed view may report a dismissal
+  // after the native window has lost key focus.
+  private dismissing=false;
   private visible=false;
   private occluded=true;
   private key=false;
@@ -307,11 +311,14 @@ export class CockpitBridge {
       const old=this.context;
       if(BigInt(m.viewRevision)<=BigInt(old.viewRevision)||this.retiredSessions.has(m.sessionId)||this.retiredEpochs.has(m.storeEpoch)||
         (m.storeEpoch===old.storeEpoch&&BigInt(m.generation)<BigInt(old.generation))) return this.no('clear.barrier');
+      if(m.dismissed && (m.sessionId!==old.sessionId || m.storeEpoch!==old.storeEpoch || m.generation!==old.generation)) return this.no('clear.barrier');
       // Epochs are equality-only. Only this explicit host barrier can adopt one.
       // A generation or epoch change is the store/consent barrier: the page forgets what was acknowledged before it. A
       // session-only clear keeps it (the owner's pressed cautions must not blink again).
       if(m.storeEpoch!==old.storeEpoch||m.generation!==old.generation){this.view.forgetAcked?.();this.pendingAck=null;}
-      forgetReserveReadings();this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
+      this.dismissing=m.dismissed===true && this.hasDisplay && !this.cleared;
+      try {this.view.clear(this.dismissing);} finally {this.dismissing=false;}
+      forgetReserveReadings();this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
       if(m.sessionId!==old.sessionId) this.retiredSessions.add(old.sessionId);
       if(m.storeEpoch!==old.storeEpoch) this.retiredEpochs.add(old.storeEpoch);
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};
@@ -447,7 +454,7 @@ export class CockpitBridge {
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
   acknowledgeUnread(ids: string[]): boolean {
-    if (!this.isActive() || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
+    if ((!this.isActive() && !this.dismissing) || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
         new Set(ids).size !== ids.length || ids.some(id => id.length !== 32 || !/^[a-f0-9]{32}$/.test(id))) return false;
     this.emit('action', this.requestId(), { action: 'unreadAck', ids });
     return true;
@@ -457,7 +464,7 @@ export class CockpitBridge {
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
     const dismissal=action==='close'&&this.hardwareClose&&this.isVisible();
-    if((!this.isActive()&&!resetsTape&&!dismissal)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
+    if((!this.isActive()&&!resetsTape&&!dismissal&&!(this.dismissing&&action==='teAcknowledgeUpdate'))||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
     if (action === 'teAcknowledgeUpdate') {
       if (!tool || !uuid(tool)) return false;
       this.emit('action', this.requestId(), { action, key: tool });

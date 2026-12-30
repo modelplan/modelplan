@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"math"
 	"reflect"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -33,6 +35,8 @@ type unreadEntry struct {
 
 type unreadLedger struct {
 	entries map[unreadKey]unreadEntry
+	// A failed write leaves this run's ledger authoritative until saved.
+	unsaved bool
 }
 
 // A current window can prove recovery even when it has no live reminder.
@@ -42,6 +46,16 @@ type unreadObservation struct {
 	reset             int64
 	remaining         float64
 	forecastRecovered bool
+}
+
+// Keep the first known reset as the anchor. Comparing consecutive readings
+// would let a series of small adjustments drift into a different cycle.
+func (entry unreadEntry) sameCycle(reset int64) bool {
+	if entry.reset == 0 || reset == 0 {
+		return true
+	}
+	first, current := time.UnixMilli(entry.reset), time.UnixMilli(reset)
+	return quota.SameCycle(&first, &current)
 }
 
 func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
@@ -60,7 +74,7 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 			if !known || !previous.acknowledged {
 				continue
 			}
-			newCycle := observation.reset != 0 && previous.reset != 0 && observation.reset != previous.reset
+			newCycle := !previous.sameCycle(observation.reset)
 			recovered := severity == wire.UnreadCritical && observation.remaining > 25 ||
 				severity == wire.UnreadWarning && observation.forecastRecovered
 			if newCycle || recovered {
@@ -84,14 +98,18 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 			}
 			previous, known = duplicate, true
 		}
-		if known && !previous.acknowledged && now.Before(previous.record.ExpiresAt) && previous.reset == observation.reset {
+		anchor := observation.reset
+		if known && !previous.acknowledged && now.Before(previous.record.ExpiresAt) && previous.sameCycle(observation.reset) {
 			record.ID = previous.record.ID
+			if previous.reset != 0 {
+				anchor = previous.reset
+			}
 		} else {
 			var id [16]byte
 			rand.Read(id[:])
 			record.ID = hex.EncodeToString(id[:])
 		}
-		next[key] = unreadEntry{record: record, reset: observation.reset}
+		next[key] = unreadEntry{record: record, reset: anchor}
 	}
 	l.entries = next
 }
@@ -246,7 +264,9 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 				if f := window.Forecast; f != nil && remaining > 50 && forecastUntil == nil {
 					observation.forecastRecovered = f.Pace == string(wire.ForecastOnTrack) || f.Pace == string(wire.ForecastSurplus) || full
 				}
-				if window.ResetsAt != nil {
+				// A rolling horizon moves with each reading. Its deadline still
+				// limits display, but only recovery rearms the same severity.
+				if window.ResetsAt != nil && window.ResetMode != rows.ResetModeRolling {
 					observation.reset = window.ResetsAt.UnixMilli()
 				}
 				observations = append(observations, observation)
@@ -254,6 +274,34 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 		}
 	}
 	return observations
+}
+
+// The file holds only acknowledgements. Apply each change once, even when
+// the cache is unavailable. A changed consent fence must never commit it.
+func (l *unreadLedger) change(view View, apply func(*unreadLedger)) error {
+	if view.unreadCache == "" {
+		apply(l)
+		return nil
+	}
+	next := *l
+	applied := false
+	err := quota.UpdateReminderReads(view.unreadCache, fenceOf(view.Stamp), func(reads []quota.ReminderRead) []quota.ReminderRead {
+		if !next.unsaved {
+			next.restore(reads)
+		}
+		apply(&next)
+		applied = true
+		return next.reads()
+	})
+	if errors.Is(err, consent.ErrChanged) {
+		return ProtocolError{wire.CodeConsentChanged}
+	}
+	if !applied {
+		apply(&next)
+	}
+	next.unsaved = err != nil
+	*l = next
+	return nil
 }
 
 func (s *Server) updateUnreadLocked(view View, now time.Time) bool {
@@ -265,23 +313,9 @@ func (s *Server) updateUnreadLocked(view View, now time.Time) bool {
 		s.unread = unreadLedger{}
 	}
 	observations := projectUnread(view.Projection, now)
-	if view.unreadCache == "" {
-		s.unread.update(now, observations)
-	} else {
-		// Reconcile the durable acknowledgements with this view, including
-		// recovery, even if no unread record is visible in either snapshot.
-		next := s.unread
-		err := quota.UpdateReminderReads(view.unreadCache, fenceOf(view.Stamp), func(reads []quota.ReminderRead) []quota.ReminderRead {
-			next.restore(reads)
-			next.update(now, observations)
-			return next.reads()
-		})
-		if err == nil {
-			s.unread = next
-		} else {
-			// A cache failure must not suppress the live quota feed.
-			s.unread.update(now, observations)
-		}
+	err := s.unread.change(view, func(ledger *unreadLedger) { ledger.update(now, observations) })
+	if err != nil {
+		return false
 	}
 	return !reflect.DeepEqual(before, s.unread.snapshot(now))
 }
@@ -378,21 +412,12 @@ func (s *Server) dispatchUnreadAcknowledgement(r wire.Request) {
 			if s.view.Stamp != stamp {
 				return ProtocolError{wire.CodeConsentChanged}
 			}
-			next := s.unread
 			now := time.Now()
-			if s.view.unreadCache == "" {
-				changed = next.acknowledge(now, p.IDs)
-			} else {
-				err := quota.UpdateReminderReads(s.view.unreadCache, fenceOf(stamp), func(reads []quota.ReminderRead) []quota.ReminderRead {
-					next.restore(reads)
-					changed = next.acknowledge(now, p.IDs)
-					return next.reads()
-				})
-				if err != nil {
-					return err
-				}
+			if err := s.unread.change(s.view, func(ledger *unreadLedger) {
+				changed = ledger.acknowledge(now, p.IDs)
+			}); err != nil {
+				return err
 			}
-			s.unread = next
 			if changed {
 				s.sequence++
 				s.rowsPending, s.unreadAcknowledged = s.subscribed, s.subscribed

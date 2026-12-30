@@ -33,7 +33,7 @@ function crossesKnobCentre(from: KnobPoint, to: KnobPoint) {
 const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'Enter']);
 
 // Only a user action consumes the opening batch. Host clears and privacy changes bypass this path.
-function closeAlerts(c: TE) {
+export function closeAlerts(c: TE) {
   if (!c.alerts) return;
   const ids = c.openedAlertIDs ?? [];
   c.alerts = false;

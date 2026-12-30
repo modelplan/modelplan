@@ -6,7 +6,7 @@ import { newsClock, newsMark, renderedMarks } from '../../news-clock.js';
 import { INITIAL_RANGE } from '../../range.js';
 import { buildControls } from './controls.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
-import { act, inputOwner, releaseKey, wireInput, wireKeyPress } from './input.js';
+import { act, closeAlerts, inputOwner, releaseKey, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
@@ -233,7 +233,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       if (selected && c.detected.some(tool => tool.id === selected) && !tools.some(tool => tool.id === selected && tool.detected)) { c.scope = 'all'; resetDial(); }
       c.detected = tools; c.detectedIdle = idle === true; c.detectedReading = reading === true; c.refresh();
     },
-    clear() {
+    clear(dismissed = false) {
+      if (dismissed) closeAlerts(c);
       stopReadingIndicator();
       forgetSeenSubscriptions();
       c.root.dispatchEvent(new CustomEvent('te-keyboard-help', { detail: 'reset' }));
