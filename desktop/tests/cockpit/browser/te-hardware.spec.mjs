@@ -110,7 +110,13 @@ async function open(page, { native, name = 'normal', load = {}, data: given, thr
       for (let step = 1; step <= steps; step++) await drag('changed', TIERS[at + step]);
       await drag('ended', TIERS[at + steps]);
     },
-    tier: index => input({ kind: 'knobStep', partId: 'knob', tier: TIERS[index] }),
+    tier: async index => {
+      // A press on the real label is a return, which the shell finishes with previewEnded.
+      const tier = TIERS[index];
+      const { currentTier, previewTier } = await lastFrame(page);
+      await input({ kind: 'knobStep', partId: 'knob', tier });
+      if (tier === currentTier && previewTier) await shellSide.exit();
+    },
     // The tier the knob machine reports with a hold is not sent: it could bring a preview back that the page has dropped meanwhile.
     holdStart: () => input({ kind: 'knobHold', partId: 'knob', phase: 'started' }),
     holdEnd: () => input({ kind: 'knobHold', partId: 'knob', phase: 'ended' }),
@@ -463,7 +469,7 @@ test('a cancelled knob drag returns to the preview it started from and its lefto
   await input({ kind: 'key', key: '2', code: 'Digit2', modifiers: [], isRepeat: false });
   await drag(3, 'cancelled');
   expect((await lastFrame(page)).previewTier).toBeUndefined();
-  // Also when the drag had already turned back to the current tier, so the preview alone does not show the change.
+  // Also when the drag had already turned back to the current tier.
   await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
   await drag(4, 'began'); await drag(4, 'changed', 'H');
   await input({ kind: 'key', key: '4', code: 'Digit4', modifiers: [], isRepeat: false });
@@ -488,7 +494,7 @@ test('a knob drag is over once its subject changed, also when the page is back o
     await input({ kind: 'knobStep', partId: 'knob', tier: 'XH' });
     await drag(gen, 'began'); await drag(gen, 'changed', 'H');
     const before = await lastFrame(page);
-    expect(before, label).toMatchObject({ currentTier: 'H' });
+    expect(before, label).toMatchObject({ currentTier: 'H', previewTier: 'H' });
     await change(gen);
     if (late === 'cancel') await input({ kind: 'cancel', partId: 'knob', pointerGen: gen + 3, reason: 'windowResignedKey' });
     else expect(await drag(gen, late, late === 'cancelled' ? undefined : 'MAX'), label).toBe(false);
@@ -913,6 +919,12 @@ test('#3663: native frames locate an unmarked current and preview on the model l
   expect((await lastFrame(page)).previewTier).toBe('XH');
   await drag('changed', 'UNMARKED', 4);
   await drag('ended');
+  // The native release keeps the current comparison until the knob sends previewEnded.
+  expect(await lastFrame(page)).toMatchObject({
+    a11ySummary: 'Quota · All · Preview Alpha EXTR · now EXTR',
+    knobLadder: { currentIndex: 4, previewIndex: 4 },
+  });
+  await input({ kind: 'knobPreviewExit', partId: 'knob' });
   expect(await lastFrame(page)).toEqual(frame);
 
   for (const session of data.details.recentSessions) session.effort = 'high';
