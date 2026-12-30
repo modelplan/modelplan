@@ -47,6 +47,8 @@ FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
 RETRY = re.compile(r"\[retry\] ((?:pressed|held) reason=[a-z-]+|queued|task|dropped stopped|"
                    r"deferred (?:delivery|gate)|request|reply(?: runtime=[a-z_]+)?|failed)$")
 READER = re.compile(r"\breader tool=codex (state=.*)$")
+# What can hold a press back: the press itself, the app's lifecycle and the engine connection.
+TRACE = re.compile(r"^\S+ \w+ \[(?:retry|lifecycle|engine)\] ")
 
 
 class MeasurementError(Exception):
@@ -153,7 +155,18 @@ def after_press(asked: int, lines: list[str]) -> str:
     states = [match[1] for match in map(READER.search, lines) if match]
     result = f"{asked} readings asked after the press, row then: {', '.join(states[-3:]) or 'unchanged'}"
     stages = [match[1] for match in map(RETRY.search, lines) if match]
-    return result + "; Retry: " + (", ".join(stages[-8:]) or "no action logged")
+    # The script and the app can come from different commits (#4053): a stage this script does not know is counted,
+    # so that it never reads as a press that stopped before it.
+    unknown = sum("[retry]" in line for line in lines) - len(stages)
+    return (result + "; Retry: " + (", ".join(stages[-8:]) or "no action logged")
+            + (f"; Retry lines this script does not know: {unknown}" if unknown else ""))
+
+
+def script_note(app: str, script: str | None) -> str | None:
+    """A dispatched run takes this script from its own ref, not from the commit it measures."""
+    if not script or script == app:
+        return None
+    return f"This script is from commit {script}, the app from {app}: start the run on the app's branch to use its script"
 
 
 def saw_fresh(lines: list[str], tool: str) -> bool:
@@ -184,7 +197,7 @@ class Session:
 
     def __exit__(self, _, error, _traceback) -> None:
         try:
-            if isinstance(error, walk.WalkthroughError):
+            if isinstance(error, (walk.WalkthroughError, MeasurementError)):
                 self.save_ui_evidence()
         finally:
             self.stop()
@@ -214,6 +227,19 @@ class Session:
             print("Codex row on this launch: " + ("; ".join(states[-3:]) or "no state logged"), flush=True)
         except OSError as error:
             print(f"Could not read Codex row log: {type(error).__name__}", flush=True)
+
+    def save_press_evidence(self, lines: list[str]) -> None:
+        """Where a press waits: the app's own lines since the press (synthetic profile, redacted by the app), then the
+        main thread's stack, which tells a main thread that is held from a wait for the engine client."""
+        for line in lines:
+            if TRACE.search(line):
+                print("After the press: " + line, flush=True)
+        try:
+            subprocess.run(["/usr/bin/sample", str(self.process.pid), "1", "-mayDie", "-file",
+                            str(self.rig.out.with_suffix(".sample.txt"))],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Could not sample the app: {type(error).__name__}", flush=True)
 
     def require_running(self) -> None:
         if self.process.poll() is not None:
@@ -387,6 +413,7 @@ def measure_manual_refresh(rig: Rig, settings: Path) -> dict:
             try:
                 shown = session.wait_for(lambda: fresh_at(log.lines()), 60, "the refreshed Codex reading")
             except MeasurementError as error:
+                session.save_press_evidence(log.lines())
                 raise MeasurementError(f"{error}; {after_press(len(attempts()) - known, log.lines())}") from error
             asked = attempts()[known:]
             if len(asked) != 1 or asked[0] < pressed - 0.01 or shown < pressed:
@@ -412,7 +439,7 @@ def measure(rig: Rig, result: dict, settle: int, idle: int, hour: int) -> None:
             merge(result, action())
             return True
         except Exception as error:  # One lost value must not lose the others; its reason is reported.
-            reason = f"{type(error).__name__}: {error}".replace(str(rig.work), "<work>").replace("\n", " ")[:300]
+            reason = f"{type(error).__name__}: {error}".replace(str(rig.work), "<work>").replace("\n", " ")[:600]
             print(f"Not measured: {reason}", flush=True)
             result["notMeasured"].update({key: reason for key in keys if key not in result})
             return False
@@ -472,6 +499,9 @@ def main() -> int:
         raise SystemExit("refusing to post input here: this tool is for GitHub-hosted runners only")
     if args.request_seconds != REQUEST_SECONDS or args.idle_seconds != IDLE_SECONDS:
         print("Shortened windows: these values are not comparable with the budgets", flush=True)
+    note = script_note(args.sha, os.environ.get("GITHUB_SHA"))
+    if note:
+        print(note, flush=True)
     result = new_result(args.sha)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     try:

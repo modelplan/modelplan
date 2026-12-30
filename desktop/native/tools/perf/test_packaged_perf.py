@@ -47,7 +47,58 @@ class SamplingTests(unittest.TestCase):
                 lines.append("info [retry] unrelated private text")
                 self.assertEqual(perf.after_press(0, lines),
                                  "0 readings asked after the press, row then: unchanged; Retry: "
-                                 + ", ".join(["pressed reason=ready", *stages]))
+                                 + ", ".join(["pressed reason=ready", *stages])
+                                 + "; Retry lines this script does not know: 1")
+
+    def test_a_stage_of_a_newer_app_is_counted_not_left_out(self):
+        lines = ["info [retry] pressed reason=ready", "info [retry] parked", "info [retry] parked again"]
+        said = perf.after_press(0, lines)
+        self.assertTrue(said.endswith("Retry: pressed reason=ready; Retry lines this script does not know: 2"), said)
+        self.assertNotIn("does not know", perf.after_press(0, lines[:1]))
+        self.assertIn("aaa", perf.script_note("bbb", "aaa"))
+        self.assertIsNone(perf.script_note("bbb", "bbb"))
+        self.assertIsNone(perf.script_note("bbb", None))
+
+    def test_a_press_without_a_reading_keeps_the_trace_the_window_and_the_stack(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            work.mkdir()
+            home = work / "manual"
+            press = "2026-12-30T11:50:38.000Z info [retry] "
+            shown = [press + "pressed reason=ready", press + "queued",
+                     "2026-12-30T11:50:38.100Z info [lifecycle] presentation=withdrawn reason=paused pause=screenSleep"]
+            other = "2026-12-30T11:50:38.100Z info [dock] elsewhere"
+
+            class Stub(perf.Session):
+                def __init__(self, rig, _):
+                    self.rig, self.ui, self.log = rig, Mock(), SimpleNamespace(lines=lambda: [])
+                    self.process = SimpleNamespace(pid=41)
+                    self.stop, self.open_retry = Mock(), lambda: "subscriptions.fix.codex"
+                    self.save_ui_evidence = saved
+
+                def wait_for(self, read, seconds, what):
+                    if "refreshed" in what:
+                        raise perf.MeasurementError("timed out")
+                    return read()
+
+            def profile(*_, **__):
+                home.mkdir()
+                return home
+
+            saved, log = Mock(), io.StringIO()
+            settings = work / "settings.json"
+            settings.write_text("{}")
+            rig = SimpleNamespace(out=Path(directory) / "after.json", work=work, profile=profile)
+            with patch.object(perf, "Session", Stub), patch("packaged_perf.time.sleep"), \
+                    patch.object(perf.fixtures, "request_times", return_value=[0.0] * 4), \
+                    patch.object(perf.fixtures, "set_codex_readable"), \
+                    patch.object(perf, "AppLog", return_value=SimpleNamespace(lines=lambda: [*shown, other])), \
+                    patch("packaged_perf.subprocess.run") as run, redirect_stdout(log), \
+                    self.assertRaisesRegex(perf.MeasurementError, "Retry: pressed reason=ready, queued$"):
+                perf.measure_manual_refresh(rig, settings)
+            self.assertEqual(log.getvalue().splitlines(), ["After the press: " + line for line in shown])
+            self.assertIn(str(Path(directory) / "after.sample.txt"), run.call_args.args[0])
+            saved.assert_called_once()
 
     def test_manual_refresh_uses_the_settings_page_retry_button(self):
         ui = Mock()
