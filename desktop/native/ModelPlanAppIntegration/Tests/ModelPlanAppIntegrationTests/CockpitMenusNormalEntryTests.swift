@@ -244,7 +244,7 @@ extension CommunityCockpitEntryTests {
     }
 
     @MainActor private func withComposedCockpit(
-        edition: ProductionEdition = .current,
+        edition: ProductionEdition = .current, viaQuotaBarHelp: Bool = false,
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -260,9 +260,23 @@ extension CommunityCockpitEntryTests {
         let environment = try await Self.syntheticHome(root, helper: helper)
         let probe = MenuProbe()
         let saved = CommunityCockpitApplicationFactory.verificationPage
-        CommunityCockpitApplicationFactory.verificationPage = { [weak probe] page in probe?.made.append(page) }
+        CommunityCockpitApplicationFactory.verificationPage = { [weak probe] page in
+            if viaQuotaBarHelp {
+                page.verificationIgnoreDesktopOcclusion = true
+                page.verificationApplicationActive = { true }
+            }
+            probe?.made.append(page)
+        }
         defer { CommunityCockpitApplicationFactory.verificationPage = saved }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
+        if viaQuotaBarHelp {
+            _ = try await settings.update {
+                $0.showDock = true
+                $0.autoHide = false
+                $0.te.tourSeen = true
+                $0.te.selfTest = false
+            }
+        }
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-shell-menus",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true, edition: edition)
@@ -270,14 +284,23 @@ extension CommunityCockpitEntryTests {
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
-        entry.showConsole()
+        if viaQuotaBarHelp {
+            XCTAssertTrue(entry.usesPackagedTEDeck)
+            entry.requestHelpMap = { XCTFail("Quota Bar Help requested the old overlay"); return false }
+            let menu = entry.composition.dock.menu()
+            let help = try XCTUnwrap(menu.item(withTitle: "Help…"))
+            XCTAssertTrue(help.isEnabled)
+            menu.performActionForItem(at: menu.index(of: help))
+        } else {
+            entry.showConsole()
+        }
         func shown() -> CockpitWindowController? {
             guard let page = probe.made.last, page.bridge.ready, page.window?.isVisible == true else { return nil }
             return page
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
         let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-        try await Task.sleep(for: .milliseconds(500))
+        if !viaQuotaBarHelp { try await Task.sleep(for: .milliseconds(500)) }
         do { try await body(entry, page, settings) }
         catch { await entry.composition.stop(); throw error }
         await entry.composition.stop()
@@ -306,6 +329,19 @@ extension CommunityCockpitEntryTests {
     }
     @MainActor private func newVisibleWindows(since before: Set<Int>, except window: NSWindow) -> [NSWindow] {
         NSApp.windows.filter { $0.isVisible && $0 !== window && !before.contains($0.windowNumber) }
+    }
+
+    @MainActor func testQuotaBarHelpOpensTheDeckDialogWithoutTheGaugeOverlay() async throws {
+        try await withComposedCockpit(edition: .official, viaQuotaBarHelp: true) { entry, page, _ in
+            let web = try XCTUnwrap(page.verificationWebView)
+            try await g1Wait("the Deck's keyboard help", seconds: 10) {
+                let heading = try? await web.evaluateJavaScript("document.querySelector('dialog.te-keyboard-help[open] h2')?.textContent")
+                return heading as? String == "Keyboard shortcuts"
+            }
+            XCTAssertNil(entry.helpPanelForChecks)
+            XCTAssertFalse(entry.composition.dock.helpMapHold)
+            XCTAssertNil(entry.statusHelpRequestID)
+        }
     }
 
     /// CKP-SHELL-28: the right-click menu of the composed cockpit and what each item does.

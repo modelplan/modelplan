@@ -5,9 +5,10 @@ import XCTest
 @testable import ModelPlanCockpitWeb
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-// The menus use a console with no window. Only the moved-Deck action opens a real panel.
+// The menus use a console with no window. Glance and Help open real windows.
 @MainActor private final class CaptureDeck: EngineRowsConsoleSurface {
     var page: CockpitWindowController?
     private var shown = false
@@ -40,9 +41,67 @@ private enum MenuPicture: String {
 extension CommunityCockpitEntryTests {
     @MainActor func testHostedDesignCapture3891HelpMap() async throws {
         let output = try captureOutput3891()
-        let placement = "The scene sets the status item position for Help and Glance, 200 points from the right edge of the screen and flush with the top. The frame is 22 × 24 points."
-        try placement.write(to: output.appendingPathComponent("status-item-placement.txt"), atomically: true, encoding: .utf8)
-        try await StatusHelpMenuTests.checkMenuBarCaptions(output: output)
+        for (locale, suffix, language, title) in [
+            ("en", "en", SettingsLanguage.english, "Keyboard shortcuts"),
+            ("zh-CN", "zh", .chinese, "按键说明")
+        ] {
+            do {
+                try await withMenuCapture(locale: locale, language: language, packageDeck: true) { app, owner, page, deck in
+                    deck.page = page
+                    try await captureQuotaBarHelp(app, owner: owner, page: page, language: language, title: title,
+                                                  file: output.appendingPathComponent("quota-bar-help-\(suffix).png"))
+                }
+            } catch {
+                XCTFail("quota-bar-help-\(suffix).png: \(error)")
+            }
+        }
+    }
+
+    @MainActor private func captureQuotaBarHelp(_ app: EngineDockMenuApplication, owner: CockpitConsoleOwner,
+                                                page: CockpitWindowController, language: SettingsLanguage,
+                                                title: String, file: URL) async throws {
+        XCTAssertTrue(app.usesPackagedTEDeck)
+        let dock = app.composition.dock
+        try await g1Wait("the expanded Quota Bar") { dock.edgePresentation?.state == .expanded }
+        let frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+        let screen = try XCTUnwrap(NSScreen.screens.first { $0.visibleFrame.contains(frame) })
+        app.statusWidgetFrame = { frame }
+        owner.anchor = { StatusHelpMenuTests.menuBarFrame(on: screen) }
+        owner.statusScreen = { [weak app] in app?.cockpitStatusScreen }
+        app.requestHelpMap = { XCTFail("Quota Bar Help requested the old overlay"); return false }
+
+        // Deliver the same synthetic reading as the native Deck tests. The page
+        // reports its first render before the application's pending Help can run.
+        let source = Self.repoRoot().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
+        let data = try WireDecoder.decode(WireCockpitData.self, from: Data(contentsOf: source))
+        var rendered = false
+        app.currentCockpitPage = { [weak page] in page }
+        app.teHelpPageReady = { rendered }
+        page.onReady = { [weak page] in
+            if let ticket = page?.queryTicket { page?.display(data, ticket: ticket) }
+        }
+        page.onRendered = { [weak app] in
+            rendered = true
+            app?.presentPendingTEHelp()
+        }
+        let menu = dock.menu()
+        let help = try XCTUnwrap(menu.item(withTitle: language == .english ? "Help…" : "帮助…"))
+        XCTAssertTrue(help.isEnabled)
+        menu.performActionForItem(at: menu.index(of: help))
+        let window = try XCTUnwrap(page.window)
+        let web = try XCTUnwrap(page.verificationWebView)
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        try await g1Wait("the visible \(title) dialog", seconds: 30) {
+            guard rendered, window.occlusionState.contains(.visible) else { return false }
+            let heading = try? await web.evaluateJavaScript("document.querySelector('dialog.te-keyboard-help[open] h2')?.textContent")
+            return heading as? String == title
+        }
+        XCTAssertNil(app.helpPanelForChecks)
+        XCTAssertFalse(dock.helpMapHold)
+        XCTAssertTrue(screen.visibleFrame.contains(window.frame))
+        let image = try await captureSingleWindow(window, scale: 1)
+        try DesignCapture3051.writePNG(image, to: file)
     }
 
     @MainActor func testHostedDesignCapture3891DeckMenus() async throws {
@@ -91,7 +150,7 @@ extension CommunityCockpitEntryTests {
         }
     }
 
-    @MainActor private func withMenuCapture(locale: String, language: SettingsLanguage,
+    @MainActor private func withMenuCapture(locale: String, language: SettingsLanguage, packageDeck: Bool = false,
                                             capture: @MainActor (EngineDockMenuApplication, CockpitConsoleOwner,
                                                                  CockpitWindowController, CaptureDeck) async throws -> Void) async throws {
         _ = NSApplication.shared
@@ -106,8 +165,9 @@ extension CommunityCockpitEntryTests {
         _ = try await store.update { $0.showDock = true; $0.size = .medium }
         let helper = root.appendingPathComponent("test-helper")
         try Data("synthetic helper".utf8).write(to: helper)
-        let bundle = try Self.betaReleaseShapedApp(at: root.appendingPathComponent("package"), helper: helper, official: nil)
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
+        let bundle = try Self.betaReleaseShapedApp(at: root.appendingPathComponent("package"), helper: helper,
+                                                   official: packageDeck ? official : nil)
         let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
         let verified = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
         let owner = CockpitConsoleOwner(bundle: official, settingsStore: store)

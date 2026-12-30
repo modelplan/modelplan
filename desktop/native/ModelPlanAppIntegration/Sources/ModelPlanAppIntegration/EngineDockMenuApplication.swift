@@ -610,7 +610,7 @@ struct StatusNoticePresentation {
         composition.dock.requestHide = { [weak self] in
             Task { @MainActor [weak self] in await self?.setDockShown(false) }
         }
-        composition.dock.requestHelp = { [weak self] in self?.showHelp() }
+        composition.dock.requestHelp = { [weak self] in self?.showMenuHelp(fromStatusMenu: false) }
         composition.dock.showConsole = { [weak self] in
             let point = NSEvent.mouseLocation
             self?.openDeckEntry(display: self?.teDisplay(at: point), point: point)
@@ -2311,11 +2311,7 @@ struct StatusNoticePresentation {
             actions[.settings] = { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } }
         }
         if available {
-            actions[.help] = { [weak self] in
-                guard let self else { return }
-                if self.usesTEMenuBar { self.showTEHelp() }
-                else { self.showHelp(fromStatusMenu: true) }
-            }
+            actions[.help] = { [weak self] in self?.showMenuHelp(fromStatusMenu: true) }
         }
         return SurfaceMenu.status(hasUpdate: update != nil, recovery: lifecyclePaused ? recovery : nil,
                                   problem: problem).items(
@@ -2498,10 +2494,19 @@ struct StatusNoticePresentation {
     var teHelpPageReady: (() -> Bool)?
     private var teHelpPending = false
 
-    func showTEHelp() {
+    private func showMenuHelp(fromStatusMenu: Bool) {
+        if usesTEMenuBar {
+            showTEHelp(fromStatusMenu: fromStatusMenu)
+        } else {
+            showHelp(fromStatusMenu: fromStatusMenu)
+        }
+    }
+
+    func showTEHelp(fromStatusMenu: Bool = true) {
         guard teStatusInputOwner == nil else { return }
+        let display = fromStatusMenu ? teStatusDisplay : teDisplay(at: widgetActedPoint())
         teHelpPending = true
-        teEntry.handle(.menuOpenDeck, display: teStatusDisplay)
+        teEntry.handle(.menuOpenDeck, display: display)
         presentPendingTEHelp()
     }
 
@@ -2512,7 +2517,7 @@ struct StatusNoticePresentation {
         page.showHelpMap()
     }
 
-    private func showHelp(fromStatusMenu: Bool = false) {
+    private func showHelp(fromStatusMenu: Bool) {
         guard !terminating, !lifecyclePaused else { return }
         spotlight.finish(.cancelled)
         helpRevealTask?.cancel(); helpRevealTask = nil

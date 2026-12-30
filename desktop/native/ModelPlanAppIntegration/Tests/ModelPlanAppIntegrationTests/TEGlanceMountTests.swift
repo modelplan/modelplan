@@ -334,6 +334,18 @@ import ModelPlanWire
         }
         XCTAssertEqual(openedOn.count, 4)
         console.isDetached = false
+        app.composition.dock.setPresentationAllowed(true)
+        app.statusPointerLocation = { CGPoint(x: a.frame.midX, y: a.frame.midY) }
+        var overlayRequests = 0
+        app.requestHelpMap = { overlayRequests += 1; return true }
+        let menu = app.composition.dock.menu()
+        let help = try XCTUnwrap(menu.item(withTitle: "Help…"))
+        XCTAssertTrue(help.isEnabled)
+        menu.performActionForItem(at: menu.index(of: help))
+        XCTAssertEqual(openedOn.count, 5)
+        XCTAssertEqual(openedOn.last ?? nil, b.frame, "Quota Bar Help opens on the widget's display")
+        XCTAssertEqual(overlayRequests, 0)
+        console.requestClose()
         app.teEntry.handle(.widgetTopKey)
         XCTAssertEqual(openedOn.last ?? nil, b.frame, "the widget's key stays on the widget's display")
         console.requestClose()

@@ -123,35 +123,28 @@ import ModelPlanInstruments
     }
 
     func testHelpMapBesideTheMenuBarWithTheQuotaBarShown() async throws {
-        try await Self.checkMenuBarCaptions(output: nil)
+        try await Self.checkMenuBarCaptions()
     }
 
     func testHelpMapOmitsTheParkedStatusButton() async throws {
-        try await Self.checkMenuBarCaptions(output: nil, parkedFrame: CGRect(x: 8, y: -23, width: 22, height: 22))
+        try await Self.checkMenuBarCaptions(parkedFrame: CGRect(x: 8, y: -23, width: 22, height: 22))
     }
 
     static func menuBarFrame(on screen: NSScreen) -> CGRect {
         CGRect(x: screen.frame.maxX - 200, y: screen.frame.maxY - 24, width: 22, height: 24)
     }
 
-    static func checkMenuBarCaptions(output: URL?, parkedFrame: CGRect? = nil) async throws {
+    private static func checkMenuBarCaptions(parkedFrame: CGRect? = nil) async throws {
         _ = NSApplication.shared
-        for (locale, suffix, caption) in [
-            ("en", "en", "Right-click the menu bar icon to show or hide the Quota Bar."),
-            ("zh-CN", "zh", "右键点菜单栏图标，可显示或隐藏额度条。")
+        for (locale, caption) in [
+            ("en", "Right-click the menu bar icon to show or hide the Quota Bar."),
+            ("zh-CN", "右键点菜单栏图标，可显示或隐藏额度条。")
         ] {
-            do {
-                try await checkMenuBarCaption(locale: locale, suffix: suffix, caption: caption,
-                                              output: output, parkedFrame: parkedFrame)
-            } catch {
-                guard output != nil else { throw error }
-                XCTFail("help-map-menu-bar-\(suffix).png: \(error)")
-            }
+            try await checkMenuBarCaption(locale: locale, caption: caption, parkedFrame: parkedFrame)
         }
     }
 
-    private static func checkMenuBarCaption(locale: String, suffix: String, caption: String,
-                                            output: URL?, parkedFrame: CGRect?) async throws {
+    private static func checkMenuBarCaption(locale: String, caption: String, parkedFrame: CGRect?) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: [locale])
@@ -208,16 +201,6 @@ import ModelPlanInstruments
             } else {
                 XCTAssertNil(anchor, diagnostic)
                 XCTAssertNil(label, diagnostic)
-            }
-            if let output {
-                // The transparent panel can lack a WindowServer visibility flag. Capture its
-                // live view while the verified presentation is still installed.
-                layer.layoutSubtreeIfNeeded()
-                layer.displayIfNeeded()
-                let bitmap = try XCTUnwrap(layer.bitmapImageRepForCachingDisplay(in: layer.bounds))
-                layer.cacheDisplay(in: layer.bounds, to: bitmap)
-                let image = try XCTUnwrap(bitmap.cgImage)
-                try DesignCapture3051.writePNG(image, to: output.appendingPathComponent("help-map-menu-bar-\(suffix).png"))
             }
         } catch {
             app.removeStatusItem()
