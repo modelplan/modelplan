@@ -376,7 +376,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
   } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed',
-    'models-pending', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario)) {
+    'models-pending', 'models-unscored-levels', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario)) {
     const crowded = ['models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario);
     const used = scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
@@ -407,6 +407,10 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     if (scenario === 'models-pending') {
       Object.assign(catalog[0], { name: 'Astra 6.2', efforts: [], recommended: '' });
       catalog[1].name = 'Astra 6.3';
+    }
+    if (scenario === 'models-unscored-levels') {
+      Object.assign(catalog[0], { name: 'Astra 6.2', recommended: '' });
+      for (const level of catalog[0].efforts) Object.assign(level, { ability: null, cost: null, time: null, star: false });
     }
     if (crowded) {
       const names = scenario === 'models-undrawn-overflow' ?
@@ -636,7 +640,7 @@ export async function modelsScoreScene({ data, state, locale, now, threeD = fals
       benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }],
     }]));
   }
-  const historyOffer = state === 'earlier-score-history-offer';
+  const historyOffer = state === 'earlier-score-history-offer' || state === 'undrawn-history-offer';
   if (historyOffer) {
     data.history.coverage = 'unavailable';
     data.history.subscriptions = [];

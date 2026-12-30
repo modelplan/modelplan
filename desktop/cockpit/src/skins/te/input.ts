@@ -97,7 +97,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     (action === 'member' || action === 'read-update' ||
       action === 'alerts' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
-        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-model:\d+)$/.test(action) ||
+        (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
           action.startsWith('consent-review:') || action.startsWith('consent-disclosure:')));
 }
 

@@ -41,8 +41,14 @@ export function createModelsPage(): ModelsPage {
       const strongest = !v.modelKey && !wireframe ? comparisonOf(keys, undefined, c.showAllModels, facts).base?.modelId : undefined;
       const selected = keys.find(entry => entry.model.id === (v.modelKey?.model.id ?? strongest));
       const key = selected ?? v.modelKey;
+      const used = keys.filter(entry => !entry.unused && !entry.chartExcluded);
+      const missing = used.filter(entry => !entry.chartEffort && !entry.earlier);
+      const line = undrawnLine(missing, keys, v.appearance.locale);
+      const marks = earlierMarks(keys, v.appearance.locale);
+      // Reserve room in the upper glass before placing the points and labels.
+      const height = 192 - (line ? 24 : 0) - (settingsOffer ? 28 : 0) - (marks ? 24 : 0);
       const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, key || settingsOffer ? undefined : toolUse || notice, c.showAllModels,
-        { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts });
+        { ...facts, chartOnly: !v.modelKey, pressable: v.modelKey?.ladder?.efforts }, height);
       if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true };
       const unscored = selected && selected.publicationStatus !== 'scored';
       const other = !map.wireframe && keys.find(entry => entry.model.id === c.modelComparison && entry !== key);
@@ -69,12 +75,10 @@ export function createModelsPage(): ModelsPage {
       const hint = map.wireframe ? `<span data-role="te-3d-hint">${html(key ? words.seeAll : words.singleOut)}</span>` : '';
       const lower = offer || (comparison ?? (!key ? hint : unscored ? missingScore(selected, keys, v.appearance.locale) :
         entry ?? compare(c, key, true, map.hint, hint)));
-      const used = keys.filter(entry => !entry.unused && !entry.chartExcluded);
       const count = used.length;
       // The number counts used models: with one not seen used drawn too, ringed or of unknown use, it says so, as the
       // points no longer add up to it.
       const ringed = map.wireframe ? map.hasCatalogue : unfilled.length > 0;
-      const missing = used.filter(entry => !entry.chartEffort && !entry.earlier);
       const unscoredCount = missing.filter(entry => entry.publicationStatus !== 'scored').length;
       const counted = unscoredCount ? words.withoutScore(count, unscoredCount) :
         missing.length ? words.usedCount(count) :
@@ -82,13 +86,12 @@ export function createModelsPage(): ModelsPage {
       const counter = missing.length ?
         `<button type="button" data-act="chart-more"><small data-role="te-model-count">${html(counted)}</small></button>` :
         map.legend && count > 8 ? `<small data-role="te-model-count">${html(counted)}</small>` : '';
-      const line = undrawnLine(missing, keys, v.appearance.locale);
       return {
         top: settingsOffer && !map.legend ? historySettingsOffer(providerNotice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') :
-          line + map.html + settingsOffer + earlierMarks(keys, v.appearance.locale) + beside + (history && map.speedless && !beside ?
+          line + map.html + settingsOffer + marks + beside + (history && map.speedless && !beside ?
           `<p class="te-muted te-map-waiting" data-role="te-history-note">${html(history)}</p>` : ''),
         lower: settingsOffer && !v.modelKey && !map.wireframe ? '' : lower, labels: '', showsFailed: true,
-        overridesEffortPreview: comparison !== undefined,
+        overridesEffortPreview: unscored || comparison !== undefined,
         heading: pageHeading(c, v, map.wireframe ? words.view3D : undefined),
         header: marker => `${note ? `<small class="te-entry-note" data-role="te-entry-note">${html(note)}</small>` : ''}<span class="te-map-header"${map.speedless && unscoredCount ? ' data-no-speed' : ''}>${map.legend ? `<small>${map.legend}</small>` : ''}${counter}</span>${marker}`,
       };
