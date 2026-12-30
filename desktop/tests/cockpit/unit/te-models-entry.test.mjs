@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { capture } from '../fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount } = await import(src + 'skins/te/models-entry.js');
+const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount, projectModels, projectModelChart } = await import(src + 'skins/te/models-entry.js');
 const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/quota.js');
 const { compare } = await import(src + 'skins/te/overlays/comparison.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
@@ -564,25 +565,102 @@ test('#4062 the count distinguishes a missing score from a missing cost in both 
   }
 });
 
-test('#4062 former scores stay outside current comparisons and lose precedence to current scores', () => {
-  const from = pendingPublication();
-  const { publication } = from.data.details;
-  const score = { benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }] };
-  publication.formerScores = { old: score, CodexUsed: score };
-  for (const threeD of [false, true]) {
-    const { top, lower } = rendered('', { from, threeD, lit: 'old' });
-    assert.match(top, /<circle [^>]*r="4\.5" fill="none" stroke="currentColor" stroke-width="1\.5" stroke-dasharray="2\.4 2\.31"/);
-    assert.match(top, /Astra 6\.2 · earlier score/);
-    assert.match(lower, /Earlier benchmark, 2026-10-01; not comparable with new scores/);
-    assert.match(lower, /H · Ability 41 · Cost — · Speed —/);
-    assert.match(lower, /Cost, speed, other levels and the former recommendation were not published/);
-    assert.doesNotMatch(lower, /te-verdict|te-answer|comparison-value|★/);
-    assert.doesNotMatch(rendered('', { from, threeD, lit: 'CodexUsed' }).lower, /Earlier benchmark/);
+test('#4062 an earlier score is named and dated beside its level, and without a level when none is known', () => {
+  for (const [effort, figures] of [
+    ['high', { en: 'H · Ability 41 · Cost — · Speed —', 'zh-CN': 'H · 能力 41 · 成本 — · 速度 —' }],
+    [null, { en: 'Ability 41 · Cost — · Speed —', 'zh-CN': '能力 41 · 成本 — · 速度 —' }],
+  ]) {
+    const from = pendingPublication();
+    const score = { version: 'v1', asOf: '2026-10-01', ability: 41, effort };
+    from.data.details.publication.earlierScores = { old: score, CodexUsed: score };
+    for (const threeD of [false, true]) {
+      for (const [locale, name, dated, limits] of [
+        ['en', 'Astra 6.2 · earlier score', 'Earlier benchmark, 2026-10-01; not comparable with new scores',
+          'Cost, speed, other levels and the former recommendation were not published.'],
+        ['zh-CN', 'Astra 6.2 · 旧版分数', '旧版评测，2026-10-01，不能和新分数直接比', '未公布成本、速度、其他档位和当时的推荐档。'],
+      ]) {
+        const { top, lower } = rendered('', { from, locale, threeD, lit: 'old' });
+        assert.match(top, /<circle [^>]*r="4\.5" fill="none" stroke="currentColor" stroke-width="1\.5" stroke-dasharray="2\.4 2\.31"/);
+        assert.ok(top.includes(name), top);
+        assert.ok(lower.includes(dated), lower);
+        assert.ok(lower.includes('<p>' + figures[locale] + '</p>'), lower);
+        assert.ok(lower.includes(limits), lower);
+        assert.doesNotMatch(lower, /te-verdict|te-answer|comparison-value|★/);
+      }
+      // A current score comes first.
+      assert.doesNotMatch(rendered('', { from, threeD, lit: 'CodexUsed' }).lower, /Earlier benchmark/);
+    }
   }
-  const zh = rendered('', { from, locale: 'zh-CN', lit: 'old' });
-  assert.match(zh.top, /Astra 6\.2 · 旧版分数/);
-  assert.match(zh.lower, /旧版评测，2026-10-01，不能和新分数直接比/);
-  assert.match(zh.lower, /能力 41 · 成本 — · 速度 —/);
+});
+
+// The record claims far more than any current score, on pending and on scored models, so a reader of it would show.
+const withEarlierScores = from => {
+  from.data.details.publication.earlierScores = Object.fromEntries(['old', 'other', 'CodexUsed'].map((id, index) =>
+    [id, { version: 'v1', asOf: '2026-10-01', ability: 999, effort: index ? null : 'max' }]));
+  return from;
+};
+const withAndWithout = read => [read(pendingPublication()), read(withEarlierScores(pendingPublication()))];
+const chartKeys = ({ data, rows }) => modelKeys(data, rows, '30d', now, true, true, true, false, true);
+const drawn = from => projectModelChart(from.data, from.rows, false, '30d', now, chartKeys(from), new Set());
+
+test('#4062 an earlier score ranks nothing', () => {
+  const [without, having] = withAndWithout(from => chartKeys(from).map(key => key.model.id));
+  assert.ok(without.includes('old'));
+  assert.deepEqual(having, without);
+});
+
+test('#4062 an earlier score stars nothing', () => {
+  const [without, having] = withAndWithout(from => drawn(from).keys.map(key => ({ id: key.model.id,
+    current: key.observedEffort, recommended: key.recommendedEffort, chart: key.chartEffort, provisional: key.provisional,
+    status: key.publicationStatus, efforts: key.model.efforts })));
+  assert.deepEqual(having, without);
+  const pending = having.find(key => key.id === 'old');
+  assert.deepEqual([pending.recommended, pending.chart, pending.status, pending.efforts], [null, null, 'unscored', []]);
+});
+
+test('#4062 an earlier score chooses no default model', () => {
+  const [without, having] = withAndWithout(from => [true, false].map(entering => projectModels(from.data, {
+    rows: from.rows, range: '30d', now, all: true, currentDay: true, onModels: true, showAll: false, entering,
+    previousUnused: false, modelID: '', pickedModelID: '' }).modelID));
+  assert.ok(without.every(Boolean));
+  assert.deepEqual(having, without);
+});
+
+test('#4062 an earlier score is compared with nothing', () => {
+  const [without, having] = withAndWithout(from => {
+    const { keys, facts } = drawn(from);
+    return { current: comparisonOf(keys, 'CodexUsed', true, facts), pending: comparisonOf(keys, 'old', true, facts),
+      lower: rendered('', { from, lit: 'CodexUsed', showAll: true }).lower };
+  });
+  assert.equal(without.current.base.modelId, 'CodexUsed');
+  assert.deepEqual(having, without);
+  const { keys, facts } = drawn(withEarlierScores(pendingPublication()));
+  assert.equal(entryLower(keys, keys.find(key => key.model.id === 'old'), true, facts, 'en'), undefined);
+});
+
+test('#4062 an earlier score advises nothing', async () => {
+  globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
+  const { cautionItems } = await import(src + 'caution.js');
+  const [without, having] = withAndWithout(() => null).map((_, index) => {
+    const data = capture();
+    const tool = data.projection.rows[0], account = tool.accounts[0];
+    account.subscriptionRef = first;
+    data.subscriptions = [{ subscriptionRef: first, accounts: [{ tool: tool.id, account: structuredClone(account) }] }];
+    const later = new Date(Date.parse(account.observedAt) + 3600000).toISOString();
+    for (const window of account.windows) {
+      Object.assign(window, { current: true, remainingPercent: 3, validUntil: later, displayUntil: later, resetsAt: later });
+    }
+    const running = (model, sessionRef) => ({ model, sessionRef, subscriptionRef: first, state: 'running', effort: 'max',
+      source: 'codex', lastObservedAt: account.observedAt });
+    data.details.sessions = [running('old', 'a'), running('CodexUsed', 'b')];
+    data.details.publication = pendingPublication().data.details.publication;
+    data.details.publication.models.find(model => model.id === 'CodexUsed').efforts.push(level('max', 25, 8));
+    if (index) withEarlierScores({ data });
+    return cautionItems(data, Date.parse(account.observedAt), 25).filter(item => item.topic === 'advice');
+  });
+  // The control: the scored model is advised, the pending one is not.
+  assert.equal(without.length, 1);
+  assert.deepEqual(having, without);
 });
 
 test('#3217: with quota only, a second press on Models still draws a chart', () => {

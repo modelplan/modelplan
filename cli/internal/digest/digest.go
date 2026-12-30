@@ -72,20 +72,13 @@ type HarnessEvidence struct {
 	RequiredEndpoints map[string]string `json:"requiredEndpoints"`
 }
 
-// FormerScore is a published snapshot from a different benchmark. Its efforts
-// and recommendation belong only to that snapshot.
-type FormerScore struct {
-	BenchmarkVersion string         `json:"benchmarkVersion"`
-	AsOf             string         `json:"asOf"`
-	Efforts          []FormerEffort `json:"efforts"`
-	Recommended      string         `json:"recommended"`
-}
-
-type FormerEffort struct {
-	Effort  string  `json:"effort"`
+// EarlierScore is a model's last published score on a former benchmark version. It is not a current
+// score: nothing ranks, stars, defaults, compares or advises on it.
+type EarlierScore struct {
+	Version string  `json:"version"`
+	AsOf    string  `json:"asOf"`
 	Ability float64 `json:"ability"`
-	Cost    float64 `json:"cost"`
-	Time    float64 `json:"time"`
+	Effort  *string `json:"effort"` // native effort key; nil when the publication does not know it
 }
 
 type Model struct {
@@ -97,7 +90,7 @@ type Model struct {
 	HarnessIDs      map[string][]string `json:"harnessIds,omitempty"`
 	HarnessEvidence *HarnessEvidence    `json:"harnessEvidence"`
 	Efforts         []Effort            `json:"efforts"`
-	FormerScore     *FormerScore        `json:"-"` // client.data.formerScores keyed by model ID
+	EarlierScore    *EarlierScore       `json:"-"` // client.data.earlierScores keyed by model ID
 	// Price and Evaluation are read by price.go (client-v1.6), never by the struct decoder.
 	Price            *Price            `json:"-"`
 	PricesByProvider map[string]*Price `json:"-"`
@@ -361,7 +354,7 @@ func parseData(plain json.RawMessage) (*Digest, error) {
 	if err := json.Unmarshal(data, &d.publication); err != nil {
 		return nil, err
 	}
-	d.readFormerScores(seen)
+	d.readEarlierScores(seen)
 	d.Source = ComponentClient
 	return &d, nil
 }

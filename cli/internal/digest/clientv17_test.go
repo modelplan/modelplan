@@ -3,6 +3,7 @@ package digest
 import (
 	"encoding/json"
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -37,62 +38,111 @@ func near(t *testing.T, name string, got *float64, want float64) {
 	}
 }
 
-func TestFormerScoresStaySeparateFromCurrentEfforts(t *testing.T) {
-	old, err := v16Parse(t, v17)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if old.Model(v16Pending).FormerScore != nil || old.Publication().FormerScores != nil {
-		t.Fatal("old publication gained a score")
-	}
-	next, err := v16Parse(t, func(d map[string]any) {
+func earlierScore(effort any) map[string]any {
+	return map[string]any{"version": "example-v1", "asOf": "2026-10-15", "ability": 42, "effort": effort}
+}
+
+func parseEarlier(t *testing.T, scores any) *Digest {
+	t.Helper()
+	d, err := v16Parse(t, func(d map[string]any) {
 		v17(d)
-		score := map[string]any{
-			"benchmarkVersion": "example-v1", "asOf": "2026-10-15", "recommended": "medium",
-			"efforts": []any{
-				map[string]any{"effort": "medium", "ability": 42, "cost": 0.5, "time": 12},
-				map[string]any{"effort": "high", "ability": 48, "cost": 1, "time": 18},
-			},
+		if scores != nil {
+			d["earlierScores"] = scores
 		}
-		d["formerScores"] = map[string]any{v16Pending: score, "astra": score}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := next.Model(v16Pending)
-	s := m.FormerScore
-	if s == nil || s.BenchmarkVersion != "example-v1" || s.AsOf != "2026-10-15" || s.Recommended != "medium" ||
-		len(s.Efforts) != 2 || s.Efforts[0] != (FormerEffort{Effort: "medium", Ability: 42, Cost: 0.5, Time: 12}) {
-		t.Fatalf("former score = %+v", s)
+	return d
+}
+
+// publishedEarlier is the public feed's map, nil when the feed carries none.
+func publishedEarlier(t *testing.T, d *Digest) map[string]EarlierScore {
+	t.Helper()
+	raw := d.Publication().EarlierScores
+	if raw == nil {
+		return nil
 	}
-	if m.Rec() != nil || m.Recommended != "" || len(m.Efforts) != 0 || next.Model("astra").Recommended != old.Model("astra").Recommended {
-		t.Fatal("history changed a current recommendation")
+	var scores map[string]EarlierScore
+	if err := json.Unmarshal(raw, &scores); err != nil {
+		t.Fatal(err)
 	}
-	var published map[string]FormerScore
-	if err := json.Unmarshal(next.Publication().FormerScores, &published); err != nil || len(published) != 2 || published[v16Pending].Recommended != "medium" {
-		t.Fatalf("published scores = %v, err = %v", published, err)
+	return scores
+}
+
+func TestEarlierScoreIsReadWithAndWithoutItsEffort(t *testing.T) {
+	absent := parseEarlier(t, nil)
+	if absent.Model(v16Pending).EarlierScore != nil || absent.Publication().EarlierScores != nil || len(absent.Dropped) != 0 {
+		t.Fatalf("a publication without the key gained a score: dropped %v", absent.Dropped)
+	}
+	medium := "medium"
+	for _, effort := range []*string{&medium, nil} {
+		want := EarlierScore{Version: "example-v1", AsOf: "2026-10-15", Ability: 42, Effort: effort}
+		d := parseEarlier(t, map[string]any{v16Pending: earlierScore(effort)})
+		if s := d.Model(v16Pending).EarlierScore; s == nil || !reflect.DeepEqual(*s, want) || len(d.Dropped) != 0 {
+			t.Fatalf("earlier score = %+v, dropped %v", s, d.Dropped)
+		}
+		if got := publishedEarlier(t, d); len(got) != 1 || !reflect.DeepEqual(got[v16Pending], want) {
+			t.Fatalf("published = %+v", got)
+		}
 	}
 }
 
-func TestMalformedFormerScoresDropOnlyTheAffectedEntries(t *testing.T) {
-	d, err := v16Parse(t, func(d map[string]any) {
-		score := map[string]any{
-			"benchmarkVersion": "example-v1", "asOf": "2026-10-15", "recommended": "medium",
-			"efforts": []any{map[string]any{"effort": "medium", "ability": 42, "cost": 0.5, "time": 12}},
-		}
-		d["formerScores"] = map[string]any{
-			v16Pending: score, "unknown": score, "astra": map[string]any{"asOf": "2026-02-30"},
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
+// Ranks, stars, defaults, comparisons and advice all read the parsed digest. With the record taken out of
+// it again, it is the digest of a publication that never had one.
+func TestEarlierScoreChangesNothingElseInTheDigest(t *testing.T) {
+	score := earlierScore("medium")
+	score["ability"] = 999
+	absent := parseEarlier(t, nil)
+	d := parseEarlier(t, map[string]any{v16Pending: score, "astra": score})
+	if m := d.Model(v16Pending); m.Rec() != nil || m.Recommended != "" || m.Default || len(m.Efforts) != 0 {
+		t.Fatalf("pending model gained a current verdict: %+v", m)
 	}
-	if len(d.Dropped) != 2 || d.Model("astra").FormerScore != nil || d.Model(v16Pending).FormerScore == nil {
-		t.Fatalf("dropped = %v", d.Dropped)
+	for _, id := range []string{v16Pending, "astra"} {
+		d.Model(id).EarlierScore = nil
 	}
-	var published map[string]FormerScore
-	if err := json.Unmarshal(d.Publication().FormerScores, &published); err != nil || len(published) != 1 || published[v16Pending].Recommended != "medium" {
-		t.Fatalf("published scores = %v, err = %v", published, err)
+	d.publication.EarlierScores = nil
+	if !reflect.DeepEqual(d, absent) {
+		t.Fatal("the earlier score changed something besides itself")
+	}
+}
+
+func TestMalformedEarlierScoreIsDroppedAlone(t *testing.T) {
+	without := func(key string) map[string]any {
+		s := earlierScore("medium")
+		delete(s, key)
+		return s
+	}
+	with := func(key string, value any) map[string]any {
+		s := earlierScore("medium")
+		s[key] = value
+		return s
+	}
+	for name, bad := range map[string]any{
+		"wrong day": with("asOf", "2026-02-30"), "not a day": with("asOf", "2026-10-15T00:00:00Z"),
+		"extra field": with("cost", 1), "no version": without("version"), "no day": without("asOf"),
+		"no ability": without("ability"), "no effort key": without("effort"), "empty version": with("version", ""),
+		"null ability": with("ability", nil), "text ability": with("ability", "42"), "empty effort": with("effort", ""),
+		"number effort": with("effort", 3), "null day": with("asOf", nil), "not an object": 42, "null": nil,
+		"former shape": map[string]any{"benchmarkVersion": "example-v1", "asOf": "2026-10-15", "recommended": "medium",
+			"efforts": []any{}},
+	} {
+		d := parseEarlier(t, map[string]any{v16Pending: earlierScore(nil), "astra": earlierScore("high"), "opus": bad})
+		if !reflect.DeepEqual(d.Dropped, []string{"earlierScores[opus]"}) || d.Model("opus").EarlierScore != nil ||
+			d.Model("astra").EarlierScore == nil || d.Model(v16Pending).EarlierScore == nil {
+			t.Fatalf("%s: dropped %v", name, d.Dropped)
+		}
+		if got := publishedEarlier(t, d); len(got) != 2 || got["astra"].Ability != 42 || got[v16Pending].Ability != 42 {
+			t.Fatalf("%s: published %+v", name, got)
+		}
+	}
+	d := parseEarlier(t, map[string]any{"unknown": earlierScore("medium")})
+	if !reflect.DeepEqual(d.Dropped, []string{"earlierScores[unknown]"}) || d.Publication().EarlierScores != nil {
+		t.Fatalf("unknown model: dropped %v, published %s", d.Dropped, d.Publication().EarlierScores)
+	}
+	d = parseEarlier(t, []any{})
+	if !reflect.DeepEqual(d.Dropped, []string{"earlierScores"}) || d.Publication().EarlierScores != nil {
+		t.Fatalf("not a map: dropped %v", d.Dropped)
 	}
 }
 

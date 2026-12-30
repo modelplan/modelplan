@@ -173,7 +173,7 @@ export function projectModels(data: WireCockpitData | undefined, options: ModelO
 export type ModelsPageModel = ReturnType<typeof projectModels>;
 
 export interface DisplayModel extends ModelKey {
-  readonly earlier?: { asOf: string; effort: string; ability: number };
+  readonly earlier?: { asOf: string; effort: string | null; ability: number };
   readonly successorID?: string;
   readonly fullName: string;
   readonly shortName: string;
@@ -188,8 +188,8 @@ export interface DisplayModel extends ModelKey {
 
 // The optional public metadata belongs to the publication, never to the effort ladder.
 type Lineage = { lineageId?: string | null; lineageStatus?: string | null; defaultSelected?: boolean | null };
-type EarlierScore = { asOf: string; efforts: readonly { effort: string; ability: number }[] };
-type PublishedScores = WireCockpitPublication & { formerScores?: Record<string, EarlierScore> };
+type EarlierScore = { version: string; asOf: string; ability: number; effort: string | null };
+type PublishedScores = WireCockpitPublication & { earlierScores?: Record<string, EarlierScore> };
 
 function successor(model: ModelKey['model'] & Lineage, keys: readonly ModelKey[]) {
   if (!model.lineageId || !['older', 'retired'].includes(model.lineageStatus ?? '')) return;
@@ -212,14 +212,13 @@ export function projectModelChart(data: WireCockpitData | undefined, rows: reado
     const chartEffort = pointEffort(key) ?? null;
     const unknown = !read || key.useUnknown;
     const scored = model.efforts.some(level => level.ability != null);
-    const earlier = !scored && !key.unlisted && publication?.formerScores?.[model.id];
-    const measured = earlier && earlier.efforts?.length === 1 ? earlier.efforts[0] : undefined;
+    const earlier = !scored && !key.unlisted ? publication?.earlierScores?.[model.id] : undefined;
     return {
       ...key, fullName: model.name, shortName: key.unlisted ? model.name : shortModelName(model.name, peers),
       publicationStatus: key.unlisted ? 'unlisted' : scored ? 'scored' : 'unscored',
       successorID: scored ? undefined : successor(model, models),
-      earlier: earlier && measured && Number.isFinite(measured.ability) && measured.effort && earlier.asOf ?
-        { asOf: earlier.asOf, effort: measured.effort, ability: measured.ability } : undefined,
+      earlier: earlier && Number.isFinite(earlier.ability) && earlier.asOf ?
+        { asOf: earlier.asOf, effort: earlier.effort, ability: earlier.ability } : undefined,
       observedEffort: key.current,
       recommendedEffort: scored ? model.efforts.find(level => level.star || level.effort === model.recommended)?.effort ?? null : null,
       chartEffort, provisional: model.efforts.some(level => level.effort === chartEffort && level.provisional),
