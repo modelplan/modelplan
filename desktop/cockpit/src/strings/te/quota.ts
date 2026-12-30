@@ -182,7 +182,7 @@ export const teMomentWords = {
   en: {
     used: (window: string, reset: string) => [[window, 'used up'].filter(Boolean).join(' '), reset && 'resets ' + reset].filter(Boolean).join(', '),
     expected: (window: string, reset: string) => [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
-    peak: (hours: string) => 'Peak hours ' + hours,
+    peak: (hours: string) => hours ? 'Peak hours ' + hours : 'Peak hours',
     restore: 'resets',
     overage: 'resets within quota (pay-as-you-go now)',
     overageShort: 'resets within quota (PAYG now)',
@@ -190,7 +190,7 @@ export const teMomentWords = {
   'zh-CN': {
     used: (window: string, reset: string) => [window + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
     expected: (window: string, _reset: string) => `预计${/^\d/.test(window) ? ' ' : ''}${window}已用完`,
-    peak: (hours: string) => '高峰时段 ' + hours,
+    peak: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
     restore: '',
     overage: '',
     overageShort: '',

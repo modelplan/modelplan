@@ -199,7 +199,10 @@ export function refresh(c: TE, deliveredAt: number) {
   const start = c.page * PAGE_SIZE;
   const end = start + visible.length;
   const position = paged ? `<small class="te-row-position" data-role="te-subscription-position">${start + 1}–${end} / ${c.rows.length}</small>` : '';
-  const topHTML = `<header class="te-screen-title">${back}${nameHTML(heading, 'b')}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
+  // #4237: a title too long for its room gives up names, never the chosen time: the count first, then "All" or the name.
+  const forms = !stamp ? '' : JSON.stringify([heading, ...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), pageName + ' · ' + stamp]);
+  const titleHTML = nameHTML(heading, 'b').replace('<b ', () => forms ? `<b data-forms="${html(forms)}" ` : '<b ');
+  const topHTML = `<header class="te-screen-title">${back}${titleHTML}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}
       ${paged ? rail('te-subscription-rail', c.rows.length, start, end) : ''}`;
@@ -244,8 +247,9 @@ export function refresh(c: TE, deliveredAt: number) {
     if (focusedTop) alike(focusedTop.key)[focusedTop.index]?.focus({ preventScroll: true });
   }
   if (repaintTop) {
-    fitQuotaLines(c.top);
-    if (document.fonts.status === 'loading') void document.fonts.ready.then(() => fitQuotaLines(c.top));
+    const fit = () => { fitQuotaLines(c.top); fitMomentTitle(c); };
+    fit();
+    if (document.fonts.status === 'loading') void document.fonts.ready.then(fit);
   }
   if (!c.tapeOffset && (repaintTop || readingContextChanged)) animateReadings(c);
   const touringTape = c.root.dataset.tourStep === '4' ? c.model?.tape : undefined;
@@ -333,11 +337,25 @@ function fitQuotaLines(top: HTMLElement) {
     time.textContent = ' · ' + time.dataset.spelled;
     if (cut(name)) time.textContent = ' · ' + time.dataset.compact;
   }
+  for (const line of top.querySelectorAll<HTMLElement>('small[data-unmarked]')) {
+    line.textContent = line.dataset.whole!;
+    if (cut(line)) line.textContent = line.dataset.unmarked!;
+  }
   // Keep the date beside a failure. Shorten the reserve wording before giving up the plan name.
   for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
     status.textContent = status.title;
     if (cut(status)) status.textContent = status.dataset.compact!;
     if (status.dataset.spare && cut(status)) status.textContent = status.dataset.spare;
+  }
+}
+
+/** The first form of a chosen moment's title that fits whole; the hover title and the spoken label keep the first. */
+export function fitMomentTitle(c: TE) {
+  for (const title of c.top.querySelectorAll<HTMLElement>('.te-screen-title > [data-forms]')) {
+    for (const form of JSON.parse(title.dataset.forms!) as string[]) {
+      title.textContent = form;
+      if (title.scrollWidth <= title.clientWidth) break;
+    }
   }
 }
 
@@ -375,6 +393,8 @@ export function fitQuotaConclusion(c: TE) {
         for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
         if (cut()) previewWord.hidden = true;
       }
+      // #4237: the chosen moment's fact keeps its words whole the same way.
+      if (previewWord && detail.dataset.role === 'tape-state' && cut()) previewWord.hidden = true;
     }
   }
   const excess = heading.scrollWidth - heading.clientWidth;
