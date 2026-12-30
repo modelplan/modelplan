@@ -66,7 +66,7 @@ test("repo-checks.yml runs the Linux notices check for every input of scripts/th
     "go.work", "go.work.sum"]) {
     assert.equal(selects("repo-checks.yml", path, 1), true, path);
   }
-  for (const path of ["docs/a.md", "codex/server.mjs", "claude-code/hooks/a.sh", "scripts/check-source-policy.mjs", ".github/workflows/ci.yml",
+  for (const path of ["docs/a.md", "codex/skills/setup/SKILL.md", "claude-code/hooks/a.sh", "scripts/check-source-policy.mjs", ".github/workflows/ci.yml",
     "docs/go.work", "go.work.bak"]) {
     assert.equal(selects("repo-checks.yml", path, 1), false, path);
   }

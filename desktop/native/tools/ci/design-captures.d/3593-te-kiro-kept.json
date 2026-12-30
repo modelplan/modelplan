@@ -1,0 +1,33 @@
+{
+  "id": "3593-te-kiro-kept",
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/",
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture3593Kept",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "deck-kiro-kept-silver-en-US.png",
+    "deck-kiro-kept-silver-zh-CN.png",
+    "deck-kiro-kept-black-en-US.png",
+    "deck-kiro-kept-black-zh-CN.png",
+    "card-kiro-kept-silver-en-US.png",
+    "card-kiro-kept-silver-zh-CN.png",
+    "card-kiro-kept-black-en-US.png",
+    "card-kiro-kept-black-zh-CN.png"
+  ],
+  "verifier": null
+}

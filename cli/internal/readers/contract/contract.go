@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 // Package contract is the narrow surface a vendor package may depend on (D825 P1). A vendor declares
-// its routes and, for each, discovers presence and parses a bounded response. The host (cli/internal/quota)
+// its routes and reports the facts from a bounded response. The host (cli/internal/quota)
 // assembles vendors, admits consent, owns locks, limits, timeouts and publication, and converts a Reading
 // into its own cache types. This package imports nothing from the host and performs no I/O.
 package contract
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -15,9 +14,6 @@ import (
 	"strings"
 	"time"
 )
-
-// MaxResponseBytes bounds the response a Parse call may be given; the host cuts longer bodies first.
-const MaxResponseBytes = 1 << 20
 
 // Route is one way a vendor reads an account's quota.
 type Route struct {
@@ -44,12 +40,6 @@ type Route struct {
 type Provider interface {
 	Vendor() string
 	Routes() []Route
-}
-
-// Presence is what discovery may learn: that a route's inputs exist. It carries no content.
-type Presence struct {
-	Present bool
-	Code    string
 }
 
 // Window is one quota window as the vendor reads it. Nil pointers mean the response did not say.
@@ -122,14 +112,6 @@ type Reading struct {
 	ObservedAt time.Time
 	// Code is a fixed reason code; empty on success.
 	Code string
-}
-
-// Reader is implemented by a vendor that can discover and parse. Both calls only receive what the host
-// admitted: Discover looks for existence, Parse a body already cut to MaxResponseBytes.
-type Reader interface {
-	Provider
-	Discover(ctx context.Context, routeID string) Presence
-	Parse(routeID string, body []byte, now time.Time) Reading
 }
 
 var (

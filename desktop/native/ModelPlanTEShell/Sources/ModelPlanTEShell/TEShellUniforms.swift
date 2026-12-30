@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Packs a prototype scene (the uniform values the D26 WebGL2 layer draws with) into the Metal uniform block.
-// Every light, shadow and finish value is a scene parameter: a new prototype material block drops in as a new scene file.
+// Packs the captured geometry and generated finish into the Metal uniform block.
 
 /// One slot in `TEUniforms` (TEShellVisuals.swift in desktop/official-visuals/te-shell): the float4 index and first component a prototype uniform lands in.
 struct TEUniformSlot {
@@ -12,10 +11,10 @@ struct TEUniformSlot {
 }
 
 enum TEShellUniforms {
-  static let scalarSlots = 18
-  static let colorSlots = 16
+  static let scalarSlots = 9
+  static let colorSlots = 40
   static let partSlots = 24
-  /// Total float4 slots: 18 scalar groups, 16 colours, 4 x 24 parts.
+  /// Total float4 slots: scalar groups, RGB colours, 4 x 24 parts.
   static let slotCount = scalarSlots + colorSlots + 4 * partSlots
   static let byteCount = slotCount * 16
 
@@ -24,19 +23,22 @@ enum TEShellUniforms {
     func s(_ name: String, _ slot: Int, _ comp: Int, _ n: Int = 1) { m[name] = TEUniformSlot(slot: slot, component: comp, stride: n, count: 1) }
     s("uCanvas", 0, 0, 2); s("uDpr", 0, 2); s("uRecK", 0, 3)
     s("uOrigin", 1, 0, 2); s("uDevice", 1, 2, 2)
-    s("uPlateR", 2, 0); s("uKPF", 2, 2); s("uNight", 2, 3)
-    s("uNB", 3, 0); s("uNW", 3, 1); s("uFlat", 3, 2); s("uMxFlush", 3, 3)
-    s("uCalib", 4, 0); s("uPlateOyn", 4, 1); s("uDebugGrain", 4, 2); s("uGrain", 4, 3)
-    s("uFinish820", 5, 0, 3); s("uGrainAmt", 5, 3)
-    s("uRecLamp", 6, 0, 3); s("uRecPlate", 7, 0, 3); s("uPlateTop", 8, 0, 3)
-    s("uPlateGrain", 9, 0); s("uPlateLift", 9, 1); s("uRigK", 9, 2); s("uPlateOff", 9, 3)
-    s("uDock", 10, 0, 2); s("uChamfer", 10, 2); s("uDish", 10, 3)
-    s("uKnob", 12, 0, 4); s("uThumb", 13, 0, 4)
-    s("uCapCrown", 14, 0); s("uCapGloss", 14, 1); s("uCapRough", 14, 2); s("uRecKeyShadow", 14, 3)
-    s("uWin", 15, 0, 4)
-    s("uWinR", 16, 0); s("uDishR", 16, 1)
-    s("uMetal", 17, 0, 2)
-    m["uCol"] = TEUniformSlot(slot: scalarSlots, component: 0, stride: 3, count: colorSlots)
+    s("uPlateR", 2, 0); s("uNight", 2, 1); s("uNB", 2, 2); s("uNW", 2, 3)
+    s("uDock", 3, 0, 2); s("uMxFlush", 3, 2); s("uWinR", 3, 3)
+    s("uRecLamp", 4, 0, 3); s("uLight", 5, 0, 2)
+    s("uTrackLineOn", 5, 2)
+    s("uKnob", 6, 0, 4); s("uThumb", 7, 0, 4); s("uWin", 8, 0, 4)
+    let colors = [
+      "uCapTop", "uCapBottom", "uCapLit", "uCapShade", "uTop",
+      "uMiddle", "uBottom", "uCutLit", "uCutShade", "uRim",
+      "uLip", "uSeamLight", "uSeamDark", "uBlankSeam", "uLightTop",
+      "uLightBottom", "uLightLit", "uLightShade", "uGreyTop", "uGreyBottom",
+      "uGreyLit", "uGreyShade", "uBlackTop", "uBlackBottom", "uBlackLit",
+      "uBlackShade", "uBlankTop", "uBlankBottom", "uTrackTop", "uTrackBottom",
+      "uTrackEdge", "uRingTop", "uRingBottom", "uRingSeam", "uTick",
+      "uCapSeam", "uGlass", "uSeal", "uModelGlass", "uTrackLine",
+    ]
+    for (index, name) in colors.enumerated() { s(name, scalarSlots + index, 0, 3) }
     m["uB"] = TEUniformSlot(slot: scalarSlots + colorSlots, component: 0, stride: 4, count: partSlots)
     m["uBP"] = TEUniformSlot(slot: scalarSlots + colorSlots + partSlots, component: 0, stride: 4, count: partSlots)
     m["uW"] = TEUniformSlot(slot: scalarSlots + colorSlots + 2 * partSlots, component: 0, stride: 4, count: partSlots)
@@ -44,12 +46,7 @@ enum TEShellUniforms {
     return m
   }()
 
-  /// Uniforms the prototype sets that the recorder-studio path (uRec == 1, the only path D26 draws) never reads.
-  static let unread: Set<String> = ["uRec", "uOyn", "uLcdEdge", "uWallW", "uCapSag", "uCapPower", "uSag", "uThumbElev",
-                                     "uPlateRR", "uSheen", "uSheenAt", "uSheenDir", "uSheenW"]
-
-  /// Uniforms the shader reads that the prototype leaves at zero, so a captured scene does not name them.
-  static let unset: Set<String> = ["uCapCrown", "uDish", "uDishR", "uRecKeyShadow", "uDock"]
+  static let unset: Set<String> = ["uDock", "uTrackLineOn"]
 
   /// Packs scene uniforms (prototype name -> values) into slotCount float4s. Unknown names are an error, so a new
   /// prototype parameter can never be dropped silently.
@@ -57,7 +54,6 @@ enum TEShellUniforms {
     var out = [Float](repeating: 0, count: slotCount * 4)
     for (name, raw) in uniforms.merging(overrides, uniquingKeysWith: { _, new in new }) {
       guard let l = layout[name] else {
-        if unread.contains(name) { continue }
         throw TEShellError.unknownUniform(name)
       }
       if l.count == 1 {

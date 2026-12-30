@@ -78,6 +78,14 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+func TestCodexSessionSpeed(t *testing.T) {
+	for _, tier := range []string{"fast", "priority"} {
+		if got := speedOf(&quota.Harness{ServiceTier: tier}); got != "fast" {
+			t.Errorf("session tier %q displayed as %q", tier, got)
+		}
+	}
+}
+
 func TestEmptySnapshotHasNoNulls(t *testing.T) {
 	s := Build(Input{Now: now})
 	b, _ := json.Marshal(s)
@@ -369,6 +377,20 @@ func TestLocalUsageSnapshotRevision(t *testing.T) {
 	u.Rows = []localusage.Row{{Day: "2026-10-18", Model: "gemini-test", Messages: 2}}
 	if build(u, now).DataRevision == a.DataRevision {
 		t.Fatal("new Gemini usage did not change revision")
+	}
+}
+
+func TestSnapshotRevisionIgnoresPaceDays(t *testing.T) {
+	pace := history.PaceView{OK: true, Recording: true, Now: now}
+	in := Input{Pace: &pace, Now: now, Recording: true}
+	before := Build(in).DataRevision
+	pace.Ledger.Days = []history.PaceDay{{Source: "claude-code", Day: now.Local().Format(time.DateOnly), LastUsed: 20}}
+	if got := Build(in).DataRevision; got != before || len(pace.Ledger.Days) != 1 {
+		t.Fatalf("daily entry changed the revision or was removed: %s -> %s", before, got)
+	}
+	pace.Ledger.Cycles = []history.PaceCycle{{Source: "claude-code", LastUsed: 20}}
+	if Build(in).DataRevision == before {
+		t.Fatal("a new cycle must change the revision")
 	}
 }
 

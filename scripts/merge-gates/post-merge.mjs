@@ -144,6 +144,9 @@ export function renderBody(rows, repo) {
     "| --- | --- | --- | --- | --- |",
     ...table,
     "",
+    "## Done when",
+    "Every reported macOS leg is green on main again.",
+    "",
     `<!-- post-merge-red-state ${JSON.stringify(rows).replaceAll("-->", "--\\u003e")} -->`,
   ].join("\n");
 }

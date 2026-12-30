@@ -44,6 +44,7 @@ func requestSet(scope string, r *http.Request) (requestPin, bool) {
 		switch path {
 		case "/api/oauth/profile":
 		case "/api/oauth/usage":
+			query = "cedar_ember=1"
 			p.stage = 1
 		default:
 			valid = false

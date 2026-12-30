@@ -891,16 +891,19 @@ test('Usage ellipsizes a long model name within the signed grid and exposes its 
   const rows = page.locator('[data-role=te-usage-rows]');
   const rowHeader = rows.getByRole('rowheader', { name: fullName });
   const label = rowHeader.getByTitle(fullName, { exact: true });
-  await expect(rowHeader).toHaveAccessibleName(fullName);
+  await expect(rowHeader).toHaveAccessibleName(fullName + ' · Models');
   await expect(label).toHaveText(fullName);
   await expect(label).toHaveCSS('text-overflow', 'ellipsis');
   const widths = await label.evaluate(node => ({
     column: node.closest('.te-usage-row').firstElementChild.offsetWidth,
+    // The name shares the 112 points with the mark that shows where the row leads.
+    lead: node.closest('.te-lead-name').offsetWidth,
     available: node.clientWidth,
     text: node.scrollWidth,
   }));
   expect(widths.column).toBe(120);
-  expect(widths.available).toBe(112);
+  expect(widths.lead).toBe(112);
+  expect(widths.available).toBeGreaterThanOrEqual(104);
   expect(widths.text).toBeGreaterThan(widths.available);
 });
 

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -12,11 +13,17 @@ import (
 type announcement struct {
 	at       time.Time
 	dateOnly bool
+	through  time.Time
+	arrival  rows.ResetArrival
 }
 
 // announcements are those of this subscription within the strip's range, the earliest first. A confirmation that names an
 // announcement replaces it, and a banked reset is no reset of a lane.
 func (b *builder) announcements(m member) []announcement {
+	return b.scheduled(m, false)
+}
+
+func (b *builder) scheduled(m member, deadlines bool) []announcement {
 	out := []announcement{}
 	if !m.hasQuota() {
 		return out
@@ -28,8 +35,26 @@ func (b *builder) announcements(m member) []announcement {
 			continue
 		}
 		b.wake(e.ExpiresAt)
-		next := announcement{at: b.moment(*e.Schedule), dateOnly: e.Schedule.Precision == "date"}
-		if b.inRange(&next.at) {
+		next := announcement{at: e.Schedule.Moment(b.in.Zone), dateOnly: e.Schedule.Precision == "date"}
+		if next.dateOnly {
+			next.at = b.announcedDay(*e.Schedule, next.at)
+			if next.at.IsZero() {
+				continue
+			}
+		}
+		if m.account.SubscriptionRef != nil {
+			for _, answer := range e.Arrivals {
+				if answer.SubscriptionRef == *m.account.SubscriptionRef {
+					next.arrival = answer
+					break
+				}
+			}
+		}
+		if !next.dateOnly && e.Provider == "openai" && e.Kind == "direct_reset" {
+			next.through = e.Schedule.Through
+		}
+		today := next.dateOnly && !next.at.After(b.in.Now)
+		if deadlines || today || b.inRange(&next.at) {
 			out = append(out, next)
 		}
 	}
@@ -37,22 +62,28 @@ func (b *builder) announcements(m member) []announcement {
 	return out
 }
 
-// moment places a schedule as the Deck does: a date at the start of that day, an exact deadline to the minute, else the
-// middle of the window on the day's half-hour grid.
-func (b *builder) moment(s rows.ResetSchedule) time.Time {
-	at := s.From
-	if s.Precision != "date" && !s.Through.IsZero() {
-		at = at.Add(s.Through.Sub(s.From) / 2)
-	}
+func (b *builder) localMidnight(at time.Time) time.Time {
 	y, m, d := at.In(b.in.Zone).Date()
-	start := time.Date(y, m, d, 0, 0, 0, 0, b.in.Zone)
-	switch {
-	case s.Precision == "date":
-		return start
-	case s.Precision == "deadline" && s.Through.Equal(s.From):
-		return s.From
+	return time.Date(y, m, d, 0, 0, 0, 0, b.in.Zone)
+}
+
+// announcedDay keeps the midpoint's local day visible until the window ends.
+// A legacy single marker covers that whole day.
+func (b *builder) announcedDay(s rows.ResetSchedule, day time.Time) time.Time {
+	end := s.Through
+	if end.IsZero() || end.Equal(s.From) {
+		end = day.AddDate(0, 0, 1)
 	}
-	return start.Add(at.Sub(start).Truncate(30 * time.Minute))
+	if !end.After(b.in.Now) {
+		return time.Time{}
+	}
+	b.wake(end)
+	if day.After(b.in.Now) {
+		return day
+	}
+	today := b.localMidnight(b.in.Now)
+	b.wake(today.AddDate(0, 0, 1))
+	return today
 }
 
 // nextAnnouncement is the earliest one of a subscription with a current reading, and whose it is.
@@ -61,11 +92,44 @@ func (b *builder) nextAnnouncement(list []member) (whose *member, next announcem
 		if !list[i].current() {
 			continue
 		}
-		if found := b.announcements(list[i]); len(found) > 0 && (whose == nil || found[0].at.Before(next.at)) {
-			whose, next = &list[i], found[0]
+		for _, a := range b.announcements(list[i]) {
+			if a.arrival.State != deadline.Arrived && (whose == nil || a.at.Before(next.at)) {
+				whose, next = &list[i], a
+			}
 		}
 	}
 	return whose, next
+}
+
+// A lane marks the middle of a range. The conclusion uses its deadline,
+// including when the midpoint is already past.
+func (b *builder) tightDeadline(m *member) time.Time {
+	if !m.current() {
+		return time.Time{}
+	}
+	w := m.window
+	if m.blocker != nil {
+		w = m.blocker
+	} else if m.risk() {
+		w = m.forecast
+	}
+	if w == nil || w.DurationSeconds == nil || *w.DurationSeconds <= 5*3600 ||
+		(m.blocker == nil && (w.Forecast == nil || w.Forecast.Pace != "tight")) {
+		return time.Time{}
+	}
+	var earliest time.Time
+	for _, a := range b.scheduled(*m, true) {
+		if a.through.IsZero() {
+			continue
+		}
+		b.wake(a.through.Add(-deadline.Lead))
+		if deadline.Upcoming(b.in.Now, a.through, w.ResetsAt, a.arrival.State) &&
+			(earliest.IsZero() || a.through.Before(earliest)) {
+			earliest = a.through
+		}
+	}
+	b.wake(earliest)
+	return earliest
 }
 
 // announcedTime is the time of an announcement; of a date only the day.
@@ -81,21 +145,23 @@ func (b *builder) announcedTime(a announcement) rows.Text {
 }
 
 // confirmedReset selects the newest confirmed extra reset for a visible plan.
-func (b *builder) confirmedReset(list []member) rows.Text {
+func (b *builder) confirmedReset(list []member) (*member, rows.Text) {
 	var latest time.Time
+	var subject *member
 	for _, e := range b.in.ResetEvents {
 		if e.Status != "confirmed" || e.Kind == "reset_credit" || e.ConfirmedAt == nil || e.ConfirmedAt.After(b.in.Now) || !e.ExpiresAt.After(b.in.Now) || !e.ConfirmedAt.After(latest) {
 			continue
 		}
-		if slices.ContainsFunc(list, func(m member) bool {
+		if i := slices.IndexFunc(list, func(m member) bool {
 			return m.hasQuota() && m.row.ID == e.RowID && (len(e.PlanIDs) == 0 || slices.Contains(e.PlanIDs, m.account.Plan.ID))
-		}) {
+		}); i >= 0 {
+			subject = &list[i]
 			latest = *e.ConfirmedAt
 			b.wake(e.ExpiresAt)
 		}
 	}
-	if latest.IsZero() {
-		return rows.Text{}
+	if subject == nil {
+		return nil, rows.Text{}
 	}
-	return wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(latest, false))
+	return subject, wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(latest, false))
 }

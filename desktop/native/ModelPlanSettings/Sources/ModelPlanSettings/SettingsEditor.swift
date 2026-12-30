@@ -4,7 +4,9 @@ import ModelPlanDock
 
 public enum TESurfaceEdit: Sendable {
     case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), runLamp(TERunLamp), tourSeen(Bool)
+    case models3DSeen
     case dismissSubscription(String, Bool)
+    case removedSubscription(String, Bool)
 
     static let keys: Set<SettingKey> = [.teAppearance, .teContrast, .teKeySounds, .teHaptics, .teSelfTest, .teRunLamp]
 
@@ -29,10 +31,15 @@ public enum TESurfaceEdit: Sendable {
         case .selfTest(let value): preferences.te.selfTest = value
         case .runLamp(let value): preferences.te.runLamp = value
         case .tourSeen(let value): preferences.te.tourSeen = value
+        case .models3DSeen: preferences.te.models3DSeen = true
         case .dismissSubscription(let key, let dismiss):
             var dismissed = Set(preferences.te.dismissedSubscriptions ?? [])
             if dismiss { dismissed.insert(key) } else { dismissed.remove(key) }
             preferences.te.dismissedSubscriptions = dismissed.isEmpty ? nil : dismissed.sorted()
+        case .removedSubscription(let tool, let removed):
+            var tools = Set(preferences.te.removedSubscriptions ?? [])
+            if removed { tools.insert(tool) } else { tools.remove(tool) }
+            preferences.te.removedSubscriptions = tools.isEmpty ? nil : tools.sorted()
         }
     }
 }
@@ -377,11 +384,13 @@ extension SettingsEditor {
     }
     /// User actions without a preferences mutation. Host requests are never commit receipts.
     public func request(_ action: SettingsB22Action) throws {
-        guard !isSaving else { throw SettingsEditorError.editInProgress }
         guard let snapshot else { throw SettingsEditorError.notLoaded }
+        // #2976: opening the first-run page writes nothing, so an open save (the page's own "shown" record too) does
+        // not refuse it. The flow behind it copes with a save in progress, as for the menu bar icon.
         if case .previewFirstRun = action, context.capabilities.firstRunPreviewAvailable, let presentation = firstRunPresentation {
             presentation.action(); return
         }
+        guard !isSaving else { throw SettingsEditorError.editInProgress }
         guard let onHostRequest else { throw SettingsEditorError.actionUnavailable }
         let intent: SettingsHostIntent
         switch action {
@@ -405,18 +414,15 @@ extension SettingsEditor {
         }
         onHostRequest(.init(revision: snapshot.revision, intent: intent))
     }
-    @discardableResult public func completeFirstRun(options: OnboardingOptions, action: FirstRunAction,
-        host: FirstRunHost, expectedRevision: UInt64) async throws -> FirstRunCommit {
-        if action == .seeWhatsHere, !context.capabilities.helpMapAvailable { throw SettingsEditorError.actionUnavailable }
-        var capabilities = context.capabilities
-        capabilities.login = currentLogin()
-        let result = try await persist(expectedRevision: expectedRevision, operation: { [store] revision in
-            try await store.completeFirstRun(options: options, action: action, host: host,
-                                             capabilities: capabilities, expectedRevision: revision)
-        }, snapshot: { $0.snapshot })
-        onHostRequest?(.init(revision: result.snapshot.revision,
-            intent: .firstRunCompleted(effects: result.effects, loginRequest: result.login.request)))
-        return result
+    /// The first-run page is on screen. Saved at once, so a second launch does not bring it back.
+    @discardableResult public func recordFirstRunShown() async throws -> SettingsSnapshot {
+        guard let snapshot else { throw SettingsEditorError.notLoaded }
+        let login = currentLogin()
+        let saved = try await persist(expectedRevision: snapshot.revision, operation: { [store] revision in
+            try await store.recordFirstRunShown(login: login, expectedRevision: revision)
+        }, snapshot: { $0 })
+        onHostRequest?(.init(revision: saved.revision, intent: .firstRunShown))
+        return saved
     }
     private func transact(subscriptionID: String?, quotaPreviewID: String? = nil, kind: SettingsCommittedEdit.Kind = .preferences,
                           editsUnavailableZCodeVisibility: Bool = false,

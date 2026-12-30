@@ -4,26 +4,26 @@ import CryptoKit
 
 @_spi(SettingsAcceptance) public enum SettingsScenarioEvidence:String,Codable,Sendable {case offscreen,humanInput}
 @_spi(SettingsAcceptance) public enum SettingsScenarioGate:String,Codable,Sendable {
-    case paneMembership,searchFilter,localPopupCommit,aliasCancelNoCommit,firstRunReady
-    case hostCommandComma,nativePopupEscape,imeCancelNoCommit,firstRunKeyboardOrder,voiceOver
+    case paneMembership,searchFilter,localPopupCommit,aliasCancelNoCommit
+    case hostCommandComma,nativePopupEscape,imeCancelNoCommit,voiceOver
 }
 @_spi(SettingsAcceptance) public enum SettingsScenarioID:String,Codable,CaseIterable,Sendable {
     case panes="settings.panes",search="settings.search",popups="settings.popups",aliasCancel="settings.alias-cancel"
-    case firstRun="first-run.structure",commandComma="settings.command-comma.human",popupEscape="settings.popup-escape.human"
-    case imeCancel="settings.ime-cancel.human",firstRunFocus="first-run.focus.human",voiceOver="settings.voiceover.human"
+    case commandComma="settings.command-comma.human",popupEscape="settings.popup-escape.human"
+    case imeCancel="settings.ime-cancel.human",voiceOver="settings.voiceover.human"
     public var evidence:SettingsScenarioEvidence {
-        switch self{case .panes,.search,.popups,.aliasCancel,.firstRun:return .offscreen;default:return .humanInput}
+        switch self{case .panes,.search,.popups,.aliasCancel:return .offscreen;default:return .humanInput}
     }
     public var gate:SettingsScenarioGate {
         switch self{
         case .panes:return .paneMembership;case .search:return .searchFilter;case .popups:return .localPopupCommit
-        case .aliasCancel:return .aliasCancelNoCommit;case .firstRun:return .firstRunReady;case .commandComma:return .hostCommandComma
-        case .popupEscape:return .nativePopupEscape;case .imeCancel:return .imeCancelNoCommit;case .firstRunFocus:return .firstRunKeyboardOrder;case .voiceOver:return .voiceOver
+        case .aliasCancel:return .aliasCancelNoCommit;case .commandComma:return .hostCommandComma
+        case .popupEscape:return .nativePopupEscape;case .imeCancel:return .imeCancelNoCommit;case .voiceOver:return .voiceOver
         }
     }
 }
 @_spi(SettingsAcceptance) public enum SettingsScenarioAction:String,Codable,Sendable {
-    case visitPane,search,choosePopup,beginAliasDraft,cancelAliasDraft,prepareFirstRun,checkpoint,awaitHuman
+    case visitPane,search,choosePopup,beginAliasDraft,cancelAliasDraft,checkpoint,awaitHuman
 }
 @_spi(SettingsAcceptance) public enum SettingsScenarioInputError:Error,Equatable {case invalidCatalog,invalidFixture,invalidScene,invalidStep,missingBinding}
 
@@ -127,7 +127,6 @@ import CryptoKit
         case .search:allowed=[.visitPane,.search,.checkpoint]
         case .popups:allowed=[.visitPane,.choosePopup,.checkpoint]
         case .aliasCancel:allowed=[.visitPane,.beginAliasDraft,.cancelAliasDraft,.checkpoint]
-        case .firstRun:allowed=[.prepareFirstRun,.checkpoint]
         default:allowed=[.awaitHuman,.checkpoint]
         }
         guard scene.steps.allSatisfy({allowed.contains($0.action)}) else{throw SettingsScenarioInputError.invalidScene}
@@ -141,7 +140,6 @@ import CryptoKit
             guard scene.steps.filter({$0.action == .beginAliasDraft}).count==1,scene.steps.filter({$0.action == .cancelAliasDraft}).count==1,
                   scene.steps.firstIndex(where:{$0.action == .beginAliasDraft})! < scene.steps.firstIndex(where:{$0.action == .cancelAliasDraft})! else{throw SettingsScenarioInputError.invalidScene}
         }
-        if scene.id == .firstRun{guard scene.steps.first?.action == .prepareFirstRun,scene.steps.filter({$0.action == .prepareFirstRun}).count==1 else{throw SettingsScenarioInputError.invalidScene}}
         var pane="general"
         for step in scene.steps{
             if step.action == .visitPane{pane=step.pane!}
@@ -165,7 +163,7 @@ import CryptoKit
         case .awaitHuman:
             guard evidence == .humanInput,let instruction=step.instruction,!instruction.isEmpty,instruction.utf8.count<=1024,
                   step.pane==nil,step.key==nil,step.value==nil,step.checkpoint==nil else{throw SettingsScenarioInputError.invalidStep}
-        case .cancelAliasDraft,.prepareFirstRun:
+        case .cancelAliasDraft:
             guard step.pane==nil,step.key==nil,step.value==nil,step.checkpoint==nil,step.instruction==nil else{throw SettingsScenarioInputError.invalidStep}
         }
     }

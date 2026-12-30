@@ -46,6 +46,7 @@
         "CLIConsentPortTests",
         "CancellationPresentationTests",
         "CanonicalConnectionBackendTests",
+        "CauseWordsTests",
         "CockpitConsoleRecoveryTests",
         "CockpitInstrumentCompositionTests",
         "CommunityContextHelpTests",
@@ -98,7 +99,6 @@
         "NormalEntrySettingsJourneyTests",
         "ObservedPlacementAdapterTests",
         "OfficialDockEntryJourneyTests",
-        "OfficialMaterialPerformanceTests",
         "PluginInstallFlowTests",
         "ProductionConsentIdentityTests",
         "ProductionSettingsFactoryTests",
@@ -184,6 +184,11 @@
         "CommunityCockpitEntryTests/testNormalFactoryTrayPressDoesNotCloseButOutsidePressDoes": {
           "leg": "gui",
           "reason": "requires the GitHub Actions graphical session and a visible frame above 700 by 706 points for the native shell fixture"
+        },
+        "FirstRunWindowTests/testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine": {
+          "leg": "gui",
+          "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass",
+          "ownMacSkipsToo": true
         },
         "NativeShellBatchTests/testAControlClickOnTheWidgetIsAContextPressNotACarry": {
           "leg": "gui",
@@ -338,6 +343,11 @@
         "NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales": {
           "leg": "gui",
           "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass",
+          "ownMacSkipsToo": true
+        },
+        "NativeDeckMountTests/testColdOpenDrawsSavedDeckFinishOnFirstFrame": {
+          "leg": "gui",
+          "reason": "needs the canonical official cockpit build; cockpit-spi-tests builds it and requires this test to pass",
           "ownMacSkipsToo": true
         },
         "NativeDeckMountTests/testMountedOfficialPage": {

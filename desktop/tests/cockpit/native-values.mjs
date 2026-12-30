@@ -31,8 +31,8 @@ return lamps;`;
 
 /** SHA-256 of the native test fixtures that deck-click-list.spec.mjs runs. */
 export const deckClickFixtureHashes = {
-  'deck-click-list.json': '37e6249f853966522684c3e2bb582df344b25f01fd9ab9df70e1127563ea4dc0',
-  'deck-lcd-probe.js': '3b87f8424fa43dddc40ee09d1aca348153422e05666008ce254cca9f62b83aeb',
+  'deck-click-list.json': '23254cf4da9330c75424c429af8d510fcd8014ad9cb4d18e2acc207d76f4d382',
+  'deck-lcd-probe.js': '5d4e09c10c0a6a22e863faaa3d9b6f9487764bafb10eca587b2f3702b982f157',
 };
 
 /** SHA-256 of verification/walkthrough/seed-acceptance.json, which acceptance-fixture.mjs reads for the browser specs. */
@@ -56,8 +56,15 @@ switch (state) {
 /** RetryNotice's `short` answers, English and Chinese, in the order of the source; `{at}` stands for the time, HH:mm. */
 export const retryAnswers = [
   ['No reply; try again', '没回应，请重试'],
+  ['Sends once started', '启动后发送'],
+  ['Sends after readings', '读数到了发送'],
+  ['Sends after check', '确认权限后发送'],
+  ['Not running; will send', '没运行，恢复后发送'],
+  ['Sends after check', '确认权限后发送'],
+  ['Sends after readings', '读数到了发送'],
   ['Retries on its own', '稍后自动重试'],
   ['Retries at {at}', '{at} 自动重试'],
+  ['Reading…', '正在读取…'],
   ['Hidden', '已隐藏'],
   ['Offline', '离线'],
   ['Not read', '没有读取'],

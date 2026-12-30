@@ -58,7 +58,7 @@ const copied = [
   "scripts/pin-cli.mjs", "scripts/plugin-versions.mjs", "scripts/release-asset.mjs",
   "claude-code/cli-pin.json", "codex/cli-pin.json", "skills/model-plan/cli-pin.json",
   "claude-code/skills/model-plan/cli-pin.json", "codex/skills/model-plan/cli-pin.json",
-  "claude-code/.claude-plugin/plugin.json", "codex/.codex-plugin/plugin.json", "codex/package.json", "codex/package-lock.json",
+  "claude-code/.claude-plugin/plugin.json", "codex/.codex-plugin/plugin.json",
   `${native}/consent-cli-pin.json`, `${native}/tools/generate-consent-cli-identity.py`, consentTest,
   `${native}/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityConsentCLIIdentity.generated.swift`,
   `${native}/verification/u5-real-input-scenario.json`,

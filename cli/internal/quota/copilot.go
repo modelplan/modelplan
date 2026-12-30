@@ -41,9 +41,9 @@ func (copilotAdapter) Routes() []contract.Route {
 
 func (copilotAdapter) DiagnosticRoute() string { return "stdio" }
 
-func (copilotAdapter) Read() *nativeReader {
-	return &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
-}
+var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+
+func (copilotAdapter) Read() *nativeReader { return copilotReader }
 
 func (copilotAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
 	return parseCopilot(raw, now)
@@ -341,23 +341,25 @@ func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
 			if p := finite(q.Remaining, 0, 100); p != nil {
 				used := 100 - *p
 				w.UsedPercent = &used
-			} else if w.Requests.Used != nil {
-				used := float64(*q.Used) / float64(*q.Limit) * 100
-				w.UsedPercent = &used
 			}
-			// A seat above its allowance (350/300) is 100% plus an honest overrun, never 117%.
-			if w.UsedPercent != nil && *w.UsedPercent > 100 {
-				hundred := 100.0
-				w.UsedPercent = &hundred
+			if w.Requests.Used != nil {
+				// An exhausted counter wins. Otherwise keep the reported share alone
+				// when the two readings disagree at display precision.
+				counted := min(100, float64(*q.Used)/float64(*q.Limit)*100)
+				if *q.Used >= *q.Limit || w.UsedPercent == nil {
+					w.UsedPercent = &counted
+				} else if *round1(100 - counted) != *round1(100 - *w.UsedPercent) {
+					w.Requests = nil
+				}
 			}
 			var over float64
-			if w.Requests.Used != nil && *w.Requests.Used > *q.Limit {
-				over = float64(*w.Requests.Used - *q.Limit)
+			if q.Used != nil && *q.Used > *q.Limit {
+				over = float64(*q.Used - *q.Limit)
 			}
 			if o := finite(q.Overage, 0, math.MaxFloat64); o != nil && *o > over {
 				over = *o
 			}
-			if over > 0 {
+			if over > 0 && w.Requests != nil {
 				w.Requests.Over = &over
 			}
 			w.OverageAllowed = q.OverageAllowed
