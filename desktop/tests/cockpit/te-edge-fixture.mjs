@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { withQuotaDisplay } from './quota-display-fixture.mjs';
@@ -201,6 +202,9 @@ function outsideTier(clock, tier) {
 }
 
 export function teEdgeFixture(scenario, clock = edgeClock) {
+  const captureDate = scenario.startsWith('capture-date-reset-');
+  const confirmed = scenario === 'capture-date-reset-confirmed-today';
+  if (captureDate) scenario = 'date-reset-today-quiet';
   if (scenario === 'models-extreme' || scenario === 'models-none') return outsideTier(clock, scenario.slice(7));
   if (scenario === 'after-remove') return afterRemove(clock);
   const data = mutators.rich(scenes['edge-base']().data);
@@ -233,7 +237,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     const quiet = scenario === 'date-reset-today-quiet';
     const start = scenario === 'date-reset-tomorrow' ? 6 * 60 : -18 * 60;
     const reset = {
-      ...resetEvent('announced', at(start)), publishedAt: at(-5), expiresAt: at(3 * 1440),
+      ...resetEvent(confirmed ? 'confirmed' : 'announced', at(start)), publishedAt: at(-5), expiresAt: at(3 * 1440),
       schedule: { precision: 'date', from: at(start), through: at(start + 1440) },
     };
     const plans = [sub('codex', { observed: at(-2), windows: [win('week', { left: 40, reset: at(3 * 1440) })] })];
@@ -655,7 +659,25 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     }
   } else throw new Error(`Unknown TE edge fixture: ${scenario}`);
   data.history.usage.recent7d = data.history.usage.recent30d = today;
-  return withQuotaDisplay(data);
+  const display = withQuotaDisplay(data);
+  if (captureDate) {
+    // Reuse the engine's candidate and move its local midnight to the capture clock.
+    const scenes = JSON.parse(readFileSync(new URL('../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+    const source = scenes.scenes.find(item => item.name === 'glance_date_reset_today');
+    const candidates = source.projection.rows[0].accounts[0].quotaDisplay[0].events;
+    const midnight = new Date(now);
+    midnight.setHours(0, 0, 0, 0);
+    const shift = now - Date.parse(scenes.now);
+    const account = display.projection.rows[0].accounts[0];
+    // The Glance scene and the Deck fixture use different IDs and reset times for the weekly window.
+    const week = account.windows.find(window => window.role === 'weekly');
+    account.quotaDisplay[0].events = candidates.filter(event => !confirmed || event.kind !== 'announced').map(event => ({
+      ...event,
+      ...(event.kind === 'reset' ? { windowId: week.id, at: week.resetsAt } : { at: midnight.toISOString() }),
+      expiresAt: new Date(Date.parse(event.expiresAt) + shift).toISOString(),
+    }));
+  }
+  return display;
 }
 
 // #4136: the Quota capture sends this function to WKWebView. Playwright runs it directly.
