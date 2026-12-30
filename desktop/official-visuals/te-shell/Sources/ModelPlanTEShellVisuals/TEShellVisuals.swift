@@ -162,6 +162,17 @@ public enum TEShellVisuals {
     "widget.outerShade",
     "widget.lipNear",
     "widget.lipFar",
+    "morph.ringTop",
+    "morph.low",
+    "morph.capRise",
+    "morph.capButton",
+    "morph.opacity",
+    "morph.blur",
+    "morph.shade",
+    "morph.shadeLow",
+    "morph.floorDim",
+    "morph.capDim",
+    "morph.wallDim",
   ]
 
   /// Metal Shading Language source; compiled at run time with fast math off.
@@ -232,6 +243,8 @@ struct TEUniforms {
   float4 BP[24];   // uBP: corner, height, material, stroke
   float4 W[24];    // uW: openings
   float4 WP[24];   // uWP: corner, depth, material, glass inset
+  float4 turn;     // x: 0 knob, .5 lowest, 1 launch button. y: print, z: button face, w: Reduce Motion veil of bare plate
+  float4 arcs;     // lamp levels: top, right, left
 };
 
 struct Ctx { constant TEUniforms* u; constant float* k; float2 glFrag; };
@@ -260,6 +273,11 @@ struct Ctx { constant TEUniforms* u; constant float* k; float2 glFrag; };
 #define uBP (C.u->BP)
 #define uW (C.u->W)
 #define uWP (C.u->WP)
+#define uMorph (C.u->turn.x)
+#define uPrint (C.u->turn.y)
+#define uButton (C.u->turn.z)
+#define uVeil (C.u->turn.w)
+#define uArcs (C.u->arcs.xyz)
 
 // GLSL semantics that MSL spells differently.
 static inline float gmod(float x, float y) { return x - y * floor(x / y); }
@@ -395,6 +413,13 @@ static float keyShade(thread Ctx& C, float2 q, float2 h, float r, float stroke) 
   float2 offset = float2(P[78], P[79]);
   return P[131] * castShade(C, q, h, r, offset, P[80], 1. - stroke);
 }
+// At uMorph 0 every factor is 1: the present knob.
+static float ringUp(thread Ctx& C) {
+  return saturate(1. - uMorph * 2.);
+}
+static float capUp(thread Ctx& C) {
+  return uButton > 0. ? P[140] * saturate(uMorph * 2. - 1.) : ringUp(C);
+}
 static float partShade(thread Ctx& C, float2 p) {
   float transmission = 1.;
   for (int j = 0; j < uNB; j++) {
@@ -407,7 +432,7 @@ static float partShade(thread Ctx& C, float2 p) {
     float r = min(v.x, min(h.x, h.y)) + lip;
     if (ring) {
       float2 offset = float2(P[81], P[82]);
-      transmission *= 1. - P[13] * castShade(C, q, h + lip, r, offset, P[83], 1. - P[84] * uKnob.w);
+      transmission *= 1. - ringUp(C) * (1. - uVeil) * P[13] * castShade(C, q, h + lip, r, offset, P[83], ringUp(C) * (1. - P[84] * uKnob.w));
     } else transmission *= 1. - keyShade(C, q, h + lip, r, recTravel(C, v));
   }
   return transmission;
@@ -433,6 +458,8 @@ static float3 knobRing(thread Ctx& C, float2 q, float rho, float2 rad, float gra
   float3 c = mix3(RGB(uRingTop), RGB(uRingBottom), saturate(.5 + q.y / 67.4)) + grain / 255.;
   float bevel = saturate((P[97] - depth) * 2.);
   c = mix3(c, f > 0. ? RGB(uCutLit) : RGB(uCutShade), bevel * (f > 0. ? f * P[119] * P[98] : -f * P[99]));
+  // Under the veil the ticks fade with the whole face.
+  float print = uVeil > 0. ? 1. : uPrint;
   if (rho > min(P[16], P[18]) - 1. / uDpr) {
     float pitch = 12. * 0.017453292519943295;
     float a = atan2(q.x, -q.y), n = floor(a / pitch + .5);
@@ -443,22 +470,269 @@ static float3 knobRing(thread Ctx& C, float2 q, float rho, float2 rad, float gra
     float groove = cover89(C, halfW - abs(across));
     float facing = facing89(C, float2(-rad.y, rad.x)), e = (facing > 0. ? -across : across) - halfW;
     float wall = cover89(C, P[95] - e) - cover89(C, -e);
-    c = mix3(c, RGB(uTick), groove * span * (major ? 1. : P[94]));
-    c = mix3(c, RGB(uCutLit), P[96] * abs(facing) * wall * span);
+    c = mix3(c, RGB(uTick), groove * span * (major ? 1. : P[94]) * print);
+    c = mix3(c, RGB(uCutLit), P[96] * abs(facing) * wall * span * print);
   }
   float height = 1. - P[91] * uKnob.w;
   float2 cast = float2(P[85], P[86]), contact = float2(P[88], P[89]);
-  c *= 1. - P[14] * castShade(C, q, float2(23.25), 23.25, cast, P[87], height);
-  c *= 1. - P[15] * castShade(C, q, float2(23.25), 23.25, contact, P[90], height);
+  if (uMorph == 0.) c *= 1. - P[14] * castShade(C, q, float2(23.25), 23.25, cast, P[87], height);
+  if (uMorph == 0.) c *= 1. - P[15] * castShade(C, q, float2(23.25), 23.25, contact, P[90], height);
   return mix3(RGB(uRingSeam), c, cover89(C, depth));
 }
 static float3 knobCap(thread Ctx& C, float2 q, float rho, float2 rad, float grain) {
   float depth = 22.65 - rho, f = facing89(C, rad);
   float3 c = mix3(RGB(uCapTop), RGB(uCapBottom), saturate(.5 + q.y / 45.3)) + grain * P[101] / 255.;
   float turn = exp(-max(0., depth) / P[102]);
-  c = mix3(c, f > 0. ? RGB(uCapLit) : RGB(uCapShade), turn * (f > 0. ? f * P[103] : -f * P[104]));
+  c = mix3(c, f > 0. ? RGB(uCapLit) : RGB(uCapShade), turn * (f > 0. ? f * P[103] * saturate(1. - 2. * uMorph) : -f * P[104]));
   return mix3(RGB(uCapSeam), c, cover89(C, depth)) * (1. - P[37] * uKnob.w);
 }
+
+static float4 ramp_lip(float t) {
+  float4 c = float4(1., 0.815686, 0.686275, 1.);
+  c = mix(c, float4(1., 0.529412, 0.403922, 1.), saturate((t - 0.) / 0.085));
+  c = mix(c, float4(0.92549, 0.423529, 0.329412, 1.), saturate((t - 0.085) / 0.355));
+  c = mix(c, float4(0.811765, 0.305882, 0.211765, 1.), saturate((t - 0.44) / 0.27));
+  c = mix(c, float4(0.635294, 0.203922, 0.137255, 1.), saturate((t - 0.71) / 0.29));
+  return c;
+}
+static float4 ramp_outer(float t) {
+  float4 c = float4(0.501961, 0.137255, 0.086275, 0.);
+  c = mix(c, float4(0.501961, 0.137255, 0.086275, 0.04), saturate((t - 0.923913) / 0.047391));
+  c = mix(c, float4(0.490196, 0.117647, 0.078431, 0.23), saturate((t - 0.971304) / 0.018261));
+  c = mix(c, float4(0.321569, 0.098039, 0.07451, 0.52), saturate((t - 0.989565) / 0.010435));
+  return c;
+}
+static float4 ramp_shine(float t) {
+  float4 c = float4(1., 0.898039, 0.776471, 0.);
+  c = mix(c, float4(1., 0.898039, 0.776471, 0.67), saturate((t - 0.975631) / 0.008933));
+  c = mix(c, float4(1., 0.898039, 0.776471, 0.), saturate((t - 0.984564) / 0.015436));
+  return c;
+}
+static float4 ramp_face(float t) {
+  float4 c = float4(0.87451, 0.368627, 0.286275, 1.);
+  c = mix(c, float4(0.87451, 0.368627, 0.286275, 1.), saturate((t - 0.) / 0.555556));
+  c = mix(c, float4(0.866667, 0.360784, 0.278431, 1.), saturate((t - 0.555556) / 0.231481));
+  c = mix(c, float4(0.862745, 0.34902, 0.266667, 1.), saturate((t - 0.787037) / 0.092593));
+  c = mix(c, float4(0.87451, 0.380392, 0.301961, 1.), saturate((t - 0.87963) / 0.046296));
+  c = mix(c, float4(0.901961, 0.411765, 0.317647, 1.), saturate((t - 0.925926) / 0.032407));
+  c = mix(c, float4(0.929412, 0.478431, 0.376471, 0.), saturate((t - 0.958333) / 0.041667));
+  return c;
+}
+static float4 ramp_dish(float t) {
+  float4 c = float4(0.541176, 0.129412, 0.090196, 0.);
+  c = mix(c, float4(0.541176, 0.129412, 0.090196, 0.05), saturate((t - 0.375587) / 0.375587));
+  c = mix(c, float4(0.529412, 0.137255, 0.082353, 0.093), saturate((t - 0.751174) / 0.093896));
+  c = mix(c, float4(0.529412, 0.137255, 0.082353, 0.32), saturate((t - 0.84507) / 0.08677));
+  c = mix(c, float4(0.529412, 0.137255, 0.082353, 0.39), saturate((t - 0.93184) / 0.019005));
+  c = mix(c, float4(0.572549, 0.152941, 0.098039, 0.26), saturate((t - 0.950845) / 0.016535));
+  c = mix(c, float4(0.658824, 0.219608, 0.137255, 0.), saturate((t - 0.96738) / 0.03262));
+  return c;
+}
+static float4 ramp_bounce(float t) {
+  float4 c = float4(1., 0.858824, 0.709804, 0.);
+  c = mix(c, float4(1., 0.698039, 0.572549, 0.07), saturate((t - 0.517647) / 0.329412));
+  c = mix(c, float4(1., 0.760784, 0.603922, 0.25), saturate((t - 0.847059) / 0.087059));
+  c = mix(c, float4(1., 0.8, 0.678431, 0.29), saturate((t - 0.934118) / 0.032));
+  c = mix(c, float4(1., 0.701961, 0.568627, 0.24), saturate((t - 0.966118) / 0.013882));
+  c = mix(c, float4(1., 0.701961, 0.568627, 0.), saturate((t - 0.98) / 0.02));
+  return c;
+}
+static float4 ramp_darken(float t) {
+  float4 c = float4(0.254902, 0.078431, 0.043137, 0.3);
+  c = mix(c, float4(0.380392, 0.117647, 0.066667, 0.079), saturate((t - 0.) / 0.25));
+  c = mix(c, float4(0.533333, 0.145098, 0.070588, 0.04), saturate((t - 0.25) / 0.45));
+  c = mix(c, float4(0.533333, 0.145098, 0.070588, 0.085), saturate((t - 0.7) / 0.3));
+  return c;
+}
+static float4 ramp_recess(float t) {
+  float4 c = float4(0.333333, 0.101961, 0.070588, 0.);
+  c = mix(c, float4(0.321569, 0.082353, 0.047059, 0.14), saturate((t - 0.810345) / 0.116379));
+  c = mix(c, float4(0.145098, 0.05098, 0.031373, 0.48), saturate((t - 0.926724) / 0.073276));
+  return c;
+}
+static float4 ramp_low_fade(float t) {
+  float4 c = float4(1., 1., 1., 1.);
+  c = mix(c, float4(1., 1., 1., 0.86), saturate((t - 0.) / 0.28));
+  c = mix(c, float4(1., 1., 1., 0.), saturate((t - 0.28) / 0.3));
+  return c;
+}
+static float4 ramp_high_fade(float t) {
+  float4 c = float4(1., 1., 1., 0.);
+  c = mix(c, float4(1., 1., 1., 0.8), saturate((t - 0.39) / 0.36));
+  c = mix(c, float4(1., 1., 1., 1.), saturate((t - 0.75) / 0.25));
+  return c;
+}
+static float4 ramp_occlusion(float t) {
+  float4 c = float4(0.035294, 0.035294, 0.035294, 0.);
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.02), saturate((t - 0.833333) / 0.055556));
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.1), saturate((t - 0.888889) / 0.041667));
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.24), saturate((t - 0.930556) / 0.016666));
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.33), saturate((t - 0.947222) / 0.006111));
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.2), saturate((t - 0.953333) / 0.007778));
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.01), saturate((t - 0.961111) / 0.019445));
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.08), saturate((t - 0.980556) / 0.011111));
+  c = mix(c, float4(0.035294, 0.035294, 0.035294, 0.43), saturate((t - 0.991667) / 0.008333));
+  return c;
+}
+static float4 ramp_silver_wall(float t) {
+  float4 c = float4(0.47451, 0.482353, 0.498039, 1.);
+  c = mix(c, float4(0.545098, 0.552941, 0.568627, 1.), saturate((t - 0.) / 0.2));
+  c = mix(c, float4(0.666667, 0.67451, 0.686275, 1.), saturate((t - 0.2) / 0.26));
+  c = mix(c, float4(0.745098, 0.752941, 0.764706, 1.), saturate((t - 0.46) / 0.16));
+  c = mix(c, float4(0.85098, 0.858824, 0.870588, 1.), saturate((t - 0.62) / 0.2));
+  c = mix(c, float4(0.960784, 0.964706, 0.968627, 1.), saturate((t - 0.82) / 0.18));
+  return c;
+}
+static float4 ramp_black_wall(float t) {
+  float4 c = float4(0.070588, 0.07451, 0.086275, 1.);
+  c = mix(c, float4(0.098039, 0.101961, 0.113725, 1.), saturate((t - 0.) / 0.22));
+  c = mix(c, float4(0.160784, 0.164706, 0.180392, 1.), saturate((t - 0.22) / 0.23));
+  c = mix(c, float4(0.211765, 0.215686, 0.231373, 1.), saturate((t - 0.45) / 0.15));
+  c = mix(c, float4(0.282353, 0.286275, 0.305882, 1.), saturate((t - 0.6) / 0.22));
+  c = mix(c, float4(0.337255, 0.345098, 0.364706, 1.), saturate((t - 0.82) / 0.18));
+  return c;
+}
+static float4 ramp_silver_channel(float t) {
+  float4 c = float4(0.219608, 0.207843, 0.223529, 1.);
+  c = mix(c, float4(0.376471, 0.345098, 0.333333, 1.), saturate((t - 0.91819) / 0.014565));
+  c = mix(c, float4(0.376471, 0.345098, 0.333333, 1.), saturate((t - 0.932755) / 0.05268));
+  c = mix(c, float4(0.219608, 0.207843, 0.223529, 1.), saturate((t - 0.985435) / 0.014565));
+  return c;
+}
+static float4 ramp_black_channel(float t) {
+  float4 c = float4(0.054902, 0.058824, 0.066667, 1.);
+  c = mix(c, float4(0.101961, 0.105882, 0.113725, 1.), saturate((t - 0.91819) / 0.014565));
+  c = mix(c, float4(0.101961, 0.105882, 0.113725, 1.), saturate((t - 0.932755) / 0.05268));
+  c = mix(c, float4(0.054902, 0.058824, 0.066667, 1.), saturate((t - 0.985435) / 0.014565));
+  return c;
+}
+static float4 ramp_silver_emitter(float t) {
+  float4 c = float4(0.807843, 0.219608, 0.109804, 1.);
+  c = mix(c, float4(1., 0.345098, 0.188235, 1.), saturate((t - 0.929551) / 0.010599));
+  c = mix(c, float4(1., 0.501961, 0.313725, 1.), saturate((t - 0.94015) / 0.016833));
+  c = mix(c, float4(1., 0.698039, 0.470588, 1.), saturate((t - 0.956983) / 0.007793));
+  c = mix(c, float4(1., 0.501961, 0.313725, 1.), saturate((t - 0.964776) / 0.007793));
+  c = mix(c, float4(1., 0.345098, 0.188235, 1.), saturate((t - 0.972569) / 0.016832));
+  c = mix(c, float4(0.807843, 0.219608, 0.109804, 1.), saturate((t - 0.989401) / 0.010599));
+  return c;
+}
+static float4 ramp_black_emitter(float t) {
+  float4 c = float4(0.807843, 0.219608, 0.109804, 1.);
+  c = mix(c, float4(1., 0.345098, 0.188235, 1.), saturate((t - 0.929551) / 0.010599));
+  c = mix(c, float4(1., 0.501961, 0.313725, 1.), saturate((t - 0.94015) / 0.016833));
+  c = mix(c, float4(1., 0.772549, 0.556863, 1.), saturate((t - 0.956983) / 0.007793));
+  c = mix(c, float4(1., 0.501961, 0.313725, 1.), saturate((t - 0.964776) / 0.007793));
+  c = mix(c, float4(1., 0.345098, 0.188235, 1.), saturate((t - 0.972569) / 0.016832));
+  c = mix(c, float4(0.807843, 0.219608, 0.109804, 1.), saturate((t - 0.989401) / 0.010599));
+  return c;
+}
+static float3 over(float3 c, float4 ink, float a) { return mix3(c, ink.rgb, ink.a * a); }
+// Radial ramp with its focus off the centre, as in SVG.
+static float focal(float2 q, float2 f, float r) {
+  float2 d = q - f;
+  float b = dot(f, d), dd = max(dot(d, d), 1e-6);
+  return dd / (sqrt(b * b + dd * (r * r - dot(f, f))) - b);
+}
+static float3 capShadow(thread Ctx& C, float2 q, float3 c) {
+  float button = uButton, height = capUp(C) * (1. - P[91] * uKnob.w), on = saturate(height * 8.);
+  float wide = mix(23.25, 22.85, button), tight = mix(23.25, 23.15, button);
+  c *= 1. - on * P[14] * castShade(C, q, float2(wide), wide, float2(P[85], P[86]), P[87], height);
+  return c * (1. - on * P[15] * castShade(C, q, float2(tight), tight, float2(P[88], P[89]), P[90], height));
+}
+// Shadow of the round opening on something that lies depth below the plate.
+static float wellShade(thread Ctx& C, float2 q, float depth) {
+  if (depth <= 0.) return 0.;
+  return saturate(depth * 2.) * (1. - roundedCoverage(q - lampTurn(C, float2(.462, .998)) * depth, float2(34.35), 34.35, .86 * max(depth, .5)));
+}
+// Three arcs of 114 degrees around r 30.95.
+static float arcAngle(float2 q) {
+  float pitch = 2.0943951, a = atan2(q.x, -q.y);
+  return a - floor(a / pitch + .5) * pitch;
+}
+static float arcEdge(float2 q, float halfWidth, float halfAngle, float r) {
+  float rho = length(q);
+  return rbox(float2(arcAngle(q) * rho, rho - 30.95), float2(halfAngle * rho, halfWidth), r);
+}
+static float arcGlow(float2 q, float sigma) {
+  float rho = length(q), reach = .9889 * rho;
+  return gInt(-1.13, 1.13, rho - 30.95, sigma) * gInt(-reach, reach, arcAngle(q) * rho, sigma);
+}
+// The approved concave cap. Its fine noise is the app's own cap grain.
+static float3 launchCap(thread Ctx& C, float2 q, float rho, float grain, float sunk) {
+  float2 sun = sun89(C);
+  float t = .5 - dot(q, sun) / 46.;
+  float low = ramp_low_fade(t).a, high = ramp_high_fade(t).a;
+  float3 c = mix3(ramp_lip(t).rgb, ramp_face(0.).rgb, sunk);
+  c = over(c, ramp_outer(rho / 23.), 1.);
+  c = over(c, ramp_shine(rho / 22.86), low * (1. - sunk) * cover89(C, 22.86 - rho));
+  c = over(c, ramp_face(rho / 21.6), cover89(C, 21.6 - rho));
+  c = over(c, ramp_dish(focal(q, -10. * sun, 21.3)), low * cover89(C, 21.3 - rho));
+  c = over(c, ramp_bounce(focal(q, 10. * sun, 21.25)), high * (1. - sunk) * cover89(C, 21.25 - rho));
+  // The two thin crescents at the foot of the dish.
+  float2 v = float2(dot(q, float2(-sun.y, sun.x)), -dot(q, sun));
+  float upper = cover89(C, 20.14 - rho) * cover89(C, length(v - float2(0., .786)) - 20.35);
+  float lower = cover89(C, 20.14 - rho) * cover89(C, length(v + float2(0., .751)) - 20.34);
+  c = mix3(c, float3(115., 24., 14.) / 255., .32 * upper * step(v.y, 0.));
+  c = mix3(c, float3(255., 206., 166.) / 255., .28 * lower * (1. - sunk) * step(0., v.y));
+  c += grain * P[101] / 255.;
+  c = over(c, ramp_darken(t), sunk);
+  c = over(c, ramp_recess(focal(q, 12. * sun, 23.2)), sunk * low);
+  return mix3(RGB(uCapSeam), c, cover89(C, 23. - rho));
+}
+// Everything inside the round opening while the knob is on its way or a button.
+static float3 turnKnob(thread Ctx& C, float3 plate, float3 hull, float2 q, float rho, float2 rad, float grain) {
+  float down = saturate(uMorph * 2.), up = saturate(uMorph * 2. - 1.);
+  float turned = uButton;
+  float sunk = turned > 0. ? 1. - up : down;
+  float floorAt = up > 0. ? mix(P[138], 1., up) : mix(-P[137], P[138], down);
+  float capAt = floorAt - P[139] * capUp(C);
+  float deep = sunk;
+  float open = turned > 0. ? 1. : down;
+  float3 dark = float3(9., 9., 11.) / 255.;
+  float4 foot = ramp_occlusion(rho / 36.);
+  // The ring and the cap sink together. The face changes in one frame at the bottom.
+  float3 c = hull;
+  if (turned == 0.) c = knobRing(C, q, rho, rad, grain * P[117]);
+  c = mix3(c, dark, P[143] * wellShade(C, q, min(floorAt, 1.)));
+  c = over(c, foot, open);
+  if (turned > 0.) {
+    float2 lipAt = q - lampTurn(C, float2(.105, .227));
+    c = mix3(c, RGB(uLip), P[125] * turned * cover89(C, -arcEdge(lipAt, 1.32, .99484, .22)));
+    float4 channel = uNight ? ramp_black_channel(rho / 32.27) : ramp_silver_channel(rho / 32.27);
+    c = over(c, channel, turned * cover89(C, -arcEdge(q, 1.32, .99484, .22)));
+    float level = abs(atan2(q.x, -q.y)) < 1.0471976 ? uArcs.x : (q.x > 0. ? uArcs.y : uArcs.z);
+    if (level > 0.) {
+      float3 lit = mix3(c, float3(255., 81., 37.) / 255., (uNight ? .38 : .14) * arcGlow(q, 1.14));
+      lit = mix3(lit, float3(255., 96., 44.) / 255., .28 * arcGlow(q, .4));
+      float4 core = uNight ? ramp_black_emitter(rho / 32.08) : ramp_silver_emitter(rho / 32.08);
+      lit = over(lit, core, cover89(C, -arcEdge(q, 1.13, .9889, .15)));
+      c = mix3(c, lit, level * turned);
+    }
+  }
+  c = capShadow(C, q, c) * (1. - P[145] * deep);
+  c = mix3(c, dark, P[144] * deep * wellShade(C, q, floorAt));
+  c = mix3(plate, c, cover89(C, 34.5 - rho));
+  // The wall of the opening.
+  float along = .5 - dot(q, sun89(C)) / 72.;
+  float4 side = uNight ? ramp_black_wall(along) : ramp_silver_wall(along);
+  float3 wall = over(side.rgb, foot, 1.) * (1. - P[147] * deep * saturate(facing89(C, rad)));
+  c = mix3(c, wall, open * cover89(C, 36. - rho) * cover89(C, rho - 34.25));
+  // The cap: always here, always this size.
+  float reach = mix(23.25, 23.21, turned);
+  if (rho < reach + 1. / uDpr) {
+    float3 cap = turned > 0. ? launchCap(C, q, rho, grain, sunk) : knobCap(C, q, rho, rad, grain);
+    cap *= 1. - P[146] * sunk;
+    cap = mix3(cap, dark, P[144] * sunk * wellShade(C, q, capAt));
+    // The opening casts a crescent across the upper left. Its offset moves
+    // the shadow only. The cap and the opening still share the same centre.
+    float edge = length(q - float2(.78, 1.68)) - 23.2;
+    float crescent = normalCDF(edge / P[142]);
+    cap = mix3(cap, float3(29., 17., 14.) / 255., P[141] * sunk * crescent);
+    c = mix3(c, cap, cover89(C, reach - rho));
+  }
+  return c;
+}
+
 
 static float4 recorderScene(thread Ctx& C, float2 p) {
   float aa = 1. / uDpr; float aaW = aa * uRecK;
@@ -497,7 +771,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     part = i; partSd = sd; break;
   }
   float2 kq = world - rW(C, uKnob.xy); float rho = length(kq) / uRecK;
-  bool hidden = glass || rho <= 34.5 - aa || (part >= 0 && partSd <= -aaW);
+  bool hidden = glass || (uMorph == 0. && uVeil == 0. && rho <= 34.5 - aa) || (part >= 0 && partSd <= -aaW);
   float3 hull = float3(0.);
   if (!hidden) {
     hull = anodised(C, p / uDevice, grain * P[117]);
@@ -618,12 +892,16 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
   // knob (D24 geometry)
   float2 rad = runit(kq);
   float dB = rho - 34.5;
-  if (dB < aa) {
+  if (uMorph > 0.) {
+    if (rho < 36. + aa) col = turnKnob(C, col, hull, kq / uRecK, rho, rad, grain);
+  } else if (dB < aa) {
     float capCover = cover89(C, 23.25 - rho);
     float3 cc = capCover < 1. ? knobRing(C, kq / uRecK, rho, rad, grain * P[117]) : float3(0.);
     if (capCover > 0.) cc = mix3(cc, knobCap(C, kq / uRecK, rho, rad, grain), capCover);
     col = mix3(col, cc, cover89(C, -dB));
   }
+  // Reduce Motion fades either face, cap, ring and all, into the bare plate.
+  if (uVeil > 0. && rho < 36. + aa) col = mix3(col, hull, uVeil);
   col = clamp3(col, 0., 1.);
   return float4(col * cover, cover);
 }
@@ -883,7 +1161,7 @@ static float4 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
     float lit = cover89(C, -rbox(shifted - float2(0., -14.), float2(1.2, 6.), 1.2));
     float3 shade = float3(P[49], P[50], P[51]);
     float3 ink = mix3(I.pointerInk.rgb, shade, P[48] * (1. - lit));
-    rgb = mix3(rgb, ink * (base.a / 255.), cover89(C, -d));
+    rgb = mix3(rgb, ink * (base.a / 255.), cover89(C, -d) * uPrint);
   }
   if (O.flags.y != 0.) {
     float2 h = O.focus.zw * .5;

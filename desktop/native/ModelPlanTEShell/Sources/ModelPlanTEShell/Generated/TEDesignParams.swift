@@ -409,10 +409,10 @@ public enum TEDesignParams {
     public static let modelStarY: Double = 26.8
     public static let starRatio: Double = 0.382
     public static let tierTracking: Double = 0.4
-    public static let tierX: [Double] = [458.5, 458.5, 500.5, 542, 542]
+    public static let tierX: [Double] = [454.5, 454.5, 496.5, 538, 538]
     public static let tierBaseline: [Double] = [496.1, 455.1, 424.5, 455.1, 496.1]
     public static let tierAlign: [Double] = [1, 1, 0.5, 0, 0]
-    public static let tierStarX: [Double] = [446, 443, 510, 562, 553.5]
+    public static let tierStarX: [Double] = [442, 439, 506, 558, 549.5]
     public static let tierStarY: [Double] = [493.8, 452.8, 421.8, 452.8, 483.5]
     public static let tierStarRadius: Double = 5.26
     public enum Silver {
