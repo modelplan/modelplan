@@ -142,9 +142,10 @@ func claudeResponsesOnce(records []countedRecord) []countedRecord {
 
 // response is one response of the main session with the records that hold it.
 type response struct {
-	best  *countedRecord
-	timed bool
-	into  *response // the response this one turned out to be
+	best    *countedRecord
+	records []*countedRecord // the main session's
+	timed   bool
+	into    *response // the response this one turned out to be
 }
 
 func (s *response) resolve() *response {
@@ -162,7 +163,7 @@ func (s *response) join(o *response) {
 	if o.best.fuller(s.best) {
 		s.best = o.best
 	}
-	s.timed = s.timed || o.timed
+	s.timed, s.records = s.timed || o.timed, append(s.records, o.records...)
 	o.into = s
 }
 
@@ -187,23 +188,89 @@ func messageResponses(records []*countedRecord) []countedRecord {
 		} else if r.fuller(s.best) {
 			s.best = r
 		}
-		s.timed = s.timed || !r.Progress && r.transcript == ""
+		s.timed, s.records = s.timed || !r.Progress && r.transcript == "", append(s.records, r)
 	}
 	own := ownSides(mains, sides)
 	joinRewrites(mains, sides, responses)
 	completeResponses(mains, sides, responses)
 	out := make([]countedRecord, 0, len(order)+len(own))
+	var index *sideIndex
 	for _, s := range order {
 		if s.into == nil {
 			r := *s.best
-			r.timed = s.timed
+			if r.timed = s.timed; !r.timed {
+				if index == nil {
+					index = newSideIndex(sides)
+				}
+				r.startedBy(index.copies(s.records))
+				if r.transcript == "" {
+					r.transcript = r.file // a progress record stands in its session's own transcript
+				}
+			}
 			out = append(out, r)
 		}
 	}
-	for _, r := range own {
-		out = append(out, *r)
+	return append(out, own...)
+}
+
+// sideIndex finds the side records of a response that the main session only reported on.
+type sideIndex struct {
+	request map[responseID][]*countedRecord
+	prompt  map[sideTie][]*countedRecord
+}
+
+func newSideIndex(sides []*countedRecord) *sideIndex {
+	x := &sideIndex{map[responseID][]*countedRecord{}, map[sideTie][]*countedRecord{}}
+	for _, r := range sides {
+		k := sideTie{session: r.Replay, prompt: r.prompt()}
+		x.request[r.id()], x.prompt[k] = append(x.request[r.id()], r), append(x.prompt[k], r)
+	}
+	return x
+}
+
+// copies returns records and the side records of the same request, or without one from a subagent's log
+// those of the same session and prompt.
+func (x *sideIndex) copies(records []*countedRecord) []*countedRecord {
+	out, done := slices.Clone(records), map[any]bool{}
+	for _, r := range records {
+		if k := r.id(); !done[k] {
+			done[k], out = true, append(out, x.request[k]...)
+		}
+	}
+	if slices.ContainsFunc(out, func(r *countedRecord) bool { return r.transcript != "" }) {
+		return out
+	}
+	for _, r := range records {
+		if k := (sideTie{session: r.Replay, prompt: r.prompt()}); !done[k] {
+			done[k], out = true, append(out, x.prompt[k]...)
+		}
 	}
 	return out
+}
+
+// startedBy files a subagent's response under the session that started the subagent, and for the account
+// seen when it was first read, whichever copy gave the tokens.
+func (r *countedRecord) startedBy(copies []*countedRecord) {
+	earlier := func(a, b *countedRecord) bool {
+		return b == nil || cmp.Or(a.At.Compare(b.At), cmp.Compare(a.file, b.file)) < 0
+	}
+	var owner, seen *countedRecord
+	for _, c := range copies {
+		if c.transcript != "" && earlier(c, owner) {
+			owner = c
+		}
+	}
+	if r.transcript == "" && owner != nil {
+		r.transcript = owner.transcript
+	}
+	for _, c := range copies {
+		if c.transcript != "" && c.transcript == r.transcript && c.Account != "" && earlier(c, seen) {
+			seen = c
+		}
+	}
+	if r.Account == "" && seen != nil {
+		r.Account = seen.Account
+	}
 }
 
 // messageReused: a gateway can give every response the same message ID. Two request IDs in the main
@@ -286,7 +353,7 @@ func (t *sideTies) follow(from *countedRecord) (found []*countedRecord) {
 }
 
 // ownSides returns the side records that repeat no main record, one per response.
-func ownSides(mains, sides []*countedRecord) []*countedRecord {
+func ownSides(mains, sides []*countedRecord) []countedRecord {
 	if len(sides) == 0 {
 		return nil
 	}
@@ -294,10 +361,12 @@ func ownSides(mains, sides []*countedRecord) []*countedRecord {
 	for _, r := range mains {
 		ties.follow(r)
 	}
-	var own []*countedRecord
+	var own []countedRecord
 	for _, r := range sides {
 		if copies := ties.follow(r); len(copies) > 0 {
-			own = append(own, slices.MaxFunc(copies, (*countedRecord).reportsMore))
+			best := *slices.MaxFunc(copies, (*countedRecord).reportsMore)
+			best.startedBy(copies)
+			own = append(own, best)
 		}
 	}
 	return own

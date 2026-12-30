@@ -482,39 +482,53 @@ func keepSubagentDays(cache string, days []Daily, now time.Time) error {
 // The history import reads subagents' logs for their usage alone: no turn, title or folder name.
 
 // planSubagentRescan: a span imported before subagents were read lacks them. Its logs are read once
-// more for that alone; its other rows stay as they are.
+// more for that alone; its other rows stay as they are. With the records of an earlier import that could
+// not read every log, only the time that import counted is read again.
 func (j *importJob) planSubagentRescan(c Span, cutoff time.Time) {
 	if !j.isTranscript() || c.Subagents || c.From.IsZero() {
 		return
 	}
-	s := span{c.From, c.Through}
-	if s.lo.Before(j.cleared) {
-		s.lo = j.cleared
+	open := []openRange{{c.From, c.Through}}
+	if j.open != nil {
+		open = j.open.Ranges
 	}
-	if s.hi.After(cutoff) {
-		s.hi = cutoff
+	for _, r := range open {
+		s := span{later(later(r.From, c.From), j.cleared), r.Through}
+		if s.hi.After(cutoff) {
+			s.hi = cutoff
+		}
+		if !s.empty() {
+			j.subagentRescans = append(j.subagentRescans, s)
+		}
 	}
-	j.subagentRescan = s
 }
 
 // subagentRanges are the spans whose subagents' usage this run counts.
 func (j *importJob) subagentRanges() []span {
-	if j.subagentRescan.empty() {
-		return j.ranges
-	}
-	return append([]span{j.subagentRescan}, j.ranges...)
+	return append(slices.Clip(j.subagentRescans), j.ranges...)
 }
 
 // collectCopies keeps the records of one log that decide which responses are a subagent's own: every
 // side record, and the main records that share a message with one, of any time: a copy can be newer than
-// its original. Subagents' logs are read first.
+// its original. Subagents' logs are read first. When one of them could not be read, any main record can be
+// the original of its copies, so all are kept for the import that reads it.
 func (j *importJob) collectCopies(path string, usage *accountingParser) {
 	if !j.isTranscript() {
 		return
 	}
 	if j.sideMessages == nil {
-		j.sideMessages = map[string]bool{}
+		j.sideMessages, j.copiesOf = map[string]bool{}, map[string]bool{}
+		if j.open != nil {
+			for _, l := range j.open.Files {
+				for _, r := range l.Records {
+					if l.Transcript != "" || r.Sidechain || r.Progress {
+						j.sideMessages[r.Message] = true
+					}
+				}
+			}
+		}
 	}
+	j.copiesOf[fileKey(path)] = true
 	transcript := claudeSubagentOf(j.source, path)
 	records := withoutRepeats(usage.records)
 	side := func(r *usageRecord) bool { return transcript != "" || r.Sidechain || r.Progress }
@@ -525,7 +539,7 @@ func (j *importJob) collectCopies(path string, usage *accountingParser) {
 	}
 	for i := range records {
 		r := &records[i]
-		if (side(r) || r.Message != "" && j.sideMessages[r.Message]) && !r.At.After(j.now) {
+		if (side(r) || j.subagentsUnread || r.Message != "" && j.sideMessages[r.Message]) && !r.At.After(j.now) {
 			j.copies = append(j.copies, countedRecord{usageRecord: *r, source: j.source, epoch: j.epoch, file: fileKey(path), transcript: transcript})
 		}
 	}

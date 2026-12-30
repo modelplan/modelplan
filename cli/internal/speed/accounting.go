@@ -1266,6 +1266,11 @@ func usageNumber(u map[string]int64, keys ...string) int64 {
 // ForgetAccountingLocked erases only this tool's snapshots. Caller holds perf.lock.
 func ForgetAccountingLocked(cache, tool string) error {
 	forgetLiveCursors(tool)
+	if tool == sourceTool(toolid.ClaudeCodeSource) {
+		if err := removeOpenSubagents(cache); err != nil {
+			return err
+		}
+	}
 	l, ok := loadAccounting(cache)
 	if !ok {
 		return errors.New("accounting history unreadable; retry cleanup")
@@ -1550,6 +1555,9 @@ func codexBuckets(u map[string]int64) usageBuckets {
 }
 
 func removeImportedAccountingLocked(cache string) error {
+	if err := removeOpenSubagents(cache); err != nil {
+		return err
+	}
 	l, ok := loadAccounting(cache)
 	if !ok {
 		return errors.New("accounting history unreadable; retry removal")

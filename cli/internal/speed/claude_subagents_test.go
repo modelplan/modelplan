@@ -324,3 +324,45 @@ func TestProgressCopyBetweenTheLinesOfAResponse(t *testing.T) {
 		})
 	}
 }
+
+// The main session's progress record can hold as many tokens as the subagent's own, or be all that is
+// left. The request stays the subagent's: filed under its session, for the account seen when it was read.
+func TestProgressCopyKeepsTheSubagentsAccount(t *testing.T) {
+	progress := agentRow{id: "msg_2", request: "r2", input: 100, output: 7, progress: true}
+	for _, tc := range []struct {
+		name    string
+		agent   []agentRow
+		account string
+	}{
+		{"equal output", []agentRow{{side: true, id: "msg_2", request: "r2", input: 100, output: 7}}, "0123456789abcdef"},
+		{"less output", []agentRow{{side: true, id: "msg_2", request: "r2", input: 100, output: 3}}, "0123456789abcdef"},
+		{"no request ID", []agentRow{{side: true, id: "msg_2", input: 100, output: 7}}, "0123456789abcdef"},
+		{"no log of the subagent", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newSubagentLogs(t)
+			seedPerf(t, l.cache, copiesNow.Add(-2*time.Hour))
+			l.write(l.main, copiesNow, agentRow{id: "msg_1", request: "r1", input: 100, output: 50}, progress)
+			if tc.agent != nil {
+				l.write(l.agent, copiesNow, tc.agent...)
+			}
+			if err := ObserveClaude(l.cache, l.main, false, Ingest{Subscription: "0123456789abcdef"}, copiesNow); err != nil {
+				t.Fatal(err)
+			}
+			_, _, sessions := accountingRowsBySession(l.cache)
+			found := 0
+			for _, r := range sessions[fileKey(l.main)] {
+				if r.Buckets.Output != 7 {
+					continue
+				}
+				found++
+				if !r.agent || !r.untimed || r.account != tc.account {
+					t.Errorf("agent %t, untimed %t, account %q; want a subagent's for %q", r.agent, r.untimed, r.account, tc.account)
+				}
+			}
+			if found != 1 {
+				t.Errorf("found %d times under its session: %+v", found, sessions)
+			}
+		})
+	}
+}

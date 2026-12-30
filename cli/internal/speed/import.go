@@ -83,6 +83,8 @@ type Span struct {
 	// Subagents: the Claude Code span also covers the usage in subagents' own logs. An older span
 	// without it reads its logs once more for that alone, within the range already granted (#4282).
 	Subagents bool `json:"subagents,omitempty"`
+	// SubagentsOpen: the ID of the records kept for a count of subagents that some log still lacks.
+	SubagentsOpen string `json:"subagentsOpen,omitempty"`
 	// Complete: an import of the source finished under Epoch, also when the eligible interval was
 	// empty (the live ledger or a clear already reaches back past it), so there is no From.
 	Complete bool `json:"complete,omitempty"`
@@ -528,10 +530,13 @@ type importJob struct {
 	backgroundRescan span
 	backgroundUnread bool // a log could not be read during that rescan: it is not done
 	backgroundUsage  bool // a background thread's or subagent's usage was read
-	// subagentRescan: covered time read again solely for the usage of Claude Code subagents.
-	subagentRescan  span
-	subagentsUnread bool // a log could not be read while subagents were counted: they are counted again
-	unread          bool // a log with turns could not be read
+	// subagentRescans: covered time read again solely for the usage of Claude Code subagents. open: what
+	// an earlier import that could not read every log kept of it.
+	subagentRescans []span
+	open            *openSubagents
+	copiesOf        map[string]bool // logs whose records are in copies, by file key
+	subagentsUnread bool            // a log could not be read while subagents were counted: they are counted again
+	unread          bool            // a log with turns could not be read
 	copies          []countedRecord
 	sideMessages    map[string]bool // the messages of side records read so far
 }
@@ -642,6 +647,9 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			}
 			c, j.reread = Span{}, true
 		}
+		if j.isTranscript() && sameEpoch(j.baseCoverage.Epoch, currentEpoch(adm, j.source)) {
+			j.open = loadOpenSubagents(cache, j.baseCoverage)
+		}
 		j.noProjects, j.projectLabelsFile = o.NoProjectNames, o.ProjectLabelsFile
 		j.cleared = clr.tool(j.source)
 		if j.cleared.After(jfrom) {
@@ -672,7 +680,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	for _, j := range active {
 		if len(j.ranges) > 0 && j.db {
 			prog.total++
-		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() || !j.subagentRescan.empty() {
+		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() || len(j.subagentRescans) > 0 {
 			var complete bool
 			j.list, complete = j.walk(ctx, j.earliest())
 			if !complete {
@@ -708,7 +716,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		if j.incomplete != "" {
 			continue
 		}
-		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() && j.subagentRescan.empty() {
+		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() && len(j.subagentRescans) == 0 {
 			j.status = StatusImported
 			continue
 		}
@@ -873,7 +881,7 @@ func (j *importJob) isTranscript() bool { return historysource.Importer(j.source
 
 func (j *importJob) earliest() time.Time {
 	var e time.Time
-	for _, r := range append([]span{j.projectRescan, j.backgroundRescan, j.subagentRescan}, j.ranges...) {
+	for _, r := range append([]span{j.projectRescan, j.backgroundRescan}, j.subagentRanges()...) {
 		if !r.empty() && (e.IsZero() || r.lo.Before(e)) {
 			e = r.lo
 		}
@@ -1077,6 +1085,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		r.Origin = OriginImport
 		j.rows = append(j.rows, r)
 	}
+	j.addOpenCopies()
 	j.rows = append(j.rows, j.subagentRows()...)
 	j.dropImportedRepeats()
 	return nil
@@ -1419,7 +1428,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	if !sameEpoch(c.Epoch, epoch) || j.reread {
 		kept := led.Rows[:0]
 		for _, r := range led.Rows {
-			if r.Source != j.source || keepDays[r.Day] && sameEpoch(r.GrantEpoch, epoch) && !subagentImport(&r) {
+			if r.Source != j.source || sameEpoch(r.GrantEpoch, epoch) && (keepDays[r.Day] || subagentImport(&r)) {
 				kept = append(kept, r)
 			}
 		}
@@ -1435,11 +1444,13 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		}
 		led.Projects = keptProjects
 	}
-	if !j.subagentRescan.empty() {
-		// This run counted the subagents of the whole span: what an incomplete one kept is replaced.
-		led.Rows = slices.DeleteFunc(led.Rows, func(r PerfRow) bool {
-			return r.Source == j.source && subagentImport(&r) && r.Day >= day(j.subagentRescan.lo)
-		})
+	var keptSubagents map[string]bool
+	if j.isTranscript() {
+		first := ""
+		if d := j.baseCoverage.PartialDay; d != "" {
+			first = nextDay(d)
+		}
+		keptSubagents = j.settleSubagents(&led, epoch, first)
 	}
 	for _, r := range j.rows {
 		r.GrantEpoch = epoch
@@ -1487,6 +1498,14 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 		c.AccountingVersion = j.baseCoverage.AccountingVersion
 		c.Archived = j.baseCoverage.Archived
 		c.Background = j.baseCoverage.Background
+	}
+	c.SubagentsOpen = ""
+	if j.isTranscript() && !c.Subagents {
+		id, err := j.saveOpenSubagents(epoch, keptSubagents)
+		if err != nil {
+			return err
+		}
+		c.SubagentsOpen = id
 	}
 	c.Complete = j.incomplete == ""
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
@@ -1546,6 +1565,11 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	}
 	if err := writeImported(cache, led); err != nil {
 		return err
+	}
+	if j.isTranscript() && c.SubagentsOpen == "" {
+		if err := removeOpenSubagents(cache); err != nil {
+			return err
+		}
 	}
 	// Pruning can advance or remove another source's span. Carry forward
 	// only this commit's changes, under the same lock as the write. A span

@@ -121,7 +121,8 @@ Claude Code subagents. Claude Code writes a subagent's requests to `<session>/su
 the session's transcript. The accountant reads those logs and counts each request once, by its own model
 and for the account of the session that started the subagent. A request that is newer than that session's
 last finished turn counts for the session's account when Claude Code was signed in to that account while
-the request was first read; otherwise it stays unassigned until the turn ends. Totals by account, model,
+the request was first read; otherwise it stays unassigned until the turn ends. The session and the account
+come from the subagent's own record, whichever copy gives the token counts. Totals by account, model,
 day and hour include these requests, live and imported. The session rows, the project rows, the "used the
 most tokens" sentence and all speed figures do not: a subagent's log makes no session, turn or sample.
 
@@ -147,6 +148,14 @@ since recording began are read once in the background, and an existing import re
 within the range already granted. Importing again changes no total. A bounded import
 judges a log by its newest usage, which can stand in a progress record under an older outer time (ccusage
 c6f5f11f). Days that leave the 35-day cache keep the subagents' sums per day and model in `daily-long.json`.
+
+An import that cannot read every log leaves the count of subagents open. It keeps the records it read, in the
+form of the accounting cache, in `import-subagents.json.gz`, with the imported sums they gave. The next import
+takes out exactly those sums and counts the kept records and the logs it can read together, so a log that is
+gone by then still counts, and each request once. The file goes when the count is settled, on import removal,
+and when Claude Code's history is cleared or its consent is withdrawn. Without it, as in a span an older version
+wrote, a day keeps its saved subagent rows when they hold more requests than are found now; a log that becomes
+readable later is then not added to that day. ccusage has no equivalent: it stores no totals.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
