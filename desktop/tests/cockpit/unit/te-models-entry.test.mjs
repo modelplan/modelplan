@@ -528,7 +528,7 @@ test('#4062 both chart views name used models without a point and link only the 
       assert.match(top, /Sol 6\.1/);
       assert.match(header, locale === 'en' ? /3 used, 2 without a score/ : /用过 3 个，2 个没有评分/);
       assert.ok(lower.includes(message), lower);
-      assert.ok(lower.includes(locale === 'en' ? 'Newer model' : '较新型号'));
+      assert.ok(lower.includes(locale === 'en' ? 'Newer model' : '较新模型'));
       const link = lower.match(/data-act="(chart-model:\d+)"[^>]*>Astra 6\.3/);
       assert.ok(link);
       const chartModels = modelKeys(from.data, from.rows, '30d', now, true, true, true, false, true);

@@ -2536,7 +2536,7 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(list.locator('[data-act^="extra:"]')).toHaveCount(5);
     await page.keyboard.press('Escape');
     await page.locator('[data-act=model3]').press('Enter');
-    await expect(list.locator('h2')).toHaveText(locale === 'en' ? 'More models' : '更多型号');
+    await expect(list.locator('h2')).toHaveText(locale === 'en' ? 'More models' : '更多模型');
     await page.keyboard.press('Escape');
     await expectChartScale(page.locator('svg.te-effort-map'), 168);
     for (const state of ['successor', 'earlier-score']) {
