@@ -599,12 +599,6 @@ public enum EngineDeadlineFacts {
             if presentation.payAsYouGo, let credits = displayableCredits(account, now: context.now), credits.unit == "money" {
                 presentation.walletObservedAt = date(credits.observedAt)
             }
-            if cardState == .error || cardState == .errorLastGood ||
-                (cardState == .stale && account.lastFailure != nil) {
-                let code = needsKeychain ? "keychain_unset" : account.lastFailure?.code.rawValue ?? message.0.code.rawValue
-                presentation.cardFailureCode = ReaderCauseTable.canonical(code)
-                presentation.cardToolName = member.name(english: english)
-            }
             if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref {
                 let spend = cardSpend?(ref, context.now)
                 presentation.paidToday = spend?.today
@@ -624,7 +618,8 @@ public enum EngineDeadlineFacts {
             let arrivedIDs = Set(memberEvents.filter { $0.arrivedAt(for: member.account) != nil }.map(\.id))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs.union(arrivedIDs), cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
-            if failed || keptAfterFailure { presentation.failureCause = cause }
+            // An unavailable card can also be a successful observation with no usable quota.
+            if failed || keptAfterFailure || cardState == .error { presentation.failureCause = cause }
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
             else if presentation.allowsRetry && (keptAfterFailure || row.state == .failed || row.state == .needsAction) {

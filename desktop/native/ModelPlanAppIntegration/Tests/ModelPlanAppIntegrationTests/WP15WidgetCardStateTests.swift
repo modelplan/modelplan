@@ -1096,12 +1096,15 @@ actor WP15Engine: EngineClient {
     func testTECardPermissionPathsWrapWithoutRetryOrQuota() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let en = language == .english
-            for code in ["privacy_blocked", "keychain_denied"] {
+            for code in ["file_unreadable", "keychain_denied"] {
                 let input = DockInstrumentInput(id: "permission", name: "Tool", windows: [])
-                var row = DockContentRow(input: input, reason: "", nextStep: "", cardReadingState: .error)
-                row.cardFailureCode = code
+                let cause = ReaderCause.words(code)
+                let step = try XCTUnwrap(cause.stepBesideReason?.value(language))
+                var row = DockContentRow(input: input, reason: cause.reason.value(language), nextStep: step,
+                                         cardReadingState: .error)
+                row.failureCause = cause
                 let content = try await suppliedCard(row, language: language)
-                XCTAssertEqual(content.rows.first?.value, code == "privacy_blocked"
+                XCTAssertEqual(content.rows.first?.value, code == "file_unreadable"
                     ? (en ? "? No permission to read" : "? 没有读取权限")
                     : (en ? "? Keychain access needed" : "? 需要钥匙串访问权限"))
                 XCTAssertTrue(content.teWrapBasis)
@@ -1118,7 +1121,7 @@ actor WP15Engine: EngineClient {
                 })
                 XCTAssertTrue(field.cell?.wraps == true)
                 XCTAssertTrue(view.bounds.contains(field.frame))
-                XCTAssertEqual(field.stringValue, code == "privacy_blocked"
+                XCTAssertEqual(field.stringValue, code == "file_unreadable"
                     ? (en ? "System Settings › Privacy & Security › Full Disk Access › ModelPlan" : "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan")
                     : (en ? "Review this tool’s Keychain access in Subscriptions." : "在订阅管理中查看该工具的钥匙串访问权限"))
             }

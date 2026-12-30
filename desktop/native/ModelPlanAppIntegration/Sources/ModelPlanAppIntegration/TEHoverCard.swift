@@ -26,23 +26,11 @@ extension StaticDockPreviewHost {
         let age = observed.map { now.timeIntervalSince($0) >= 600 } ?? false
         let stale = age || row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
         let loading = row.cardReadingState == .loading
-        // A retained reading can arrive as a stale row. The engine's card carries the failure
-        // separately from the quota; only consult the card of this same admitted member.
-        let engineCard = stale || row.cardReadingState == .error
-            ? teSurface(nil).rows.first { $0.memberId == input.id }?.card : nil
-        let failureCode: String?
-        if row.cardFailureCode == nil, stale, live.remainingPercent != nil {
-            switch engineCard?.cause.en {
-            case "Sign-in expired": failureCode = "login_expired"
-            case "Can't reach the service": failureCode = "network"
-            default: failureCode = nil
-            }
-        } else {
-            failureCode = row.cardFailureCode
-        }
+        // The provider attaches the member's failure even when a retained reading is stale.
+        let cause = row.failureCause
         let failed = row.cardReadingState == .error || row.cardReadingState == .errorLastGood
-            || (row.cardReadingState == .stale && failureCode != nil && failureCode != "ok")
-        let showWallet = !failed || (row.cardReadingState != .error && failureCode == "network")
+            || (row.cardReadingState == .stale && cause != nil && cause?.code != "ok")
+        let showWallet = !failed || (row.cardReadingState != .error && cause?.code == "network")
         let awaitingConsent = model?.subscriptions.contains { $0.id == input.id && $0.source == .denied } == true
         let tape = !stale && !loading && !failed && input.dataState == .fresh ? teTapePreview.flatMap { $0 > now ? $0 : nil } : nil
         let at = tape ?? now
@@ -116,7 +104,7 @@ extension StaticDockPreviewHost {
             } else {
                 reason = english ? "Pay as you go · No reset" : "按量付费 · 没有重置"
             }
-        } else if failed && failureCode == "ok" {
+        } else if failed && cause?.code == "ok" {
             // A successful observation with no usable quota is not a zero or a failed sign-in.
             conclusion = english ? "No quota reading" : "还没有额度读数"
             reason = observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
@@ -131,49 +119,17 @@ extension StaticDockPreviewHost {
             }
             let lastOK = observed.flatMap { $0 <= now ? TEWidgetTime.lastRead($0, now: now, chinese: !english) : nil }
             lastOKText = lastOK.map { (english ? "last ok " : "上次成功 ") + $0 }
-            if let cause = row.failureCause, cause.kind != nil {
+            if let cause {
                 (conclusion, reason, step) = teFailureLines(row, cause: cause, kept: kept, lastOK: lastOKText,
                                                            language: preferences.language)
-                wrapBasis = true
             } else {
-                let suffix = lastOKText.map { " · " + $0 } ?? ""
-                // Older feeds may supply only a code. Prefer their finished card words when present.
-                let supplied = english ? engineCard?.cause.en : engineCard?.cause.zh
-                let next = english ? engineCard?.nextStep.en : engineCard?.nextStep.zh
-                switch failureCode {
-                case "network", "timeout", "http_5xx", "parse_error", "schema_changed":
-                    let cause = supplied.flatMap { $0.isEmpty ? nil : $0 } ?? (failureCode == "network" || failureCode == "timeout"
-                        ? (english ? "Can't reach the service" : "连不上服务") : row.reason)
-                    conclusion = kept ?? (cause + suffix)
-                    reason = kept == nil ? "" : cause + suffix
-                    step = next ?? ""
-                case "login_expired", "http_401":
-                    let name = row.cardToolName ?? shown.name
-                    let tool = name.hasSuffix(" CLI") ? String(name.dropLast(4)) : name
-                    conclusion = (english ? "? Sign-in expired" : "? 登录过期") + suffix
-                    if let next, !next.isEmpty, engineCard?.cause.en == "Sign-in expired" {
-                        reason = next
-                    } else {
-                        reason = english ? "Sign in to \(tool) again" : "重新登录 \(tool) 后再读"
-                    }
-                    wrapBasis = true
-                case "privacy_blocked", "file_unreadable", "permission_denied":
-                    conclusion = english ? "? No permission to read" : "? 没有读取权限"
-                    reason = english ? "System Settings › Privacy & Security › Full Disk Access › ModelPlan"
-                        : "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
-                    wrapBasis = true
-                case "keychain_unset", "keychain_denied", "keychain_unavailable", "keychain_not_found":
-                    conclusion = english ? "? Keychain access needed" : "? 需要钥匙串访问权限"
-                    reason = english ? "Review this tool’s Keychain access in Subscriptions." : "在订阅管理中查看该工具的钥匙串访问权限"
-                    wrapBasis = true
-                default:
-                    let action = next.flatMap { $0.isEmpty ? nil : $0 } ?? row.nextStep
-                    let message = supplied.flatMap { $0.isEmpty ? nil : $0 } ?? row.reason
-                    conclusion = (action.isEmpty ? "" : "? ") + message + suffix
-                    reason = action
-                    wrapBasis = true
-                }
+                // A feed without a classified failure can still supply a reason and a step.
+                let message = row.reason + (lastOKText.map { " · " + $0 } ?? "")
+                conclusion = kept ?? (message.isEmpty ? TEWidgetTime.cannotRead(lastReadAt: nil, now: now, chinese: !english) : message)
+                reason = kept == nil ? "" : message
+                step = row.nextStep
             }
+            wrapBasis = true
         } else if row.payAsYouGo {
             let payment = english ? "pay as you go" : "按量付费，没有额度"
             conclusion = row.paidToday.map { english ? "Today \($0)" : "今天 \($0)" } ?? payment
@@ -287,14 +243,16 @@ extension StaticDockPreviewHost {
             shown.windows = []
         }
         let failedRead = failed && !awaitingConsent && !(showWallet && wallet != nil)
-        let action = cardActionLabel(row, failed: failedRead && (row.failureCause != nil || !row.reason.isEmpty),
-                                     language: preferences.language)
+        // A permission step alone does not grant a retry. The provider supplies an
+        // explicit action for a Keychain request or a failed read that can be retried.
+        let hasAction = !row.actionLabel.isEmpty || (cause?.code != "ok" && cause?.kind != .userMustAct && !row.reason.isEmpty)
+        let action = cardActionLabel(row, failed: failedRead && hasAction, language: preferences.language)
         let leading = teCardLines(conclusion: conclusion, reason: reason, step: step,
                                   failureID: failedRead ? shown.id : nil, language: preferences.language)
         let running = liveReading && live.isWorking && tape == nil
         var content = try DockCardProjection.content(input: shown, selectedWindowID: mainID,
             revision: application?.snapshot.revision ?? 0, plan: row.payAsYouGo ? "API" : row.plan,
-            sourceAndAge: stale || (failed && failureCode != "ok") ? "" : loading ? WidgetCardText.reading.value(preferences.language)
+            sourceAndAge: stale || (failed && cause?.code != "ok") ? "" : loading ? WidgetCardText.reading.value(preferences.language)
                 : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: mainID),
             stateLabel: running ? (english ? "running" : "运行中") : "",
             windowDetails: details,

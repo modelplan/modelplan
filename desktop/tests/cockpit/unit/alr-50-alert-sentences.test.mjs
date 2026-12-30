@@ -26,6 +26,18 @@ test('D474 §3.2: every form keeps the reset time (D514: the run-out is the rela
  assert.ok(fixture.cases.some(c=>c.form==='usedUp')&&fixture.cases.some(c=>c.form==='quota'));
 });
 
+test('ALR-50 joins an engine reason after the separator without changing names or the original words',()=>{
+ const subscription={en:'Cursor',zh:'Cursor'};
+ for(const [en,inline] of [['Not signed in','not signed in'],['The tool needs Kiro','the tool needs Kiro'],
+  ['Kiro is not open','Kiro is not open'],['ModelPlan needs an update','ModelPlan needs an update'],['GLM key rejected','GLM key rejected']]){
+  const reason=Object.freeze({en,zh:'未登录'});
+  const {text}=alertSentence({kind:'unreadable',subscription,cause:'not_signed_in',reason});
+  assert.equal(text.en,'Cursor no reading · '+inline);
+  assert.equal(text.zh,'Cursor 读不到 · 未登录');
+  assert.equal(reason.en,en);
+ }
+});
+
 test('ALR-50 cause phrases come from the shared table',()=>{
  for(const [code,phrase] of Object.entries(fixture.causes))assert.deepEqual(unreadableCause(code),phrase,code);
  for(const code of ['other','parse_error','no_plan',...fixture.notUnreadable])assert.equal(unreadableCause(code),null,code);

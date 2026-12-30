@@ -189,8 +189,6 @@ enum HostVerifiedWindowError: Error, Equatable {
             rows[input.id]?.walletObservedAt = admitted ? row.walletObservedAt : nil
             rows[input.id]?.paidToday = admitted ? row.paidToday : nil
             rows[input.id]?.paidWeek = admitted ? row.paidWeek : nil
-            rows[input.id]?.cardFailureCode = row.cardFailureCode
-            rows[input.id]?.cardToolName = row.cardToolName
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,
