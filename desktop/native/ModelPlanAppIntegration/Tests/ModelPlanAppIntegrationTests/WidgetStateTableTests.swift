@@ -15,11 +15,11 @@ import ModelPlanWire
 /// name (desktop/tests/shared/glance-scenes.json). Headless: no window.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
-    /// A Wednesday at 10:40 local time. The lost sign-in scene last succeeded three days earlier, on December 18.
+    /// The engine scene clock, expressed in the test machine’s local time.
     private let now: Date = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        return calendar.date(from: DateComponents(year: 2039, month: 12, day: 21, hour: 10, minute: 40))!
+        return calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 30))!
     }()
     private let languages: [SettingsLanguage] = [.english, .chinese]
     /// The widget strings read last, shown when a check fails.
@@ -193,13 +193,14 @@ import ModelPlanWire
 
             let several = try await launch("card-all-windows", language: language)
             let severalCard = try card(several)
-            XCTAssertEqual(severalCard.rows.filter { $0.id.hasPrefix("quota:") }.count, 3)
-            // Every window has its name, not just one of the three.
-            let fields = text(severalCard).components(separatedBy: "\n").map { plain($0) }
+            // The engine's "one" scene has three positive readings. The table's exhausted
+            // five-hour example is checked separately in testCardExamplesWithTheTableReadings.
+            let windows = severalCard.rows.filter { $0.id.hasPrefix("quota:") }
             let names = try parts("card-all-windows", language)[0]
-            let rest = try contains(text(severalCard), "card-all-windows", language)
-            check("card-all-windows", language,
-                  names.allSatisfy { fields.contains(plain($0)) } && rest)
+            XCTAssertEqual(windows.map(\.label), names)
+            let engine = try XCTUnwrap(WidgetTableRow.cardRow(several.id, in: several.surface).card)
+            XCTAssertEqual(windows.map(\.value), engine.windows.map { $0.value.en + "%" })
+            XCTAssertTrue(windows.allSatisfy { !$0.detail.isEmpty })
 
             let held = try await launch("card-reserve", language: language)
             let heldCard = try card(held)
@@ -273,8 +274,8 @@ import ModelPlanWire
                 let fields = text(content).components(separatedBy: "\n").map { plain($0) }
                 if id == "card-all-windows" {
                     let names = try parts(id, language)[0]
-                    XCTAssertTrue(names.allSatisfy { fields.contains(plain($0)) })
-                    XCTAssertEqual(content.rows.filter { $0.id.hasPrefix("quota:") }.count, 3)
+                    XCTAssertEqual(content.rows.filter { $0.id.hasPrefix("quota:") }.map(\.label), names)
+                    check(id, language, try contains(text(content), id, language), card: try render(content))
                 }
                 for alternatives in try parts(id, language) {
                     XCTAssertTrue(alternatives.contains { word in
@@ -300,7 +301,7 @@ import ModelPlanWire
                 (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 1_500, balance: 12.5),
                  english ? "read 25 min ago" : "25 分钟前读到"),
                 (Sub(name: "Wallet", windows: [], state: "failed", value: "retained", age: 4_800,
-                     failure: "network", balance: 12.5), english ? "last 09:20" : "上次 09:20")
+                     failure: "network", balance: 12.5), "09:10")
             ]
             for ((sub, age), key) in zip(cases, ["walletTen", "walletOld", "walletFailed"]) {
                 let scene = try await launch([sub], language: language, card: key)
@@ -331,23 +332,95 @@ import ModelPlanWire
         for language in languages {
             let old = try await launch("card-old", language: language)
             let oldCard = try card(old)
-            XCTAssertTrue(oldCard.rows.contains { $0.value == "34%" })
-            check("card-old", language, try contains(text(oldCard), "card-old", language))
+            let oldView = try render(oldCard)
+            XCTAssertTrue(oldCard.rows.contains { $0.value == "34%" }, oldView.paintedLinesForChecks)
+            check(old.id, language, try contains(text(oldCard), old.id, language), card: oldView)
 
-            let network = try await launch("card-failed-no-action-kept", language: language)
-            check("card-failed-no-action-kept", language,
-                  try contains(text(try card(network)), "card-failed-no-action-kept", language))
+            for id in ["card-failed-no-action-kept", "card-failed-must-act-kept"] {
+                let scene = try await launch(id, language: language)
+                let kept = try card(scene)
+                let view = try render(kept)
+                let fields = view.subviews.compactMap { $0 as? NSTextField }
+                let message = "\(id) [\(language.rawValue)]\n\(view.paintedLinesForChecks)"
+                let account = try XCTUnwrap(scene.rows.projection.rows.first?.accounts.first, message)
+                let window = try XCTUnwrap(account.windows.first, message)
+                let success = try XCTUnwrap(EngineResetTimestampContract.date(window.observedAt), message)
+                let attempt = try XCTUnwrap(EngineResetTimestampContract.date(account.lastFailure?.at), message)
+                XCTAssertEqual(success, EngineResetTimestampContract.date(account.observedAt), message)
+                XCTAssertGreaterThan(attempt, success, message)
 
-            let expired = try await launch("card-failed-must-act-kept", language: language)
-            check("card-failed-must-act-kept", language,
-                  try contains(text(try card(expired)), "card-failed-must-act-kept", language))
+                // live() shifts the wire dates to the test clock. The engine's finished strings
+                // still use the original clock, so shift just that sample in the table comparison.
+                let engine = try XCTUnwrap(WidgetTableRow.cardRow(id, in: scene.surface).card, message)
+                let english = language == .english
+                let sample = english ? engine.lastOk.en : engine.lastOk.zh
+                let clock = TEWidgetTime.lastRead(success, now: now, chinese: !english)
+                let expected = (english ? "last ok " : "上次成功 ") + clock
+                XCTAssertFalse(sample.isEmpty, message)
+                XCTAssertNotEqual(clock, TEWidgetTime.lastRead(attempt, now: now, chinese: !english), message)
+                XCTAssertEqual(kept.teLastOK, expected, message)
+                check(id, language, try contains(text(kept), id, language, clock: (sample, expected)), card: view)
+
+                XCTAssertTrue(kept.teDimmed, message)
+                XCTAssertEqual(kept.teLegend?.quota, english ? "quota left 34%" : "额度剩 34%", message)
+                let quota = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.legend.quota" }, message)
+                XCTAssertEqual(quota.textColor, DockCardStyle().muted, message)
+                XCTAssertEqual(quota.stringValue, kept.teLegend?.quota, message)
+                let time = try XCTUnwrap(fields.first { $0.stringValue.hasSuffix(expected) }, message)
+                XCTAssertFalse(time.isHidden, message)
+                XCTAssertLessThanOrEqual(time.attributedStringValue.size().width, time.bounds.width - 4, message)
+                XCTAssertTrue(view.bounds.contains(time.frame), message)
+                let cause = english ? engine.cause.en : engine.cause.zh
+                XCTAssertFalse(cause.isEmpty, message)
+                let causeField = try XCTUnwrap(fields.first { $0.stringValue.hasPrefix(cause) }, message)
+                XCTAssertFalse(causeField.isHidden, message)
+                XCTAssertLessThanOrEqual(causeField.attributedStringValue.size().width, causeField.bounds.width - 4, message)
+                if id == "card-failed-must-act-kept" {
+                    XCTAssertTrue(fields.contains { $0.stringValue == "?" && !$0.isHidden }, message)
+                    let action = english ? engine.nextStep.en : engine.nextStep.zh
+                    XCTAssertFalse(action.isEmpty, message)
+                    let step = try XCTUnwrap(fields.first { $0.stringValue == action }, message)
+                    XCTAssertFalse(step.isHidden, message)
+                    XCTAssertLessThanOrEqual(step.attributedStringValue.size().width, step.bounds.width - 4, message)
+                } else {
+                    XCTAssertFalse(fields.contains { $0.stringValue == "?" || $0.stringValue == "!" }, message)
+                }
+            }
 
             let gone = try await launch("card-failed-must-act-no-reading", language: language)
             let lost = try card(gone)
-            XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true)
-            XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota })
-            check(gone.id, language, try contains(text(try card(gone)), gone.id, language))
+            let lostView = try render(lost)
+            XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true, lostView.paintedLinesForChecks)
+            XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota }, lostView.paintedLinesForChecks)
+            check(gone.id, language, try contains(text(lost), gone.id, language), card: lostView)
         }
+    }
+
+    func testFailedCardTimesTheKeptWindowRatherThanTheAccountOrAttempt() async throws {
+        let sub = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 3600)],
+                      state: "stale", value: "retained", age: 20 * 60, failure: "network", windowAge: 70 * 60)
+        let scene = try await launch([sub], language: .english, card: "keptWindowClock")
+        let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
+        let view = try render(content)
+        let message = view.paintedLinesForChecks
+        let account = try XCTUnwrap(scene.rows.projection.rows.first?.accounts.first, message)
+        let read = try XCTUnwrap(EngineResetTimestampContract.date(account.windows.first?.observedAt), message)
+        let updated = try XCTUnwrap(EngineResetTimestampContract.date(account.observedAt), message)
+        let failed = try XCTUnwrap(EngineResetTimestampContract.date(account.lastFailure?.at), message)
+        XCTAssertLessThan(read, updated, message)
+        XCTAssertLessThan(updated, failed, message)
+        let time = "last ok " + TEWidgetTime.lastRead(read, now: now, chinese: false)
+        XCTAssertEqual(content.teLastOK, time, message)
+        XCTAssertTrue(view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue.hasSuffix(time) }, message)
+    }
+
+    private func render(_ content: DockCardContent) throws -> DockCardView {
+        let view = DockCardView(frame: .zero)
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        try view.apply(content, style: style)
+        return view
     }
 
     // MARK: - Spoken labels
@@ -436,28 +509,31 @@ import ModelPlanWire
     }
 
     /// Every part is in one line or field of the text, by one of its alternatives.
-    private func contains(_ haystack: String, _ id: String, _ language: SettingsLanguage) throws -> Bool {
+    private func contains(_ haystack: String, _ id: String, _ language: SettingsLanguage,
+                          clock: (sample: String, shifted: String)? = nil) throws -> Bool {
         let pieces = haystack.components(separatedBy: "\n").map { plain($0) }
         return try parts(id, language).allSatisfy { alternatives in
             alternatives.contains { word in
-                pieces.contains { $0.contains(plain(word)) }
+                let expected = clock.map { word.replacingOccurrences(of: $0.sample, with: $0.shifted) } ?? word
+                return pieces.contains { $0.contains(plain(expected)) }
             }
         }
     }
 
     /// The one place that reads a row's mark. A tagged row is judged at the end of the test, over everything that was
     /// compared with it: at least one comparison, in either language, has to fail.
-    private func check(_ id: String, _ language: SettingsLanguage, _ holds: Bool) {
+    private func check(_ id: String, _ language: SettingsLanguage, _ holds: Bool, card: DockCardView? = nil) {
         let name = "\(id) [\(language.rawValue)]"
+        let painted = card?.paintedLinesForChecks ?? String(describing: lastPainted)
         let mark = (try? table())?.first { $0.id == id }?.code_differs ?? ""
         guard mark.range(of: #"\[differs: [a-z, ]*native[a-z, ]*\]$"#, options: .regularExpression) != nil else {
-            XCTAssertTrue(holds, "\(name); widget painted \(lastPainted)")
+            XCTAssertTrue(holds, "\(name); painted\n\(painted)")
             return
         }
         if unmet[id] == nil {
             addTeardownBlock { @MainActor [weak self] in
                 XCTAssertTrue(self?.unmet[id] == true,
-                              "\(id): main meets the row: delete the mark ([differs: native] in its code_differs)")
+                              "\(id): main meets the row: delete the mark ([differs: native] in its code_differs)\n\(painted)")
             }
         }
         unmet[id] = unmet[id] == true || !holds
@@ -525,6 +601,8 @@ import ModelPlanWire
         /// A prepaid API account's wallet, in yuan.
         var balance: Double? = nil
         var walletAge: TimeInterval? = nil
+        /// A retained window can predate the account's latest update.
+        var windowAge: TimeInterval? = nil
         /// A second account of the row above.
         var sameRow = false
     }
@@ -604,7 +682,7 @@ import ModelPlanWire
                 window["current"] = sub.value == "current"
                 if let left = spec.left {
                     window["remainingPercent"] = left
-                    window["observedAt"] = stamp(observed)
+                    window["observedAt"] = stamp(-(sub.windowAge ?? sub.age))
                     // Without a stated reset the reading is good while the account is fresh.
                     window["validUntil"] = spec.resetIn.map { stamp($0) } ?? "2099-01-01T00:00:00Z"
                 }
@@ -731,6 +809,15 @@ import ModelPlanWire
         app.composition.dock.refreshPresence()
         app.composition.dock.interactionControllerForChecks?.refresh()
         return Scene(id: id, rows: rows, surface: finished?.widget ?? WireOfflineSurfaces.loading.widget, app: app)
+    }
+}
+
+extension DockCardView {
+    /// The actual fields, including a separate badge or last-success line and grouped reserve rows.
+    var paintedLinesForChecks: String {
+        let fields = subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
+        return fields.filter { !$0.isHidden && !$0.stringValue.isEmpty }
+            .map { $0.stringValue }.joined(separator: "\n")
     }
 }
 

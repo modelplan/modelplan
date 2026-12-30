@@ -29,6 +29,8 @@ public struct DockCardRow:Equatable,Sendable {
     public var timeLeftFraction: Double?
     /// Compact TE wording for a dated public reset, separate from the account's local evidence.
     public var teNotice: String?
+    /// Place the public status ahead of this account's own arrival.
+    public var teResetArrived = false
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
         self.hint=hint;self.id=id;self.kind=kind;self.label=label;self.value=value;self.detail=detail;self.remainingFraction=remainingFraction;self.fillFraction=fillFraction ?? remainingFraction;self.tone=tone;self.emphasised=emphasised;self.pill=pill
     }
@@ -71,6 +73,8 @@ public struct DockCardContent:Equatable,Sendable {
     public var teLegend: TEWidgetCardWords.Legend?
     public var teDimmed = false
     public var teDimmedHeadline = false
+    /// A failed read's time must stay visible even when the cause and time exceed one line.
+    public var teLastOK: String?
     public var teWrapBasis = false
     public init(subscriptionID:String,revision:UInt64=0,name:String,plan:String="",sourceAndAge:String="",stateLabel:String="",rows:[DockCardRow],links:[DockCardLink]=[],enterLabel:String="Open",dismissLabel:String="✕",actionLabel:String="",cockpitLabel:String="",cockpitTarget:String=""){
         self.cockpitLabel=cockpitLabel;self.cockpitTarget=cockpitTarget

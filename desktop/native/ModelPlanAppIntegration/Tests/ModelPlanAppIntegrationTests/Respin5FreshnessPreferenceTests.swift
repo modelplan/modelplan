@@ -60,10 +60,11 @@ import ModelPlanShell
             host.render(snapshot:snapshot,diagnostics:ready); host.setPresentationAllowed(true)
             let id = try XCTUnwrap(CommunityDockSnapshot(snapshot:snapshot,diagnostics:ready,now:now).inputs.first?.id)
             try presentSyntheticHostCard(host, id: id)
-            // The unbound reading has the TE card's age below the headline.
+            // The bound account's original time and the unbound reading's last-read time both sit below the headline.
             let identifier = bound ? "dock.card.text.source" : "dock.card.text.te.basis"
             let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()==identifier})
             XCTAssertFalse(field.isHidden)
+            XCTAssertTrue(host.card.bounds.contains(field.frame))
             if bound {
                 XCTAssertEqual(field.stringValue, "2 小时前更新"); XCTAssertEqual(field.accessibilityLabel(),field.stringValue)
             } else {
@@ -81,6 +82,8 @@ import ModelPlanShell
         host.render(snapshot:snapshot,diagnostics:ready);host.setPresentationAllowed(true);try presentSyntheticHostCard(host, id: "sub-a")
         let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()=="dock.card.text.source"})
         XCTAssertFalse(field.isHidden);XCTAssertEqual(field.stringValue, "读数时间未知")
+        XCTAssertTrue(host.card.bounds.contains(field.frame))
+        XCTAssertEqual(field.accessibilityLabel(), field.stringValue)
     }
     func testActualFactoryMenuUsesSameHiddenAndUsedPreferencesAsDock() async throws {
         let now = Date(), host = dock();defer{host.close()}

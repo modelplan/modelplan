@@ -19,11 +19,13 @@ extension StaticDockPreviewHost {
         let state = DockCardReadingState(rawValue: card.readingState)
         let failureID = state == .errorLastGood || state == .error ? id : nil
         var lines = teCardLines(conclusion: words(card.conclusion), reason: words(card.basis),
+                                step: failureID == nil ? "" : words(card.guidance),
                                 failureID: failureID, language: language)
         for window in card.windows {
             guard let windowID = window.windowId, let hover = window.hover else { continue }
             let tone: DockQuotaStatus = window.mark == .warning ? .critical : .unknown
-            var line = DockCardRow(id: "quota:" + windowID, kind: .quota,
+            let kind: DockCardRow.Kind = row.input.windows.first { $0.id == windowID }?.isGeneral == false ? .extraQuota : .quota
+            var line = DockCardRow(id: "quota:" + windowID, kind: kind,
                                    label: words(hover.name), value: words(hover.value),
                                    detail: words(hover.detail), remainingFraction: window.remainingFraction,
                                    tone: tone, emphasised: windowID == card.mainWindowId)
@@ -36,18 +38,21 @@ extension StaticDockPreviewHost {
         }
         lines += row.additionalRows.filter { $0.kind == .notice && $0.id.hasPrefix("reset-event:") }
         // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
-        if !card.windows.isEmpty || row.payAsYouGo, let peak = row.peaks.first(where: {
+        if state != .loading, state != .error, let peak = row.peaks.first(where: {
             !$0.tentative && $0.from <= now && ($0.to.map { now < $0 } ?? true)
         }) {
             lines.append(.init(id: "te.peak", kind: .reserve, label: language == .english ? "Peak" : "高峰",
                                value: TEWidgetCardWords.peakNow(until: peak.to, chinese: language == .chinese)))
         }
         let update = state == .loading ? words(card.conclusion)
-            : card.dimmed ? "" : row.cardUpdatedText(at: now, language: language, selectedWindowID: card.mainWindowId)
+            : card.dimmed || failureID != nil ? "" : row.cardUpdatedText(at: now, language: language, selectedWindowID: card.mainWindowId)
         var content = DockCardContent(subscriptionID: id, revision: revision, name: words(card.name),
             plan: words(card.plan), sourceAndAge: update, stateLabel: words(card.stateLabel), rows: lines, links: links,
             enterLabel: EngineRowsText.cockpitAction.value(language), dismissLabel: EngineRowsText.contextClose.value(language),
             actionLabel: words(card.actionLabel))
+        if failureID != nil, !words(card.lastOk).isEmpty {
+            content.teLastOK = words(card.lastOk)
+        }
         content.teDimmed = card.dimmed
         content.teDimmedHeadline = card.dimmedHeadline
         content.teWrapBasis = card.wrapBasis

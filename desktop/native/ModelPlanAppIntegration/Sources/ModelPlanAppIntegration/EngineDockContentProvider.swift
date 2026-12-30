@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import AppKit
+import CoreText
 import ModelPlanEngineStore
 import ModelPlanDock
 import ModelPlanWire
@@ -465,10 +466,13 @@ public enum EngineDeadlineFacts {
                     detail: showDetail ? wording.detail(event, reading: reading, now: context.now) : "",
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: resetPill(confirmed: event.status == "confirmed", pending: pending, isNews: isNews))
+                notice.teResetArrived = arrivedAt != nil
                 if arrivedAt == nil, event.status == "confirmed" {
                     notice.teNotice = resetNotice(event.confirmedAt ?? event.publishedAt, now: context.now, confirmed: true)
                 } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
-                    notice.teNotice = resetNotice(date, now: context.now, confirmed: false)
+                    // Keep a deadline's qualifier with the clock in the compact card.
+                    let deadline = event.schedulePrecision == "deadline" ? notice.value : nil
+                    notice.teNotice = resetNotice(date, now: context.now, confirmed: false, deadline: deadline)
                 }
                 reserve.append(notice)
             }
@@ -770,10 +774,18 @@ public enum EngineDeadlineFacts {
         return english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")
     }
 
-    private func resetNotice(_ date: Date, now: Date, confirmed: Bool) -> String {
-        let clock = TEWidgetCardWords.resetClock(date, now: now, chinese: !english)
+    private func resetNotice(_ date: Date, now: Date, confirmed: Bool, deadline: String? = nil) -> String {
+        let clock = deadline ?? TEWidgetCardWords.resetClock(date, now: now, chinese: !english)
         if confirmed { return english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）" }
-        return english ? "announced reset \(clock) (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+        let prefix = deadline == nil ? "announced reset " : "announced reset · "
+        let line = english ? prefix + clock + " (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+        let font = DockCardStyle.teRowFont(StaticDockPreviewHost.teWidgetFont(10, .medium))
+        let text = CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [.font: font]))
+        if CTLineGetTypographicBounds(text, nil, nil, nil) > 212, let time = line.range(of: clock) {
+            let timed = String(line[time.lowerBound...])
+            return english ? "Reset · " + timed : timed
+        }
+        return line
     }
 
     private func resetEventLinks(_ event: EngineResetEvent) -> [DockCardLink] {

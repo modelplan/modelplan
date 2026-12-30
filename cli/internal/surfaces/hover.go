@@ -26,10 +26,10 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.ReadingState = "error"
 	case m.old():
 		c.ReadingState = "stale"
-	case m.State == rows.QuotaStateNone && m.account.ValueState != rows.ValueStateCurrent:
+	case !m.api() && m.State == rows.QuotaStateNone && m.account.ValueState != rows.ValueStateCurrent:
 		c.ReadingState = "error"
 	}
-	c.Dimmed = m.old()
+	c.Dimmed = m.old() || c.ReadingState == "errorLastGood"
 	if c.Dimmed {
 		c.HeldNote = text("上次读数", "Last known reading")
 	}
@@ -67,9 +67,12 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	if w != nil {
 		amount = same(strconv.Itoa(int(math.Round(*w.RemainingPercent))) + "%")
 		c.HeldMenuLine = joined(" · ", c.HeldMenuLine, amount)
-		if m.old() || *w.RemainingPercent > 0 {
+		keptModel := m.old() && m.headline() != nil
+		overage := w.Full && *w.RemainingPercent <= 0 && !m.old()
+		if !keptModel && !overage {
 			c.LegendQuota = wordf("额度剩 %s", "quota left %s", amount)
-			if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) && w.DurationSeconds != nil && *w.DurationSeconds > 0 && m.State != rows.QuotaStateFailed {
+			if !m.old() && (m.blocker == nil || m.returnsAt != nil) &&
+				w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) && w.DurationSeconds != nil && *w.DurationSeconds > 0 {
 				share := min(1, float64(b.minutesLeft(*w.ResetsAt)*60)/float64(*w.DurationSeconds))
 				left := same(strconv.Itoa(int(math.Round(share*100))) + "%")
 				c.LegendTime = wordf("本周期时间剩 %s", "time left %s", left)
@@ -78,15 +81,15 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	if c.Cause != (rows.Text{}) && c.Balance != (rows.Text{}) && failure(m).Code == rows.CodeNetwork {
 		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
-		age := b.hoverAge(m)
-		if at := m.readTime(); at != nil && b.in.Now.Sub(*at) >= time.Hour {
-			age = wordf("上次 %s", "last %s", b.clock(*at))
-		}
-		c.Basis = joined(" · ", c.HeldNote, age)
+		c.Basis = joined(" · ", c.HeldNote, b.hoverAge(m))
 		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause)
 		return
 	}
 	if c.Cause != (rows.Text{}) {
+		if w != nil && w.ObservedAt != nil && !w.ObservedAt.After(b.in.Now) {
+			c.LastOK = wordf("上次成功 %s", "last ok %s", b.hoverClock(*w.ObservedAt))
+		}
+		c.WrapBasis = true
 		c.Conclusion = joined(" · ", c.Cause, c.LastOK)
 		last := failure(m)
 		step := rows.Text{}
@@ -99,19 +102,17 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.Guidance = step
 		if m.row.State == rows.StateNeedsKeychain && m.row.ID == "claude" {
 			c.ActionLabel = text("允许读取", "Allow reading")
-		} else if last.Class != rows.ClassNotApplicable && m.row.State != rows.StateNeedsKeychain && last.Code != rows.CodeFileUnreadable {
+		} else if last.Class != rows.ClassNotApplicable && m.row.State != rows.StateNeedsKeychain &&
+			(w != nil || last.Class != rows.ClassUserMustAct || last.Code == rows.CodeLoginExpired) {
 			c.ActionLabel = text("重新读取", "Read again")
 		}
 		if last.Class == rows.ClassUserMustAct || last.Class == rows.ClassNotApplicable {
 			c.Conclusion = plus(same("? "), c.Conclusion)
-			c.WrapBasis = true
 		} else if w != nil {
 			c.Basis = c.Conclusion
 			c.Conclusion = wordf("%s上次剩 %s", "%s was %s", hoverName(m, w), amount)
 		}
-		if c.NextStep != (rows.Text{}) || last.Class == rows.ClassNotApplicable {
-			c.Basis = step
-		}
+
 		c.MenuLine = joined(" · ", m.name, amount, c.Cause, step)
 		return
 	}
@@ -143,13 +144,12 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	case m.headline() != nil:
 		said := m.headline()
 		c.MainWindowID, c.Conclusion = said.WindowID, said.Text
-		subject := w
 		if m.old() {
-			c.Basis = rows.Text{}
-		} else if subject != nil && said.State == rows.QuotaStateUsedUp {
-			b.hoverReturn(c, subject.ResetsAt)
-		} else if subject != nil {
-			c.Basis = b.hoverReset(subject.ResetsAt)
+			c.MainWindowID = ""
+		} else if w != nil && said.State == rows.QuotaStateUsedUp {
+			b.hoverReturn(c, w.ResetsAt)
+		} else if w != nil {
+			c.Basis = b.hoverReset(w.ResetsAt)
 		}
 	case w == nil && m.old():
 		c.Conclusion = text("上次读数", "Last reading")
@@ -190,16 +190,16 @@ func (b *builder) hoverWindow(w *rows.Window, window *wire.SurfaceWindow) {
 	if planWindow(*w) {
 		switch w.Role {
 		case rows.RoleWeekly:
-			line.Name = text("周额", "Weekly")
+			line.Name = text("周额", "Week")
 		case rows.RoleSession:
-			line.Name = text("5时额", "5-hour")
+			line.Name = text("5时额", "5h")
 		case rows.RoleMonthly:
-			line.Name = text("月额", "Monthly")
+			line.Name = text("月额", "Month")
 		case rows.RoleDaily:
-			line.Name = text("日额", "Daily")
+			line.Name = text("日额", "Day")
 		}
 	}
-	if window.Unit == (rows.Text{}) {
+	if *w.RemainingPercent <= 0 && !w.Full && window.Unit == (rows.Text{}) {
 		line.Value = text("用完", "used")
 	}
 	if w.OneTime && w.ExpiresAt != nil && w.ExpiresAt.After(b.in.Now) {
@@ -278,24 +278,36 @@ func (b *builder) secondLine(m member, w *rows.Window) *wire.SurfaceSecondLine {
 	return nil
 }
 
-func (b *builder) hoverAge(m member) rows.Text {
-	short, long := b.readAt(m)
-	if at := m.readTime(); at != nil && b.in.Now.Sub(*at) < time.Hour {
-		return long
+func (b *builder) hoverClock(at time.Time) rows.Text {
+	if b.daysSince(at) == 1 {
+		return text("昨天", "yesterday")
 	}
-	return short
+	return b.timeOrDate(at)
+}
+
+func (b *builder) hoverAge(m member) rows.Text {
+	at := m.readTime()
+	if at != nil && b.in.Now.Sub(*at) >= time.Hour {
+		clock := b.hoverClock(*at)
+		if m.api() {
+			return clock
+		}
+		return wordf("上次 %s", "last %s", clock)
+	}
+	_, long := b.readAt(m)
+	return long
 }
 
 func (b *builder) hoverDuration(at *time.Time) rows.Text {
 	span := b.span(at)
-	if at.Sub(b.in.Now) >= 24*time.Hour {
+	if b.minutesLeft(*at) >= 1440 {
 		if i := strings.Index(span.EN, "h "); i >= 0 {
 			span.EN = span.EN[:i+1]
 		}
 		if i := strings.Index(span.ZH, "时"); i >= 0 {
 			span.ZH = span.ZH[:i+len("时")]
 		}
-	} else if at.Sub(b.in.Now) <= 59*time.Minute {
+	} else if b.minutesLeft(*at) < 60 {
 		span.ZH = strings.TrimSuffix(span.ZH, "分") + " 分钟"
 	}
 	return span

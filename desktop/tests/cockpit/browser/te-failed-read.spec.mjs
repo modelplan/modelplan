@@ -2,6 +2,7 @@
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 import { after, openDeck, openSubscriptions, panelTool, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+import { causeWords } from '../quota-display-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -301,8 +302,10 @@ for (const cause of [retired, longest]) {
 
 // #2883: the update cause and its step must fit alongside the date and button.
 for (const locale of ['en', 'zh-CN']) {
-  const reason = locale === 'en' ? 'The returned format changed' : '返回格式变了';
-  const step = locale === 'en' ? 'Update ModelPlan' : '更新 ModelPlan';
+  const language = locale === 'en' ? 'en' : 'zh';
+  const cause = causeWords('kiro', 'schema_changed');
+  const reason = cause.text[language];
+  const step = cause.nextStep[language];
   test('#2883 Kiro kept reading from yesterday shows the whole cause, step, time and button, ' + locale, async ({ page }) => {
     const failed = sub('kiro', { name: 'Kiro', ref: '0000000000000036', failure: 'schema_changed', observed: after(-1440) });
     const what = scene([failed, sub('claude')]);
@@ -339,8 +342,43 @@ for (const locale of ['en', 'zh-CN']) {
     await page.evaluate(() => document.fonts.ready);
     expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
     await page.getByRole('button', { name: /Kiro/ }).first().click();
-    await expect(page.locator('.te-sub-cause')).toHaveText(reason);
-    await expect(page.locator('.te-sub-disclosure')).toContainText(step);
-    await expect(page.locator('.te-sub-cause')).toBeInViewport({ ratio: 1 });
+    const disclosure = page.locator('.te-sub-disclosure');
+    await expect(disclosure).not.toContainText(reason);
+    const instruction = disclosure.locator('.te-sub-step');
+    await expect(instruction).toHaveText(step);
+    await expect(instruction).toBeInViewport({ ratio: 1 });
+    const gap = await instruction.evaluate(node =>
+      node.nextElementSibling.getBoundingClientRect().top - node.getBoundingClientRect().bottom);
+    expect(gap).toBeCloseTo(6, 0);
+    for (const [theme, reasonLabel, reasonStep] of [['night', '', step], ['day', '', undefined]]) {
+      const accepted = await page.evaluate(({ tool, locale, theme }) => window.modelPlanTEPanel.receive({
+        version: 1, locale, theme, reduceMotion: true, appearance: 'system', motion: 'system', contrast: false,
+        channel: 'stable', canUpdate: true, keySounds: false, haptics: true, selfTest: true, appVersion: '1.0.0',
+        subscriptionTools: [tool], subscriptionFocus: tool.id,
+      }), { tool: { ...kiro, reasonLabel, reasonStep }, locale, theme });
+      expect(accepted).toBe(true);
+      await expect(page.locator('[data-sub-row=kiro] [data-sub-action=update]')).toBeVisible();
+      await expect(disclosure.locator('dl > div').first()).toBeVisible();
+      if (reasonStep) await expect(instruction).toHaveText(step);
+      else await expect(disclosure.locator('p')).toHaveCount(0);
+    }
+  });
+
+  test('signed-out subscriptions show the engine step once above the Retry answer, ' + locale, async ({ page }) => {
+    const tools = ['kiro', 'cursor'].map(id => {
+      const signedOut = causeWords(id, 'not_signed_in');
+      return panelTool(id, { tool: id, name: id === 'kiro' ? 'Kiro' : 'Cursor', status: 'signed-out', reason: 'not_signed_in', reasonLabel: signedOut.text[language],
+        reasonStep: signedOut.nextStep[language], reasonClass: signedOut.class, actions: ['retry'],
+        notice: locale === 'en' ? 'Retries at 14:06' : '14:06 自动重试' });
+    });
+    await openSubscriptions(page, tools, locale, { expect });
+    for (const tool of tools) {
+      const row = page.locator(`[data-sub-row="${tool.id}"]`);
+      const status = row.locator('.te-sub-status > span');
+      await expect(status).toHaveText((locale === 'en' ? 'Signed out' : '未登录') + ' ' + tool.reasonStep + tool.notice);
+      await expect(status.locator('small')).toHaveText([tool.reasonStep, tool.notice]);
+      await row.locator('[data-sub-action=expand]').click();
+      await expect(page.locator('.te-sub-disclosure')).not.toContainText(tool.reasonStep);
+    }
   });
 }

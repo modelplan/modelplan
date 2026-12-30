@@ -77,6 +77,16 @@ import CryptoKit
     public var plenty:NSColor = NSColor(srgbRed:0x5a/255,green:0xd9/255,blue:0xba/255,alpha:1)
     public var teFont: (@MainActor (CGFloat, NSFont.Weight) -> NSFont)?
     public var teHeadlineBaseline: CGFloat = 48
+
+    /// The same tabular face measures the compact reset notice and draws it.
+    public static func teRowFont(_ medium: NSFont) -> NSFont {
+        let numbers: [NSFontDescriptor.FeatureKey: Int] = [
+            .typeIdentifier: Int(kNumberSpacingType), .selectorIdentifier: Int(kMonospacedNumbersSelector)
+        ]
+        let descriptor = medium.fontDescriptor.addingAttributes([.featureSettings: [numbers]])
+        return NSFont(descriptor: descriptor, size: 10) ?? medium
+    }
+
     public init(){}
 }
 @MainActor private final class DockCardBar:NSView {
@@ -205,6 +215,117 @@ import CryptoKit
         hairline.setFill();CGRect(x:4,y:0,width:bounds.width-8,height:top).fill()
     }
 }
+/// The card is flipped. Keep the field for accessibility and inspection, but draw its
+/// actual runs on the grid instead of letting NSTextFieldCell position them again.
+@MainActor private final class TECardTextField: NSTextField {
+    private var baseline: CGFloat = 0
+    private var lines: [(line: CTLine, offset: CGFloat)] = []
+    private var signFill: NSColor?
+    private(set) var firstIndent: CGFloat = 0
+    override var isFlipped: Bool { true }
+    override var firstBaselineOffsetFromTop: CGFloat { baseline }
+    var lastLineOffset: CGFloat { lines.last?.offset ?? 0 }
+
+    // Inspect the runs passed to CTLineDraw, including fallback fonts and any truncation.
+    var drawnLines: [(text: String, width: CGFloat)] {
+        let source = stringValue as NSString
+        return lines.compactMap { run in
+            let line = run.line
+            let range = CTLineGetStringRange(line)
+            guard range.location >= 0, range.length <= source.length - range.location else { return nil }
+            let visible = Self.advance(line) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+            return (source.substring(with: NSRange(location: range.location, length: range.length)), visible)
+        }
+    }
+
+    static func advance(_ line: CTLine) -> CGFloat {
+        CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    /// Return the height including the last line's descenders. The two-point side
+    /// insets belong to the field, not to the text column.
+    func prepare(width: CGFloat, wraps: Bool, detailLines: [String]?, signFill: NSColor?,
+                 badgeIndent: CGFloat = 0) -> CGFloat {
+        self.signFill = signFill
+        let string = attributedStringValue
+        let full = CTLineCreateWithAttributedString(string)
+        var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+        CTLineGetTypographicBounds(full, &ascent, &descent, &leading)
+        baseline = signFill == nil ? ceil(ascent) + 1 : 10.5
+        let attributes = string.length > 0 ? string.attributes(at: 0, effectiveRange: nil) : [:]
+        if let detailLines {
+            // Keep the complete string and its identifier on the one accessible row.
+            for (index, text) in detailLines.enumerated() where !text.isEmpty {
+                let part = NSAttributedString(string: text, attributes: attributes)
+                lines.append((CTLineCreateWithAttributedString(part), CGFloat(index) * 18))
+            }
+        } else if badgeIndent > 0 && string.length > 0 {
+            // Only the first line shares the column with the sign.
+            let setter = CTTypesetterCreateWithAttributedString(string)
+            firstIndent = badgeIndent
+            var start = 0
+            while start < string.length {
+                let limit = lines.isEmpty ? width : width + badgeIndent
+                let count = CTTypesetterSuggestLineBreak(setter, start, Double(limit))
+                guard count > 0 else { break }
+                let line = CTTypesetterCreateLine(setter, CFRangeMake(start, count))
+                lines.append((line, CGFloat(lines.count) * 18))
+                start += count
+            }
+        } else if wraps && string.length > 0 {
+            let setter = CTFramesetterCreateWithAttributedString(string)
+            let size = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRangeMake(0, 0), nil,
+                CGSize(width: width, height: .greatestFiniteMagnitude), nil)
+            let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: ceil(size.height) + 2), transform: nil)
+            let frame = CTFramesetterCreateFrame(setter, CFRangeMake(0, 0), path, nil)
+            let runs = CTFrameGetLines(frame) as! [CTLine]
+            var origins = Array(repeating: CGPoint.zero, count: runs.count)
+            CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), &origins)
+            // Core Text's origins are bottom-up. Anchor the first line to the card's
+            // baseline and keep the distance to each subsequent line in flipped points.
+            for (index, run) in runs.enumerated() {
+                lines.append((run, origins[0].y - origins[index].y))
+            }
+        } else if Self.advance(full) > width {
+            let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+            if let clipped = CTLineCreateTruncatedLine(full, Double(width), .end, token) {
+                lines.append((clipped, 0))
+            }
+        } else {
+            lines.append((full, 0))
+        }
+        let measured = string.boundingRect(with: CGSize(width: wraps ? width + firstIndent : 10000, height: 10000),
+                                           options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let height = max(ceil(measured.height) + 2, baseline + ceil(descent + leading) + 1)
+        return max(height, baseline + lastLineOffset + ceil(descent + leading) + 1)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        let width = bounds.width - 4
+        if let signFill {
+            context.setFillColor(signFill.cgColor)
+            context.fill(CGRect(x: 2, y: 0, width: width, height: 12))
+        }
+        for (index, run) in lines.enumerated() {
+            let line = run.line
+            let spare = width - Self.advance(line)
+            let x: CGFloat
+            switch alignment {
+            case .center: x = spare / 2
+            case .right: x = spare
+            default: x = 0
+            }
+            let indent = index == 0 ? firstIndent : 0
+            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            context.textPosition = CGPoint(x: 2 + x + indent, y: baseline + run.offset)
+            CTLineDraw(line, context)
+        }
+    }
+}
+
 /// Rows lay out top-down like the card itself.
 @MainActor private final class DockCardRowView:NSView { override var isFlipped:Bool{true} }
 @MainActor public final class DockCardView:NSView {
@@ -601,7 +722,7 @@ import CryptoKit
     }
 
     public func setTEDeckOverlap(_ overlaps: Bool) {
-        // The aluminium rim already separates the card from the Deck on every side.
+        // Only a glass content card over the Deck gets a one-point inner edge.
         guard style.teFont != nil, style.aluminiumDark == nil, overlaps != (style.seam != nil) else { return }
         style.seam = overlaps ? NSColor(srgbRed: 106/255, green: 106/255, blue: 102/255, alpha: 1) : nil
         needsDisplay = true
@@ -613,18 +734,18 @@ import CryptoKit
         content = value
         let left: CGFloat = 14, right = style.width - left
         let headline = style.teHeadlineBaseline
-        let header = headline / 2 + 2
-        let medium = font(10, .medium)
-        let numbers: [NSFontDescriptor.FeatureKey: Int] = [
-            .typeIdentifier: Int(kNumberSpacingType), .selectorIdentifier: Int(kMonospacedNumbersSelector)
-        ]
-        let descriptor = medium.fontDescriptor.addingAttributes([.featureSettings: [numbers]])
-        let small = NSFont(descriptor: descriptor, size: 10) ?? medium
+        let header: CGFloat = headline == 41 ? 22.5 : headline == 55 ? 27.5 : 25
+        let small = DockCardStyle.teRowFont(font(10, .medium))
         let bold = font(14, .bold)
         func field(_ id: String, _ text: String, x: CGFloat, baseline: CGFloat, width: CGFloat,
                    large: Bool = false, colour: NSColor, align: NSTextAlignment = .left,
-                   wraps: Bool = false, sign: Bool = false) -> NSTextField {
-            let view = NSTextField(labelWithString: text)
+                   wraps: Bool = false, sign: Bool = false, detailLines: [String]? = nil) -> TECardTextField {
+            let view = TECardTextField(frame: .zero)
+            view.isEditable = false
+            view.isSelectable = false
+            view.isBezeled = false
+            view.isBordered = false
+            view.drawsBackground = false
             let face = sign ? font(10, .bold) : large ? bold : small
             view.font = face
             view.textColor = colour
@@ -635,16 +756,16 @@ import CryptoKit
             paragraph.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
             let string = NSAttributedString(string: text, attributes: [
                 .font: face, .foregroundColor: colour, .paragraphStyle: paragraph,
+                // CTLineDraw reads its own colour key.
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): colour.cgColor,
                 .kern: large ? -0.14 : 0
             ])
             view.attributedStringValue = string
-            // Measure the actual fallback runs, including descenders, before setting the baseline.
-            let measured = string.boundingRect(with: CGSize(width: wraps ? width : 10000, height: 10000),
-                                               options: [.usesLineFragmentOrigin, .usesFontLeading])
-            let cell = view.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: width + 4, height: 10000))
-            let height = ceil(max(measured.height, cell?.height ?? 0)) + 2
-            view.frame = CGRect(x: x - 2, y: 0, width: width + 4, height: height)
-            view.frame.origin.y = baseline - view.firstBaselineOffsetFromTop
+            let indent = id == "te.conclusion" && wraps ? x - left : 0
+            let height = view.prepare(width: width, wraps: wraps, detailLines: detailLines,
+                                      signFill: sign ? style.ink : nil, badgeIndent: indent)
+            view.frame = CGRect(x: x - 2 - view.firstIndent, y: baseline - view.firstBaselineOffsetFromTop,
+                                width: width + 4 + view.firstIndent, height: height)
             view.setAccessibilityIdentifier("dock.card.text." + id)
             if id == "source" { view.setAccessibilityLabel(text) }
             addSubview(view)
@@ -661,58 +782,118 @@ import CryptoKit
             return rule
         }
         func width(_ text: String, _ face: NSFont) -> CGFloat {
-            ceil((text as NSString).size(withAttributes: [.font: face]).width)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: face]))
+            return ceil(TECardTextField.advance(line))
         }
-        let nameWidth = min(120, width(value.name, bold))
-        _ = field("name", value.name, x: left, baseline: header, width: nameWidth, large: true, colour: style.ink)
-        let arrow = CGMutablePath()
-        arrow.move(to: CGPoint(x: 0, y: 0))
-        arrow.addLine(to: CGPoint(x: 3.5, y: 3.5))
-        arrow.addLine(to: CGPoint(x: 0, y: 7))
-        let chevron = CAShapeLayer()
-        chevron.path = arrow
-        chevron.strokeColor = style.ink.cgColor
-        chevron.fillColor = nil
-        chevron.lineWidth = 1.4
-        let mark = NSView(frame: CGRect(x: left + nameWidth + 5, y: header - 8, width: 5, height: 8))
-        mark.wantsLayer = true
-        mark.layer?.addSublayer(chevron)
-        mark.setAccessibilityElement(false)
-        addSubview(mark)
-        var planEnd = right
-        if !value.stateLabel.isEmpty {
-            let x = right - width(value.stateLabel, small)
-            _ = solid(CGRect(x: x - 8, y: header - 6, width: 3, height: 3), style.ink, radius: 1.5)
-            _ = field("running", value.stateLabel, x: x, baseline: header, width: right - x, colour: style.ink)
-            planEnd = x - 14
+        // Keep each detail together where possible. Only the first line shares the
+        // reserve's value column. A long individual detail may need a word break too.
+        func reserveLines(_ text: String, firstWidth: CGFloat) -> [String] {
+            guard !text.isEmpty else { return [] }
+            var lines: [String] = []
+            var current = ""
+            for part in text.components(separatedBy: " · ") {
+                let joined = current.isEmpty ? part : current + " · " + part
+                if width(joined, small) <= (lines.isEmpty ? firstWidth : right - left) {
+                    current = joined
+                    continue
+                }
+                lines.append(current)
+                current = part
+                while width(current, small) > right - left {
+                    let string = NSAttributedString(string: current, attributes: [.font: small])
+                    let setter = CTTypesetterCreateWithAttributedString(string)
+                    let count = CTTypesetterSuggestLineBreak(setter, 0, Double(right - left))
+                    guard count > 0, count < string.length else { break }
+                    let words = current as NSString
+                    lines.append(words.substring(to: count).trimmingCharacters(in: .whitespaces))
+                    current = words.substring(from: count).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            lines.append(current)
+            return lines
         }
-        if !value.plan.isEmpty {
-            let x = left + nameWidth + 18
-            _ = field("plan", value.plan, x: x, baseline: header, width: planEnd - x, colour: style.muted)
+        let emptyReason = value.rows.first { $0.id == "empty-reason" }
+        if emptyReason == nil {
+            let nameWidth = min(120, width(value.name, bold))
+            _ = field("name", value.name, x: left, baseline: header, width: nameWidth, large: true, colour: style.ink)
+            let arrow = CGMutablePath()
+            arrow.move(to: CGPoint(x: 0, y: 0))
+            arrow.addLine(to: CGPoint(x: 3.5, y: 3.5))
+            arrow.addLine(to: CGPoint(x: 0, y: 7))
+            let chevron = CAShapeLayer()
+            chevron.path = arrow
+            chevron.strokeColor = style.ink.cgColor
+            chevron.fillColor = nil
+            chevron.lineWidth = 1.4
+            let mark = NSView(frame: CGRect(x: left + nameWidth + 5, y: header - 8, width: 5, height: 8))
+            mark.wantsLayer = true
+            mark.layer?.addSublayer(chevron)
+            mark.setAccessibilityElement(false)
+            addSubview(mark)
+            var planEnd = right
+            if !value.stateLabel.isEmpty {
+                let x = right - width(value.stateLabel, small)
+                _ = solid(CGRect(x: x - 8, y: header - 6, width: 3, height: 3), style.ink, radius: 1.5)
+                _ = field("running", value.stateLabel, x: x, baseline: header, width: right - x, colour: style.ink)
+                planEnd = x - 14
+            }
+            if !value.plan.isEmpty {
+                let x = left + nameWidth + 18
+                _ = field("plan", value.plan, x: x, baseline: header, width: planEnd - x, colour: style.muted)
+            }
         }
         var x = left
-        if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
+        var basisBaseline = headline + 18
+        func fitReadingTime(_ text: String, face: NSFont, available: CGFloat) -> (String, String?) {
+            guard let time = value.teLastOK, text.hasSuffix(" · " + time) else { return (text, nil) }
+            let measured = NSAttributedString(string: text, attributes: [
+                .font: face, .kern: face == bold ? -0.14 : 0
+            ])
+            let line = CTLineCreateWithAttributedString(measured)
+            guard TECardTextField.advance(line) > available else { return (text, nil) }
+            return (String(text.dropLast((" · " + time).count)), time)
+        }
+        func greyLine(_ id: String, _ text: String, wraps: Bool) {
+            let line = field(id, text, x: left, baseline: basisBaseline, width: right - left,
+                             colour: style.muted, wraps: wraps)
+            basisBaseline += line.lastLineOffset + 18
+        }
+        if let emptyReason {
+            let line = field(emptyReason.id, emptyReason.value, x: left, baseline: headline, width: right - left,
+                             large: true, colour: style.ink, wraps: true)
+            basisBaseline += line.lastLineOffset
+            if let hint = value.rows.first(where: { $0.id == "empty-hint" }) {
+                greyLine(hint.id, hint.value, wraps: true)
+            }
+        } else if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
             let badge = sentence.hasPrefix("! ") || sentence.hasPrefix("? ")
             if badge {
-                _ = solid(CGRect(x: left, y: headline - 10.5, width: 10, height: 12), style.ink)
                 _ = field("sign", String(sentence.prefix(1)), x: left, baseline: headline, width: 10,
                           colour: .black, align: .center, sign: true)
                 x += 15
             }
-            _ = field("te.conclusion", badge ? String(sentence.dropFirst(2)) : sentence, x: x,
-                      baseline: headline, width: right - x, large: true, colour: value.teDimmedHeadline ? style.muted : style.ink)
+            let title = badge ? String(sentence.dropFirst(2)) : sentence
+            let (text, time) = fitReadingTime(title, face: bold, available: right - x)
+            let line = field("te.conclusion", text, x: x, baseline: headline, width: right - x, large: true,
+                             colour: value.teDimmedHeadline ? style.muted : style.ink,
+                             wraps: value.teWrapBasis || time != nil)
+            basisBaseline += line.lastLineOffset
+            if let time { greyLine("lastOK", time, wraps: false) }
         }
-        var y = headline + 30
         if let basis = value.rows.first(where: { $0.id == "te.basis" })?.value {
-            let line = field("te.basis", basis, x: left, baseline: headline + 18, width: right - left,
-                             colour: style.muted, wraps: value.teWrapBasis)
-            if value.teWrapBasis { y = max(y, line.frame.maxY + 6) }
+            let (text, time) = fitReadingTime(basis, face: small, available: right - left)
+            greyLine("te.basis", text, wraps: value.teWrapBasis || time != nil)
+            if let time { greyLine("lastOK", time, wraps: false) }
+        } else if emptyReason == nil, !value.sourceAndAge.isEmpty, !value.rows.contains(where: { $0.id == "te.conclusion" }) {
+            // A bare community card has no TE sentence. Its original account time belongs on the grey line.
+            greyLine("source", value.sourceAndAge, wraps: false)
         }
-        if let retry = value.rows.first(where: { $0.id == "te.retryAnswer" }) {
-            let line = field(retry.id, retry.value, x: left, baseline: y + 9, width: right - left,
-                             colour: style.muted, wraps: true)
-            y = line.frame.maxY + 6
+        for id in ["te.step", "te.retryAnswer"] {
+            if let text = value.rows.first(where: { $0.id == id })?.value, !text.isEmpty {
+                greyLine(id, text, wraps: true)
+            }
         }
+        var y = basisBaseline - 18 + 12
         func drawBar(_ row: DockCardRow, main: Bool, baseline: CGFloat) {
             let rect = main ? CGRect(x: left, y: baseline, width: 212, height: 7)
                 : CGRect(x: 82, y: baseline - 6, width: 62, height: 4)
@@ -723,7 +904,7 @@ import CryptoKit
             bar.frame = rect
             bar.setAccessibilityValue(row.remainingFraction.map { NSNumber(value: $0 * 100) })
             addSubview(bar)
-            if let time = row.timeLeftFraction {
+            if !main || value.teLegend?.time != nil, let time = row.timeLeftFraction {
                 let position = CGFloat(time) * rect.width
                 bar.timeMarker = position
                 let thickness: CGFloat = main ? 2 : 1.5
@@ -757,16 +938,19 @@ import CryptoKit
             if row.kind == .quota || row.kind == .extraQuota {
                 _ = field(rowID + ".label", row.label, x: left, baseline: y, width: 34, colour: style.muted)
                 let amount = row.remainingFraction.map { "\(Int(($0 * 100).rounded()))%" }
+                let valueX = max(48, left + min(34, width(row.label, small)) + 4)
                 _ = field(rowID + ".value", row.value.hasSuffix("%") ? amount ?? row.value : row.value,
-                          x: 48, baseline: y, width: 34, colour: style.muted)
-                drawBar(row, main: false, baseline: y)
+                          x: valueX, baseline: y, width: 82 - valueX, colour: style.muted)
+                if row.remainingFraction != nil { drawBar(row, main: false, baseline: y) }
                 _ = field(rowID + ".detail", row.detail, x: 148, baseline: y, width: 78, colour: style.muted, align: .right)
             } else if row.kind == .notice {
                 if let notice = row.teNotice {
                     _ = field(rowID + ".value", notice, x: left, baseline: y, width: 212, colour: style.muted)
                     continue
                 }
-                let parts = [("label", row.label), ("value", row.value), ("detail", row.detail), ("pill", row.pill)]
+                let parts = row.teResetArrived
+                    ? [("label", row.label), ("pill", row.pill), ("value", row.value), ("detail", row.detail)]
+                    : [("label", row.label), ("value", row.value), ("detail", row.detail), ("pill", row.pill)]
                 let present = parts.filter { !$0.1.isEmpty }
                 for (index, part) in present.enumerated() {
                     if index > 0 { y += 18 }
@@ -781,15 +965,23 @@ import CryptoKit
                 group.setAccessibilityLabel([row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
                 let titleWidth = min(56, width(row.label, small))
                 _ = field(rowID + ".label", row.label, x: left, baseline: y, width: titleWidth, colour: style.muted)
-                let detailWidth = row.detail.isEmpty ? 0 : min(116, width(row.detail, small))
-                let valueEnd = right - detailWidth - (row.detail.isEmpty ? 0 : 12)
                 let start = left + titleWidth + 4
+                let firstWidth = min(116, right - start - width(row.value, small) - 12)
+                let details = reserveLines(row.detail, firstWidth: firstWidth)
+                let firstDetail = details.first ?? ""
+                let valueEnd = firstDetail.isEmpty ? right : right - width(firstDetail, small) - 12
                 _ = field(rowID + ".value", row.value, x: start, baseline: y, width: valueEnd - start,
                           colour: style.muted, align: .right)
-                if !row.detail.isEmpty {
+                if !firstDetail.isEmpty {
                     _ = field(rowID + ".separator", "·", x: valueEnd, baseline: y, width: 12, colour: style.muted, align: .center)
+                }
+                if !details.isEmpty {
+                    let detailWidth = details.map { width($0, small) }.max() ?? 0
                     _ = field(rowID + ".detail", row.detail, x: right - detailWidth, baseline: y,
-                              width: detailWidth, colour: style.muted, align: .right)
+                              width: detailWidth, colour: style.muted, align: .right, detailLines: details)
+                    let extra = CGFloat(details.count - 1) * 18
+                    group.frame.size.height += extra
+                    y += extra
                 }
                 for (key, label) in labels where key.hasPrefix(rowID + ".") {
                     label.frame = group.convert(label.frame, from: self)
@@ -831,6 +1023,9 @@ import CryptoKit
         setAccessibilityRole(.group)
         setAccessibilityLabel(value.name)
         needsDisplay = true
+    }
+    @_spi(DockResourceChecks) public func teLinesForChecks(_ id: String) -> [(text: String, width: CGFloat)] {
+        (labels[id] as? TECardTextField)?.drawnLines ?? []
     }
     /// D371 B4e checks: the cockpit footer row, its frame in card coordinates and its parts.
     @_spi(DockResourceChecks) public var cockpitRowFrameForChecks:CGRect?{cockpitRow?.frame}

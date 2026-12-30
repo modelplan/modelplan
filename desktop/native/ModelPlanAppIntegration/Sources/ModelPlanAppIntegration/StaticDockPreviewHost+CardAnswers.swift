@@ -43,12 +43,29 @@ extension StaticDockPreviewHost {
         return lines
     }
 
-    func teCardLines(conclusion: String, reason: String, failureID: String?, language: SettingsLanguage) -> [DockCardRow] {
+    func teCardLines(conclusion: String, reason: String, step: String, failureID: String?,
+                     language: SettingsLanguage) -> [DockCardRow] {
         var lines = [DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)]
+        let answer = failureID.flatMap { retryAnswerRow(for: $0, rowID: "te.retryAnswer", language: language) }
         if !reason.isEmpty { lines.append(.init(id: "te.basis", kind: .footnote, label: "", value: reason)) }
-        if let failureID, let answer = retryAnswerRow(for: failureID, rowID: "te.retryAnswer", language: language) {
-            lines.append(answer)
+        // A cooldown answer gives the actual retry time. Keep the instruction, but don't
+        // repeat the generic promise from the engine's step above it.
+        var instruction = step
+        if let answer, answer.value.contains(language == .english ? "retry on its own" : "自动重试") {
+            let promise = language == .english ? "retries on its own" : "自动重试"
+            if step.contains(promise) {
+                let clauses = step.split { $0 == ";" || $0 == "；" || $0 == "，" }
+                instruction = clauses.filter { !$0.contains(promise) }.map { $0.trimmingCharacters(in: .whitespaces) }
+                    .joined(separator: language == .english ? "; " : "；")
+                if language == .english, let first = instruction.first {
+                    instruction = first.uppercased() + String(instruction.dropFirst())
+                }
+            }
         }
+        if !instruction.isEmpty {
+            lines.append(.init(id: reason.isEmpty ? "te.basis" : "te.step", kind: .footnote, label: "", value: instruction))
+        }
+        if let answer { lines.append(answer) }
         return lines
     }
 }
