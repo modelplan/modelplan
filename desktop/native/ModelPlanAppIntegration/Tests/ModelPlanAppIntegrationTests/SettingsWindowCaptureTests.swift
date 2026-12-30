@@ -433,6 +433,12 @@ private actor SettingsSceneEngine: EngineClient {
                             file: "settings-subs-wallet-\(suffix)", into: folder))
                         balance.settingsHost.suspend()
                     }
+                    if pane == "privacy", finish == .silver {
+                        let source = try WireHistoryImportSource(source: "codex", status: .incomplete, reason: "listing", turns: 0)
+                        let status = try WireHistoryImportStatus(schemaVersion: 1, phase: .done, days: 30, filesDone: 0,
+                            filesTotal: 0, firstRunDone: false, importedRows: 0, coverage: [], sources: [source])
+                        app.scopeConsentEntry.acceptedHistoryImport(status)
+                    }
                     images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
                         file: "settings-\(key.dropFirst("section-".count))-\(suffix)", into: folder))
                 }
