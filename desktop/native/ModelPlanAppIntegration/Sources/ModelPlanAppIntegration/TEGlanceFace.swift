@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanDock
 import ModelPlanTEShell
 import ModelPlanWire
 
@@ -27,7 +28,7 @@ import ModelPlanWire
     var pressed: TEGlanceTarget?
     var focused: TEGlanceTarget?
     /// Days begin where the engine was told that they do.
-    var calendar = Calendar.current
+    var calendar = Calendar.modelPlan
 
     static let size = TEGlanceGeometry.size
     // The same boxes as the plate of `TEGlanceBodyView`.
