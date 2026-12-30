@@ -366,6 +366,40 @@
     "gemini",
     "grok",
     "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "key_save_unconfirmed",
+   "class": "user_must_act",
+   "text": {
+    "en": "Key save not confirmed",
+    "zh": "密钥保存未确认"
+   },
+   "nextStep": {
+    "en": "Remove both keys in Settings, then paste your key again",
+    "zh": "在设置中移除两个密钥，再重新粘贴"
+   },
+   "paused": {
+    "en": "Key save not confirmed",
+    "zh": "密钥保存未确认"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
     "qwen",
     "opencodego",
     "kiro",

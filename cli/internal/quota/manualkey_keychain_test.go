@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // ManualKeyInKeychain and ManualKeyRegion name one fact of the saved entry in the tests of this package.
@@ -324,7 +325,7 @@ func TestAMigratedKeyIsTestedAndRefreshedForEachProviderAndRegion(t *testing.T) 
 
 func TestKeychainFailuresSendNothingAndKeepTheEntry(t *testing.T) {
 	for status, want := range map[string]string{"denied": "keychain_not_found", "canceled": "keychain_not_found", "not_found": "keychain_not_found",
-		"interaction_required": "keychain_not_found", "timeout": "timeout", "error": "timeout", "app_required": "timeout", "temporarily_unavailable": "timeout", "ok": "keychain_not_found"} {
+		"interaction_required": "keychain_not_found", "save_unconfirmed": "key_save_unconfirmed", "timeout": "timeout", "error": "timeout", "app_required": "timeout", "temporarily_unavailable": "timeout", "ok": "keychain_not_found"} {
 		t.Run(status, func(t *testing.T) {
 			isolateHome(t)
 			ks := &keyServer{body: zaiOKBody}
@@ -351,6 +352,37 @@ func TestKeychainFailuresSendNothingAndKeepTheEntry(t *testing.T) {
 }
 
 // P2-54: the command line alone neither reads the key nor touches the app's reading or its budget.
+// #4292: while the app cannot tell which of two keys counts, neither is sent, the row names that instead of the
+// Keychain, and the wait counts as no failed read.
+func TestAnUnconfirmedSaveHasItsOwnReason(t *testing.T) {
+	isolateHome(t)
+	ks := &keyServer{body: zaiOKBody}
+	useClient(t, ks.serve(t), "api.z.ai", "open.bigmodel.cn")
+	p := nativePaths(t)
+	if err := KeepManualKeyInKeychain(p.Cache, "zai", "global"); err != nil {
+		t.Fatal(err)
+	}
+	app := &appKeychain{status: "save_unconfirmed"}
+	p.ManualKeychain = app.read
+	for range 6 {
+		refreshWith(t, p, "zai")
+	}
+	if record := loadFirstRead(p.Cache, "zai"); record.Failures != 0 || record.Read {
+		t.Fatalf("first read record = %+v", record)
+	}
+	if got := TestStoredManualKey(context.Background(), nil, p.Cache, "zai", time.Now(), app.read); got != ManualKeyKeychain {
+		t.Fatalf("test = %s", got)
+	}
+	outcome, known := rows.MapSignal(rows.SignalError, manualKeyUnconfirmedCode)
+	if !known || outcome.Code != rows.CodeKeySaveUnconfirmed || outcome.State != rows.StateNeedsAction || outcome.Class != rows.ClassUserMustAct ||
+		outcome.Action != rows.ActionOpenSettingsConsent || strings.Contains(outcome.Text.EN, "Keychain") {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if len(ks.seen()) != 0 || !ManualKeyInKeychain(p.Cache, "zai") {
+		t.Fatal("a key was sent or its entry was dropped")
+	}
+}
+
 func TestCommandLineAloneLeavesAKeychainKeyToTheApp(t *testing.T) {
 	isolateHome(t)
 	ks := &keyServer{body: zaiOKBody}

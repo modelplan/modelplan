@@ -484,10 +484,11 @@ extension G1SettingsJourneys {
         let codes = ["kiro-format-update": "schema_changed", "kiro-format-no-updater": "schema_changed",
                      "kiro-kept": "schema_changed",
                      "unread-retired": "unsupported_client", "unread-retired-kept": "unsupported_client",
-                     "unread-keychain": "keychain_denied", "unread-network": "network"]
+                     "unread-keychain": "keychain_denied", "unread-network": "network",
+                     "unconfirmed": "key_save_unconfirmed"]
         var rows: [[String: Any]]
         if let code = codes[area] {
-            let kept = area.hasSuffix("-kept") || code == "network"
+            let kept = area.hasSuffix("-kept") || ["network", "key_save_unconfirmed"].contains(code)
             let snapshot = try causeRows(code, kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
             rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
@@ -621,6 +622,7 @@ extension G1SettingsJourneys {
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+            || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used"
         var fixture: WireCockpitData
@@ -880,7 +882,7 @@ extension G1SettingsJourneys {
                 }
             }
         case "kiro-format-update", "kiro-format-no-updater", "kiro-kept", "unread-retired", "unread-retired-kept",
-             "unread-keychain", "unread-network":
+             "unread-keychain", "unread-network", "unconfirmed":
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
             let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"

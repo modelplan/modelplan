@@ -261,6 +261,38 @@ func TestOwnKeyCredentialAdmission(t *testing.T) {
 	}
 }
 
+// #4292: save_unconfirmed is an answer for a pasted key alone, from a client that declared it.
+func TestUnconfirmedSaveOutcomeNeedsItsCapabilityAndAPastedKey(t *testing.T) {
+	login := CredentialNeed{Provider: "claude", Scope: testScope}
+	pasted := CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageAPIKey}
+	for name, c := range map[string]struct {
+		need     CredentialNeed
+		declared bool
+		accepted bool
+	}{
+		"a pasted key":                     {pasted, true, true},
+		"a client that did not declare it": {pasted, false, false},
+		"another tool's sign-in":           {login, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			capabilities := []string{"rows", "consent", "credentials", CapabilityReaderKeyVault}
+			if c.declared {
+				capabilities = append(capabilities, CapabilityKeySaveUnconfirmedV1)
+			}
+			client := ownKeyServer(t, capabilities, wire.ConsentAllowed)
+			op, err := client.server.RequestCredential(c.need)
+			if err != nil {
+				t.Fatal(err)
+			}
+			credentialRequestOf(t, client)
+			client.send(t, 2, "credentials/result", wire.CredentialResult{OperationID: op, Outcome: wire.OutcomeSaveUnconfirmed})
+			if accepted := client.response(t, 2)["error"] == nil; accepted != c.accepted {
+				t.Fatalf("accepted = %v", accepted)
+			}
+		})
+	}
+}
+
 func TestHandoffIsRefusedToAClientWithoutTheVault(t *testing.T) {
 	c := ownKeyServer(t, []string{"rows"}, wire.ConsentAllowed)
 	c.send(t, 2, "readerkey/handoff", wire.ReaderKeyParams{Provider: "zai", Region: "none"})

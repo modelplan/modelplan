@@ -127,7 +127,7 @@ protocol ReaderKeyItems: Sendable {
         return await task.value
     }
 
-    nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { Self.current(provider, in: $0)?.item ?? .unreadable(.interactionRequired) } }
+    nonisolated func read(_ provider: String) async -> ReaderKeyItem { await run { Self.current(provider, in: $0)?.item ?? Self.withheld(provider, in: $0) } }
 
     /// Whether the provider has an item under either name. No key is read.
     nonisolated func holdsItem(_ provider: String) async -> Bool { await run { $0.exists(provider) || $0.exists(Self.spare(provider)) } }
@@ -151,6 +151,14 @@ protocol ReaderKeyItems: Sendable {
         if item != .absent { return (provider, item) }
         let replacement = items.read(spare(provider))
         return replacement == .absent ? (provider, item) : (spare(provider), replacement)
+    }
+
+    /// Why `current` gives no item: a paste is not confirmed yet (#4292), or the Keychain did not tell. Markers only.
+    private nonisolated static func withheld(_ provider: String, in items: any ReaderKeyItems) -> ReaderKeyItem {
+        for account in [provider, spare(provider)] {
+            if case .pending = items.marker(account) { return .unreadable(.saveUnconfirmed) }
+        }
+        return .unreadable(.interactionRequired)
     }
 
     /// A pending item was written under the free name. The engine's record decides which of the two counts: the
@@ -330,7 +338,7 @@ protocol ReaderKeyItems: Sendable {
                 await run { stored -> ReaderKeyItem in
                     let check = ReaderKeyConsentCheck(confirm: operation.confirmConsent, limit: nil, stopped: stopped)
                     let items = AuthorizedReaderKeyItems(items: stored, stopped: stopped, authorize: { check.refusal() })
-                    return Self.current(request.provider, in: items)?.item ?? .unreadable(.interactionRequired)
+                    return Self.current(request.provider, in: items)?.item ?? Self.withheld(request.provider, in: stored)
                 }
             } onCancel: { cancellation.cancel() }
             switch item {

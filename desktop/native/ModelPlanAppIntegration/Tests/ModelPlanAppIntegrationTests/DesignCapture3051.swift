@@ -703,7 +703,7 @@ struct WidgetTableRow: Decodable {
         switch code {
         case "schema_changed": return "kiro"
         case "unsupported_client": return "gemini"
-        case "keychain_denied", "saved_key_refused": return "zai"
+        case "keychain_denied", "saved_key_refused", "key_save_unconfirmed": return "zai"
         case "network", "file_unreadable": return "codex"
         case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
@@ -714,7 +714,7 @@ struct WidgetTableRow: Decodable {
     func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
         let provider = try Self.providerID(for: code)
         let state = code == "keychain_denied" ? "needs_keychain" :
-            ["unsupported_client", "saved_key_refused"].contains(code) ? "needs_action" : "failed"
+            ["unsupported_client", "saved_key_refused", "key_save_unconfirmed"].contains(code) ? "needs_action" : "failed"
         return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
@@ -808,7 +808,7 @@ struct WidgetTableRow: Decodable {
                 row["reason"] = ["code": code, "class": kind, "text": said]
                 let action = code == "keychain_denied" ? "open_settings_keychain"
                     : code == "schema_changed" ? "update_cli"
-                    : code == "saved_key_refused" ? "open_settings_consent"
+                    : ["saved_key_refused", "key_save_unconfirmed"].contains(code) ? "open_settings_consent"
                     : code == "unsupported_client" ? "none"
                     : code == "login_expired" ? "open_tool" : "refresh"
                 row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]

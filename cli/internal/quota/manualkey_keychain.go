@@ -20,6 +20,10 @@ import (
 // because its next step is to paste the key again, never to allow reading ZCode's item.
 const manualKeychainCode = "keychain_not_found"
 
+// manualKeyUnconfirmedCode: the app holds two pasted keys and cannot tell which one it recorded here, so
+// it gives neither (#4292). No Keychain access is missing: the user removes both and pastes one again.
+const manualKeyUnconfirmedCode = "key_save_unconfirmed"
+
 // ManualKeyNeedsApp: the pasted key can only be read while the app runs the engine. The command
 // line alone leaves that provider to the app: no request, no budget, no change to its reading. The
 // selected ZCode sign-in never reads the pasted key, so it goes on.
@@ -60,6 +64,8 @@ func manualKeyForRead(ctx context.Context, p Paths, provider string, k ManualKey
 		return ManualKey{}, manualKeychainCode
 	case "denied", "canceled", "not_found", "interaction_required":
 		return ManualKey{}, manualKeychainCode
+	case "save_unconfirmed":
+		return ManualKey{}, manualKeyUnconfirmedCode
 	}
 	return ManualKey{}, "timeout" // the app did not answer this time; the next read asks again
 }

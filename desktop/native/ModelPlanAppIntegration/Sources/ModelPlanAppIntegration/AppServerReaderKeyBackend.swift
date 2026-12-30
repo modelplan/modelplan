@@ -233,7 +233,18 @@ import ModelPlanWire
             let stored = await status(provider)
             if stored.keptBySignedApp { return .init(outcome: .keptBySignedApp, status: stored) }
         }
-        return reply(await call(.test, provider, key: key ?? "", region: region))
+        // #4292: of two unconfirmed keys neither is tested. The comparison may decide them first.
+        if key == nil, savesInKeychain, undecided.contains(provider) {
+            let stored = await status(provider)
+            if stored.saveUnconfirmed { return .init(outcome: .failed, status: stored) }
+        }
+        let answer = reply(await call(.test, provider, key: key ?? "", region: region))
+        // The engine cannot say why the app gave it no key, so an unconfirmed pair is told apart here.
+        if key == nil, savesInKeychain, answer.outcome == .keychainUnavailable {
+            let stored = await status(provider)
+            if stored.saveUnconfirmed { return .init(outcome: .failed, status: stored) }
+        }
+        return answer
     }
     func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply {
         guard let vault else { return reply(await call(.remove, provider, key: "", region: nil)) }

@@ -574,6 +574,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `catalogueRetired`
     case `http401`
     case `savedKeyRefused`
+    case `keySaveUnconfirmed`
     case `unsupportedLogin`
     case `notSignedIn`
     case `privacyBlocked`
@@ -641,6 +642,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "catalogue_retired": self = .`catalogueRetired`
         case "http_401": self = .`http401`
         case "saved_key_refused": self = .`savedKeyRefused`
+        case "key_save_unconfirmed": self = .`keySaveUnconfirmed`
         case "unsupported_login": self = .`unsupportedLogin`
         case "not_signed_in": self = .`notSignedIn`
         case "privacy_blocked": self = .`privacyBlocked`
@@ -710,6 +712,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`catalogueRetired`: return "catalogue_retired"
         case .`http401`: return "http_401"
         case .`savedKeyRefused`: return "saved_key_refused"
+        case .`keySaveUnconfirmed`: return "key_save_unconfirmed"
         case .`unsupportedLogin`: return "unsupported_login"
         case .`notSignedIn`: return "not_signed_in"
         case .`privacyBlocked`: return "privacy_blocked"
@@ -6571,6 +6574,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
     case `error`
     case `loginExpired`
     case `temporarilyUnavailable`
+    case `saveUnconfirmed`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -6583,6 +6587,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case "error": self = .`error`
         case "login_expired": self = .`loginExpired`
         case "temporarily_unavailable": self = .`temporarilyUnavailable`
+        case "save_unconfirmed": self = .`saveUnconfirmed`
         default: self = .unknown(rawValue)
         }
     }
@@ -6597,6 +6602,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case .`error`: return "error"
         case .`loginExpired`: return "login_expired"
         case .`temporarilyUnavailable`: return "temporarily_unavailable"
+        case .`saveUnconfirmed`: return "save_unconfirmed"
         case .unknown(let value): return value
         }
     }

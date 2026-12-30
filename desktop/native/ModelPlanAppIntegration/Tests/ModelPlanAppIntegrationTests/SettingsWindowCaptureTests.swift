@@ -323,18 +323,20 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// Measure the same layout that was drawn. The verifier decides after all four PNGs
     /// exist, so a geometry failure still produces a partial artifact for inspection.
-    private func refusedReplacementGeometry(_ frame: NSView) -> [String] {
-        guard let row = control("subscriptions.row.deepseek", in: frame),
-              let entry = control("readerkey.deepseek", in: row),
-              let result = control("readerkey.deepseek.result", in: entry) as? NSTextField,
+    private func entryGeometry(_ frame: NSView, tool: String, label: String) -> [String] {
+        // An added subscription's row is named by its own id, not by its tool, so look for the row around the entry.
+        var around = control("readerkey." + tool, in: frame)
+        while let view = around, !view.accessibilityIdentifier().hasPrefix("subscriptions.row.") { around = view.superview }
+        guard let row = around, let entry = control("readerkey." + tool, in: row),
+              let result = control("readerkey.\(tool).\(label)", in: entry) as? NSTextField, !result.isHidden,
               let cell = result.cell else {
-            return ["Missing row, entry or result in frame \(frame.bounds)"]
+            return ["Missing row, entry or \(label) in frame \(frame.bounds)"]
         }
         let entryBox = entry.convert(entry.bounds, to: row)
         let box = result.convert(result.bounds, to: row)
         let visible = result.convert(result.visibleRect, to: row)
         let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.width, height: 10_000))
-        let measured = "row \(row.bounds), entry \(entryBox), result \(box), visible \(visible), needed \(needed), "
+        let measured = "row \(row.bounds), entry \(entryBox), \(label) \(box), visible \(visible), needed \(needed), "
             + "preferred width \(result.preferredMaxLayoutWidth), insets \(result.alignmentRectInsets)"
         var errors: [String] = []
         if box.width <= 0 || abs(result.preferredMaxLayoutWidth - box.width) > 0.5 {
@@ -460,12 +462,85 @@ private actor SettingsSceneEngine: EngineClient {
                         try await self.refuseReplacement(frame, english: english)
                     }, file: file, into: folder)
                 let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
-                image["geometryErrors"] = refusedReplacementGeometry(frame)
+                image["geometryErrors"] = entryGeometry(frame, tool: "deepseek", label: "result")
                 images.append(image)
             }
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
         try manifest.write(to: folder.appendingPathComponent("manifest.json"))
+    }
+
+    /// #4292: the GLM row while a save is unconfirmed, then its open key entry, the entry after a press of Test with an
+    /// empty field, and after a refused paste. The caller supplies the rows and the keys.
+    func drawUnconfirmedSave(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String,
+                             makeBackend: @MainActor () async -> any ReaderKeyBackend) async throws -> [[String: Any]] {
+        let english = locale == "en-US", tool = ReaderKeyProvider.zai.rawValue, id = "readerkey." + tool
+        let finish: TEWindowFrame.Finish = dark ? .black : .silver
+        let language: SettingsLanguage = english ? .english : .chinese
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let scenes = Scenes(now: Date(), rows: rows, tools: [tool], notices: [])
+        let app = try await launch(scenes, finish: finish, english: english, keyProvider: .zai)
+        defer { app.settingsHost.suspend() }
+        app.scopeConsentEntry.readerKeys = await makeBackend()
+
+        func text(_ label: String, _ frame: NSView) -> NSTextField? { control("\(id).\(label)", in: frame) as? NSTextField }
+        func openEntry(_ frame: NSView) async throws {
+            if control(id + ".field", in: frame) == nil {
+                let subscription = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == tool })
+                let details = "subscriptions.details." + subscription.id
+                try await wait(details) { (control(details, in: frame) as? NSButton)?.isEnabled == true }
+                try XCTUnwrap(control(details, in: frame) as? NSButton, details).performClick(nil)
+                frame.layoutSubtreeIfNeeded()
+            }
+            try await wait("the entry says that the save is not confirmed") {
+                text("keychain", frame)?.stringValue == ReaderKeyStatus.unconfirmedLine.value(language)
+            }
+        }
+        func rowNamesIt(_ frame: NSView) async throws {
+            let subscription = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == tool })
+            try await wait("the row names the unconfirmed save") {
+                let status = control("subscriptions.status." + subscription.id, in: frame) as? NSTextField
+                return status?.stringValue.contains(ReaderKeyStatus.unconfirmedReason.value(language)) == true
+            }
+        }
+        func pressTest(_ frame: NSView) async throws {
+            try await openEntry(frame)
+            let test = try XCTUnwrap(control(id + ".test", in: frame) as? NSButton)
+            XCTAssertFalse(test.isEnabled, "neither key can be tested")
+            test.performClick(nil)
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(text("result", frame)?.isHidden, true, "nothing speaks of the Keychain")
+        }
+        func pasteAnotherKey(_ frame: NSView) async throws {
+            try await openEntry(frame)
+            let field = try XCTUnwrap(control(id + ".field", in: frame) as? NSSecureTextField)
+            field.stringValue = "synthetic"
+            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+            let save = try XCTUnwrap(control(id + ".save", in: frame) as? NSButton)
+            XCTAssertTrue(save.isEnabled)
+            save.performClick(nil)
+            let said = english ? "This key was not saved. An earlier save is still unconfirmed; remove the saved keys first."
+                : "这次的密钥没有保存。之前的一次保存仍未确认，请先移除已存的密钥。"
+            try await wait("the entry says that this key was not saved") {
+                text("result", frame)?.stringValue == said && (control(id + ".remove", in: frame) as? NSButton)?.isEnabled == true
+            }
+        }
+        let pictures: [(name: String, labels: [String], prepare: @MainActor (NSView) async throws -> Void)] = [
+            ("subs-row-unconfirmed", [], { try await rowNamesIt($0) }),
+            ("entry-unconfirmed", ["keychain"], { try await openEntry($0) }),
+            ("entry-test-unconfirmed", ["keychain"], { try await pressTest($0) }),
+            ("entry-paste-refused", ["keychain", "result"], { try await pasteAnotherKey($0) }),
+        ]
+        var images = [[String: Any]]()
+        for step in pictures {
+            let file = "\(step.name)-\(finish.rawValue)-\(locale).png"
+            var image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                                          prepare: step.prepare, file: file, into: folder)
+            let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
+            image["geometryErrors"] = step.labels.flatMap { entryGeometry(frame, tool: tool, label: $0) }
+            images.append(image)
+        }
+        return images
     }
 
     /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.

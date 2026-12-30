@@ -827,7 +827,7 @@ func TestStoredManualKey(ctx context.Context, c *http.Client, dir, provider stri
 	}
 	switch code {
 	case "":
-	case manualKeychainCode:
+	case manualKeychainCode, manualKeyUnconfirmedCode: // the app compares the two keys and says which it is
 		return ManualKeyKeychain
 	default:
 		return ManualKeyFailed

@@ -55,7 +55,7 @@ func TestEveryCauseHasOneClassAndOneSentenceEverywhere(t *testing.T) {
 				continue
 			}
 			paused := placeProjection(tool, placeInput{code: failure, consent: rows.ConsentAllowed, paused: true}).Rows[0].Reason
-			if last.Code != rows.CodeSavedKeyRefused && (paused.Code != rows.CodeNeverRead || paused.LastCause != last.Code) {
+			if last.Code != rows.CodeSavedKeyRefused && last.Code != rows.CodeKeySaveUnconfirmed && (paused.Code != rows.CodeNeverRead || paused.LastCause != last.Code) {
 				t.Errorf("%s: the paused row says %+v", where, paused)
 			}
 			word := causeWord{Code: last.Code, Class: last.Class, Text: *last.Text, NextStep: *last.NextStep, Paused: paused.Text}

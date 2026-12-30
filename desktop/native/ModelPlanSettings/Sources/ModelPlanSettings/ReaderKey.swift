@@ -129,8 +129,10 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public func unconfirmedSave() -> ReaderKeyStatus {
         .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, refused: refused, saveUnconfirmed: true)
     }
-    public static let unconfirmedLine = SettingsText("Couldn't confirm whether the last key you pasted was saved. Remove the key, then paste it again.",
-                                                     "无法确认上次粘贴的密钥是否已保存。请先移除密钥，再重新粘贴。")
+    public static let unconfirmedLine = SettingsText("Couldn't confirm that your new key was saved, so neither it nor the earlier key is in use. Remove both, then paste your key again.",
+                                                     "无法确认新密钥是否已保存，因此新旧密钥都暂不使用。请移除这两个密钥，再重新粘贴。")
+    /// The same state as a row's short reason, in the engine's words for `key_save_unconfirmed`.
+    public static let unconfirmedReason = SettingsText("Key save not confirmed", "密钥保存未确认")
     public static let foundLine = SettingsText("The Keychain holds a ModelPlan key that is not in use. Use it or remove it.",
                                                "钥匙串里有一个 ModelPlan 保存但未启用的密钥。可以使用它，也可以移除它。")
     public static let keptBySignedAppLine = SettingsText("The signed ModelPlan app keeps this key in the Keychain. This build does not read or remove it.",
@@ -160,7 +162,9 @@ public struct ReaderKeyReply: Equatable, Sendable {
                     ? .init("The new key was not saved. The earlier key is unchanged.", "新密钥未保存，原密钥未改动。")
                     : .init("The new key was not saved.", "新密钥未保存。")
             case .unconfirmed: return .init("Couldn't confirm whether the key was saved.", "无法确认密钥是否已保存。")
-            case .earlierUnconfirmed: return ReaderKeyStatus.unconfirmedLine
+            case .earlierUnconfirmed:
+                return .init("This key was not saved. An earlier save is still unconfirmed; remove the saved keys first.",
+                             "这次的密钥没有保存。之前的一次保存仍未确认，请先移除已存的密钥。")
             }
         }
     }
@@ -231,8 +235,9 @@ public extension ReaderKeyBackend {
     private var effectiveRegion: ReaderKeyRegion? { provider.hasRegion ? region : nil }
 
     public func setTyped(_ text: String) { typed = text; message = nil; if text.trimmingCharacters(in: .whitespacesAndNewlines) != verifiedKey { verifiedKey = nil }; onChange?() }
-    /// Test is available with a typed key, or with a saved one when the field is empty.
-    public var canTest: Bool { !isBusy && (!trimmed.isEmpty || status.present) }
+    /// Test is available with a typed key, or with a saved one when the field is empty. Of two unconfirmed keys (#4292)
+    /// neither is read, so there is no saved one to test.
+    public var canTest: Bool { !isBusy && (!trimmed.isEmpty || status.present && !status.saveUnconfirmed) }
     public var canSave: Bool { !isBusy && !trimmed.isEmpty }
     public var canRemove: Bool { !isBusy && status.hasKey }
     public var canUseFound: Bool { !isBusy && status.foundInKeychain }
@@ -256,7 +261,7 @@ public extension ReaderKeyBackend {
         begin()
         let reply = await backend.test(provider, key: key, region: effectiveRegion)
         if reply.outcome == .ok, let key { verifiedKey = key }
-        finish(reply)
+        if key == nil, reply.status.saveUnconfirmed { finishUntested(reply.status) } else { finish(reply) }
     }
     /// Save tests the key first (unless this exact text just passed a Test), saves only a key that
     /// works, then grants the provider's consent so it starts reading without a second step.
@@ -264,6 +269,14 @@ public extension ReaderKeyBackend {
         guard canSave else { return }
         let key = trimmed
         begin()
+        // While an earlier save is unconfirmed this one cannot start, so its key is not sent to the provider either.
+        if backend.leavesSaveUnconfirmed(provider) {
+            let current = await backend.status(provider)
+            if current.saveUnconfirmed {
+                finish(.init(outcome: .failed, status: current), saveFailure: .earlierUnconfirmed)
+                return
+            }
+        }
         if verifiedKey != key {
             let check = await backend.test(provider, key: key, region: effectiveRegion)
             guard check.outcome == .ok else {
@@ -315,6 +328,12 @@ public extension ReaderKeyBackend {
         // Keep the last known status when the engine could not confirm the record.
         if saveFailure != .unconfirmed || reply.status.hasKey { status = reply.status }
         message = saveFailure?.message ?? reply.outcome.message(for: provider)
+        onChange?()
+    }
+    /// The pair became unconfirmed while its saved key was tested: nothing is wrong with the Keychain or the check, and
+    /// the standing line says what to do.
+    private func finishUntested(_ status: ReaderKeyStatus) {
+        isBusy = false; self.status = status; message = nil
         onChange?()
     }
 }

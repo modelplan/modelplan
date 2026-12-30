@@ -1225,6 +1225,29 @@ test("a silver manual-result picture that came out dark is refused (#3687)", (t)
   assert.match(same.stderr, /the silver picture is the black one/);
 });
 
+test("the unconfirmed key scenario presents the app's own sheet, dialog and entry, and measures the entry's sentences (#4292)", () => {
+  const p = plan("Design-captures: te-reader-key-unconfirmed", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true, "the Deck page is the official bundle");
+  const [scenario] = p.scenarios;
+  const names = ["sheet-unconfirmed", "dialog-paste-refused", "subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed",
+    "entry-paste-refused", "deck-unconfirmed"];
+  const pictures = names.flatMap(name => ["silver", "black"].flatMap(finish => ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify_reader_key_unconfirmed.py");
+  const read = file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [settings, deck, harness] = ["SettingsWindowCaptureTests", "DesignCapture2487", "DesignCaptureReaderKeyUnconfirmed"]
+    .map(name => read(scenario.harnessFiles.find(file => file.endsWith(`/${name}.swift`))));
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  assert.match(harness, /TEManagedSubscriptions\.unconfirmedKeyAlert\(\.zai, language: language\)/);
+  assert.match(harness, /TEManagedSubscriptions\.keyResultAlert\(message, language: language\)/);
+  assert.match(harness, /edgeDeck\(capture, area: "unconfirmed"/);
+  assert.match(deck, /"unconfirmed": "key_save_unconfirmed"/);
+  for (const name of ["subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed", "entry-paste-refused"]) {
+    assert.ok(settings.includes(`("${name}", [`), name);
+  }
+});
+
 test("the three later scenarios are offered for the registered directories they show (#3621, #3515)", () => {
   const offered = (id) => registry.surfaces.filter((s) => s.scenarios.includes(id)).map((s) => s.path.split("/")[2]);
   assert.deepEqual(offered("3621-te-remove-subscription"), ["ModelPlanSettings"]);

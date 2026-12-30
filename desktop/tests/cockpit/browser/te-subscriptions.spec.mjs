@@ -741,6 +741,30 @@ for (const [locale, label] of [['en', 'Replace or remove key…'], ['zh-CN', '�
   });
 }
 
+// #4292: two saved keys wait for the user. The row names that, never the Keychain, and its key opens the sheet at once.
+for (const [locale, reason, label] of [['en', 'Key save not confirmed', 'Remove saved keys…'], ['zh-CN', '密钥保存未确认', '移除已存密钥…']]) {
+  test(`an unconfirmed key save has its own reason and an uncut row key (${locale})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      window.sent = [];
+      window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
+    });
+    await openReview(page, locale, [reviewTool('zai', { status: 'failed', reason: 'key_save_unconfirmed', reasonLabel: reason,
+      reasonClass: 'user_must_act', keyUnconfirmed: true, routes: ['key'], actions: ['move', 'alias', 'key', 'paths', 'dismiss'] })]);
+    const status = page.locator('.te-sub-status');
+    await expect(status).toContainText(reason);
+    await expect(status).toContainText('?');
+    await expect(status).not.toContainText(/Keychain|钥匙串/);
+    const key = page.locator('.te-sub-row-action button');
+    await expect(key).toHaveText(label);
+    expect(await key.evaluate(node => [node.scrollWidth <= node.clientWidth, node.scrollHeight <= node.clientHeight]))
+      .toEqual([true, true]);
+    await key.press('Enter');
+    expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'manage', key: 'zai', value: 'key' });
+    await page.locator('button[data-sub-action=expand]').press('Enter');
+    await expect(page.locator('.te-sub-disclosure dl')).toContainText(reason);
+  });
+}
+
 // Ruling on the design check at fa876a0d: the key that opens the removal sheet says more is to come.
 for (const [locale, label] of [['en', 'Remove…'], ['zh-CN', '移除…']]) {
   test(`the row key that opens the removal sheet carries an ellipsis (${locale})`, async ({ page }) => {
