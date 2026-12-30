@@ -72,3 +72,56 @@ func TestDisplayEventsPublicationPlanAndExpiry(t *testing.T) {
 		t.Fatalf("confirmation: %+v", got)
 	}
 }
+
+func TestDisplayEventsLocalDay(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := func(day, hour, minute int) time.Time {
+		return time.Date(2026, time.March, day, hour, minute, 0, 0, zone)
+	}
+	for _, tc := range []struct {
+		name, precision string
+		start, end, now time.Time
+	}{
+		{"noon", "date", local(7, 0, 0), local(8, 0, 0), local(7, 12, 0)},
+		{"last minute", "date", local(7, 0, 0), local(8, 0, 0), local(7, 23, 59)},
+		{"next midnight", "date", local(7, 0, 0), local(8, 0, 0), local(8, 0, 0)},
+		{"spring forward", "date", local(8, 0, 0), local(9, 0, 0), local(8, 23, 59)},
+		{"after spring forward", "date", local(8, 0, 0), local(9, 0, 0), local(9, 0, 0)},
+		{"exact before", "deadline", local(7, 12, 42), local(7, 12, 42), local(7, 12, 41)},
+		{"exact at", "deadline", local(7, 12, 42), local(7, 12, 42), local(7, 12, 42)},
+		{"window at midpoint", "window", local(7, 12, 0), local(7, 12, 0), local(7, 12, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schedule := &ResetSchedule{Precision: tc.precision, From: tc.start.UTC(), Through: tc.end.UTC()}
+			if tc.precision == "window" {
+				schedule.From, schedule.Through = tc.start.Add(-time.Hour), tc.start.Add(time.Hour)
+			}
+			notice := ResetEvent{RowID: "codex", Status: "announced", ExpiresAt: tc.end.Add(time.Hour), Schedule: schedule}
+			account := Account{ValueState: ValueStateCurrent, QuotaDisplay: []QuotaDisplay{{State: QuotaStateNormal}}}
+			projected := WithDisplayEvents([]Row{{ID: notice.RowID, Accounts: []Account{account}}}, []ResetEvent{notice}, tc.now)
+			events := *projected[0].Accounts[0].QuotaDisplay[0].Events
+			if !tc.now.Before(tc.end) {
+				if len(events) != 0 {
+					t.Fatalf("expired at %v: %+v", tc.now, events)
+				}
+				return
+			}
+			if len(events) != 1 || !events[0].At.Equal(tc.start) || !events[0].ExpiresAt.Equal(tc.end) || events[0].DateOnly != (tc.precision == "date") {
+				t.Fatalf("at %v: %+v", tc.now, events)
+			}
+		})
+	}
+}
+
+func TestDisplayEventsConfirmedDateAtNoon(t *testing.T) {
+	start := time.Date(2026, time.December, 30, 0, 0, 0, 0, time.FixedZone("local", 8*3600))
+	notice := ResetEvent{RowID: "codex", Status: "confirmed", ExpiresAt: start.AddDate(0, 0, 2),
+		Schedule: &ResetSchedule{Precision: "date", From: start, Through: start.AddDate(0, 0, 1)}}
+	events := displayEvents("codex", Account{}, QuotaDisplay{}, []ResetEvent{notice}, start.Add(12*time.Hour), nil)
+	if len(events) != 0 {
+		t.Fatalf("confirmed date survives its moment: %+v", events)
+	}
+}

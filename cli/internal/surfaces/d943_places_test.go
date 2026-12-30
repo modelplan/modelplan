@@ -182,9 +182,9 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 			for i := range row.Accounts {
 				row.Accounts[i].Plan, row.Accounts[i].Kind = rows.Plan{ID: "unknown"}, ""
 				if last := row.Accounts[i].LastFailure; last != nil {
-					// What one tool says instead is checked over all causes in cause_words_test.go.
+					// Compare placement across tools. Their words and recovery actions can differ.
 					said := rows.Describe(last.Code).Text
-					last.Text, last.NextStep = &said, nil
+					last.Text, last.NextStep, last.Action = &said, nil, ""
 				}
 			}
 			accounts, err := json.Marshal(row.Accounts)

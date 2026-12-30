@@ -13,12 +13,14 @@ import type { TE } from '../state.js';
 import { escapeHTML as html } from '../tape.js';
 
 /** Use the account's class and only the recovery that belongs to this cause. Older engines supplied just a code. */
-function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']['reason']['class'], canUpdate: boolean) {
-  const recovery = selected.row.reason.code === code ? selected.row.nextStep?.action : undefined;
+function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']['reason']['class'],
+  recovery: NonNullable<QuotaRow['row']['nextStep']>['action'] | undefined, canUpdate: boolean, kept: boolean) {
   const update = recovery === 'update_cli' || (!recovery && code === 'update_required');
-  const asks = kind === 'user_must_act' || update ||
-    (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none')) || (!kind && selected.failed);
+  const asks = kind === 'user_must_act' || (!kind && selected.failed) ||
+    (!kept && (update || (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none'))));
   if (update) return { asks, action: canUpdate ? 'update' : 'subscriptions' };
+  // A local tool update still needs a refresh to replace the kept reading.
+  if (kept && code === 'option_rejected') return { asks, action: 'retry' };
   if (recovery === 'none' || kind === 'reading') return { asks, action: undefined };
   if (code === 'file_unreadable') return { asks, action: 'permission' };
   if (recovery === 'open_settings_keychain' || (recovery === 'open_settings_consent' && code !== 'http_401') ||
@@ -59,7 +61,10 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   };
   const label = html(reason ? c.local(reason) : legacyLabel());
   const kind = failure?.class ?? (sameCause ? selected.row.reason.class : undefined);
-  const { asks, action } = failureControls(selected, code, kind, !!c.appearance.teCanUpdate);
+  const recovery = failure?.action ?? (sameCause ? selected.row.nextStep?.action : undefined);
+  // #2592: only where the page draws kept numbers: a window's, or the wallet balance (#3289).
+  const kept = !!selected.display.balance || selected.windows.some(window => window.remaining !== null);
+  const { asks, action } = failureControls(selected, code, kind, recovery, !!c.appearance.teCanUpdate, kept);
   const heading = format && reason ? '<h2 class="te-update-cause">' : '<h2>';
   const step = failure?.nextStep ?? (sameCause ? selected.row.nextStep?.text : undefined);
   const guidance = step ? html(c.local(step)) : '';
@@ -67,14 +72,12 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   const stepHint = guidance.startsWith(prefix) ? guidance.slice(prefix.length) : guidance;
   const last = Number.isFinite(selected.observed) ? `<small>${html(words.lastOk + readAt(c, selected.observed, now))}</small>` : '';
   const quiet = keptAfterFailure(selected) && !asks;
-  // #2592: only where the page draws kept numbers: a window's, or the wallet balance (#3289).
-  const kept = !!selected.display.balance || selected.windows.some(window => window.remaining !== null);
   const note = kept && !quiet ? words.greyedUntilRead : '';
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && (code === 'login_expired' || code === 'http_401');
   const hint = expired ? words.expiredUntilSignIn : stepHint;
   const mark = asks ? '<span class="te-badge">?</span> ' : '';
-  const title = asks || format ? `<span class="te-cause-text">${label}</span>` : label;
+  const title = asks || format || code === 'unsupported_client' ? `<span class="te-cause-text">${label}</span>` : label;
   const button = action === 'subscriptions' ? subscriptions : action === 'permission' ? words.openSystemSettings :
     action === 'update' ? c.text('checkUpdates') : quiet ? c.text('retry') : words.retry;
   const primary = action ? `<button type="button" data-primary data-act="${action}">${button}${quiet || action === 'subscriptions' ? '' : ' ⏎'}</button>` : '';

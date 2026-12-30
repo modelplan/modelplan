@@ -31,7 +31,7 @@ return lamps;`;
 
 /** SHA-256 of the native test fixtures that deck-click-list.spec.mjs runs. */
 export const deckClickFixtureHashes = {
-  'deck-click-list.json': '67a8ba64e1ae820ca73f13dc8ace69117d68b25476a0c8afdcf12d5896e697bb',
+  'deck-click-list.json': 'ceaa129befd1071910d9c6d61cdd5d11a338d97f96383ddb3599049978623a57',
   'deck-lcd-probe.js': '5d4e09c10c0a6a22e863faaa3d9b6f9487764bafb10eca587b2f3702b982f157',
 };
 

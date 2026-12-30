@@ -369,9 +369,13 @@ import XCTest
 
     /// The Deck review uses the same native face, plate and scale as the Glance captures.
     static func countedUsedPNG(_ size: String, chinese: Bool, dark: Bool) throws -> Data {
-        let (surface, now) = try glance("glance_used_" + size)
+        try capturePNG("glance_used_" + size, chinese: chinese, dark: dark)
+    }
+
+    static func capturePNG(_ scene: String, chinese: Bool, dark: Bool) throws -> Data {
+        let (surface, now) = try glance(scene)
         let place = try deckPlace()
-        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size) {
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: scene) {
             $0.deckPlace = place
         }
         return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))

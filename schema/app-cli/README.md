@@ -150,7 +150,9 @@ Clients preserve the delivered text if the message is absent or the catalog has 
 
 `displayEventsV1` together with `quotaDisplayV1` adds `events` to current account timeline
 entries on the `cockpit/query` projection. A candidate expires at the earliest of the next
-verdict, its effective time and the publication expiry. The client chooses across visible
+verdict, its effective time and the publication expiry. For a date-only announcement the
+local midnight starting the date anchors the marker and the next local midnight
+limits its lifetime. The client chooses across visible
 accounts. Within fifteen minutes a confirmed event takes priority over an estimate, then
 an announcement. An empty list is authoritative. An absent list uses the earlier timeline
 adapter, including when a complete entry would exceed 256 candidates or 1,024 in the reply.
@@ -444,12 +446,13 @@ names it in words; the code lets a client keep that cause's own button and
 diagnosis. Without the capability the field is removed.
 
 `causeFactsV1` (#3313) adds the engine's facts of a cause: `class` on a
-`reason` and `class`, `text` and `nextStep` on an account's `lastFailure`. `class`
+`reason` and `class`, `text`, `nextStep` and optional `action` on an account's `lastFailure`. `class`
 says what the cause asks of the user: `reading` (there is a reading),
 `user_must_act`, `nothing_to_do` or `not_applicable` (Settings only). `text` is the
 sentence and `nextStep` the one step for this tool, both in both languages, the
 same as the row's own `reason.text` and `nextStep.text` when it has no reading. A
-client draws them and keeps no list of causes; only its buttons are its own.
+client draws them and keeps no list of causes. The account's `action` gives the
+same recovery as `nextStep.action` for that failure even when the row is stale.
 Without the capability the four fields are removed.
 
 `surfaces/query` (P2-31, P2-34; capability `surfacesV1`) returns the finished
