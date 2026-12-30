@@ -121,6 +121,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
     func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
     func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
+    func testHostedDesignCapture3775UsageShare() async throws { try await edgeCaptures("usage-share") }
     func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
     func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
     func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
@@ -162,6 +163,10 @@ extension G1SettingsJourneys {
                     }
                 } else if area == "quota-rows" {
                     for variant in ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "usage-share" {
+                    for variant in ["share-no-record", "share-local-count", "share-unassigned"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "kiro-format" {
@@ -954,6 +959,19 @@ extension G1SettingsJourneys {
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
             images.append(try await image(area))
+        case "share-no-record", "share-local-count", "share-unassigned":
+            XCTAssertEqual(fixture.projection.rows.count, 3)
+            try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage]').length === 3")
+            try await press("key-sub-1")
+            let ref = try XCTUnwrap(fixture.projection.rows.first?.accounts.first?.subscriptionRef)
+            let list = "document.querySelector('[data-role=quota-home-window-scroll]')"
+            let details = "[data-role=quota-home-single-usage] .te-home-usage-detail"
+            try await waitDOM("\(list)?.dataset.scope === '\(ref)' && \(list).querySelectorAll('\(details)').length === 2")
+            try await waitDOM("['today', '7d'].every(range => \(list).querySelector('[data-range=\"' + range + '\"] .te-home-line-two button[data-act=page1]'))")
+            try await waitDOM("[...\(list).querySelectorAll('\(details)')].every(el => el.querySelector('.te-home-line-one') && el.textContent.includes('%'))")
+            let fits = try await web.evaluateJavaScript("\(list).scrollHeight <= \(list).clientHeight") as? Bool
+            XCTAssertEqual(fits, true, "Both usage rows must be visible in \(area)-\(suffix)")
+            images.append(try await image("deck-" + area))
         case "rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading":
             try await press("key-sub-1")
             let list = "document.querySelector('[data-role=quota-home-window-scroll]')"
