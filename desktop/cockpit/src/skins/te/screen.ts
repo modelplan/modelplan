@@ -199,9 +199,13 @@ export function refresh(c: TE, deliveredAt: number) {
   const start = c.page * PAGE_SIZE;
   const end = start + visible.length;
   const position = paged ? `<small class="te-row-position" data-role="te-subscription-position">${start + 1}–${end} / ${c.rows.length}</small>` : '';
-  // #4237: a title too long for its room gives up names, never the chosen time: the count first, then "All" or the name.
-  const forms = !stamp ? '' : JSON.stringify([heading, ...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), pageName + ' · ' + stamp]);
-  const titleHTML = nameHTML(heading, 'b').replace('<b ', () => forms ? `<b data-forms="${html(forms)}" ` : '<b ');
+  // #4237: a title too long for its room never loses the chosen time. All gives up its count, then "All"; one
+  // subscription's page gives up "Quota", then the end of the name (fitMomentTitle).
+  const named = selected ? c.local(selected.row.name) : '';
+  const forms = !stamp ? '' : JSON.stringify([heading, ...(named ? [named + ' · ' + stamp] :
+    [...(paged ? [c.text('quotaAll') + ' · ' + stamp] : []), pageName + ' · ' + stamp])]);
+  const titleHTML = nameHTML(heading, 'b').replace('<b ', () =>
+    forms ? `<b data-forms="${html(forms)}"${named ? ` data-name="${html(named)}"` : ''} ` : '<b ');
   const topHTML = `<header class="te-screen-title">${back}${titleHTML}${position}${(pageView ? pageView.header : quotaView.header)?.(pageMarker) ?? pageMarker}</header>
       ${pageView?.labels ?? quotaView.labels}
       ${emptyQuota ? emptyState(c) : detectedHTML || rowsHTML || (c.rows.length && !offersHistory && !focusedTool ? `<p>${c.text('noReadings')}</p>` : '')}
@@ -337,9 +341,11 @@ function fitQuotaLines(top: HTMLElement) {
     time.textContent = ' · ' + time.dataset.spelled;
     if (cut(name)) time.textContent = ' · ' + time.dataset.compact;
   }
-  for (const line of top.querySelectorAll<HTMLElement>('small[data-unmarked]')) {
+  for (const line of top.querySelectorAll<HTMLElement>('small[data-bare]')) {
+    // The next column starts where this one ends: the verb stays only with 4 pt to spare.
+    line.style.marginInlineEnd = '4px';
     line.textContent = line.dataset.whole!;
-    if (cut(line)) line.textContent = line.dataset.unmarked!;
+    if (cut(line)) line.textContent = line.dataset.bare!;
   }
   // Keep the date beside a failure. Shorten the reserve wording before giving up the plan name.
   for (const status of top.querySelectorAll<HTMLElement>('.te-reading strong small[data-compact]')) {
@@ -349,13 +355,17 @@ function fitQuotaLines(top: HTMLElement) {
   }
 }
 
-/** The first form of a chosen moment's title that fits whole; the hover title and the spoken label keep the first. */
+/** The first form of a chosen moment's title that fits whole, else one subscription's name cut with "…" before the whole
+ *  time; the hover title and the spoken label keep the first form. */
 export function fitMomentTitle(c: TE) {
   for (const title of c.top.querySelectorAll<HTMLElement>('.te-screen-title > [data-forms]')) {
-    for (const form of JSON.parse(title.dataset.forms!) as string[]) {
-      title.textContent = form;
-      if (title.scrollWidth <= title.clientWidth) break;
-    }
+    const forms = JSON.parse(title.dataset.forms!) as string[], name = title.dataset.name;
+    const fits = (text: string) => { title.textContent = text; return title.scrollWidth <= title.clientWidth; };
+    // A cut name ends the title at its full width: the time keeps clear of the plan beside it.
+    if (name && title.parentElement!.querySelector('.te-home-plan')) title.style.marginInlineEnd = '8px';
+    if (forms.some(fits) || !name) continue;
+    const time = forms[forms.length - 1].slice(name.length), letters = Array.from(name);
+    do letters.pop(); while (!fits(letters.join('').trimEnd() + '…' + time) && letters.length > 1);
   }
 }
 
@@ -386,6 +396,9 @@ export function fitQuotaConclusion(c: TE) {
     if (cut()) {
       if (pace) pace.hidden = true;
       detail.textContent = detail.dataset.compact!;
+      // #4237: at a chosen moment the word "Preview" goes before the time, which the plate and "Back to now" already say;
+      // then comes the shorter form, which still gives the time.
+      if (previewWord && detail.dataset.role === 'tape-state' && cut()) previewWord.hidden = true;
       if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
       // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
       // The plate and "Back to now" already say this is a preview, so the word "Preview" goes last.
@@ -393,8 +406,6 @@ export function fitQuotaConclusion(c: TE) {
         for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
         if (cut()) previewWord.hidden = true;
       }
-      // #4237: the chosen moment's fact keeps its words whole the same way.
-      if (previewWord && detail.dataset.role === 'tape-state' && cut()) previewWord.hidden = true;
     }
   }
   const excess = heading.scrollWidth - heading.clientWidth;

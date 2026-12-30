@@ -176,20 +176,26 @@ export const teGlanceConclusion = {
   },
 } as const;
 
-/** #4237: what holds at a chosen moment. An overflowing line leaves out `window` first, then `reset`. English writes "resets"
- *  for every return of quota, so the events of the chosen moment that otherwise say "back" have their words here too. */
+/** #4237: what holds at a chosen moment. An overflowing line leaves out `window` first, then takes the `Short` form, which
+ *  still gives the reset time. English writes "resets" for every return of quota, so the events of the chosen moment that
+ *  otherwise say "back" have their words here too. */
 export const teMomentWords = {
   en: {
     used: (window: string, reset: string) => [[window, 'used up'].filter(Boolean).join(' '), reset && 'resets ' + reset].filter(Boolean).join(', '),
+    usedShort: (reset: string) => ['used up', reset && 'until ' + reset].filter(Boolean).join(' '),
     expected: (window: string, reset: string) => [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
+    expectedShort: (reset: string) => ['likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
     peak: (hours: string) => hours ? 'peak hours ' + hours : 'peak hours',
     restore: 'resets',
     overage: 'resets within quota (pay-as-you-go now)',
     overageShort: 'resets within quota (PAYG now)',
   },
   'zh-CN': {
-    used: (window: string, reset: string) => [window + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
-    expected: (window: string, _reset: string) => `预计${/^\d/.test(window) ? ' ' : ''}${window}已用完`,
+    used: (window: string, reset: string) => [teZhQuota(window, '额度') + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
+    usedShort: (reset: string) => reset ? '已用完至' + reset : '已用完',
+    expected: (window: string, reset: string) =>
+      [`预计${/^\d/.test(window) ? ' ' : ''}${teZhQuota(window, '额度')}已用完`, reset && reset + ' 恢复'].filter(Boolean).join('，'),
+    expectedShort: (reset: string) => reset ? '预计用完至' + reset : '预计已用完',
     peak: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
     restore: '',
     overage: '',
@@ -266,8 +272,8 @@ export function teShortWindow(locale: keyof typeof teCopy, seconds: number | nul
 }
 
 /** Design review #1716 r3 (AUD-07): a window at its limit that may run over is still usable, billed separately. */
-/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes,
- *  except at a chosen moment (`verb`, #4237). */
+/** `narrow`: a reading sits in the next column, so the line may not use two cells; the time is kept whole, the verb goes.
+ *  At a chosen moment (`verb`, #4237) the narrow line says it where it fits. */
 export function teOverageReset(locale: keyof typeof teCopy, duration: string, narrow = false, verb = false): string {
   if (narrow) return locale === 'zh-CN' ? `按量 · ${duration}后${verb ? '恢复' : ''}` : `PAYG · ${verb ? 'resets ' : ''}in ${duration}`;
   const note = locale === 'zh-CN' ? '超额按量' : 'Overage';

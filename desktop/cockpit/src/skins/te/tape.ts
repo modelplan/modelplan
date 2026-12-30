@@ -73,9 +73,9 @@ type BandKind = 'available' | 'metered' | 'empty-rail' | 'forecast';
 /** A band holds its start; the last one of the strip holds the strip's end too. */
 const holds = (at: number, from: number, to: number, end: number) => from <= at && (at < to || at === to && to === end);
 
-/** The window behind an unavailable band: an empty one before one that is only expected to run out, the later reset first. */
-function blockedFact(row: QuotaRow, windows: QuotaWindow[], from: number, now: number, earlyReset = Infinity): MomentFact | undefined {
-  const blocked = windows.filter(window => window.remaining !== null && unavailable(window, from, now, earlyReset));
+/** The window behind an unavailable band at `at`: an empty one before one that is only expected to run out, the later reset first. */
+function blockedFact(row: QuotaRow, windows: QuotaWindow[], at: number, now: number, earlyReset = Infinity): MomentFact | undefined {
+  const blocked = windows.filter(window => window.remaining !== null && unavailable(window, at, now, earlyReset));
   const spent = blocked.filter(window => window.remaining === 0);
   const window = (spent.length ? spent : blocked).sort((a, b) => recovery(b, now) - recovery(a, now))[0];
   return window && { kind: spent.length ? 'used' : 'expected', row, window };
@@ -264,9 +264,10 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
   const peakHours = (peak: { startsAt: string; endsAt?: string | null }) => sameHours ? clockHours(peak) :
     !peak.endsAt ? teTapeLegend[locale].peakFrom(inView.length > 1 ? onItsDay(peak.startsAt) : tapeEventTime(locale, Date.parse(peak.startsAt), now).text) :
     onItsDay(peak.startsAt) + '–' + (sameDay(peak.startsAt, peak.endsAt) ? clockTime(peak.endsAt) : onItsDay(peak.endsAt));
-  // The hours of one peak, beside a time that already says its day.
+  // The hours of one peak, beside a time that already says its day. An open one that started on another day names that day.
   const onePeakHours = (peak: { startsAt: string; endsAt?: string | null }) => !peak.endsAt ?
-    teTapeLegend[locale].peakFrom(clockTime(peak.startsAt)) : Date.parse(peak.endsAt) - Date.parse(peak.startsAt) < DAY ?
+    teTapeLegend[locale].peakFrom(view.moment && sameDay(peak.startsAt, new Date(view.moment.at).toISOString()) ?
+      clockTime(peak.startsAt) : onItsDay(peak.startsAt)) : Date.parse(peak.endsAt) - Date.parse(peak.startsAt) < DAY ?
     clockHours(peak) : onItsDay(peak.startsAt) + '–' + onItsDay(peak.endsAt);
   const html = lanes.map(({ row, name, windows: laneWindows }, index) => {
     // #2988: one pool's two periods share its name in the rows; their strips say the period too.
@@ -293,7 +294,7 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
       if (row.stale || windows.some(window => start >= lapsesAt(window))) return '';
       const kind = bandKind(windows, start, now, metered, row.account?.kind === 'api');
       if (view.moment && (kind === 'empty-rail' || kind === 'forecast') && holds(view.moment.at, start, stop, end)) {
-        const fact = blockedFact(row, windows, start, now);
+        const fact = blockedFact(row, windows, view.moment.at, now);
         if (fact) view.moment.facts.push(fact);
       }
       return item(kind, label + ' · ' + teTapeLegend[locale][kind] + unknown, start, stop);
@@ -371,8 +372,9 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
       retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (failedRead ? marks : '') :
       (monthBands?.svg ?? '') + bands + peaks + gapBand + resets + marks;
     if (view.moment && monthBands && !unread && !retained) {
-      const block = monthBands.unavailableSpans.find(({ from, to }) => holds(view.moment!.at, from, to, end));
-      const fact = block && blockedFact(row, windows, block.from, now, earlyReset);
+      // #4237: a drawn stretch can join two windows' run-outs, so the window is the one that holds at the moment itself.
+      const blocked = monthBands.unavailableSpans.some(({ from, to }) => holds(view.moment!.at, from, to, end));
+      const fact = blocked ? blockedFact(row, windows, view.moment.at, now, earlyReset) : undefined;
       if (fact) view.moment.facts.push(fact);
     }
     const laneName = plan

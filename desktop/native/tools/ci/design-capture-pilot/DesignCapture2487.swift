@@ -121,7 +121,9 @@ extension G1SettingsJourneys {
                     }
                 } else if area == "quota-status" {
                     for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets",
-                                    "quota-all-moment"] {
+                                    "quota-all-moment", "quota-all-moment-one", "quota-all-moment-name",
+                                    "quota-all-moment-chain", "quota-all-moment-billed", "quota-all-moment-open-peak",
+                                    "quota-all-moment-paged", "quota-all-moment-monthly"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "quota-payg" {
@@ -318,12 +320,24 @@ extension G1SettingsJourneys {
       }
       // #4237: two subscriptions whose strip holds each fact of a chosen moment, in hours from now: Codex's week is used up
       // until 30, the second subscription has peak hours from 36 to 42, its week is expected to run out at 60 and resets
-      // at 120, and after that nothing holds.
-      if (scene === 'quota-all-moment') {
-        rows.length = 2;
+      // at 120, and after that nothing holds. `-one` is the same for Codex's own page. Each other variant changes what one
+      // state needs: `-name` a long name,
+      // `-chain` two windows of Codex that run out one inside the other, `-billed` its five hours billed beyond the limit,
+      // `-open-peak` a peak with no end, `-paged` six subscriptions, `-monthly` a month beside the weeks.
+      if (scene.startsWith('quota-all-moment')) {
+        const variant = scene.slice('quota-all-moment'.length);
         const hours = value => at(value * 60);
+        if (variant === '-paged') {
+          for (const [index, id, name] of [[0, 'synthetic-orbit', 'Orbit'], [1, 'synthetic-sail', 'Cloud Sail']]) {
+            const row = structuredClone(rows[index]);
+            Object.assign(row, { id, vendorKey: id, name: { en: name, zh: name } });
+            row.accounts[0].subscriptionRef = '00000000000000a' + index;
+            rows.push(row);
+          }
+        } else rows.length = 2;
         data.details.subscriptions = [];
         data.details.resetEvents = data.projection.resetEvents = [];
+        data.details.forecasts = data.projection.forecasts = [];
         data.history.subscriptions = data.history.subscriptions.slice(0, rows.length);
         for (const [index, row] of rows.entries()) {
           const account = row.accounts[0];
@@ -334,26 +348,45 @@ extension G1SettingsJourneys {
           account.credits = null;
           Object.assign(account, { observedAt: at(-1), freshUntil: at(60), valueState: 'current', lastFailure: null });
           account.windows = account.windows.slice(0, 2);
+          const monthly = variant === '-monthly' && index === 1;
+          if (monthly) account.windows = [{ ...account.windows.find(window => window.role === 'weekly'), id: 'month',
+            role: 'monthly', durationSeconds: 2592000, label: { en: 'Month', zh: '月' } }];
+          const chain = variant === '-chain' && index === 0, billed = variant === '-billed' && index === 0;
           for (const window of account.windows) {
-            const weekly = window.role === 'weekly';
-            const reset = hours(!weekly ? 2 : index ? 120 : 30);
-            Object.assign(window, { remainingPercent: !weekly ? 75 : index ? 40 : 0, observedAt: at(-1), current: true,
-              resetsAt: reset, validUntil: reset, displayUntil: reset });
+            const short = window.role === 'session';
+            const reset = hours(short ? (billed ? 30 : chain ? 3 : 2) : monthly ? 288 : index || chain ? 120 : 30);
+            const remaining = short ? (billed ? 0 : chain ? 20 : 75) : index || chain || billed ? 40 : 0;
+            Object.assign(window, { remainingPercent: remaining, observedAt: at(-1), current: true,
+              resetsAt: reset, validUntil: reset, displayUntil: reset, ...(billed && short ? { full: true } : {}) });
             delete window.expiresAt;
           }
-          const week = account.windows.find(window => window.role === 'weekly');
-          const state = index ? 'runs_out' : 'used_up';
+          const short = account.windows.find(window => window.role === 'session');
+          const long = account.windows.find(window => window.role !== 'session');
+          const runs = chain ? [[short, 1], [long, 2]] : index === 1 && !monthly ? [[long, 60]] : [];
+          const used = index === 0 && !chain && !billed;
+          const limiting = (long ?? short).id;
           const display = account.quotaDisplay[0];
-          Object.assign(display, { state, limitingWindowId: week.id, tightestWindowId: week.id,
-            cells: account.windows.map(window => ({ windowId: window.id })),
-            windows: account.windows.map(window => ({ id: window.id, state: window === week ? state : 'normal',
-              ...(window === week && index ? { runsOutAt: hours(60) } : {}) })) });
+          Object.assign(display, { state: used ? 'used_up' : runs.length ? 'runs_out' : 'normal',
+            limitingWindowId: limiting, tightestWindowId: limiting,
+            cells: [short, long].map(window => window ? { windowId: window.id } : {}),
+            windows: account.windows.map(window => {
+              const run = runs.find(([other]) => other === window);
+              return { id: window.id, state: run ? 'runs_out' : used && window === long ? 'used_up' : 'normal',
+                ...(run ? { runsOutAt: hours(run[1]) } : {}) };
+            }) });
           account.quotaDisplay = [display];
-          if (index) data.details.forecasts = data.projection.forecasts = [{ source: row.id,
-            subscriptionRef: account.subscriptionRef, windowId: week.id, observedAt: at(-1), runsOutAt: hours(60),
-            pace: 'tight', basis: 'recent-rate' }];
+          for (const [window, value] of runs) data.details.forecasts.push({ source: row.id,
+            subscriptionRef: account.subscriptionRef, windowId: window.id, observedAt: at(-1), runsOutAt: hours(value),
+            pace: 'tight', basis: 'recent-rate' });
         }
-        data.details.peaks = [{ rowId: rows[1].id, status: 'published', startsAt: hours(36), endsAt: hours(42) }];
+        if (variant === '-name') {
+          const name = 'Codex Research and Development Team Account for the Northern Region';
+          rows[0].name = { en: name, zh: name };
+        }
+        data.details.peaks = variant === '-open-peak' ?
+          [{ rowId: rows[1].id, status: 'published', startsAt: hours(-48), endsAt: null }] :
+          variant && variant !== '-one' ? [] :
+          [{ rowId: rows[1].id, status: 'published', startsAt: hours(36), endsAt: hours(42) }];
         data.subscriptions = rows.map(row => ({ subscriptionRef: row.accounts[0].subscriptionRef,
           accounts: [{ tool: row.id, account: row.accounts[0] }] }));
         return data;
@@ -708,9 +741,9 @@ extension G1SettingsJourneys {
         if dateReset {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(area == "date-reset-today-30d" ? .thirtyDays : .sevenDays)
-        } else if area == "quota-all-moment" {
+        } else if area.hasPrefix("quota-all-moment") {
             coordinator.rangeState = CockpitRangeState()
-            coordinator.rangeState?.select(.sevenDays)
+            coordinator.rangeState?.select(area.hasSuffix("-chain") || area.hasSuffix("-paged") ? .thirtyDays : .sevenDays)
         } else if area.hasPrefix("30d-") {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.thirtyDays)
@@ -753,7 +786,7 @@ extension G1SettingsJourneys {
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
                    holdingComparison: Bool = false) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
-            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+            _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => a.id !== 'te-tape-return' && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison)
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
@@ -900,33 +933,96 @@ extension G1SettingsJourneys {
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
             images.append(try await image(area))
-        case "quota-all-moment":
-            // #4237: Shift and the right arrow move the chosen moment along the strip, three hours a press.
+        case let name where name.hasPrefix("quota-all-moment"):
+            // #4237: Shift and an arrow move the chosen moment along the strip, three hours a press, a day on 30 days.
+            let variant = String(name.dropFirst("quota-all-moment".count))
+            let month = variant == "-chain" || variant == "-paged"
             let tape = "document.querySelector('[data-role=quota-tape]')"
             let line = "document.querySelector('.te-quota-conclusion')"
             let english = locale == "en-US"
-            try await g1Wait("7-day range lever") { mount.lastFrame?.sliderPosition == 1 }
-            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2 && !!\(tape)")
-            window.makeFirstResponder(web)
-            _ = try await web.callAsyncJavaScript("\(tape).focus(); return true", arguments: [:], in: nil, contentWorld: .page)
+            let usedUp = english ? "used up, resets" : "已用完"
+            /// Where the chosen moment stands, in presses from now.
             var pressed = 0
-            for (name, hours, fact) in [("used", 18, english ? "used up, resets" : "已用完"),
-                                        ("peak", 39, english ? "peak hours" : "高峰时段"),
-                                        ("expected", 75, english ? "likely used up" : "预计"),
-                                        ("plain", 144, "")] {
-                for _ in pressed..<hours / 3 {
-                    let arrow = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
-                        modifierFlags: [.shift, .function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime,
-                        windowNumber: window.windowNumber, context: nil, characters: "\u{F703}",
-                        charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124))
-                    web.keyDown(with: arrow)
-                }
-                pressed = hours / 3
+            func arrow(right: Bool = true, shift: Bool = true) throws {
+                let character = right ? "\u{F703}" : "\u{F702}"
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                    modifierFlags: shift ? [.shift, .function, .numericPad] : [.function, .numericPad],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: character, charactersIgnoringModifiers: character, isARepeat: false,
+                    keyCode: right ? 124 : 123))
+                web.keyDown(with: event)
+            }
+            func handle(at hours: Int) -> String {
+                "Math.abs(parseFloat(\(tape).querySelector('[data-role=tape-handle]').style.left) - \(hours)/\(month ? "7.2" : "1.68")) < 0.5"
+            }
+            /// Moves to `hours` from now and waits for the handle there and the line's whole sentence; `""` is no fact.
+            func choose(_ hours: Int, _ fact: String) async throws {
+                let target = hours / (month ? 24 : 3)
+                for _ in 0..<abs(target - pressed) { try arrow(right: target > pressed) }
+                pressed = target
                 let shown = fact.isEmpty
                     ? "!\(line).querySelector('[data-role=tape-state]') && !\(line).title.includes('·')"
                     : "\(line).title.includes('\(fact)')"
-                try await waitDOM("Math.abs(parseFloat(\(tape).querySelector('[data-role=tape-handle]').style.left) - \(hours)/1.68) < 0.5 && \(shown)")
-                images.append(try await image("quota-moment-" + name))
+                try await waitDOM("\(handle(at: hours)) && \(shown)")
+            }
+            try await g1Wait("range lever") { mount.lastFrame?.sliderPosition == (month ? 2 : 1) }
+            let shownRows = min(fixture.projection.rows.count, 4)
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(shownRows) && !!\(tape)")
+            // One subscription's page: Codex's, and the second one's for its peak.
+            if let key = ["-one": "key-sub-1", "-name": "key-sub-1", "-open-peak": "key-sub-2"][variant] {
+                try await press(key)
+                try await waitDOM("!!document.querySelector('[data-role=quota-home-window-scroll]') && !!\(tape)")
+            }
+            window.makeFirstResponder(web)
+            _ = try await web.callAsyncJavaScript("\(tape).focus(); return true", arguments: [:], in: nil, contentWorld: .page)
+            switch variant {
+            case "-one":
+                try await choose(18, usedUp)
+                images.append(try await image("quota-moment-one"))
+            case "-name":
+                try await choose(18, usedUp)
+                images.append(try await image("quota-moment-one-long-name"))
+            case "-chain":
+                try await choose(48, english ? "weekly likely used up" : "预计每周额度已用完")
+                images.append(try await image("quota-moment-30d-chain"))
+            case "-billed":
+                try await choose(3, "")
+                try await waitDOM("document.querySelector('.te-overage-reset[data-bare]')?.textContent.startsWith('\(english ? "PAYG" : "按量")')")
+                images.append(try await image("quota-moment-overage"))
+            case "-open-peak":
+                try await choose(39, english ? "eak hours from" : "起")
+                images.append(try await image("quota-moment-open-peak"))
+            case "-paged":
+                try await choose(384, "")
+                images.append(try await image("quota-moment-paged-30d"))
+            case "-monthly":
+                try await choose(18, usedUp)
+                images.append(try await image("quota-moment-monthly"))
+            default:
+                // Without Shift the arrow goes from event to event: the first one is Codex's weekly reset, at 30 hours.
+                try arrow(shift: false)
+                pressed = 10
+                try await waitDOM("\(handle(at: 30)) && !\(line).querySelector('[data-role=tape-state]') && \(line).title.includes('\(english ? "resets" : "恢复")')")
+                images.append(try await image("quota-moment-event"))
+                try await choose(18, usedUp)
+                images.append(try await image("quota-moment-used"))
+                // The pointer explains another band while the moment stays; then it leaves.
+                _ = try await web.evaluateJavaScript("""
+                    const bands = \(tape).querySelectorAll('.te-tape-lane [data-tip]');
+                    const band = bands[bands.length - 1], box = band.getBoundingClientRect();
+                    band.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse',
+                      clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
+                    """)
+                try await waitDOM("!!document.querySelector('[data-role=te-tape-legend]:not([hidden])')")
+                images.append(try await image("quota-moment-hint"))
+                _ = try await web.evaluateJavaScript("document.querySelector('[data-role=te-screen]').dispatchEvent(new PointerEvent('pointerleave'))")
+                try await waitDOM("!document.querySelector('[data-role=te-tape-legend]:not([hidden])')")
+                for (state, hours, fact) in [("peak", 39, english ? "peak hours" : "高峰时段"),
+                                             ("expected", 75, english ? "likely used up" : "预计"),
+                                             ("plain", 144, "")] {
+                    try await choose(hours, fact)
+                    images.append(try await image("quota-moment-" + state))
+                }
             }
         case "rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading":
             try await press("key-sub-1")

@@ -90,9 +90,10 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
   // A line in a narrow column says itself in full on pointing.
   const whole = (text: string) => narrow ? ` title="${html(text)}"` : '';
   const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ');
-  // #4237: with its verb the billed line can outgrow a narrow column. Then the mark goes and the time stays whole.
-  const unmarked = () => !narrow || !verb || !reset ? '' :
-    ` data-whole="${html(joined(label, description))}" data-unmarked="${html(joined(label, teResetText(c.appearance.locale, reset, true, true)))}"`;
+  // #4237: with its verb the billed line can outgrow a narrow column. Then the verb goes and the words at rest stay: the
+  // row reads 0%, so it keeps saying that it is billed and not blocked.
+  const atRest = () => !narrow || !verb || !reset ? '' :
+    ` data-whole="${html(joined(label, description))}" data-bare="${html(joined(label, teOverageReset(c.appearance.locale, reset, true)))}"`;
   // In a narrow column the line under a kept figure says when it was read: the time today, else the date.
   const readWords = () => {
     const at = Date.parse(window.wire.observedAt ?? '') || row.observed;
@@ -126,7 +127,7 @@ export function value(c: TE, window: QuotaWindow | undefined, row: QuotaRow, now
         unknownReset ? (label ? `<small class="te-label-reset" title="${html(joined(label, besideLabel))}"><span class="te-label-name">${html(label)}</span><span class="te-label-time"> · <span>${besideLabel}</span></span></small>` :
           `<small${whole(joined(label, unknownWords))}>${label ? html(label) + ' · ' : ''}<span>${unknownWords}</span></small>`) :
         label && description && !overage ? labelReset(c, label, description, reset, waiting, remaining === 0) :
-        label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` title="${html(teOverageReset(c.appearance.locale, reset, false, verb))}"${unmarked()}`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
+        label || description ? `<small${overage ? ` class="te-overage-reset"${!narrow ? '' : ` title="${html(teOverageReset(c.appearance.locale, reset, false, verb))}"${atRest()}`}` : ''}>${html(joined(label, description))}</small>` : ''}</span>`;
 }
 
 /** Q15: used share minus elapsed share. More than 5 points above is "above even pace", more than 5 below is "below"; within 5 nothing. */
@@ -225,7 +226,9 @@ export function readersOffMessage(c: TE) {
 }
 
 /** #4237: the fact of a chosen moment that is no event: used up, else expected to have run out, else peak hours. The strip
- *  wrote the facts down from its own bands. An overflowing line takes `compact` (no window name), then `tight` (no time). */
+ *  wrote the facts down from its own bands. An overflowing line takes `compact` (no window name), then drops "Preview", then
+ *  takes `tight`, which still says the time of a used-up or expected line. A peak's `tight` leaves out its hours, which
+ *  the strip's legend still shows. */
 function momentLine(c: TE, facts: readonly MomentFact[], selected: QuotaRow | undefined, now: number) {
   const rank = { used: 0, expected: 1, peak: 2 };
   // One subscription's lanes are its windows: the plan's before a model's own, then the later reset. All keeps the strip's order.
@@ -233,15 +236,17 @@ function momentLine(c: TE, facts: readonly MomentFact[], selected: QuotaRow | un
     Number(planWide(b.window)) - Number(planWide(a.window)) || b.window.reset - a.window.reset : 0));
   if (!fact) return undefined;
   const locale = c.appearance.locale, words = teMomentWords[locale], { window } = fact;
-  // A peak has no window name in its words; its hours are its time, which goes last. The strip's legend still shows them.
-  const text = (name: string, reset: string, hours = fact.hours) => {
-    const line = fact.kind !== 'peak' ? words[fact.kind](name, reset) :
-      words.peak(hours ?? '') + (fact.tentative ? teTapeLegend[locale].peakHatchTentative.all : '');
-    return selected && locale === 'en' ? line.charAt(0).toUpperCase() + line.slice(1) : line;
-  };
+  const said = (line: string) => selected && locale === 'en' ? line.charAt(0).toUpperCase() + line.slice(1) : line;
+  if (fact.kind === 'peak') {
+    const peak = (hours: string) => said(words.peak(hours) + (fact.tentative ? teTapeLegend[locale].peakHatchTentative.all : ''));
+    const line = peak(fact.hours ?? '');
+    return { row: fact.row, estimate: false, full: line, compact: line, tight: peak('') };
+  }
   const name = !window ? '' : planWide(window) ? teForecastWindow(locale, window.wire) : c.local(window.wire.label);
   const reset = window && window.reset > now ? tapeEventTime(locale, window.reset, now).text : '';
-  return { row: fact.row, estimate: fact.kind === 'expected', full: text(name, reset), compact: text('', reset), tight: text('', '', '') };
+  const short = words[fact.kind === 'used' ? 'usedShort' : 'expectedShort'](reset);
+  return { row: fact.row, estimate: fact.kind === 'expected', full: said(words[fact.kind](name, reset)),
+    compact: said(words[fact.kind]('', reset)), tight: said(short) };
 }
 
 export function conclusions(c: TE, selected: QuotaRow | undefined, visible: QuotaRow[], now: number, waiting: boolean) {
