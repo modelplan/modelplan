@@ -38,7 +38,7 @@ function readings() {
   }
   const codex = data.projection.rows[0].accounts[0];
   codex.windows.push({ ...codex.windows[0], id: 'extra', poolKey: 'models', remainingPercent: 0,
-    label: { en: 'Extra model', zh: '专项型号' } });
+    label: { en: 'Extra model', zh: '专项模型' } });
   const gemini = data.projection.rows[3].accounts[0];
   gemini.windows = [{ ...gemini.windows[0], full: true, remainingPercent: 0 }];
   return data;
@@ -1282,7 +1282,7 @@ test('an unavailable model key or More key is blank: no print, no window, no lam
 });
 
 for (const [locale, name, reason, moreReason, more, shown] of [
-  ['zh-CN', '模型 3', '这个位置还没有型号', '没有更多型号', '更多型号', ' · 中 · 推荐档'],
+  ['zh-CN', '模型 3', '这个位置还没有模型', '没有更多模型', '更多模型', ' · 中 · 推荐档'],
   ['en', 'Models 3', 'No model in this slot yet', 'No more models', 'More models', ' · Medium · Recommended'],
 ]) {
   test(`a blank model key or More key keeps a name and a disabled reason in the accessibility tree (${locale})`, async ({ page }) => {
@@ -2341,7 +2341,7 @@ test('D712: the empty dot matrix shows a muted Model legend with no lit dots', a
   const theme = 'day';
   const { receive } = await open(page, theme, { appearance: { ...appearance, theme, locale: 'zh-CN' } });
   const dot = page.locator('[data-role=te-dot]');
-  const legend = dot.getByText('型号', { exact: true });
+  const legend = dot.getByText('模型', { exact: true });
   await expect(legend).toBeVisible();
   await expect(legend).toHaveCSS('fill', 'rgb(149, 149, 146)');
   await expect(dot.locator('circle.on, circle.star, rect.on, rect.cur')).toHaveCount(0);
@@ -2575,7 +2575,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       account.windows.find(window => window !== primary && window !== extra).remainingPercent = 10;
       Object.assign(extra, {
         role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
-        label: { en: 'Extra model capacity for extended workloads', zh: '专项型号可用额度适用于扩展工作负载' },
+        label: { en: 'Extra model capacity for extended workloads', zh: '专项模型可用额度适用于扩展工作负载' },
       });
       // #2501, #3113: the column keeps a model's window only where the plan has no reading of that column's kind.
       primary.remainingPercent = null;
@@ -3228,8 +3228,8 @@ test.describe('#2086 Deck Quota layout', () => {
     const line = codex.locator('.te-home-usage-value .te-label-reset');
     await page.evaluate(() => document.fonts.ready);
     await expect(codex.locator('.te-home-quota-cell').first().locator('small')).toHaveText('2 小时后');
-    await expect(line).toHaveText('专项型号 · 2 小时后');
-    await expect(line.locator('.te-label-name')).toHaveText('专项型号');
+    await expect(line).toHaveText('专项模型 · 2 小时后');
+    await expect(line.locator('.te-label-name')).toHaveText('专项模型');
     expect(await cutLines(line)).toEqual([]);
     expect(await cutLines(line.locator(':scope > span'))).toEqual([]);
   });
@@ -3907,7 +3907,7 @@ for (const [locale, title, both, prefix] of [['en', 'Month', 'Week / Month', /mo
     const account = claude.accounts[0], week = account.windows[1];
     const month = { ...week, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main', poolKey: 'main',
       label: { en: 'Monthly', zh: '每月' }, remainingPercent: 80, resetsAt: '2026-11-16T08:00:00Z' };
-    const model = { ...month, id: 'model-month', poolKey: 'models', remainingPercent: 10, label: { en: 'Model', zh: '型号' } };
+    const model = { ...month, id: 'model-month', poolKey: 'models', remainingPercent: 10, label: { en: 'Model', zh: '模型' } };
     account.windows = [month, model];
     data.projection.rows = [claude];
     expect(await receive('display', { data })).toBe(true);
