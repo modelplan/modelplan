@@ -134,7 +134,7 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 			Text{"Update the Codex CLI", "更新 Codex 命令行"}},
 		{"zai", CodeSavedKeyRefused,
 			Text{"Key no longer works", "密钥已失效"},
-			Text{"Replace or remove the key in Settings, and check the region", "在设置中更换或移除密钥，并确认区域"}},
+			Text{"Replace the key or region in Settings", "在设置中更换密钥或区域"}},
 		{"deepseek", CodeHTTP401,
 			Text{"Key rejected", "密钥被拒绝"},
 			Text{"Check the DeepSeek API key", "请检查 DeepSeek 的 API 密钥"}},

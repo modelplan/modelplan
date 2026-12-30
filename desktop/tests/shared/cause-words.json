@@ -1718,8 +1718,8 @@
     "zh": "GLM 密钥被拒绝"
    },
    "nextStep": {
-    "en": "Check the GLM API key and region in Settings",
-    "zh": "请在设置中检查 GLM API 密钥和区域"
+    "en": "Check the GLM API key and region",
+    "zh": "请检查 GLM API 密钥和区域"
    },
    "paused": {
     "en": "Never read successfully; automatic reading is paused. Last try: GLM key rejected.",
@@ -1940,8 +1940,8 @@
     "zh": "密钥已失效"
    },
    "nextStep": {
-    "en": "Replace or remove the key in Settings, and check the region",
-    "zh": "在设置中更换或移除密钥，并确认区域"
+    "en": "Replace the key or region in Settings",
+    "zh": "在设置中更换密钥或区域"
    },
    "paused": {
     "en": "Key no longer works",
@@ -2569,5 +2569,27 @@
    }
   }
  ],
- "comment": "#3313: class, sentence, action and next step of every cause per tool, as the engine sends them. Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes"
+ "comment": "#3313: class, sentence, action and next step of every cause per tool, as the engine sends them; keyRouteCauses: what differs when a tool that also has a sign-in was read with a key (#4290). Written by: go test ./internal/surfaces -run TestEveryCause -args -update-causes",
+ "keyRouteCauses": [
+  {
+   "tools": [
+    "kimi"
+   ],
+   "code": "http_401",
+   "class": "user_must_act",
+   "action": "open_settings_consent",
+   "text": {
+    "en": "Key rejected",
+    "zh": "密钥被拒绝"
+   },
+   "nextStep": {
+    "en": "Check the Kimi Code API key and region",
+    "zh": "请检查 Kimi Code 的 API 密钥和区域"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: key rejected.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：密钥被拒绝。"
+   }
+  }
+ ]
 }

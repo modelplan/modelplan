@@ -1,1 +1,1 @@
-When MiniMax, Kimi Code, GLM, OpenCode Go or DeepSeek rejects an API key, ModelPlan now says the key was rejected and to check it (with the region where there is one), not that a sign-in expired.
+When MiniMax, Kimi Code, GLM, OpenCode Go or DeepSeek rejects an API key, ModelPlan now says the key was rejected and to check it (with the region where there is one), not that a sign-in expired. In Settings, "Check the key" opens the key field, or says where a key that is not pasted in the app is set.

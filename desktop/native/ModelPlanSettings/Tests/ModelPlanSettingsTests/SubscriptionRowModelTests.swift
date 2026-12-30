@@ -303,7 +303,7 @@ final class RowFixTableTests: XCTestCase {
         }
         // A key pasted here has its field; a key set outside the app has none to open.
         XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "deepseek", keyEntryAvailable: true)?.target, .addKey)
-        XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "minimax", keyEntryAvailable: true)?.target, .explain)
+        XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "minimax", keyEntryAvailable: true)?.target, .showKeyPlace)
         for reason in [SettingsText("Sign-in expired", "登录过期"), SettingsText("Last try: sign-in expired.", "上次尝试：登录过期。")] {
             XCTAssertEqual(ReaderRowFix.entry(code: "http_401", tool: "kimi", reason: reason)?.action, signIn)
         }

@@ -46,6 +46,7 @@ type placeInput struct {
 	before     bool
 	kept       time.Duration // the last reading still runs this long; zero: there is none
 	paused     bool          // no read of this tool ever succeeded, and automatic reading has stopped (#3001)
+	apiKey     bool          // the read went out with a key, for a tool that also has a sign-in (#4290)
 	want       string
 }
 
@@ -95,6 +96,9 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 		input.Accounts = []rows.AccountInput{account}
 	}
 	input.Profiles = []rows.ProfileState{profile}
+	if c.apiKey {
+		input.Sources = []rows.SourceState{{ToolID: tool, Source: tool, APIKey: true}}
+	}
 	if c.before {
 		input.Established = map[string]rows.Established{tool: {SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *in(-6 * 24 * hour)}}}
 	}

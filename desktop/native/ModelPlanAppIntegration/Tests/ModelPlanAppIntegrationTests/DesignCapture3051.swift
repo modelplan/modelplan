@@ -406,6 +406,12 @@ struct WidgetTableRow: Decodable {
         var currency = "CNY"
         /// The engine's return time of a used-up quota or of paid use, already rounded: value, unit (English, Chinese).
         var back: (value: String, en: String, zh: String)? = nil
+        /// The failure came from a read with a key, for a tool that also has a sign-in (#4290).
+        var keyRoute = false
+        /// Never read once, and automatic reading is paused after `failure` (#3001).
+        var paused = false
+        /// A kept reading as the engine sends it: a stale row, with `failure` on its account.
+        var staleRow = false
     }
 
     private enum Rows {
@@ -743,7 +749,7 @@ struct WidgetTableRow: Decodable {
             }
             account["credits"] = NSNull()
             account["subscriptionRef"] = Self.ref(index); account["accountLocator"] = Self.ref(index)
-            account["route"] = "runtime_rpc"; account["valueState"] = sub.value
+            account["route"] = sub.staleRow ? "api_key_api" : "runtime_rpc"; account["valueState"] = sub.value
             account["plan"] = ["id": sub.plan.lowercased().replacingOccurrences(of: " ", with: "-"),
                                "name": ["en": sub.plan, "zh": sub.plan]]
             account["lastFailure"] = NSNull()
@@ -802,13 +808,26 @@ struct WidgetTableRow: Decodable {
                 row["expiresAt"] = NSNull(); row["stateAfterExpiry"] = NSNull()
             }
             if let code = sub.failure {
-                let words = try engineWords(code, tool: sub.provider)
+                let words = try engineWords(code, tool: sub.provider, keyRoute: sub.keyRoute)
                 if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
                 let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
-                row["reason"] = ["code": code, "class": kind, "text": said]
                 let action = try XCTUnwrap(words["action"] as? String)
-                row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
+                if sub.staleRow {
+                    row["reason"] = ["code": "stale_reading", "class": "reading",
+                                     "text": ["en": "Showing the last reading", "zh": "显示的是上次读到的数"]]
+                    row["nextStep"] = ["action": "refresh", "text": ["en": "Refresh later", "zh": "稍后再刷新"],
+                                       "availableAt": NSNull(), "disabledReason": NSNull()]
+                } else {
+                    row["reason"] = ["code": code, "class": kind, "text": said]
+                    row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
+                }
                 account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "action": action, "nextStep": step]
+                if sub.paused {
+                    row["state"] = "off"
+                    row["reason"] = ["code": "never_read", "class": "not_applicable", "text": try XCTUnwrap(words["paused"]), "lastCause": code]
+                    row["nextStep"] = ["action": "refresh", "text": ["en": "Try again, or switch it off", "zh": "再试一次，或关掉"],
+                                       "availableAt": NSNull(), "disabledReason": NSNull()]
+                }
             }
             row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
@@ -852,9 +871,9 @@ struct WidgetTableRow: Decodable {
 
     /// The engine's own class, sentence and step of a cause, from the list Go writes
     /// (cli/internal/surfaces/cause_words_test.go). A missing entry would picture a different cause.
-    private func engineWords(_ code: String, tool: String) throws -> [String: Any] {
+    private func engineWords(_ code: String, tool: String, keyRoute: Bool = false) throws -> [String: Any] {
         let file = try XCTUnwrap(json("desktop/tests/shared/cause-words.json") as? [String: Any])
-        let entries = try XCTUnwrap(file["causes"] as? [[String: Any]])
+        let entries = try XCTUnwrap(file[keyRoute ? "keyRouteCauses" : "causes"] as? [[String: Any]])
         return try XCTUnwrap(entries.first {
             $0["code"] as? String == code && ($0["tools"] as? [String])?.contains(tool) == true
         }, "\(tool) \(code)")
@@ -879,21 +898,8 @@ struct WidgetTableRow: Decodable {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         let suffix = "\(dark ? "black" : "silver")-\(locale).png"
-        // With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
-        func drawFailedCard(_ failed: WireRowsSnapshot, named name: String) async throws {
-            let row = try XCTUnwrap(failed.projection.rows.first)
-            let cause = ReaderCause(row.reason, nextStep: row.nextStep)
-            var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
-            input.dataState = .unavailable
-            var card = DockContentRow(input: input, reason: cause.reason.value(language),
-                                      nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
-            card.failureCause = cause
-            try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
-                try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(suffix)"))
-            }
-        }
         for (code, name) in [("file_unreadable", "card-permission-system"), ("login_expired", "card-failed-signed-out")] {
-            try await drawFailedCard(failureRows(code, kept: false), named: name)
+            try await drawFailedCard(failureRows(code, kept: false), named: name, into: folder, dark: dark, locale: locale)
         }
         for (code, name) in [("unsupported_client", "retired"), ("keychain_denied", "keychain"), ("network", "network")] {
             let provider = try Self.providerID(for: code)
@@ -913,11 +919,80 @@ struct WidgetTableRow: Decodable {
                 try write(try draw(card: host.card), to: folder.appendingPathComponent("card-long-kept-\(name)-\(suffix)"))
             }
             if code == "network" { continue }
-            try await drawFailedCard(snapshot([failed]), named: "card-long-failed-\(name)")
+            try await drawFailedCard(snapshot([failed]), named: "card-long-failed-\(name)", into: folder, dark: dark, locale: locale)
             let empty = WidgetScene(name: name, rows: .subs([failed]), empty: "causes")
             try await withApp(empty, appearance: finish, size: .medium, language: language) { app in
                 let view = try emptyCard(app.composition.dock)
                 try write(try draw(card: view), to: folder.appendingPathComponent("empty-long-cause-\(name)-\(suffix)"))
+            }
+        }
+    }
+
+    /// With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
+    private func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
+                                check: (@MainActor (DockCardView) -> Void)? = nil) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let row = try XCTUnwrap(failed.projection.rows.first)
+        let cause = ReaderCause(row.reason, nextStep: row.nextStep)
+        var input = DockInstrumentInput(id: Self.ref(0), name: language == .english ? row.name.en : row.name.zh, windows: [])
+        input.dataState = .unavailable
+        var card = DockContentRow(input: input, reason: cause.reason.value(language),
+                                  nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
+        card.failureCause = cause
+        try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
+            check?(view)
+            try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(dark ? "black" : "silver")-\(locale).png"))
+        }
+    }
+
+    // MARK: - A rejected key (#4290)
+
+    /// One refused key, named as its pictures are: a saved GLM key, or a 401 of one provider; "-kept" keeps the last
+    /// reading, and "paused-" is a tool that was never read once and waits for "Try again".
+    private func rejectedKey(_ name: String) -> Sub {
+        let saved = name.hasPrefix("saved-key-")
+        let provider = saved || name.contains("-glm") ? ReaderKeyProvider.zai.rawValue
+            : name.contains("-kimi") ? "kimi" : name.contains("-minimax") ? "minimax" : ReaderKeyProvider.deepseek.rawValue
+        let kept = name.hasSuffix("-kept")
+        return Sub(provider: provider, windows: kept ? [week(34)] : [], state: kept ? "stale" : "needs_action",
+                   value: kept ? "retained" : "none", age: 4_800, failure: saved ? "saved_key_refused" : "http_401",
+                   keyRoute: provider == "kimi", paused: name.hasPrefix("paused-"), staleRow: kept)
+    }
+
+    /// The cause of the first row, as the app reads it: the account's failure on a kept row, else the row's own.
+    func rejectedKeyCause(_ rows: WireRowsSnapshot) throws -> ReaderCause {
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let stated = ReaderCause(row.reason, nextStep: row.nextStep)
+        return ReaderCause(row.accounts.first?.lastFailure, row: stated) ?? stated
+    }
+
+    /// The engine rows of the named refused keys, for the Deck, the first run and the Settings window.
+    func rejectedKeyRows(_ names: [String]) throws -> WireRowsSnapshot { try snapshot(names.map(rejectedKey)) }
+
+    /// The hover cards. The step of a refused key stands on one card line, so no word of it is cut or wrapped away.
+    func drawRejectedKeyCards(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        for name in ["saved-key-kept", "saved-key-no-reading", "key-rejected-glm-kept", "key-rejected-glm-no-reading",
+                     "key-rejected-kimi-kept", "key-rejected-kimi-no-reading"] {
+            let rows = try rejectedKeyRows([name])
+            let step = try XCTUnwrap(rejectedKeyCause(rows).stepBesideReason?.value(language), name)
+            let oneLine: @MainActor (DockCardView) -> Void = { card in
+                let shown = ["te.basis", "te.step"].map { card.teLinesForChecks($0).map { $0.text } }
+                XCTAssertTrue(shown.contains([step]), "\(name) \(locale): \(shown)")
+            }
+            let sub = rejectedKey(name)
+            if sub.value == "none" {
+                try await drawFailedCard(rows, named: "card-\(name)", into: folder, dark: dark, locale: locale, check: oneLine)
+                continue
+            }
+            try await withApp(WidgetScene(name: name, rows: .subs([sub])), appearance: finish, size: .medium, language: language) { app in
+                let host = app.composition.dock
+                try presentSyntheticHostCard(host, id: Self.ref(0))
+                oneLine(host.card)
+                try write(try draw(card: host.card),
+                          to: folder.appendingPathComponent("card-\(name)-\(dark ? "black" : "silver")-\(locale).png"))
             }
         }
     }
