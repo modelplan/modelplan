@@ -438,6 +438,7 @@
           "EngineLifecycleNormalEntryTests",
           "G1SettingsJourneys",
           "NativeDeckDefaultTests",
+          "NativeDeckFirstFrameTests",
           "NativeDeckMountTests",
           "NativeShellBatchTests",
           "NightOnlyCockpitTests",
@@ -609,6 +610,52 @@
       }
     },
     {
+      "area": "deck-first-frame",
+      "paths": [
+        "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowController*.swift",
+        "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/LCDHostView.swift",
+        "desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEShellView.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/NativeDeckMount.swift",
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/DeckInput.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "CockpitD88AttachmentTests",
+          "CockpitDetachedDeckTests",
+          "CockpitMetalDragTests",
+          "CockpitPlacementMenuTests",
+          "CommunityCockpitEntryTests",
+          "D3515ResetArrivalCaptureTests",
+          "D41KeychainJourneyTests",
+          "DeckLightDragTests",
+          "DialogSheetTests",
+          "DockAccessibilityFrameTests",
+          "DockClickFocusTests",
+          "DockCockpitReturnJourneyTests",
+          "DockPulsePlacementNormalEntryTests",
+          "DockWidgetStripJourneyTests",
+          "EngineLifecycleNormalEntryTests",
+          "FindQuotaWidgetWindowTests",
+          "FirstRunWindowTests",
+          "G1SettingsJourneys",
+          "G3SubscriptionsLayoutTests",
+          "NativeDeckAccessibilityTreeTests",
+          "NativeDeckDefaultTests",
+          "NativeDeckFirstFrameTests",
+          "NativeDeckInputTests",
+          "NativeDeckMountTests",
+          "NativeShellBatchTests",
+          "ReaderKeyNormalEntryTests",
+          "SettingsFrameWindowServerTests",
+          "TEApprovedBehaviourTests",
+          "TEGeneralSectionTests",
+          "TEGlanceNativeContentTests",
+          "TEGlanceWindowTests",
+          "TEManagedSubscriptionsTests"
+        ]
+      }
+    },
+    {
       "area": "deck-window-drag",
       "paths": [
         "desktop/native/ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/CockpitWindowInput.swift"
@@ -619,6 +666,7 @@
           "CockpitMetalDragTests",
           "CommunityCockpitEntryTests",
           "DeckLightDragTests",
+          "NativeDeckFirstFrameTests",
           "NativeDeckMountTests"
         ]
       }

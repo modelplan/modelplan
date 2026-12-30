@@ -5,10 +5,11 @@ import ScreenCaptureKit
 import XCTest
 
 @MainActor
-func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGImage {
+func captureSingleWindow(_ window: NSWindow, scale: CGFloat, includeChildren: Bool = false) async throws -> CGImage {
     let available = try await SCShareableContent.current
-    let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber },
-                                "Window \(window.windowNumber) is missing from ScreenCaptureKit's shareable content")
+    guard let subject = available.windows.first(where: { $0.windowID == window.windowNumber }) else {
+        throw CocoaError(.fileNoSuchFile)
+    }
     let filter = SCContentFilter(desktopIndependentWindow: subject)
     let config = SCStreamConfiguration()
     config.width = Int(window.frame.width * scale)
@@ -17,8 +18,8 @@ func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGI
     if scale > window.backingScaleFactor { config.scalesToFit = true }
     config.showsCursor = false
     config.ignoreShadowsSingleWindow = true
-    // A panel's shadow is a larger child window; including it shrinks the subject to fit the frame.
-    if #available(macOS 14.2, *) { config.includeChildWindows = false }
+    // A panel's shadow is a larger child window. Include it only when the picture needs both surfaces.
+    if #available(macOS 14.2, *) { config.includeChildWindows = includeChildren }
     return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
 }
 

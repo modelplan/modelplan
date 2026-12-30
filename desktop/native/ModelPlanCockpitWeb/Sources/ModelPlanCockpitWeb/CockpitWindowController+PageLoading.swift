@@ -178,6 +178,7 @@ extension CockpitWindowController {
     panel.ignoresMouseEvents = true
     panel.alphaValue = 0
     panel.orderFrontRegardless()
+    deck?.prepareFirstFrame()
     warmPaintEnd = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .seconds(6)) } catch { return }
       self?.endWarmPaint(painted: false)
@@ -206,8 +207,10 @@ extension CockpitWindowController {
     #endif
     window?.ignoresMouseEvents = false
     guard !shown, !ending else { return }
-    window?.orderOut(nil)
     detachHiddenPage()
+    // The warm page may have supplied hardware state. Prepare the blanked plate before ordering out.
+    deck?.prepareFirstFrame()
+    window?.orderOut(nil)
   }
   func detachHiddenPage() {
     web?.isHidden = true
@@ -284,6 +287,7 @@ extension CockpitWindowController {
     cancelSystemSignals?(); cancelSystemSignals = nil
     systemAppearanceObservation?.invalidate(); systemAppearanceObservation = nil
     ending = true
+    cancelPendingEntrance()
     warmPaintEnd?.cancel(); warmPaintEnd = nil; warmPainting = false
     freshnessDriver.retire(); bridge.cancelDeadlineReports(); pendingFreshnessReason = nil
     delivery.invalidate(); refreshAfterHiddenDisplay = false; appearanceGate.invalidate(); cancelAppearanceWait()

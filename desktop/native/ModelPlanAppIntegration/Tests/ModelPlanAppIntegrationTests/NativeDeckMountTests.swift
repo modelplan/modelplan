@@ -79,8 +79,220 @@ import XCTest
 import ModelPlanSettings
 import ModelPlanShellInterface
 
+@MainActor final class NativeDeckFirstFrameTests: XCTestCase {
+    private var presentations: [@MainActor () -> Void] = []
+    private var stages: [String] = []
+
+    private func page(reduced: Bool = true, arrival: Bool = false) throws -> CockpitWindowController {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let bundle = try NativeDeckMountTests.deckBundle(at: root)
+        let session = CockpitShellSession()
+        if arrival {
+            let landing = CockpitDeckPlacement.Result(frame: CGRect(x: 100, y: 100, width: 500, height: 500),
+                                                      source: .record, display: nil)
+            session.nextArrival = TEDeckArrival(landing: landing, point: .zero, glance: nil, reduced: reduced)
+        }
+        let page = CockpitWindowController(bundle: bundle,
+            context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
+            appearance: .init(theme: .day, locale: .en, profile: .full, reduceMotion: reduced, skin: .teSilver),
+            shellSession: session, anchor: { CGRect(x: 300, y: 700, width: 20, height: 20) })
+        let deck = try NativeDeckMount(appearance: page.appearance)
+        deck.verificationFirstFrame = { [weak self] presented in self?.presentations.append(presented) }
+        page.makeNativeDeck = { _ in deck }
+        #if MODELPLAN_TEST_ONLY_SPI
+        page.verificationIgnoreDesktopOcclusion = true
+        CockpitTimingLog.verificationLine = { [weak self] line in
+            if line.hasPrefix("open stage=") { self?.stages.append(line) }
+        }
+        #endif
+        addTeardownBlock {
+            await MainActor.run {
+                #if MODELPLAN_TEST_ONLY_SPI
+                CockpitTimingLog.verificationLine = nil
+                #endif
+                page.discard()
+            }
+        }
+        return page
+    }
+
+    private func check(_ page: CockpitWindowController, opacity: CGFloat, line: UInt = #line) throws {
+        let window = try XCTUnwrap(page.window, line: line)
+        let shadow = try XCTUnwrap(window.childWindows?.first as? TEOuterShadowPanel, line: line)
+        XCTAssertTrue(window.isVisible, line: line)
+        XCTAssertEqual(window.alphaValue, opacity, line: line)
+        XCTAssertEqual(shadow.alphaValue, opacity, line: line)
+    }
+
+    private func present() throws {
+        let callback = try XCTUnwrap(presentations.first)
+        presentations.removeFirst()
+        callback()
+    }
+
+    func testReduceMotionShowsBothInThePresentationTurn() throws {
+        let page = try page()
+        page.open()
+        try check(page, opacity: 0)
+        XCTAssertFalse(page.isVisibleToUser)
+        XCTAssertFalse(stages.contains { $0.contains("window-visible") })
+        try present()
+        try check(page, opacity: 1)
+        #if MODELPLAN_TEST_ONLY_SPI
+        XCTAssertTrue(stages.contains { $0.contains("window-visible") })
+        XCTAssertTrue(stages.contains { $0.contains("animation-complete") })
+        #endif
+    }
+
+    func testFadeStartsOnlyAfterPresentation() async throws {
+        let page = try page(reduced: false)
+        page.open()
+        try check(page, opacity: 0)
+        XCTAssertNil(page.fadeEntranceTiming)
+        try present()
+        XCTAssertNotNil(page.fadeEntranceTiming)
+        try await g1Wait("the entrance fade") { page.fadeEntranceTiming == nil }
+        try check(page, opacity: 1)
+    }
+
+    func testArrivalWaitsEvenWithReducedMotion() throws {
+        for reduced in [false, true] {
+            let page = try page(reduced: reduced, arrival: true)
+            page.open()
+            try check(page, opacity: 0)
+            XCTAssertFalse(page.arriving)
+            try present()
+            XCTAssertTrue(page.arriving)
+            page.finishMotion()
+            try check(page, opacity: 1)
+            page.discard()
+        }
+    }
+
+    func testLimitShowsBothWithoutPresentationAndIgnoresLateFrame() async throws {
+        let page = try page()
+        let start = ContinuousClock.now
+        page.open()
+        try check(page, opacity: 0)
+        try await g1Wait("the 150 ms limit") { page.window?.alphaValue == 1 }
+        XCTAssertGreaterThanOrEqual(start.duration(to: ContinuousClock.now), .milliseconds(150))
+        try check(page, opacity: 1)
+        #if MODELPLAN_TEST_ONLY_SPI
+        XCTAssertTrue(stages.contains { $0.contains("first-frame-timeout") })
+        #endif
+        try present()
+        try check(page, opacity: 1)
+    }
+
+    func testSecondOpenAndLiveReduceMotionCannotBypassWait() throws {
+        let page = try page(reduced: false)
+        page.open()
+        page.open()
+        try check(page, opacity: 0)
+        page.updateAppearance(.init(theme: .day, locale: .en, profile: .full, reduceMotion: true, skin: .teSilver))
+        try check(page, opacity: 0)
+        XCTAssertEqual(presentations.count, 1)
+        try present()
+        try check(page, opacity: 1)
+    }
+
+    func testReopenRequiresNewFrameAfterFinishAndSizeChange() throws {
+        let page = try page()
+        page.open()
+        let first = try XCTUnwrap(presentations.first)
+        try present()
+        let window = try XCTUnwrap(page.window)
+        let size = window.frame.size
+        window.orderOut(nil)
+        page.updateAppearance(.init(theme: .night, locale: .en, profile: .full, reduceMotion: true,
+                                    size: .percent80, skin: .teBlack))
+        page.open()
+        try check(page, opacity: 0)
+        XCTAssertNotEqual(window.frame.size, size)
+        XCTAssertEqual((page.deck as? NativeDeckMount)?.metal.scene.theme, "black")
+        first()
+        try check(page, opacity: 0)
+        try present()
+        try check(page, opacity: 1)
+    }
+
+    func testOpeningSelectionUsesFirstEnabledFrameOnly() throws {
+        for id in ["key-page-usage", "key-sub-1"] {
+            let page = try page()
+            page.open()
+            try check(page, opacity: 0)
+            let deck = try XCTUnwrap(page.deck as? NativeDeckMount)
+            let key = try XCTUnwrap(deck.input.parts[id])
+            var events: [HardwareInputEvent] = []
+            deck.onInput = { events.append($0.event) }
+            deck.input.begin(key, at: .zero)
+            deck.input.end(key, at: .zero)
+            XCTAssertTrue(events.isEmpty)
+            try present()
+            let frame = HardwareFrame(context: "test", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "")
+            deck.apply(frame)
+            deck.apply(frame)
+            XCTAssertEqual(events, [.commit(.init(partId: id, pointerGen: 1))])
+            page.discard()
+        }
+    }
+
+    func testOpeningSelectionIsDiscardedByClearOrDisabledPart() throws {
+        for clear in [false, true] {
+            let page = try page()
+            page.open()
+            try check(page, opacity: 0)
+            let deck = try XCTUnwrap(page.deck as? NativeDeckMount)
+            let key = try XCTUnwrap(deck.input.parts["key-sub-1"])
+            var events: [HardwareInputEvent] = []
+            deck.onInput = { events.append($0.event) }
+            deck.input.begin(key, at: .zero)
+            deck.input.end(key, at: .zero)
+            if clear { deck.clear() }
+            try present()
+            let disabled: [HardwareDisabledPart] = clear ? [] : [.init(partId: key.id, reason: "Unavailable")]
+            deck.apply(.init(context: "test", viewRevision: 1, lamps: [], disabled: disabled, a11ySummary: ""))
+            XCTAssertTrue(events.isEmpty)
+            page.discard()
+        }
+    }
+
+    func testPrivacyClearDuringWaitCannotShowTheDiscardedPage() async throws {
+        let page = try page()
+        page.open()
+        try check(page, opacity: 0)
+        let window = try XCTUnwrap(page.window)
+        await page.clearPrivateViews()
+        try present()
+        XCTAssertNil(page.window)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertEqual(window.alphaValue, 0)
+    }
+
+    func testCloseDuringWaitRetiresArrivalAndLateFrame() async throws {
+        let page = try page(reduced: false, arrival: true)
+        var finished = 0
+        page.shellSession.nextArrival?.finished = { finished += 1 }
+        page.open()
+        try check(page, opacity: 0)
+        let window = try XCTUnwrap(page.window)
+        let shadow = try XCTUnwrap(window.childWindows?.first as? TEOuterShadowPanel)
+        page.closeAnimated()
+        try present()
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(finished, 1)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(shadow.isVisible)
+        XCTAssertEqual(window.alphaValue, 0)
+        XCTAssertEqual(shadow.alphaValue, 0)
+        XCTAssertFalse(stages.contains { $0.contains("window-visible") || $0.contains("animation-complete") })
+    }
+}
+
 extension NativeDeckMountTests {
-    private func deckBundle(at root: URL) throws -> VerifiedCockpitBundle {
+    fileprivate static func deckBundle(at root: URL) throws -> VerifiedCockpitBundle {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let html = Data("<!doctype html><title>deck</title>".utf8)
         try html.write(to: root.appendingPathComponent("index.html"))
@@ -240,7 +452,7 @@ extension NativeDeckMountTests {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let bundle = try deckBundle(at: root)
+        let bundle = try Self.deckBundle(at: root)
         let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full, reduceMotion: false, skin: .teSilver)
         let page = CockpitWindowController(bundle: bundle,
             context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
@@ -248,6 +460,7 @@ extension NativeDeckMountTests {
         defer { page.discard() }
         let deck = try NativeDeckMount(appearance: appearance)
         page.makeNativeDeck = { _ in deck }
+        deck.verificationFirstFrame = { presented in presented() }
         page.verificationIgnoreDesktopOcclusion = true
         page.open()
         XCTAssertTrue(page.hasNativeDeck)

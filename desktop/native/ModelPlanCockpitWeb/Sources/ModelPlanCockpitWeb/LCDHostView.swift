@@ -8,6 +8,11 @@ import WebKit
 @MainActor public protocol CockpitDeckMount: HardwareShell {
   /// Visible hull geometry in the window's coordinate system.
   var shadowHull: (frame: CGRect, radius: CGFloat)? { get }
+  /// During the hidden warm paint, prepare the plate while the window is ordered in.
+  func prepareFirstFrame()
+  /// A current prepared plate can answer synchronously. Other native plates need a presentation.
+  func requestFirstFrame(_ presented: @escaping @MainActor () -> Void)
+  func cancelFirstFrame()
   func install(_ web: WKWebView, in root: NSView)
   func place(in bounds: CGRect, scale: CGFloat)
   func update(_ appearance: CockpitAppearance)
@@ -24,6 +29,9 @@ import WebKit
 
 public extension CockpitDeckMount {
   var shadowHull: (frame: CGRect, radius: CGFloat)? { nil }
+  func prepareFirstFrame() {}
+  func requestFirstFrame(_ presented: @escaping @MainActor () -> Void) { presented() }
+  func cancelFirstFrame() {}
   var ownsDeckInput: Bool { false }
   func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion) {}
 }
