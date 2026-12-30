@@ -225,10 +225,13 @@ test("#3163: a read that does not answer is given up after 5 s", async () => {
 });
 
 // The plan itself, run as the workflow runs it, against an invented GitHub and a temporary repository.
-async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate, ready }) {
+async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate, ready,
+  linux = "success", dispatch, diagnostic, compile }) {
   const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
   const asked = [];
   let upper, parent, membership, previous;
+  const statuses = compile ? [{ context: "mac-compile", state: compile }] : [];
+  let ciReads = 0;
   const server = createServer((req, res) => {
     const send = (status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const lane = /^\/repos\/o\/r\/actions\/concurrency_groups\/(.+)$/.exec(req.url)?.[1];
@@ -240,6 +243,32 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     if (req.url === "/graphql") return send(200, { data: { repository: { pullRequest: {
       headRefOid: upper.head.sha, body: upper.body, lastEditedAt: null,
     } } } });
+    if (req.url.includes("/statuses/")) {
+      statuses.push({ method: req.method });
+      return send(200, statuses);
+    }
+    const sha = upper.head.sha;
+    if (req.url === `/repos/o/r/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=100`) {
+      ciReads++;
+      if (linux === "unreadable") return send(403, {});
+      const run = { id: 20, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: sha,
+        head_repository: upper.head.repo, pull_requests: [{ number: upper.number }], status: "in_progress",
+        run_attempt: linux.startsWith("retry") || (linux === "racing" && ciReads > 1) ? 2 : 1 };
+      const older = { ...run, id: 19, run_attempt: 1 };
+      const other = { ...run, id: 21, head_sha: parent?.head.sha ?? "f".repeat(40) };
+      return send(200, { workflow_runs: linux === "missing" ? [other] : [older, other, run] });
+    }
+    const attempt = /^\/repos\/o\/r\/actions\/runs\/(19|20)\/attempts\/(\d+)\/jobs\?per_page=100$/.exec(req.url);
+    if (attempt) {
+      if (linux === "jobs unreadable") return send(403, {});
+      const current = attempt[1] === "20" && (!linux.startsWith("retry") || attempt[2] === "2");
+      const job = { name: "cli", id: 30, run_id: Number(attempt[1]), run_attempt: Number(attempt[2]), head_sha: sha,
+        status: "completed", conclusion: current && linux === "failure" ? "failure" : "success" };
+      if (current && linux === "running") Object.assign(job, { status: "in_progress", conclusion: null });
+      if (current && linux === "retry") job.conclusion = "failure";
+      if (current && linux === "wrong attempt") job.run_attempt++;
+      return send(200, { jobs: linux === "no cli" ? [] : [job] });
+    }
     if (req.url.startsWith("/repos/o/r/actions/workflows/")) {
       const runs = previous ? [previous] : [];
       if ((duplicate || ready) && previous) runs.push({ ...previous, id: 91, event: duplicate ? "workflow_dispatch" : "pull_request",
@@ -289,7 +318,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     git("commit", "-qm", "head");
     upper = pull(3037, "upper", parent?.head ?? main);
     upper.labels = labels.map((name) => ({ name }));
-    if (ready) {
+    if (ready || duplicate || dispatch === "draft") {
       upper.draft = true;
       upper.body = labels.includes("pictures") ? "Design-captures: settings-general" : "Visual-change: none";
     }
@@ -317,7 +346,14 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
       return readFileSync(output, "utf8");
     };
-    if (ready && !labels.includes("pictures")) env.EVENT = "workflow_dispatch";
+    if ((dispatch && dispatch !== "automatic") || (ready && !labels.includes("pictures"))) env.EVENT = "workflow_dispatch";
+    if (diagnostic) env.DIAGNOSTIC_REASON = diagnostic;
+    if (dispatch) {
+      let error;
+      try { await plan(); } catch (e) { error = e.stdout || e.message; }
+      return { error, output: readFileSync(output, "utf8"), asked, statuses, ciReads,
+        summary: error ? "" : readFileSync(summary, "utf8") };
+    }
     const initial = await plan();
     if (stack?.retarget || stack?.rewind || duplicate || ready) {
       previous = { id: 10, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha,
@@ -327,7 +363,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
         event: env.EVENT, run_attempt: 1, created_at: "2026-12-30T01:00:00Z" };
       if (duplicate || ready) {
         env.EVENT = duplicate ? "workflow_dispatch" : "pull_request";
-        upper.draft = false;
+        upper.draft = Boolean(duplicate);
         asked.length = 0;
       } else if (stack.retarget) {
         parent.state = "closed";
@@ -345,6 +381,46 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+const draftDispatch = { lanes: [0, 0, 0, 0], dispatch: "draft" };
+
+test("#4219: a refusal fails plan before outputs, lanes and compile publication", async () => {
+  for (const [linux, compile] of [
+    ["running", "success"], ["failure", "failure"], ["missing"], ["unreadable"], ["jobs unreadable"],
+    ["no cli"], ["retry"], ["wrong attempt"], ["racing"],
+  ]) {
+    const result = await runPlan({ ...draftDispatch, linux, compile, diagnostic: "  " });
+    assert.match(result.error, /::error title=Mac pull request plan::Linux cli .*https:\/\/github.com\/o\/r\/actions\/.*re-run plan/, linux);
+    if (linux === "running" || linux === "failure") assert.match(result.error, /runs\/20\/job\/30/);
+    assert.equal(result.output, "");
+    assert.deepEqual(result.asked, []);
+    assert.deepEqual(result.statuses, compile ? [{ context: "mac-compile", state: compile }] : []);
+  }
+});
+
+test("#4219: green cli admits a draft while CI runs, including the latest retry and a stack child", async () => {
+  for (const options of [{}, { linux: "retry green" }, { stack: {} }]) {
+    const result = await runPlan({ ...draftDispatch, ...options });
+    assert.match(result.output, /^mac=true$/m);
+    assert.equal(result.ciReads, 2);
+    assert.deepEqual(result.asked.sort(), [...MAC_PR_LANES].sort());
+  }
+  const child = await runPlan({ ...draftDispatch, stack: {}, linux: "missing", labels: ["priority:P0"] });
+  assert.match(child.error, /Linux cli .*missing/);
+  assert.equal(child.output, "");
+});
+
+test("#4219: diagnosis records the reason, ready dispatch and automatic starts need no Linux read", async () => {
+  for (const options of [{ diagnostic: "Check <native> crash" }, { dispatch: "ready" }, { dispatch: "automatic" }]) {
+    const result = await runPlan({ ...draftDispatch, linux: "unreadable", ...options });
+    assert.match(result.output, /^mac=true$/m);
+    assert.equal(result.ciReads, 0);
+    if (options.diagnostic) assert.match(result.summary, /Check &lt;native&gt; crash/);
+  }
+  const docs = await runPlan({ ...draftDispatch, file: "docs/a.md", linux: "unreadable" });
+  assert.match(docs.output, /^mac=false$/m);
+  assert.equal(docs.ciReads, 0);
+});
 
 test("#3393: only the upper layer's changes decide whether the plan asks for a Mac", async () => {
   const options = { stack: {}, lanes: [0, 0, 0, 0] };
@@ -368,8 +444,8 @@ test("#4220: ready_for_review keeps the green build and takes no lane", async ()
   }
 });
 
-test("#4215: a duplicate dispatch takes no Mac lane after a capture attempt", async () => {
-  const { initial, output, summary, asked } = await runPlan({ duplicate: true, labels: ["pictures"], lanes: [0, 0, 0, 0] });
+test("#4215: a duplicate draft dispatch takes no Mac lane after a capture attempt, even with unreadable Linux evidence", async () => {
+  const { initial, output, summary, asked } = await runPlan({ duplicate: true, linux: "unreadable", labels: ["pictures"], lanes: [0, 0, 0, 0] });
   assert.match(initial, /^captures=true$/m);
   assert.match(output, /^mac=false$/m);
   assert.deepEqual(asked, []);

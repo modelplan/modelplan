@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 
-/// The widget key holds the place cue from mouse down until release or cancellation.
+/// The widget key holds the arrival plan until release or cancellation.
 @MainActor class DockPlaceButton: NSButton {
     private weak var host: StaticDockPreviewHost?
     private var trackingPlace = false

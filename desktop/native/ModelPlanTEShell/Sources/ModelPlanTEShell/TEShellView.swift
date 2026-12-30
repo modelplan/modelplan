@@ -9,8 +9,21 @@ import ModelPlanTEShellVisuals
 public final class TEShellView: MTKView, MTKViewDelegate {
   public private(set) var scene: TEShellScene
   private let renderer: TEShellRenderer
+  public var increaseContrast: Bool {
+    get { renderer.increaseContrast }
+    set {
+      guard newValue != renderer.increaseContrast else { return }
+      renderer.increaseContrast = newValue
+      requestDraw()
+    }
+  }
   private let surface: TELayout.Surface?
   private let animator: TEShellAnimator
+  public var models3DSeen: Bool {
+    get { animator.models3DSeen }
+    set { animator.models3DSeen = newValue }
+  }
+  public var onFirstModels3D: (() -> Void)?
   private var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
   private var tickerInterval = 0.0
@@ -109,7 +122,9 @@ public final class TEShellView: MTKView, MTKViewDelegate {
                     leverPosition: Double?, focus: String?, reduceMotion: Bool, blankKeys: Set<String> = []) {
     animator.reduceMotion = reduceMotion
     animator.setControls(pressed: pressed, knobAngle: knobAngle, leverPosition: leverPosition, focus: focus)
+    let seen = animator.models3DSeen
     animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)), blank: blankKeys)
+    if !seen && animator.models3DSeen { onFirstModels3D?() }
     sampleFrame()
   }
 
@@ -156,8 +171,10 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       ticker = nil
       return
     }
-    // Breathing alone redraws at the widget lamp's 30 fps.
-    let interval = transitioning ? 1.0 / 60 : 1.0 / 30
+    // The Models bar follows the display cadence. Running status lamps alone use the widget's 30 fps.
+    let interval = breathing && animator.isModelsBreathing
+      ? 1.0 / Double(max(1, preferredFramesPerSecond))
+      : (transitioning ? 1.0 / 60 : 1.0 / 30)
     guard ticker == nil || tickerInterval != interval else { return }
     ticker?.invalidate()
     tickerInterval = interval

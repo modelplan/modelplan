@@ -21,6 +21,10 @@ on:
         description: Full current PR head SHA; dispatch on the pull request's branch
         type: string
         required: true
+      diagnostic_reason:
+        description: Why a draft needs a Mac before Linux cli passes (recorded in the plan summary)
+        type: string
+        required: false
 permissions:
   contents: read
 # One running and one waiting run per pull request: a newer head replaces the waiting one, never the running one. A run
@@ -65,6 +69,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_SHA: ${{ github.sha }}
+          DIAGNOSTIC_REASON: ${{ inputs.diagnostic_reason }}
         run: |
           set -eu
           [[ $SHA =~ ^[0-9a-f]{40}$ ]] || { echo "::error::need the full 40-character head SHA"; exit 1; }

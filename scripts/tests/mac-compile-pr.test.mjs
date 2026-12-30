@@ -360,6 +360,17 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
 });
 
+test("#4219: only a successful plan can start the Mac and its compile verdict", { skip: !HAVE_YAML }, () => {
+  const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc;
+  assert.equal(caller.on.workflow_dispatch.inputs.diagnostic_reason.required, false);
+  const { plan, mac, result } = caller.jobs;
+  assert.equal(plan.steps.find(step => step.id === "plan").env.DIAGNOSTIC_REASON, "${{ inputs.diagnostic_reason }}");
+  assert.equal(mac.needs, "plan");
+  assert.equal(mac.if, "${{ needs.plan.outputs.mac == 'true' }}");
+  assert.equal(plan.permissions.statuses, undefined);
+  assert.match(result.steps[1].env.EXPECT, /"plan": "success"/);
+});
+
 test("#3393: the caller carries the planner's base to the build attempt's successful step", { skip: !HAVE_YAML }, () => {
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
