@@ -377,6 +377,60 @@ func TestAntigravityUnlinkedStepResponses(t *testing.T) {
 	}
 }
 
+func TestAntigravityExactModelBeforeNamelessGeneration(t *testing.T) {
+	a := agAccess(t)
+	for _, tc := range []struct {
+		name     string
+		retry    bool
+		listed   []uint64
+		response string
+	}{
+		{"primary", false, nil, "pro"},
+		{"retry", true, nil, "pro"},
+		{"listed-keyed", false, []uint64{9}, "pro"},
+		{"listed-unkeyed", false, []uint64{9}, ""},
+	} {
+		for _, reverseGens := range []bool{false, true} {
+			for _, reverseSteps := range []bool{false, true} {
+				name := fmt.Sprintf("%s_gens=%t_steps=%t", tc.name, reverseGens, reverseSteps)
+				t.Run(name, func(t *testing.T) {
+					path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", name+".db")
+					u := agFix{input: 100, totalOut: 20}
+					unknown := agGenBlob("", &u, agBase(), nil, nil)
+					pro := agGenBlob("Gemini 2.5 Pro", &agFix{input: 100, totalOut: 20, response: tc.response}, agBase(), nil, tc.listed)
+					if reverseGens {
+						unknown, pro = pro, unknown
+					}
+					step := func(model string) []byte {
+						if tc.retry {
+							return agPutBytes(agStepBlob(model, nil, agBase()), 28, agRetry(u))
+						}
+						return agStepBlob(model, &u, agBase())
+					}
+					first, second := step("Gemini 2.5 Pro"), step("Gemini 2.5 Flash")
+					if reverseSteps {
+						first, second = second, first
+					}
+					agWriteDB(t, path, agDB{
+						gens:  map[int64][]byte{1: unknown, 2: pro},
+						steps: map[int64][]byte{7: first, 8: second},
+					})
+					r := agRead(t, a, path)
+					if got := agInput(r.HistoryResult); got != 200 {
+						t.Fatalf("want two calls, got %d input tokens", got)
+					}
+					if row := agFindRow(r, "gemini-2.5-pro"); row == nil || n64(row.Input) != 100 || n64(row.Output) != 20 {
+						t.Fatalf("want one Pro call, got %+v", r.Rows)
+					}
+					if row := agFindRow(r, "gemini-2.5-flash"); row == nil || n64(row.Input) != 100 || n64(row.Output) != 20 {
+						t.Fatalf("want one Flash call, got %+v", r.Rows)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestAntigravityNamedMirrorBeforeWildcard(t *testing.T) {
 	a := agAccess(t)
 	for _, reverseGens := range []bool{false, true} {
