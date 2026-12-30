@@ -271,6 +271,59 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(200))
     }
 
+    /// Drive the secure field through Test and Save, then wait for the refused replacement on the same row.
+    private func refuseReplacement(_ frame: NSView, english: Bool) async throws {
+        try await wait("the saved key is shown") {
+            (control("readerkey.deepseek.remove", in: frame) as? NSButton)?.isEnabled == true
+        }
+        let field = try XCTUnwrap(control("readerkey.deepseek.field", in: frame) as? NSSecureTextField)
+        field.stringValue = "synthetic"
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+        let save = try XCTUnwrap(control("readerkey.deepseek.save", in: frame) as? NSButton)
+        XCTAssertTrue(save.isEnabled)
+        save.performClick(nil)
+        let message = english ? "The new key was not saved. The earlier key is unchanged." : "新密钥未保存，原密钥未改动。"
+        try await wait("the refused paste leaves the saved key in place") {
+            let result = control("readerkey.deepseek.result", in: frame) as? NSTextField
+            let remove = control("readerkey.deepseek.remove", in: frame) as? NSButton
+            return result?.stringValue == message && remove?.isEnabled == true && field.isEnabled
+        }
+        XCTAssertEqual(field.stringValue, "synthetic")
+        XCTAssertEqual(field.placeholderString, english ? "Paste a new key to replace it" : "粘贴新密钥可替换")
+        XCTAssertTrue((control("readerkey.deepseek.usefound", in: frame) as? NSButton)?.isHidden == true)
+    }
+
+    /// Measure the same layout that was drawn. The verifier decides after all four PNGs
+    /// exist, so a geometry failure still produces a partial artifact for inspection.
+    private func refusedReplacementGeometry(_ frame: NSView) -> [String] {
+        guard let row = control("subscriptions.row.deepseek", in: frame),
+              let entry = control("readerkey.deepseek", in: row),
+              let result = control("readerkey.deepseek.result", in: entry) as? NSTextField,
+              let cell = result.cell else {
+            return ["Missing row, entry or result in frame \(frame.bounds)"]
+        }
+        let entryBox = entry.convert(entry.bounds, to: row)
+        let box = result.convert(result.bounds, to: row)
+        let visible = result.convert(result.visibleRect, to: row)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.width, height: 10_000))
+        let measured = "row \(row.bounds), entry \(entryBox), result \(box), visible \(visible), needed \(needed), "
+            + "preferred width \(result.preferredMaxLayoutWidth), insets \(result.alignmentRectInsets)"
+        var errors: [String] = []
+        if box.width <= 0 || abs(result.preferredMaxLayoutWidth - box.width) > 0.5 {
+            errors.append("Wrapping width: \(measured)")
+        }
+        if !row.bounds.insetBy(dx: -1, dy: -1).contains(box) {
+            errors.append("Outside row: \(measured)")
+        }
+        if !visible.insetBy(dx: -1, dy: -1).contains(box) {
+            errors.append("Clipped by ancestor: \(measured)")
+        }
+        if box.height + 0.5 < needed.height {
+            errors.append("Text height: \(measured)")
+        }
+        return errors
+    }
+
     /// Presses Add, which opens the supported tools, and then removes the saved DeepSeek key.
     private func removeDeepSeekKey(_ frame: NSView) async throws {
         for id in ["subscriptions.connect", "readerkey.deepseek.remove"] {
@@ -356,6 +409,35 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    func drawRefusedReplacement(into folder: URL, makeBackend: @escaping @MainActor () async -> any ReaderKeyBackend) async throws {
+        let application = NSApplication.shared
+        let appearance = application.appearance
+        defer { application.appearance = appearance }
+        let scenes = try engineScenes()
+        var images = [[String: Any]]()
+        for finish in TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for english in [true, false] {
+                let app = try await launch(scenes, finish: finish, english: english, keyProvider: .deepseek)
+                defer { app.settingsHost.suspend() }
+                // Open the editor with the saved key before driving the refused paste.
+                app.scopeConsentEntry.readerKeys = SceneKeys()
+                let file = "settings-reader-key-refused-\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
+                var image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in
+                        try await self.openDeepSeekKey(frame)
+                        app.scopeConsentEntry.readerKeys = await makeBackend()
+                        try await self.refuseReplacement(frame, english: english)
+                    }, file: file, into: folder)
+                let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
+                image["geometryErrors"] = refusedReplacementGeometry(frame)
+                images.append(image)
+            }
+        }
+        let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"))
     }
 
     /// The caller supplies the rows, so that a scenario can stage this file without another capture harness.

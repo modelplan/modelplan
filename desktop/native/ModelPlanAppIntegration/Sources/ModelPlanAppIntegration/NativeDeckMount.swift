@@ -201,6 +201,7 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        metal.increaseContrast = appearance.teContrast
         controls.tierAtPoint = { [weak self] point in
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
             return self.input.tier(at: point)
@@ -241,6 +242,7 @@ import WebKit
         if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance
+        metal.increaseContrast = appearance.teContrast
         input.setKeySounds(appearance.teKeySounds)
         input.knob.reduceMotion = appearance.reduceMotion
         input.lever.reduceMotion = input.knob.reduceMotion
@@ -346,6 +348,13 @@ private final class RangePreviewMark: NSView {
     }()
     private var previewVisible = false
 
+    private func rangeInk(selected: Bool) -> [Double] {
+        let dark = presentation?.theme == .night
+        if selected { return dark ? B.rangeSelected : S.rangeSelected }
+        if presentation?.teContrast == true { return dark ? B.rangeContrast : S.rangeContrast }
+        return dark ? B.range : S.range
+    }
+
     func paintRangePreview(_ preview: Int?, lever: Double, reduceMotion: Bool) {
         let visible = preview != nil
         guard visible || previewVisible || reduceMotion else { return }
@@ -357,7 +366,7 @@ private final class RangePreviewMark: NSView {
             let x = min(end - 1, max(start + 1, start + position * P.rangePitch - 0.5))
             mark.frame = CGRect(x: x, y: slider.rect.y + slider.rect.h - 6, width: 1, height: 4)
             let onThumb = position >= lever && position <= lever + 1
-            mark.layer?.backgroundColor = deckColor(onThumb ? P.white : (presentation?.theme == .night ? B.range : S.range))
+            mark.layer?.backgroundColor = deckColor(rangeInk(selected: onThumb))
         }
         if reduceMotion {
             mark.layer?.removeAllAnimations()
@@ -488,7 +497,7 @@ private final class RangePreviewMark: NSView {
             } else if part.kind == .slider {
                 for (i, id) in ["key-range-today", "key-range-7d", "key-range-30d"].enumerated() {
                     guard let word = legends.first(where: { $0.partId == id })?.text else { continue }
-                    let color = i == range ? P.white : (dark ? B.range : S.range)
+                    let color = rangeInk(selected: i == range)
                     DeckLine(word, P.rangeSize, i == range ? P.semibold : P.medium, color)
                         .draw(ctx, P.rangeFirst + Double(i) * P.rangePitch, P.rangeBaseline, align: 0.5)
                 }

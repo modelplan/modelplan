@@ -9,6 +9,14 @@ import ModelPlanTEShellVisuals
 public final class TEShellView: MTKView, MTKViewDelegate {
   public private(set) var scene: TEShellScene
   private let renderer: TEShellRenderer
+  public var increaseContrast: Bool {
+    get { renderer.increaseContrast }
+    set {
+      guard newValue != renderer.increaseContrast else { return }
+      renderer.increaseContrast = newValue
+      requestDraw()
+    }
+  }
   private let surface: TELayout.Surface?
   private let animator: TEShellAnimator
   public var models3DSeen: Bool {
