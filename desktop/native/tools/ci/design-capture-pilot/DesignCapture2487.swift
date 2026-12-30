@@ -73,9 +73,11 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
+    func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
+    func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
     func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
     func testHostedDesignCapture4142DateReset() async throws { try await edgeCaptures("date-reset") }
     func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
@@ -113,7 +115,11 @@ extension G1SettingsJourneys {
                 ["deck-light", "refill"].contains(area) ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "date-reset" {
+                if area == "usage-all-no-total" {
+                    for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "date-reset" {
                     for variant in ["date-reset-today", "date-reset-tomorrow", "date-reset-today-quiet", "date-reset-today-30d"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -365,7 +371,7 @@ extension G1SettingsJourneys {
         }
         const windows = account.windows.slice(0, 2);
         if (!refill && (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0)) {
-          const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
+          const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项模型' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
             Object.assign(third, { id: 'mcp-month', limitKey: 'mcp', poolKey: 'main', role: 'monthly',
@@ -620,13 +626,13 @@ extension G1SettingsJourneys {
     }
 
     /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
-    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  visit: (@MainActor (CockpitWindowController, CockpitShellSession) async throws -> Void)? = nil) async throws -> [[String: Any]] {
+    func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         let clock = ISO8601DateFormatter().string(from: now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread",
-                     "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed", "deck-light": "deck"][area] ?? area
+                     "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
+                     "deck-light": "deck", "range": "deck"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used" || area == "refill"
@@ -675,7 +681,9 @@ extension G1SettingsJourneys {
         }
         owner.coordinator = coordinator
         coordinator.updateAppearance(owner.appearance)
-        if dateReset {
+        if area == "range" {
+            coordinator.rangeState = CockpitRangeState()
+        } else if dateReset {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(area == "date-reset-today-30d" ? .thirtyDays : .sevenDays)
         } else if area.hasPrefix("30d-") {
@@ -936,6 +944,16 @@ extension G1SettingsJourneys {
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+        case "usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range":
+            let range: CockpitRange = area == "usage-all-today" ? .today : area == "usage-all-7d-record-inside-range" ? .sevenDays : .thirtyDays
+            try await press("key-page-usage")
+            // The shipped Deck has a range lever and no range keys. As in the app, the coordinator gets the app's range
+            // and sends a choice to the page; without it the next shell message puts the page back to 7d.
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(range)
+            try await waitDOM("document.querySelector('[data-role=te-usage-chart]')?.dataset.range === '\(range.rawValue)' && document.querySelectorAll('[data-role=te-usage-rows] [role=row]').length === 2")
+            try await g1Wait("the range lever at \(range.rawValue)") { mount.lastFrame?.sliderPosition == CockpitRange.allCases.firstIndex(of: range) }
+            images.append(try await image("deck-" + area, scale: 2))
         case "usage":
             try await press("key-sub-1")
             try await press("key-page-usage")
@@ -964,15 +982,57 @@ extension G1SettingsJourneys {
             for key in scene.keys { try await press(key) }
             try await waitDOM(scene.shown)
             images.append(try await image(name, scale: 2))
+        case "range":
+            try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
+            let lever = try XCTUnwrap(mount.input.parts["range-lever"])
+            let ranges = try XCTUnwrap(coordinator.rangeState)
+            func photograph(_ name: String) async throws {
+                for scale in [1, 2] {
+                    images.append(try await image("deck-range-\(name)-\(scale)x", scale: CGFloat(scale)))
+                }
+            }
+            func select(_ range: CockpitRange, position: Int) async throws {
+                ranges.select(range)
+                try await g1Wait("range \(range.rawValue)") {
+                    mount.input.canUse(lever) && mount.lastFrame?.sliderPosition == position && !deck.engineBusy
+                }
+            }
+            try await select(.sevenDays, position: 1)
+            try await photograph("week")
+            // A held pointer travels half a pitch. Keep the committed word bold.
+            mount.input.lever.reduceMotion = false
+            let centre = CGPoint(x: lever.bounds.midX, y: lever.bounds.midY)
+            mount.input.begin(lever, at: centre)
+            mount.input.move(lever, to: CGPoint(x: centre.x + 40, y: centre.y))
+            XCTAssertEqual(mount.input.lever.position, 1.5)
+            XCTAssertEqual(mount.lastFrame?.sliderPosition, 1)
+            try await photograph("drag")
+            mount.input.cancel(.lostCapture)
+            mount.input.lever.reduceMotion = true
+            try await select(.today, position: 0)
+            mount.controls.paintRangePreview(500, lever: 0, reduceMotion: true)
+            try await photograph("today")
+            try await select(.thirtyDays, position: 2)
+            mount.controls.paintRangePreview(500, lever: 2, reduceMotion: true)
+            try await photograph("month")
+            mount.controls.paintRangePreview(nil, lever: 2, reduceMotion: true)
+            XCTAssertTrue(window.makeFirstResponder(lever))
+            let right = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{F703}", charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124))
+            XCTAssertTrue(mount.routeKey(right))
+            XCTAssertEqual(mount.input.focusRing, "range-lever")
+            try await photograph("focus")
+            let appearance = owner.appearance
+            coordinator.updateAppearance(.init(theme: appearance.theme, locale: appearance.locale, profile: .full,
+                reduceMotion: true, size: .percent100, skin: appearance.skin, teContrast: true))
+            XCTAssertTrue(mount.metal.increaseContrast)
+            try await photograph("contrast")
         case "deck":
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
             try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
-            if let visit {
-                try await edgeLampsSettled(window, mount, web, scenario: "place cue")
-                try await visit(deck, owner.shell)
-                return []
-            }
+            if locale == "en-US" { try checkPageAndModelLampReader(mount) }
             images.append(try await image("deck-quota-overview"))
             try await press("key-sub-2")
             try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('\(tools.second)')")
@@ -1155,12 +1215,12 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
-            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有型号记录"
+            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有模型记录"
             try await waitDOM("\(chart)?.textContent === '\(empty)'")
             images.append(try await image("deck-models-empty-range"))
             fixture = try edgeData("models-unscored-range", clock: clock)
             coordinator.refresh()
-            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的型号没有公开的档位数据"
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的模型没有公开的档位数据"
             try await waitDOM("\(chart)?.textContent === '\(unscored)'")
             images.append(try await image("deck-models-unscored-range"))
             fixture = try edgeData("models-no-chart", clock: clock)
@@ -1531,14 +1591,52 @@ extension G1SettingsJourneys {
         }
     }
 
-    /// The lamp colours in a 1x window image. A lit lamp has a near-white centre, and an orange one a red rim.
+    /// Check the 1x reader against the actual Metal ink once per finish, independently of the page.
+    private func checkPageAndModelLampReader(_ mount: NativeDeckMount) throws {
+        let scene = mount.metal.scene
+        let renderer = try TEShellRenderer()
+        let animator = TEShellAnimator(clock: TEManualClock())
+        animator.reduceMotion = true
+        let ids = ["key-page-quota-lamp", "key-page-models-lamp", "key-model-1-lamp"]
+        for lit in [true, false] {
+            animator.setLamps(lit ? Dictionary(uniqueKeysWithValues: ids.map { ($0, TEShellAnimator.LampColor.orange) }) : [:])
+            let frame = try XCTUnwrap(animator.nextFrame())
+            let image = try renderer.render(scene, dpr: 1, frame: frame, layout: mount.surface)
+            let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+            for id in ids {
+                let rect = try XCTUnwrap(mount.surface.parts.first { $0.id == id }).rect
+                let x = Int(origin[0] + rect.x + rect.w / 2)
+                let y = Int(origin[1] + rect.y + rect.h / 2) + (id.hasPrefix("key-page-") ? 6 : 0)
+                let centre = image.pixel(x, y), right = image.pixel(x + 1, y)
+                let state = pageOrModelLamp(centre: (CGFloat(centre.r) - CGFloat(centre.b)) / 255,
+                                            right: (CGFloat(right.r) - CGFloat(right.b)) / 255)
+                XCTAssertEqual(state, lit ? "orange" : "off", "\(scene.theme) \(id): \(centre), \(right)")
+            }
+        }
+    }
+
+    // These keys only send orange or off. At 1x the silver groove can exceed the white
+    // cutoff, and the black lens has a pale centre. Its right rim carries the orange.
+    private func pageOrModelLamp(centre: CGFloat, right: CGFloat) -> String {
+        max(centre, right) > 0.25 ? "orange" : "off"
+    }
+
+    /// Sample the steady upper bar on page keys and the lens centre on round keys.
     private func edgeDrawnLamps(_ image: NSBitmapImageRep, _ window: NSWindow, _ mount: NativeDeckMount) -> [String: String] {
         var lamps: [String: String] = [:]
         for part in mount.surface.parts where part.id.hasPrefix("key-") && part.id.hasSuffix("-lamp") {
             let rect = mount.controls.convert(CGRect(x: part.rect.x, y: part.rect.y, width: part.rect.w, height: part.rect.h), to: nil)
-            let x = Int(rect.midX), y = Int(window.frame.height - rect.midY)
+            let page = part.id.hasPrefix("key-page-")
+            let yOffset: CGFloat = page ? 6 : 0
+            let x = Int(rect.midX), y = Int(window.frame.height - rect.midY + yOffset)
             func colour(_ dx: Int, _ dy: Int) -> NSColor? { image.colorAt(x: x + dx, y: y + dy)?.usingColorSpace(.deviceRGB) }
             guard let centre = colour(0, 0) else { continue }
+            if page || part.id.hasPrefix("key-model-") {
+                guard let right = colour(1, 0) else { continue }
+                lamps[part.id] = pageOrModelLamp(centre: centre.redComponent - centre.blueComponent,
+                                                  right: right.redComponent - right.blueComponent)
+                continue
+            }
             let lit = min(centre.redComponent, centre.greenComponent, centre.blueComponent) > 0.87
             let red = [(-1, 0), (1, 0), (0, -1), (0, 1)].compactMap { colour($0.0, $0.1) }
                 .contains { $0.redComponent - $0.blueComponent > 0.2 }

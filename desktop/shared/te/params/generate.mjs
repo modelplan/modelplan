@@ -65,7 +65,7 @@ export function build(table) {
   const swift = ['// SPDX-License-Identifier: MIT', '// ' + HEADER, '', 'public enum TEDesignParams {', ...secs.flatMap(([k, v]) => ['  public enum ' + typeName(k) + ' {', ...swiftBody(v, 2), '  }']), '}', ''].join('\n');
   const shared = sceneParams(table);
   // The Metal capture is official material with its own provenance: it can be older than the parameters (#2640).
-  return { ts, swift, scene: JSON.stringify(shared, null, 1) + '\n', ...buildMetalScenes(shared, table.sceneCapture.sha256) };
+  return { ts, swift, scene: JSON.stringify(shared, null, 1) + '\n', ...buildMetalScenes(shared, table.sceneCapture.sha256, table.deckPrint) };
 }
 
 /** Names of generated files that differ from the table (missing counts as differing). */

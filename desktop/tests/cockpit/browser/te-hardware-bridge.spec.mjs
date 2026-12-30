@@ -5,7 +5,7 @@ import { appearance, capture, commands, pageId, sessionId, shell } from '../fixt
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { FIXTURES } from '../fidelity/fixtures.mjs';
 import { withEffortComparisons, withFiveEffortSessions } from '../te-comparison-fixture.mjs';
-import { teEdgeFixture, verifyQuotaComparison } from '../te-edge-fixture.mjs';
+import { edgeClock, teEdgeFixture, verifyQuotaComparison } from '../te-edge-fixture.mjs';
 
 const CONTEXT = [pageId, sessionId, '41', 'epoch-z'].join('/');
 
@@ -26,6 +26,49 @@ async function load(page, query, presentation = { theme: 'day' }) {
 }
 const commit = (partId, pointerGen) => ({ kind: 'commit', partId, pointerGen });
 const lit = message => message.frame.lamps.filter(lamp => lamp.state === 'orange').map(lamp => lamp.partId);
+
+test('#4063 the native Models lamp requests steady light throughout 3D', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(edgeClock));
+  const { send, receive, input, frames } = await load(page, '&hardware=native');
+  expect(await receive(send('display', { data: teEdgeFixture('models-five') }))).toBe(true);
+  const id = 'key-page-models-lamp';
+  const check = async expected => {
+    const { frame } = (await frames()).at(-1);
+    const valid = await page.evaluate(async frame => {
+      const { conforms } = await import('/src/schema.js');
+      const { definitions } = await import('/generated/hardware.js');
+      return conforms(frame, { $ref: '#/$defs/HardwareFrame' }, definitions);
+    }, frame);
+    expect(valid).toBe(true);
+    expect(frame).toMatchObject({ context: CONTEXT, viewRevision: 3 });
+    expect(frame.lamps.find(lamp => lamp.partId === id)).toEqual({ partId: id, ...expected });
+  };
+  let generation = 0;
+  const press = async part => {
+    const packet = input(commit(part, ++generation));
+    expect(await receive(packet)).toBe(true);
+    expect((await frames()).at(-1).through).toBe(JSON.parse(packet).sequence);
+  };
+  const flat = { state: 'orange' }, steady = { state: 'orange', breathing: false };
+  await press('key-page-models');
+  await check(flat);
+  await press('key-model-1');
+  await press('key-page-models');
+  const chart = page.locator('svg[data-view=wireframe]');
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(1);
+  await check(steady);
+  expect(lit((await frames()).at(-1))).toContain('key-model-1-lamp');
+  await chart.locator('[aria-pressed=true]').press('Enter');
+  await expect(chart.locator('[aria-pressed=true]')).toHaveCount(0);
+  await check(steady);
+  expect(lit((await frames()).at(-1)).filter(id => id.startsWith('key-model-'))).toEqual([]);
+  await press('key-page-models');
+  await check(flat);
+  await press('key-page-models');
+  await check(steady);
+  await press('key-page-quota');
+  await check({ state: 'off' });
+});
 
 for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) {
   for (const locale of ['en', 'zh-CN']) {
