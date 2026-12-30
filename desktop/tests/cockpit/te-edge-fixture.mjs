@@ -623,7 +623,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       today.sessions = Array.from({ length: 8 }, (_, index) => makeSession(index, subscriptionRef));
       Object.assign(today, { sessionCount: 8, tokens: tokens(36_000) });
     }
-  } else if (scenario === 'local-counts-unsubscribed') {
+  } else if (['local-counts-unsubscribed', 'unsubscribed-nothing-today', 'unsubscribed-unattributed-only', 'unsubscribed-unassigned'].includes(scenario)) {
     // Counts of a tool that has no quota reader, so there is no subscription to put them on.
     const model = 'qwen3.6-plus';
     data.projection.rows = [{ ...row, id: 'qwen', vendorKey: null, name: { en: 'Qwen', zh: 'Qwen' },
@@ -635,6 +635,24 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.subscriptions = [];
     data.details.publication.models = [{ ...data.details.publication.models[0], id: model, name: countTools.model }];
     data.history.localCounts = [countSource({ id: 'qwen', measure: 'input-output', availability: 'ok', models: [[model, 412_600]] }, null)];
+    if (scenario === 'unsubscribed-nothing-today') {
+      data.history.localCounts[0].today = { measure: '', tokens: null, models: [] };
+    }
+    if (scenario === 'unsubscribed-unattributed-only' || scenario === 'unsubscribed-unassigned') {
+      const [source] = data.history.localCounts;
+      data.history.localCounts = [];
+      if (scenario === 'unsubscribed-unassigned') {
+        data.history.sources = [source.source];
+        today.sessions = [8000, 4000].map((count, index) => ({
+          ...makeSession(index, null), source: source.source, model, effort: null, running: false,
+          tokens: tokens(count), share: count / 12000,
+        }));
+        today.sessionCount = today.sessions.length;
+        today.tokens = tokens(12000);
+      }
+      today.bindings = [{ source: source.source, subscriptionRef: null, state: 'unbound', reason: 'signed_out_at_read',
+        sessions: today.sessionCount, tokens: today.tokens, pricedTokens: 0, costUsd: null }];
+    }
   } else throw new Error(`Unknown TE edge fixture: ${scenario}`);
   data.history.usage.recent7d = data.history.usage.recent30d = today;
   return withQuotaDisplay(data);

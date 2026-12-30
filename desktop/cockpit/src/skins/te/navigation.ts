@@ -28,10 +28,9 @@ function focusPick(c: TE, list: HTMLButtonElement[], next: HTMLButtonElement) {
   next.scrollIntoView({ block: 'nearest' });
 }
 
-/** The key that leads to a permission in Settings: the history permission beside the chart, or the one a managed consent names. */
+/** Page actions that need a Tab stop of their own mark it in the glass markup. */
 const settingsOffer = (c: TE) => c.alerts ? null :
-  c.top.querySelector<HTMLButtonElement>('.te-focused-consent [data-act=subscriptions]:not(:disabled)') ??
-  (c.managedSubscriptions ? c.lower.querySelector<HTMLButtonElement>('[data-role=consent-title] ~ [data-act=subscriptions]:not(:disabled)') : null);
+  c.screen.querySelector<HTMLButtonElement>('button[data-glass-stop]:not(:disabled)');
 
 /** Inside the native shell Tab steps through the chart, the permission key and the open "More models" list before it leaves the glass. */
 export function glassTab(c: TE, target: Element | null, reverse: boolean) {

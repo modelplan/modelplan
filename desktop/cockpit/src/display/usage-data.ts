@@ -47,6 +47,13 @@ export function usageNumber(tokens: number) {
 /** `used`: use was observed although the figure shown is zero (input without output), so it is not an unused range. */
 export type QuotaUsage = { tokens: number; unit: 'total' | 'output' | 'input-output'; usd: number | null; used?: true; localObserved?: boolean; partial?: boolean };
 
+/** The tool a source or provider id names, for records and counts without a subscription; else the id itself. */
+export function usageSourceName(data: WireCockpitData | undefined, source: string, locale: keyof typeof teUsageWords) {
+  const tool = data?.projection?.rows.find(row => row.id === source)?.name ??
+    providerCatalogue.providers.find(provider => provider.id === source || (provider.countSources as readonly string[]).includes(source));
+  return tool ? locale === 'en' ? tool.en : tool.zh : source;
+}
+
 // A tool-wide count belongs to no session or subscription. Only a sole account may show it alongside its own figures.
 export function localCountWindows(data: WireCockpitData | undefined, rows: readonly QuotaRow[], selected: QuotaRow | undefined, range: CockpitRange) {
   const refs = new Set(rows.filter(row => !row.consent && row.account?.subscriptionRef === row.id).map(row => row.id));
