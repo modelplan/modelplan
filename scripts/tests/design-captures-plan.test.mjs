@@ -160,6 +160,22 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   assert.equal(plan("", registry).npm, false);
 });
 
+test("Glance captures the kept week in both finishes and languages", () => {
+  const p = plan("Design-captures: glance-face", registry);
+  assert.equal(p.error, undefined);
+  const outputs = p.scenarios[0].outputs.filter(name => name.startsWith("glance-face-dense-kept-week-"));
+  assert.deepEqual(outputs, [
+    "glance-face-dense-kept-week-silver-en.png",
+    "glance-face-dense-kept-week-silver-zh.png",
+    "glance-face-dense-kept-week-black-en.png",
+    "glance-face-dense-kept-week-black-zh.png",
+    "glance-face-dense-kept-week-tooltip-silver-en.png",
+    "glance-face-dense-kept-week-tooltip-silver-zh.png",
+    "glance-face-dense-kept-week-tooltip-black-en.png",
+    "glance-face-dense-kept-week-tooltip-black-zh.png",
+  ]);
+});
+
 test("the 2404 Settings pages run from the head's harness and require their pictures", () => {
   const p = plan("Design-captures: 2404-te-settings-pages", registry);
   assert.equal(p.error, undefined);

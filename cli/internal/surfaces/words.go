@@ -292,27 +292,30 @@ func (m member) readTime() *time.Time {
 	return m.account.ObservedAt
 }
 
-// keptAt is the read time of what a row keeps: its old reading, or the oldest kept window it draws. Nil while all of it is
-// current, or the time is not known.
-func (b *builder) keptAt(m member) *time.Time {
-	at := []*time.Time{}
-	switch {
-	case m.old():
-		at = append(at, m.readTime())
-	case m.quotas():
-		for _, w := range []*rows.Window{m.short, m.long} {
-			if w != nil && m.display(w).State == rows.QuotaStateStale {
-				at = append(at, w.ObservedAt)
-			}
+// keptAt gives the age label's time and, on a current row, the kept window that supplied it.
+func (b *builder) keptAt(m member) (*time.Time, *rows.Window) {
+	if m.old() {
+		if at := m.readTime(); at != nil && !at.After(b.in.Now) {
+			return at, nil
+		}
+		return nil, nil
+	}
+	if !m.quotas() {
+		return nil, nil
+	}
+	var oldest *rows.Window
+	for _, w := range []*rows.Window{m.short, m.long} {
+		if w == nil || w.ObservedAt == nil || w.ObservedAt.After(b.in.Now) || m.display(w).State != rows.QuotaStateStale {
+			continue
+		}
+		if oldest == nil || w.ObservedAt.Before(*oldest.ObservedAt) {
+			oldest = w
 		}
 	}
-	var oldest *time.Time
-	for _, t := range at {
-		if t != nil && !t.After(b.in.Now) && (oldest == nil || t.Before(*oldest)) {
-			oldest = t
-		}
+	if oldest == nil {
+		return nil, nil
 	}
-	return oldest
+	return oldest.ObservedAt, oldest
 }
 
 // readStamp gives the time alone today, and the date and time on subsequent days.
