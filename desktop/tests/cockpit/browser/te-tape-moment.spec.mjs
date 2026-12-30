@@ -259,7 +259,9 @@ for (const words of LOCALES) {
   test(`a paged title on 30 days keeps a dated time whole (${locale})`, async ({ page }) => {
     const six = ['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity'].map(id => sub(id));
     await open(page, scene(six, { range: '30d' }), locale);
-    await choose(page, 400 * 168 / 720);
+    // A press on 30 days takes whole 6-hour steps and one pixel is over two hours: press the middle of a step, 408 h,
+    // so that a browser that reports the pointer in whole pixels chooses the same moment.
+    await choose(page, 408 * 168 / 720);
     await expect(title(page)).toHaveText(locale === 'en' ? /Jan 9 \d\d:40$/ : /1月9日 \d\d:40$/);
     expect(await title(page).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
