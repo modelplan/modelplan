@@ -22,7 +22,7 @@ extension CockpitWindowController {
   }
   /// D88: the app's own right-click menu: one item that detaches or puts back. No Reload.
   func contextMenu() -> NSMenu? {
-    guard window != nil, !ending, closeTask == nil, !deckInputOwned else { return nil }
+    guard window != nil, !ending, !closing, !deckInputOwned else { return nil }
     let zh = appearance.locale == .zhCN, detached = isAwayFromMark
     // The host's menu (Settings, Reset Position, size, Help) with the detach / put-back item on top.
     let menu = contextMenuProvider?() ?? NSMenu(); menu.autoenablesItems = false
@@ -36,7 +36,7 @@ extension CockpitWindowController {
   /// A press on the drag area, reported by it. #3302: a detached TE Deck is moved by the system and only its press and
   /// release come here; the way off the menu bar is this app's own.
   func titleDrag(_ phase: CockpitWindowDragArea.Phase, point: CGPoint) {
-    guard let window else { return }
+    guard let window, !closing else { return }
     if deckInputOwned { cancelDrag(); return }
     switch phase {
     case .began:

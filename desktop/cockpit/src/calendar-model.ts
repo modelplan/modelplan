@@ -9,7 +9,7 @@
 import type {WireCockpitData} from '../generated/wire.js';
 import {UI_TOKEN} from './ui-tokens.js';
 import {cockpitMembers} from './members.js';
-import {calendarFromCockpit,cardFacts} from './calendar-data.js';
+import {calendarFromCockpit,cardFacts,resetDate} from './calendar-data.js';
 import {currentWindow} from './prototype-data-adapter.js';
 import {newsClock,newsMark,pendingRetired} from './news-clock.js';
 import {addDays,startOfDay} from './calendar-time.js';
@@ -76,8 +76,8 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   const reset=ms(window.resetsAt);if(reset!==null&&at>=reset)continue;// b10-owner-152: a run-out at or after the reset is no run-out
   if(!items.some(x=>x.sub===sub&&x.kind==='runout'&&x.at===at))items.push(item({sub,kind:'runout',at}));
  }
- // Announcements for the user's own plans (macrev2-1291-5). An official limit window sits on the day it STARTS (a
- // multi-day window names its range in the words; never its midpoint). A banked reset is a reserve event, not a clock
+ // Announcements for the user's own plans (macrev2-1291-5). A multi-day window names its range from its first day.
+ // A single announced date uses the same local day as the strip. A banked reset is a reserve event, not a clock
  // event: one all-day item on the day it was issued (its stated day, else when it was confirmed or published).
  // One event, one place: an announcement that a confirmation names (`confirms`) is not drawn beside it (b8-owner-73).
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
@@ -85,7 +85,9 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   const published=ms(e.publishedAt),expires=ms(e.expiresAt);if(sub<0||published===null||expires===null||expires<=now||pendingRetired(e,now))continue;
   const state=stateOf(data,members[sub]!,e,now);if(state.stage==='expired')continue;
   const from=e.schedule?ms(e.schedule.from):null,through=e.schedule?ms(e.schedule.through):null;
-  const dated=e.schedule?.precision==='date'&&from!==null?startOfDay(from):null;
+  const date=resetDate(e,now);
+  if(date?.at===null)continue;
+  const dated=date?.at;
   if(e.kind==='reset_credit'){
    const issued=dated??(from!==null?startOfDay(from):null)??(e.status==='confirmed'?ms(e.confirmedAt)??published:published);
    if(issued>=end)continue;
@@ -94,7 +96,7 @@ export function calendarModel(data:WireCockpitData,now:number,horizon=31):CalMod
   const timed=e.schedule&&e.schedule.precision!=='date'?from:null;
   const day=dated??(e.status==='confirmed'?ms(e.confirmedAt)??published:from??published);
   const at=timed??day;if(at>=end)continue;
-  const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)?through:null;
+  const last=through!==null&&through>at&&startOfDay(through)>startOfDay(at)&&(!date||date.range)?through:null;
   items.push(item({sub,kind:'official',at,allDay:timed===null,status:e.status,news:newsClock.isNews(e,now),mark:newsMark(e),until:last,stage:state.stage,note:state.note,undated:undated(e)&&e.status==='announced'}));
  }
  // The reserve's expiry: one all-day item per known expiry day (never a bar from now to it). A partial inventory states

@@ -2,7 +2,7 @@
 import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend, teShortWindow } from '../../strings/te/quota.js';
 import { teCopy, teRangeNames } from '../../strings/te/common.js';
 import { escapeHTML, nameHTML } from './label.js';
-import { HOUR, effectiveReset, noticesFor, tapeFacts, tapeSpan, unavailable, type TapeLabel } from '../../display/events.js';
+import { HOUR, effectiveReset, noticesFor, tapeFacts, tapeSpan, unavailable, type TapeInputs, type TapeLabel } from '../../display/events.js';
 import { dayOffset } from '../../calendar-time.js';
 import type { CockpitRange } from '../../range.js';
 import { providerCatalogue } from '../../../generated/providers.js';
@@ -176,7 +176,7 @@ function planTag(plan: string, peers: string[]) {
   return tags.get(plan)!;
 }
 
-export function tapeHTML(source: Parameters<typeof tapeFacts>[0], rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
+export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
     range: CockpitRange, locale: 'en' | 'zh-CN', local: (name: TapeLabel) => string,
     gap?: { row: QuotaRow; window: QuotaWindow }, view: TapeView = { span: tapeSpan(range) }) {
   const review = (key: keyof typeof teTapeWords.en) => teTapeWords[locale][key];
@@ -330,8 +330,10 @@ export function tapeHTML(source: Parameters<typeof tapeFacts>[0], rows: QuotaRow
       const diamond = month ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 5-5 5-5-5z"/></svg>' : '';
       const below = view.strip && monthlyWindow?.wire.role === 'monthly' && monthBands?.includedStarts.includes(at);
       const note: TapeNote = { label: name, source, url: official };
+      // Leave the now line and lane label clear of the rotated diamond without moving the event in time.
+      const left = dateOnly && !confirmed && at === now ? '8px' : x(at);
       return `<button type="button" class="te-tape-announced" data-confirmed="${confirmed}" data-act="tape-note" data-tip="${escapeHTML(detail)}" data-note="${escapeHTML(JSON.stringify(note))}"
-        aria-label="${escapeHTML(detail)}" data-tape-left="${x(at)}" data-tape-event="${at}"${below ? ' data-below' : ''}>${diamond}</button>`;
+        aria-label="${escapeHTML(detail)}" data-tape-left="${left}" data-tape-event="${at}"${below ? ' data-below' : ''}>${diamond}</button>`;
     }).join('') : '';
     const gapBand = gap?.row === row && (!selected || windows.includes(gap.window)) ?
       item('gap', label + ' · ' + teEdgeWords[locale].gap, now, gap.window.reset) : '';

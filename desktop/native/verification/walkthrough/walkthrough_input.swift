@@ -55,6 +55,23 @@ func windows(pid: Int32) -> [[String: Any]] {
     }
 }
 
+/// A single observation for the synthetic focus experiment. A missing app has no activation state.
+func focusFacts(pid: Int32) -> [String: Any] {
+    var facts: [String: Any] = ["pid": Int(pid), "isActive": NSNull(), "activationPolicy": NSNull(),
+                                "frontmost": NSNull()]
+    if let app = NSRunningApplication(processIdentifier: pid) {
+        facts["isActive"] = app.isActive
+        facts["activationPolicy"] = app.activationPolicy.rawValue
+    }
+    if let front = NSWorkspace.shared.frontmostApplication {
+        var application: [String: Any] = ["pid": Int(front.processIdentifier), "name": NSNull(), "bundleId": NSNull()]
+        if let name = front.localizedName { application["name"] = name }
+        if let identifier = front.bundleIdentifier { application["bundleId"] = identifier }
+        facts["frontmost"] = application
+    }
+    return facts
+}
+
 /// Who is in front: the frontmost application, the window that has `pid`'s keyboard focus, and the on-screen
 /// windows of every application, front to back.
 func front(pid: Int32) -> [String: Any] {
@@ -184,6 +201,7 @@ func post(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton = .left
         fail("cannot create event")
     }
     event.setIntegerValueField(.mouseEventClickState, value: clicks)
+    event.flags = []
     event.post(tap: .cghidEventTap)
 }
 func glide(from: CGPoint, to: CGPoint, seconds: Double, type: CGEventType) {
@@ -196,11 +214,35 @@ func glide(from: CGPoint, to: CGPoint, seconds: Double, type: CGEventType) {
 }
 func cursor() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { fail("cannot create key event") }
+    func makeEvent(_ key: CGKeyCode, down: Bool, flags: CGEventFlags) -> CGEvent {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
+            fail("cannot create key event")
+        }
         event.flags = flags
+        return event
+    }
+
+    // Build the whole sequence before pressing Command so a creation failure cannot leave it held.
+    let letterDown = makeEvent(code, down: true, flags: flags)
+    let letterUp = makeEvent(code, down: false, flags: flags)
+    var events = [letterDown, letterUp]
+    let shortcut = flags.contains(.maskCommand)
+    if shortcut {
+        let command: CGKeyCode = 55
+        let commandDown = makeEvent(command, down: true, flags: .maskCommand)
+        let commandUp = makeEvent(command, down: false, flags: [])
+        commandDown.type = .flagsChanged
+        commandUp.type = .flagsChanged
+        events = [commandDown, letterDown, letterUp, commandUp]
+    }
+    for event in events {
         event.post(tap: .cghidEventTap)
         usleep(40_000)
+    }
+    guard shortcut else { return }
+    let session = CGEventSource.flagsState(.combinedSessionState)
+    guard session.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]) else {
+        fail("modifier still set after shortcut")
     }
 }
 
@@ -280,6 +322,7 @@ switch (command, arguments.count) {
 case ("host", 1): emit(host())
 case ("windows", 2): emit(windows(pid: Int32(number(arguments[1]))))
 case ("front", 2): emit(front(pid: Int32(number(arguments[1]))))
+case ("focusFacts", 2): emit(focusFacts(pid: Int32(number(arguments[1]))))
 case ("cover", 5):
     let area = CGRect(x: number(arguments[1]), y: number(arguments[2]), width: number(arguments[3]), height: number(arguments[4]))
     MainActor.assumeIsolated { cover(area) }
@@ -306,6 +349,7 @@ case ("scroll", 2):
         fail("cannot create scroll event")
     }
     event.location = cursor()
+    event.flags = []
     event.post(tap: .cghidEventTap)
     emit(["scroll": arguments[1]])
 case ("move", 3), ("move", 4):
@@ -333,8 +377,10 @@ case ("held", 4):
     let end = CGPoint(x: number(arguments[1]), y: number(arguments[2]))
     glide(from: cursor(), to: end, seconds: number(arguments[3]), type: .leftMouseDragged)
     emit(["held": [Double(end.x), Double(end.y)]])
-case ("up", 1):
-    post(.leftMouseUp, cursor())
-    emit(["up": [Double(cursor().x), Double(cursor().y)]])
+case ("up", 3):
+    // The caller names the point: on a busy Mac the cursor still reports an earlier step of the drag.
+    let end = CGPoint(x: number(arguments[1]), y: number(arguments[2]))
+    post(.leftMouseUp, end)
+    emit(["up": [Double(end.x), Double(end.y)]])
 default: fail("bad command")
 }

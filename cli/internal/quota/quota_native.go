@@ -1394,7 +1394,7 @@ func applyNative(r *Report, p Paths, now time.Time) {
 				basis = "cursor-auth"
 			}
 			r.Accounts = append(r.Accounts, Account{Source: st.Source, Plan: e.Plan, Pool: e.PoolKey, ObservedAt: e.ObservedAt, Windows: windows, RevisionWindows: revisionWindows, Via: "native", Subscription: e.binding(basis), ReportedModels: e.ReportedModels, Credits: bal,
-				Cards: liveCards(e.Cards, now), ResetCards: zcodeResetFacts(e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
+				Cards: liveCards(e.Cards, now), ResetCards: accountResetFacts(rows.ResetCardZCodeAccount, e.Cards, e.ObservedAt, now), sourceDetail: nativeSourceDetail(x.Provider, e)})
 		}
 		if x.Provider == "zai" && x.Blocked == "" && st.Status == "missing" && st.ErrorCode == "" {
 			switch state, _ := zaiPendingRefresh(p, zaiSelectedSource(p), now); state {
@@ -2010,7 +2010,8 @@ func zcodeHeldReading(p Paths, ctx context.Context, now time.Time, failed codexb
 	// for is the one most recently resolved (by a read that opened the store, or by a projection that
 	// could name it). Only that account's own reading is held: after a resolved switch to another
 	// account, a later reseal of the new account never brings back the previous account's reading.
-	if !zcodeLastResolvedIsGood(p.Cache, g.Generation, s.GoodGeneration) {
+	home, _ := os.UserHomeDir()
+	if !zcodeLastResolvedIsGood(p.Cache, ZCodeLoginDir(home), g.Generation, s.GoodGeneration) {
 		return codexbarEntry{}, false
 	}
 	e := zaiConfigCachedEntryScope(s, now, s.GoodGeneration, zaiConfigScope(ctx))
@@ -2032,10 +2033,10 @@ func zcodeHeldReading(p Paths, ctx context.Context, now time.Time, failed codexb
 // every read that opened the store and every projection that named the account), under the current
 // grant's consent prefix, is the account the good reading was filed under. No resolved account on
 // record proves nothing, so nothing is held.
-func zcodeLastResolvedIsGood(cache, generation, goodGeneration string) bool {
+func zcodeLastResolvedIsGood(cache, dir, generation, goodGeneration string) bool {
 	const marker = ":zcode-login:"
 	i := strings.Index(generation, marker)
-	last := zcodeLastStamp(cache)
+	last := zcodeLastStamp(cache, dir)
 	if i < 0 || last == "" || strings.HasPrefix(last, zcodeUnresolved) {
 		return false
 	}

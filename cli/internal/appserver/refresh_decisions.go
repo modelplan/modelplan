@@ -89,7 +89,7 @@ func validRefreshDecision(scope string, outcome refreshOutcome, reason refreshRe
 	case consent.ScopeCodexRuntimeUsage, consent.ScopeCodexLocalHistory,
 		consent.ScopeClaudeAccountUsageSavedLogin, consent.ScopeGeminiAccountUsageSavedLogin,
 		consent.ScopeCursorAccountUsageSavedLogin, consent.ScopeCopilotRuntimeUsage,
-		consent.ScopeKimiAccountUsageSavedLogin, consent.ScopeGrokAccountUsageSavedLogin,
+		consent.ScopeKimiAccountUsageSavedLogin, consent.ScopeKimiAccountUsageAPIKey, consent.ScopeGrokAccountUsageSavedLogin,
 		consent.ScopeKiroRuntimeUsage, consent.ScopeAntigravityRuntimeUsage,
 		consent.ScopeZaiAccountUsageAPIKey, consent.ScopeMiniMaxAccountUsageAPIKey, consent.ScopeDeepSeekAccountUsageAPIKey,
 		consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore,

@@ -153,6 +153,11 @@ func admissionFor(p Paths) consent.Admission {
 // SelectionsWithAdmission uses the command's captured permissions. It performs
 // no second consent read; live reader/publication fences remain independent.
 func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection, error) {
+	return selectionsForProvider(p, admission, "")
+}
+
+// A single-scope plan must not probe credentials for other providers.
+func selectionsForProvider(p Paths, admission consent.Admission, only string) ([]Selection, error) {
 	entries, err := LoadConnections(p.ConnectionsFile)
 	if err != nil {
 		return nil, err
@@ -213,8 +218,8 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	}
 	// D90: a pasted key makes the provider a selection too. Consent still decides below whether it is read.
 	saved := savedManualKeyProviders(p.Cache)
-	if saved != nil {
-		saved[toolid.OpenCodeGo] = openCodeGoManualPresence(p.Cache, admission, saved[toolid.OpenCodeGo])
+	if saved != nil && (only == "" || only == toolid.OpenCodeGo) {
+		saved[toolid.OpenCodeGo] = p.openCodeGoManualPresence(admission, saved[toolid.OpenCodeGo])
 	}
 	for _, provider := range []string{"zai", "opencodego", deepseekVendor} {
 		if _, configured := by[provider]; !configured && saved[provider] != "" {
@@ -223,6 +228,9 @@ func SelectionsWithAdmission(p Paths, admission consent.Admission) ([]Selection,
 	}
 	out := make([]Selection, 0, len(by))
 	for _, x := range by {
+		if only != "" && x.Provider != only {
+			continue
+		}
 		x.Name = ProviderName(x.Provider)
 		switch x.Backend {
 		case BackendCodexBar:
@@ -684,6 +692,11 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
+	if scope == consent.ScopeClaudeAccountUsageSavedLogin && identity {
+		if err := filterQuotaHistoryLedgers(observed, claudeSavedLoginRow); err != nil {
+			return err
+		}
+	}
 	if quotaOnly {
 		// Quota cycles include unprefixed status-line and runtime readings.
 		// Filter their provenance sidecars with them under the same locks.
@@ -868,6 +881,9 @@ func filterCachedSourceWithWriter(path, name, tool string, history bool, legacy 
 	keys := []string{"providers"}
 	if name == "cycles.json" || name == "pace.json" || name == "cycles-feeds.json" || name == "pace-feeds.json" {
 		keys = []string{"cycles"}
+	}
+	if name == "pace.json" {
+		keys = append(keys, "days")
 	}
 	if name == "speed.json" || name == "daily-long.json" || name == "imported.json" {
 		keys = []string{"rows"}

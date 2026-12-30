@@ -321,6 +321,16 @@ import ModelPlanWire
     }
 
     /// One subscription on the right edge, through the app's normal entry.
+    /// The same native widget as the lamp and float scenes, with its real ignition button.
+    func withPlaceWidget(_ body: @MainActor (StaticDockPreviewHost, NSButton) async throws -> Void) async throws {
+        try await withWidget(.day) { app, _ in
+            let dock = app.composition.dock
+            let container = try XCTUnwrap(dock.dockView.superview)
+            let button = try XCTUnwrap(container.subviews.compactMap { $0 as? NSButton }.first)
+            try await body(dock, button)
+        }
+    }
+
     private func withWidget(_ appearance: SettingsTheme,
                             _ body: @MainActor (EngineDockMenuApplication, Desk) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-widget-" + UUID().uuidString)
@@ -516,10 +526,10 @@ import ModelPlanWire
             case .reading:
                 row["state"] = "pending"; reason("not_read_yet", "Not read yet", "尚未读取")
             case .unreadable:
-                row["state"] = "failed"; reason("timeout", "Reading unavailable", "读数不可用")
+                row["state"] = "failed"; reason("timeout", "Can't reach the service", "连不上服务")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .signedOut:
-                row["state"] = "needs_action"; reason("login_expired", "The saved sign-in has expired", "已保存的登录已过期")
+                row["state"] = "needs_action"; reason("login_expired", "Sign-in expired", "登录过期")
                 row.removeValue(forKey: "expiresAt"); row.removeValue(forKey: "stateAfterExpiry")
             case .runsOut:
                 forecasts.append(["source": id, "subscriptionRef": ref, "windowId": "weekly:604800:main:main",
@@ -561,7 +571,7 @@ import ModelPlanWire
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
-    private func draw(_ view: NSView, scale: CGFloat) throws -> CGImage {
+    func draw(_ view: NSView, scale: CGFloat) throws -> CGImage {
         let context = try bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)

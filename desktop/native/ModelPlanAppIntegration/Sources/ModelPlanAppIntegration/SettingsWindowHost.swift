@@ -94,6 +94,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     /// #2976: the window of the one-page first run; a build without the page sets none.
     var makeFirstRunWindow: (@MainActor () async -> TEAuxiliaryPanel?)?
     var checkTEUpdates: (() -> Void)?
+    var onDeckLightChange: (() -> Void)?
     /// The Diagnostics page came on screen.
     var onDiagnosticsShown: (() -> Void)?
     private var teWindow: TEAuxiliaryPanel?
@@ -259,7 +260,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     }
 
     public func present(paneID: String? = nil, origin: SettingsPresentationOrigin = .programmatic,
-                        teSubscriptionsAllowed: Bool = true, subscriptionFocus: String? = nil) async {
+                        teSubscriptionsAllowed: Bool = false, subscriptionFocus: String? = nil) async {
         request &+= 1
         let current = request
         guard canPresent() else { return }
@@ -314,11 +315,13 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
                 framePreview = try? SettingsFramePreview(editor: application.editor, presence: presence,
                                                          consentEntry: scopeConsentEntry, cockpitPlugins: cockpitPlugins,
                                                          replacing: previousFrame)
+                framePreview?.onDeckLightChange = { [weak self] in self?.onDeckLightChange?() }
                 framePreview?.onSystemChange = { [weak self] in
                     guard let self else { return }
                     self.application.update(environment: self.environment())
                 }
                 framePreview?.onDiagnosticsShown = { [weak self] in self?.onDiagnosticsShown?() }
+                framePreview?.checkForUpdates = checkTEUpdates
                 framePreview?.onManageSubscriptions = { [weak self] focus in
                     Task { await self?.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: focus) }
                 }

@@ -309,6 +309,7 @@ test("#3314: Swift sources run the Swift-chosen texts check against the merge ba
 test("#2872: native test sources and the partition manifest run the partition check", () => {
   const name = "native test partition";
   selectsOnly(name, ["desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/XTests.swift",
+    "desktop/native/tools/ci/gui-left-out.json", "desktop/native/tools/ci/gui-unstable.json",
     "desktop/native/tools/ci/native-test-partition.json", "desktop/native/tools/ci/native_test_partition.py", "desktop/tests/cockpit/rocket-frozen.json"],
   ["README.md", "desktop/native/README.md", "desktop/native/tools/ci/gui-test-map.json", "desktop/cockpit/src/members.ts"]);
   const c = step(name, "desktop/native/tools/ci/native-test-partition.json");
@@ -628,13 +629,31 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   return { dir, git, preflight, bin };
 }
 
-test("a PR body on main gets a separate snapshot of the same commit", (t) => {
+function draftRepo(t) {
   const { dir, git, preflight } = routeRepo(t);
   writeFileSync(join(dir, "scripts/check-pr-body.mjs"), "");
   git("add", "scripts/check-pr-body.mjs");
   git("commit", "-qm", "body gate");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const body = join(dir, ".git/PR_BODY.md");
+  return { body, git, preflight };
+}
+
+test("#4216: preflight rejects an unknown capture in the actual draft even without a surface change", (t) => {
+  const { body, git, preflight } = draftRepo(t);
+  writeFileSync(body, "Visual-change: none\nDesign-captures: 2487-te-deck, unknown-scene");
+  const result = preflight({ PR_BODY_FILE: body });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /FAIL  pr-format: Unknown design-capture scenario "unknown-scene"/);
+  assert.ok(!existsSync(join(dirname(body), "preflight", git("rev-parse", "HEAD").trim() + ".ok")));
+  writeFileSync(body, "Design-captures: 2487-te-deck\nDesign-captures: ");
+  const empty = preflight({ PR_BODY_FILE: body });
+  assert.equal(empty.status, 1, empty.stdout + empty.stderr);
+  assert.match(empty.stdout, /FAIL  pr-format: The Design-captures line lists no scenario/);
+});
+
+test("a PR body on main gets a separate snapshot of the same commit", (t) => {
+  const { body, git, preflight } = draftRepo(t);
   writeFileSync(body, "Part of #3397, left: historical replays");
   const result = preflight({ PR_BODY_FILE: body });
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -900,6 +919,127 @@ function cockpitRepo(t) {
   return { ...repo, write };
 }
 
+test("#4216: a stack child checks merged sources under fresh main policy, with the #4123 skip", (t) => {
+  const { dir, git, write, preflight } = cockpitRepo(t);
+  const tools = "desktop/native/tools/ci";
+  const frozen = "desktop/tests/cockpit/rocket-frozen.json";
+  const testSources = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests";
+  const swift = testSources + "/G1WidgetSettingsJourneysB.swift";
+  const name = "app-integration:G1WidgetSettingsJourneysB";
+  const commit = (message) => {
+    git("add", "-f", "desktop", "scripts");
+    git("commit", "-qm", message);
+  };
+  for (const file of ["scripts/check-i18n-pairs.mjs", "scripts/swift-texts.mjs", "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs"]) write(file, "");
+  write("scripts/tests/lbl-coverage.test.mjs", "import test from 'node:test'; test('labels', () => {});");
+  const partition = tools + "/native_test_partition.py";
+  write(partition, readFileSync(new URL("../../" + partition, import.meta.url)));
+  write(tools + "/native-test-partition.json", JSON.stringify({
+    schemaVersion: 1, packages: { "app-integration": { testSources, testModule: "ModelPlanAppIntegrationTests", headless: [] } },
+  }));
+  // The skipping test on 84d34732c, exempt on 4fab7748. On eed11d91 main
+  // removed both the exemption and the source. Exercise each change separately.
+  write(swift, `@MainActor final class G1WidgetSettingsJourneysB: XCTestCase {
+    func testG1_DOCK_3_1_04() async throws {
+        guard !NSScreen.screens.isEmpty else { throw XCTSkip("No native display available") }
+    }
+}`);
+  write(frozen, JSON.stringify({ browserSpecs: [], nativeGuiClasses: [name], nativeGuiReasons: { [name]: "legacy widget journeys" } }));
+  commit("base");
+  const base = git("rev-parse", "HEAD").trim();
+  git("branch", "-M", "main");
+  git("remote", "add", "origin", ".");
+  git("update-ref", "refs/remotes/origin/main", base);
+  git("switch", "-qc", "parent");
+  write("desktop/native/Parent.swift", "// parent");
+  commit("parent");
+  git("switch", "-qc", "child");
+  write(tools + "/gui-left-out.json", JSON.stringify({ schemaVersion: 1, skips: {}, buildFlags: {} }));
+  commit("list only");
+  assert.equal(git("diff", "--name-only", "parent", "child").trim(), tools + "/gui-left-out.json");
+  const repo = { full_name: "modelplan/modelplan" };
+  const pull = (number, ref, baseRef) => ({
+    number, state: "open",
+    head: { ref, repo, sha: git("rev-parse", ref).trim() },
+    base: { ref: baseRef },
+  });
+  const child = pull(2, "child", "parent");
+  write(".git/github.mjs", `
+    globalThis.fetch = async (url) => {
+      if (process.env.OFFLINE) throw new Error("offline");
+      const { pathname, searchParams } = new URL(url);
+      const pr = JSON.parse(process.env.PULL);
+      if (!pathname.endsWith("/pulls") || searchParams.get("state") !== "open" ||
+          searchParams.get("head") !== "modelplan:" + pr.head.ref) throw new Error("unexpected GitHub request");
+      return Response.json([pr]);
+    };
+  `);
+  const check = (pr, extra = {}) => preflight({
+    GITHUB_REPOSITORY: repo.full_name, NODE_OPTIONS: "--import=" + join(dir, ".git/github.mjs"),
+    PULL: JSON.stringify(pr), ...extra,
+  });
+  const before = check(child);
+  assert.equal(before.status, 0, before.stdout + before.stderr);
+  git("switch", "-q", "main");
+  write(frozen, JSON.stringify({ browserSpecs: [] }));
+  commit("remove exemption");
+  const policy = git("rev-parse", "HEAD").trim();
+  git("switch", "-q", "child");
+  const stale = check(child, { ROCKET_FROZEN_BASE_REF: base });
+  assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+  assert.ok(stale.stdout.includes("native test partition: trusted main " + policy));
+  assert.match(stale.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+  assert.match(stale.stdout, new RegExp("2 changed file.* vs " + base.slice(0, 9)));
+  assert.ok(!existsSync(join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok")));
+  git("switch", "-q", "main");
+  git("rm", "-q", swift);
+  commit("remove the obsolete test");
+  git("switch", "-q", "child");
+  const stamp = join(dir, ".git/preflight", child.head.sha + ".ok");
+  const stacked = check(child);
+  assert.equal(stacked.status, 1, stacked.stdout + stacked.stderr);
+  assert.match(stacked.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+  assert.ok(!existsSync(stamp));
+  const merged = check(pull(2, "child", "main"));
+  assert.equal(merged.status, 0, merged.stdout + merged.stderr);
+  assert.match(merged.stdout, /PASS  native test partition/);
+  assert.ok(existsSync(stamp));
+  const offline = check(child, { OFFLINE: "1" });
+  assert.equal(offline.status, 1, offline.stdout + offline.stderr);
+  assert.match(offline.stdout, /Cannot determine the pull request base or parent from GitHub/);
+  assert.ok(!existsSync(stamp));
+  assert.ok(existsSync(join(dir, swift)));
+  assert.equal(git("status", "--porcelain"), "");
+
+  // The PR still reports the previous push throughout the local repair.
+  git("switch", "-q", "parent");
+  git("merge", "--no-edit", "main");
+  git("switch", "-q", "child");
+  const behind = check(child);
+  assert.equal(behind.status, 1, behind.stdout + behind.stderr);
+  assert.match(behind.stdout, /local head does not contain the current parent 'parent'; update the stack/);
+  git("merge", "--no-edit", "parent");
+  const local = git("rev-parse", "HEAD").trim();
+  assert.notEqual(local, child.head.sha);
+  const repaired = check(child);
+  assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
+  assert.match(repaired.stdout, /PASS  native test partition/);
+  const repairedStamp = join(dir, ".git/preflight", local + ".ok");
+  assert.ok(existsSync(repairedStamp));
+  const missing = check({ ...child, base: { ref: "missing-parent" } });
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr);
+  assert.match(missing.stdout, /Check the connection and stack, then rerun preflight/);
+  assert.ok(!existsSync(repairedStamp));
+
+  git("switch", "-qc", "proposal", "main");
+  write(swift, git("show", child.head.sha + ":" + swift));
+  write(frozen, JSON.stringify({ browserSpecs: [], nativeGuiClasses: [name], nativeGuiReasons: { [name]: "proposed exclusion" } }));
+  commit("propose a new exclusion");
+  const proposal = check(pull(3, "proposal", "main"));
+  assert.equal(proposal.status, 1, proposal.stdout + proposal.stderr);
+  assert.match(proposal.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+});
+
 test("te-params permits only the three prototype skips without TE_PROTO_DIR", async (t) => {
   const { dir, write } = cockpitRepo(t);
   const file = "desktop/tests/cockpit/unit/te-params.test.mjs";
@@ -924,29 +1064,62 @@ test("te-params permits only the three prototype skips without TE_PROTO_DIR", as
   assert.match(missing.stdout, /skipped tests/);
 });
 
-test("a schema change accepts the Deck's Linux-only skip on macOS but refuses missing Swift on Linux", (t) => {
+test("a schema change runs the real Deck scenes and shader without invoking Swift and refuses incomplete checks", (t) => {
   const { dir, git, bin, write, preflight } = cockpitRepo(t);
   const file = "desktop/tests/cockpit/unit/deck-light.test.mjs";
-  symlinkSync(fileURLToPath(new URL("../../" + file, import.meta.url)), join(dir, file));
-  git("add", file);
+  const scenes = "desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals";
+  for (const path of [file, "desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEDeckLight.swift",
+    `${scenes}/TEShellVisuals.swift`, `${scenes}/Scenes/silver.scene.json`, `${scenes}/Scenes/black.scene.json`]) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    cpSync(fileURLToPath(new URL("../../" + path, import.meta.url)), join(dir, path));
+  }
+  const unit = dirname(file);
+  const probe = (name, body) => write(join(unit, name + ".test.mjs"), `
+    import test from "node:test";
+    test("ready", () => {});
+    if (process.env.DECK_NEGATIVE) { ${body} }
+  `);
+  probe("skipped", 'test.skip("skipped", () => {});');
+  probe("failing", 'test("failing", () => { throw new Error("mismatch"); });');
+  probe("incomplete", 'test("unfinished", { timeout: 50 }, () => new Promise(() => {}));');
+  write(join(unit, "missing.test.mjs"), `
+    import test from "node:test";
+    test("ready", { skip: !!process.env.DECK_NEGATIVE }, () => {});
+  `);
+  git("add", "desktop");
   git("commit", "-qm", "Deck test");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   write("schema/fixture.json", "{}");
   git("add", "schema");
   git("commit", "-qm", "schema only");
   const stamp = join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok");
-  writeFileSync(join(bin, "swift"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const on = (platform) => {
-    const preload = join(bin, "platform.mjs");
-    writeFileSync(preload, `Object.defineProperty(process, "platform", { value: "${platform}" });`);
-    return preflight({ NODE_OPTIONS: `--import=${pathToFileURL(preload)}` });
-  };
-  const mac = on("darwin");
-  assert.equal(mac.status, 0, mac.stdout + mac.stderr);
+  const swift = join(bin, "swift-called");
+  writeFileSync(join(bin, "swift"), '#!/bin/sh\necho called > "$SWIFT_TRACE"\nexit 1\n', { mode: 0o755 });
+  const preload = join(bin, "platform.mjs");
+  writeFileSync(preload, 'Object.defineProperty(process, "platform", { value: "linux" });');
+  const env = { NODE_OPTIONS: `--import=${pathToFileURL(preload)}`, SWIFT_TRACE: swift };
+  assert.ok(!existsSync(stamp));
+  const linux = preflight(env);
+  assert.equal(linux.status, 0, linux.stdout + linux.stderr);
+  assert.ok(!existsSync(swift));
   assert.ok(existsSync(stamp));
-  const linux = on("linux");
-  assert.notEqual(linux.status, 0);
-  assert.match(linux.stdout, /deck-light\.test\.mjs: skipped tests/);
+  assert.ok(readFileSync(stamp, "utf8").includes(file));
+  writeFileSync(preload, `
+    import test from "node:test";
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    if (process.argv[1]?.endsWith("/deck-light.test.mjs")) {
+      test("replay on Linux", { skip: "no Swift compiler on this Linux machine; the hosted Mac runs the class" }, () => {});
+    }
+  `);
+  // Keep the same schema-only head and exercise the exact retired skip on Darwin.
+  const negative = preflight({ ...env, DECK_NEGATIVE: "1" });
+  assert.notEqual(negative.status, 0);
+  assert.match(negative.stdout, /deck-light\.test\.mjs: skipped tests/);
+  assert.match(negative.stdout, /skipped\.test\.mjs: skipped tests/);
+  assert.match(negative.stdout, /missing\.test\.mjs: no passing tests reported/);
+  assert.match(negative.stdout, /not ok \d+ - failing[\s\S]*?mismatch/);
+  // Node can cancel the unfinished test when the event loop empties before its timeout.
+  assert.match(negative.stdout, /not ok \d+ - unfinished\n(?:(?!not ok )[^\n]*\n)*?\s*failureType: '(?:testTimeoutFailure|cancelledByParent)'/);
   assert.ok(!existsSync(stamp));
 });
 

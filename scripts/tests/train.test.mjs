@@ -715,7 +715,10 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   assert.equal(calls.length + hostedCalls.length + 3, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and one inventory read");
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
-  assert.doesNotMatch(text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /pull_request|merge_group|schedule|secrets\./);
+  const live = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  assert.doesNotMatch(live, /pull_request|merge_group|schedule/);
+  assert.deepEqual(plan["nongui-pool"].secrets, { RUNNER_INVENTORY_TOKEN: "${{ secrets.RUNNER_INVENTORY_TOKEN }}" });
+  assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
   for (const id of ["native", "native-owner"]) assert.equal(plan[id].with.gui_classes, "full");
@@ -927,6 +930,29 @@ const lineGit = (line) => ({
   firstParent: () => line, isAncestor: (x, y) => line.includes(x) && line.includes(y) && line.indexOf(x) >= line.indexOf(y), tree: (s) => "t" + s.slice(0, 5),
 });
 const pub = (gh, line, extra = {}) => publish({ gh, app: gh.app, git: lineGit(line), ...extra });
+
+test("#4211: train-ok reports the lost owner job and the hosted retry from their own attempts", async () => {
+  const first = run(A, { conclusion: "failure" });
+  const retry = { ...first, run_attempt: 2, conclusion: "success" };
+  const times = { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:10Z", completed_at: "2026-01-01T00:02:10Z" };
+  const initial = jobs(first, { "native-headless": { ...times, conclusion: "failure", steps: [] } });
+  initial.push({ name: "nongui-pool / pick", id: 88, run_attempt: 1, conclusion: "success" });
+  const current = jobs(retry, { "native-headless": { ...HOSTED, ...times, created_at: null } });
+  const gh = fakeGitHub({ trainRuns: [retry], jobsByRun: { [retry.id]: current }, green: G0 });
+  const { all, get } = gh;
+  gh.all = async (path) => path.endsWith("/attempts/1/jobs") ? initial : all(path);
+  gh.get = async (path) => path === "/check-runs/88/annotations"
+    ? [{ message: "Non-GUI selection: owner idle slot" }] : get(path);
+  let summary;
+  const result = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(result.next, A);
+  assert.ok(summary.includes(`train ${first.id}/1 native-headless pool=owner reason=owner idle slot wait=10s runtime=120s lost=yes`));
+  assert.ok(summary.includes(`train ${first.id}/2 native-headless pool=hosted reason=train retry uses hosted macOS wait=unknown runtime=120s lost=no`));
+  gh.get = get;
+  const again = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(again.records[0].state, "pass");
+  assert.match(summary, /pool=owner reason=selection unavailable wait=10s/);
+});
 
 test("canary: pushes A, B, C during a train: the latest pending (C) runs, B acquires nothing, green moves A -> C (by the gates App)", async () => {
   const ra = run(A), rb = run(B, { conclusion: "cancelled" }), rc = run(C);

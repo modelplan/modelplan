@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import Foundation
 import OSLog
 import CoreGraphics
@@ -77,64 +78,19 @@ public struct StaticDockGeometry {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-@MainActor private final class DockIgnitionButton: NSButton {
+@MainActor private final class DockIgnitionButton: DockPlaceButton {
     var onHelpFocusChanged: (() -> Void)?
     private var keyboardFocused = false
     private var assistiveFocused = false
-    // D-6 (ignition.css): the painted cap stays in the Dock image; these layers repeat it above
-    // the Dock so it can lift on hover and sink on press. Nothing shows without official art.
-    private let capLayer = CALayer(), innerLayer = CALayer(), guardLayer = CALayer(), trackLayer = CAShapeLayer()
-    private var art: T2IgnitionArt?
     private var hovered = false, pressed = false
     private var hoverArea: NSTrackingArea?
     enum Pose: Equatable { case resting, raised, pressed }
     var poseForChecks: Pose { pose }
-    var capOffsetForChecks: CGFloat { capLayer.affineTransform().ty }
-    var capIsPressedArtForChecks: Bool { art != nil && capLayer.contents as AnyObject? === art?.pressed }
-    var innerOpacityForChecks: Float { innerLayer.opacity }
-    var trackOpacityForChecks: Float { trackLayer.opacity }
     private var pose: Pose {
         guard isEnabled else { return .resting }
         if pressed { return .pressed }
         return hovered || keyboardFocused ? .raised : .resting
     }
-    func installArt(_ value: T2IgnitionArt?, guardSide: CGFloat) {
-        art = value
-        wantsLayer = true
-        guard let root = layer, let value, guardSide > 0 else {
-            [trackLayer, capLayer, innerLayer, guardLayer].forEach { $0.removeFromSuperlayer() }
-            return
-        }
-        if capLayer.superlayer == nil { [trackLayer, capLayer, innerLayer, guardLayer].forEach(root.addSublayer) }
-        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
-        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
-        func box(_ side: CGFloat) -> CGRect { CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side) }
-        capLayer.frame = box(guardSide * 44 / 52); innerLayer.frame = box(guardSide); guardLayer.frame = box(guardSide)
-        innerLayer.contents = value.inner; guardLayer.contents = value.guardRing
-        // face-view.js: r 16.7 in a 40-unit box drawn at the guard's size.
-        let radius = guardSide * 16.7 / 40
-        trackLayer.frame = bounds; trackLayer.fillColor = nil; trackLayer.lineWidth = guardSide * 0.65 / 40
-        trackLayer.strokeColor = CGColor(srgbRed: 0xed/255, green: 0x92/255, blue: 0x70/255, alpha: 1)
-        trackLayer.path = CGPath(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius), transform: nil)
-        updatePose(animated: false)
-    }
-    private func updatePose(animated: Bool = true) {
-        guard let art else { return }
-        let current = pose
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.12 : 0)
-        defer { CATransaction.commit() }
-        // A resting cap is the painted one; the repeat shows only while it moves.
-        let moving = current != .resting
-        capLayer.isHidden = !moving; innerLayer.isHidden = !moving; guardLayer.isHidden = !moving
-        capLayer.contents = current == .pressed ? art.pressed : art.idle
-        let lift: CGFloat = current == .raised ? 1 : current == .pressed ? -1 : 0
-        capLayer.setAffineTransform(CGAffineTransform(translationX: 0, y: isFlipped ? -lift : lift))
-        innerLayer.opacity = current == .pressed ? 0.55 : 0.33
-        trackLayer.opacity = moving ? 0.85 : 0.25
-    }
-    func setHoveredForChecks(_ value: Bool) { hovered = value; updatePose(animated: false) }
-    func setPressedForChecks(_ value: Bool) { pressed = value; updatePose(animated: false) }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea { removeTrackingArea(hoverArea) }
@@ -143,11 +99,11 @@ public struct StaticDockGeometry {
     }
     // G3-62: the key is its own view, so the widget's pointer tracking never sees the pointer leave it; without
     // this the key's tip stayed up after the pointer had gone.
-    override func mouseEntered(with event: NSEvent) { hovered = true; updatePose(); onHelpFocusChanged?() }
+    override func mouseEntered(with event: NSEvent) { hovered = true; onHelpFocusChanged?() }
     /// The Space that woke the strip may still be held when focus arrives here: its repeats must not press this key.
     override func keyDown(with event: NSEvent) { if !event.isARepeat { super.keyDown(with: event) } }
-    override func mouseExited(with event: NSEvent) { hovered = false; updatePose(); onHelpFocusChanged?() }
-    override func highlight(_ flag: Bool) { super.highlight(flag); pressed = flag; updatePose() }
+    override func mouseExited(with event: NSEvent) { hovered = false; onHelpFocusChanged?() }
+    override func highlight(_ flag: Bool) { super.highlight(flag); pressed = flag }
 
     private var canPresentHelp: Bool { isEnabled && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty }
     var hasHelpFocus: Bool { canPresentHelp && (keyboardFocused || assistiveFocused) }
@@ -183,7 +139,6 @@ public struct StaticDockGeometry {
         let wasFocused = keyboardFocused || assistiveFocused
         if let keyboard { keyboardFocused = keyboard }
         if let assistive { assistiveFocused = assistive }
-        updatePose()
         if wasFocused != (keyboardFocused || assistiveFocused) { onHelpFocusChanged?() }
     }
 }
@@ -244,15 +199,17 @@ struct DockHelpInteraction: Equatable {
     /// D371 B4e: a subscription card's footer row opens the cockpit on that subscription (the ring's ID). Nil opens the cockpit.
     public var subscriptionCockpitRequested: ((String) -> Void)?
     var teWidgetEntryRequested: ((String?, CGPoint) -> Bool)?
+    var teWidgetPlacePress: ((CGPoint?) -> Void)?
     /// #2624: the app's one entry decision: whether pointing at this cell opens its card. Nil (no app) opens it.
     var teCardAllowed: ((String) -> Bool)?
+    var teDeckFrame: (() -> CGRect?)?
     /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
     /// are, their order and what stands on them. Without an engine's answer, "reading" or "cannot be read".
     var teSurface: @MainActor (Date?) -> WireSurface = { _ in WireOfflineSurfaces.loading.widget }
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
-    /// Master spec §7.4 (D473): what a press does now, said only by the tooltip and the accessibility label. The app sets
+    /// The accessibility label names the action. The closed key's tip gives the full instruction. The app sets
     /// it on every cockpit visibility change (open, close, detach, put back).
     public var ignitionCockpitState: IgnitionCockpitState = .closed {
         didSet {
@@ -290,7 +247,8 @@ struct DockHelpInteraction: Equatable {
     }
     private func applyIgnitionLabel() {
         let text = ignitionCockpitState.text.value(preferences.language)
-        consoleButton.toolTip = text
+        let language: InstrumentLanguage = preferences.language == .chinese ? .chinese : .english
+        consoleButton.toolTip = ignitionCockpitState == .closed ? HelpCatalog(language).hint(.init(.ignition)) : text
         consoleButton.setAccessibilityLabel(text)
     }
     /// The ignition's tooltip and accessibility label now (for checks).
@@ -310,18 +268,10 @@ struct DockHelpInteraction: Equatable {
         guard let panel, panel.isVisible else { return nil }
         return panel.frame
     }
-    private func installIgnitionArt() {
-        let side = dockView.presentedSkinForChecks?.fixedLayers.first { $0.resource.contains("recessed-guard") }?.rect.width ?? 0
-        consoleButton.installArt(side > 0 ? T2IgnitionArt.shared : nil, guardSide: side)
-    }
-    var ignitionPoseForChecks: (pose: String, capOffset: CGFloat, pressedArt: Bool, inner: Float, track: Float) {
-        ("\(consoleButton.poseForChecks)", consoleButton.capOffsetForChecks, consoleButton.capIsPressedArtForChecks, consoleButton.innerOpacityForChecks, consoleButton.trackOpacityForChecks)
-    }
-    func hoverIgnitionForChecks(_ value: Bool) { consoleButton.setHoveredForChecks(value) }
-    func pressIgnitionForChecks(_ value: Bool) { consoleButton.setPressedForChecks(value) }
+    var ignitionPoseForChecks: String { "\(consoleButton.poseForChecks)" }
     public var cockpitEntryEnabled = true {
         didSet {
-            consoleButton.isEnabled = cockpitEntryEnabled
+            consoleButton.setEntryEnabled(cockpitEntryEnabled)
             guard oldValue != cockpitEntryEnabled else { return }
             if let presentation = edge.presentation { publishDockHelpSurface(presentation) }
             if !cockpitEntryEnabled { consoleButton.clearHelpFocus() }
@@ -559,6 +509,8 @@ struct DockHelpInteraction: Equatable {
     public var menuBarPreferencesChanged: (() -> Void)?
     /// D41: the owner runs the card's local action; this host holds no consent state.
     public var cardActionRequested: ((String) -> Void)?
+    /// #3313: what the last "Read again" of this subscription answered when it started no read.
+    var retryAnswer: ((String) -> SettingsText?)?
     /// Composition invalidates its retained provider and deadline before close returns.
     var onWillRetire: (() -> Void)?
     /// Screen-coordinate anchors exist only while the actual Dock panel is visible.
@@ -735,7 +687,8 @@ struct DockHelpInteraction: Equatable {
     @_spi(DockResourceChecks) public var registeredConsoleButtonForChecks: CGRect? { geometry.consoleButton }
     /// Synthetic offscreen captures may select a deterministic backing scale.
     @_spi(DockResourceChecks) public var captureBackingScaleForChecks: Int?
-    private var permitted = false, retired = false, retiring = false, rendering = false
+    private var permitted = false, retiring = false, rendering = false
+    private(set) var retired = false
     private weak var trackedDockMenu: NSMenu?
     /// D376: the last menu built for one plugin ring; never kept as the widget's plain menu.
     private weak var ringSpecificMenu: NSMenu?
@@ -787,11 +740,11 @@ struct DockHelpInteraction: Equatable {
         return (menu.delegate as? DockSliverMenu)?.owner === self
     }
     private var appearanceDisplay: DockDisplayArea?
-    private var cardID: String?
+    private(set) var cardID: String?
     private var hoverSafeArea = DockHoverSafeArea()
     private var cardPresentedRevision: UInt64?, cardPresentedGeneration: UInt64?
     private var fallbackCardLeaveTask: Task<Void, Never>?
-    private var interactionController: DockInteractionController?
+    private(set) var interactionController: DockInteractionController?
     var interactionBindingInstalled: Bool { interactionController != nil }
     var interactionControllerRunning: Bool { interactionController?.isRunning ?? false }
     /// Read-only access for driving the existing controller with an injected clock.
@@ -1215,7 +1168,7 @@ struct DockHelpInteraction: Equatable {
         return NSImage(cgImage: image, size: bounds.size)
     }()
 
-    private static let teCardRadius: CGFloat = 12
+    private static let teCardRadius: CGFloat = 6
     private static func teWidgetIsDark(_ appearance: SettingsTheme, in view: DockInstrumentView) -> Bool {
         TEAppearanceRule.isDark(appearance, systemIsDark: TEAppearanceRule.systemIsDark(view.effectiveAppearance))
     }
@@ -1293,7 +1246,7 @@ struct DockHelpInteraction: Equatable {
     private let empty = StaticDockStatusLabel(wrappingLabelWithString: "")
     let card = DockCardView(frame: .zero)
     private let cardChrome = NSView(frame: .zero), cardArrow = HostCardArrowView(frame: .zero)
-    private var cardDrawerClose: Task<Void, Never>?
+    private(set) var cardDrawerClose: Task<Void, Never>?
     /// The card view's size as its content was laid out; the view itself is shorter or taller while the card moves.
     private var cardSize = CGSize.zero
     /// #3048: the open card on its way to another cell, and the task that steps it.
@@ -1380,10 +1333,10 @@ struct DockHelpInteraction: Equatable {
         super.init()
         consoleButton.title = ""; consoleButton.isBordered = false; consoleButton.isTransparent = true
         consoleButton.target = self; consoleButton.action = #selector(ignitionPressed)
+        consoleButton.bindPlacePress(to: self)
         consoleButton.setAccessibilityIdentifier("dock.ignition")
         consoleButton.onHelpFocusChanged = { [weak self] in self?.publishDockHelpInteraction() }
         applyIgnitionLabel()
-        // G3-23: the ignition cap shows the official red art at full strength, as in the prototype.
         // A disabled cockpit entry only disables the button; no dark veil is painted over it.
         container.addSubview(dockView); container.addSubview(consoleButton)
         bindEmptyStation(to: dockView)
@@ -1634,7 +1587,7 @@ struct DockHelpInteraction: Equatable {
             view.retireOfficialPresentation(keepingRefreshHolds: !privacy)
         }
         sliver.noticeMarks = []
-        try? sliver.apply(image: nil, logicalSize: .zero, scale: 1, accessibilityLabel: "")
+        sliver.clearPresentation()
     }
 
     func finishCardReplacement() -> Bool {
@@ -1774,7 +1727,7 @@ struct DockHelpInteraction: Equatable {
         let passPreferences = preferences.withoutUnstableMemberChoices(next.subscriptions)
         contentMenuStatusLines = content.menuStatusLines
         contentEmptyText = content.emptyText
-        let key = next.subscriptions.map { "\($0.id)|\($0.name.english)|\($0.source)|\($0.isUnstable)|\($0.causeCode ?? "")|\($0.lastCauseCode ?? "")" }.joined(separator: "\n")
+        let key = Self.catalogueKey(for: next.subscriptions)
         if carriedTo == nil, key != catalogueKey { catalogueKey = key; reportCatalogue(next.subscriptions) }
         guard passIsCurrent(generation) else { return }
         let byID = Dictionary(uniqueKeysWithValues: next.inputs.map { ($0.id, $0) })
@@ -1967,9 +1920,7 @@ struct DockHelpInteraction: Equatable {
                                         edge: passPreferences.dockEdge, parameters: sliverParameters, scale: factor)
         }
         container.setFrameSize(dockView.frame.size)
-        consoleButton.isHidden = geometry.consoleButton == nil
-        if let rect = geometry.consoleButton { consoleButton.frame = rect }
-        installIgnitionArt()
+        consoleButton.place(in: geometry.consoleButton)
         let selected = nativeEdge(passPreferences.dockEdge)
         var nextGeometries = [selected: geometry], nextViews = [selected: dockView]
         // The same neutral rectangle is valid at every edge. Register destinations before tracking,
@@ -2127,7 +2078,6 @@ struct DockHelpInteraction: Equatable {
         // The gate samples current geometry and can synchronously switch the displayed edge.
         return !createsNativePanels || view.superview === container
     }
-    var tePrimaryModel: ((String, Date) -> (value: String, partial: Bool)?)?
     func activateTETile(_ id: String) -> Bool {
         let anchor = interactionView.interactionAnchor(id)
         guard usesTEWidget, cockpitEntryEnabled, permitted, !retired, !retiring,
@@ -2221,6 +2171,7 @@ struct DockHelpInteraction: Equatable {
         let value: NSPanel
         if forDock {
             let dock = PulseDockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            dock.allowsToolTipsWhenApplicationIsInactive = true
             dock.mouseHandler = self
             if let nativeEnvironment {
                 dock.pointerLocation = { nativeEnvironment().pointer }
@@ -2249,7 +2200,7 @@ struct DockHelpInteraction: Equatable {
               let panel, panel.isVisible else { detachedShadow?.detach(); return }
         let shadow = detachedShadow ?? TEOuterShadowPanel()
         detachedShadow = shadow
-        shadow.place(under: panel, radius: 9, cast: .floatingWidget)
+        shadow.place(under: panel, radius: 9, cast: .window(dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)))
     }
     /// The card's shadow around the card's window where it is now. The TE card wears the shadow of the other TE
     /// windows; any other card takes the window server's.
@@ -2419,9 +2370,7 @@ struct DockHelpInteraction: Equatable {
             if view.superview !== container { container.addSubview(view, positioned: .below, relativeTo: consoleButton) }
             container.setFrameSize(view.frame.size)
             let current = edgeGeometries[orientation] ?? geometry
-            consoleButton.isHidden = current.consoleButton == nil
-            if let rect = current.consoleButton { consoleButton.frame = rect }
-            installIgnitionArt()
+            consoleButton.place(in: current.consoleButton)
             content = container
         case .sliver:
             do { content = try prepareSliver(size: panel.frame.size) }
@@ -2982,19 +2931,18 @@ struct DockHelpInteraction: Equatable {
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
         }
-        if usesTEWidget { return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english) }
+        if usesTEWidget {
+            projected.working = workingSignals[id] ?? projected.working
+            return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english,
+                                     model: model, teTapePreview: teTapePreview, preferences: preferences,
+                                     application: application, effectiveRedBelow: effectiveRedBelow,
+                                     effectiveYellowBelow: effectiveYellowBelow, currentCardSourceLinks: currentCardSourceLinks)
+        }
         let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
         let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
         var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language, full: row.fullWindowIDs)
-        if unreadable {
-            // DOCK-3.8-53: one cause sentence and the one step to fix it; the button is "重新读取" (below).
-            if !row.reason.isEmpty { additional.append(.init(id: "cause", kind: .event, label: "", value: row.reason)) }
-            if !row.nextStep.isEmpty { additional.append(.init(id: "cause-step", kind: .footnote, label: "", value: row.nextStep)) }
-        } else if kept, !row.reason.isEmpty {
-            // V1-FINAL §12: a kept reading says quietly why it is not new; no badge, no alert.
-            additional.append(.init(id: "kept-cause", kind: .footnote, label: "", value: row.reason))
-        }
+        additional += cardCauseRows(row, id: id, unreadable: unreadable, kept: kept, language: language)
         let footerAlert = loading || unreadable ? nil
             : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, fullWindowIDs: row.fullWindowIDs, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
         if footerAlert != nil {
@@ -3014,10 +2962,7 @@ struct DockHelpInteraction: Equatable {
         }
         // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
         // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
-        // "重新读取" belongs to an unreadable card only; the D41 Keychain button stays wherever it is needed.
-        let readAgain = WidgetCardText.readAgain.value(language)
-        var action = row.actionLabel
-        if unreadable && action.isEmpty { action = readAgain } else if !unreadable && action == readAgain { action = "" }
+        let action = cardActionLabel(row, failed: unreadable, language: language)
         var content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
                 revision: application?.snapshot.revision ?? 0, plan: row.plan,
                 sourceAndAge: loading ? WidgetCardText.reading.value(language) : row.cardUpdatedText(at: now, language: language, selectedWindowID: selected),
@@ -3045,252 +2990,6 @@ struct DockHelpInteraction: Equatable {
                                cockpitLabel: content.cockpitLabel, cockpitTarget: content.cockpitTarget)
     }
 
-    private func teCardContent(_ input: DockInstrumentInput, row: DockContentRow, now: Date, english: Bool) throws -> DockCardContent {
-        let live = try DockInstrumentProjection.evaluate(input, now: now)
-        // #3206: with no plan window that has a value, the engine's headline names the window the sentence speaks of.
-        let headline = live.remainingPercent == nil ? input.headline : nil
-        let spokenWindowID = headline?.windowID ?? live.selectedWindowID
-        let age = row.cardObservedAt(selectedWindowID: spokenWindowID).map { now.timeIntervalSince($0) >= 600 } ?? false
-        let stale = age || row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
-        let loading = row.cardReadingState == .loading
-        let failed = row.cardReadingState == .error || row.cardReadingState == .errorLastGood
-        let awaitingConsent = model?.subscriptions.contains { $0.id == input.id && $0.source == .denied } == true
-        let tape = !stale && !loading && !failed && input.dataState == .fresh ? teTapePreview.flatMap { $0 > now ? $0 : nil } : nil
-        let at = tape ?? now
-        var shown = tape.map { TEWidgetTimeline.preview(input, now: now, at: $0) } ?? input
-        for index in shown.windows.indices where shown.windows[index].isGeneral {
-            switch shown.windows[index].period {
-            case .fiveHour: shown.windows[index].label = english ? "5h" : "5时"
-            case .week: shown.windows[index].label = english ? "Week" : "周"
-            case .month: shown.windows[index].label = english ? "Month" : "月"
-            case .day: shown.windows[index].label = english ? "Day" : "日"
-            default: break
-            }
-        }
-        let reading = try DockInstrumentProjection.evaluate(shown, now: at)
-        let window = shown.windows.first { $0.id == reading.selectedWindowID }
-        let paidWindow = shown.windows.first {
-            $0.isGeneral && DockInstrumentProjection.isAtOverageLimit($0, in: shown, now: at)
-        }
-        let hardLimit = reading.widgetHardLimit
-        let blocked = hardLimit?.isExhausted == true
-        // D507: a window that may run over is full at 100%, never used up.
-        let mayRunOver = shown.fullWindowIDs.union(row.fullWindowIDs).union(row.mayRunOverWindowIDs)
-        let usedUp = blocked || (reading.remainingPercent == 0 && !reading.atOverageLimit
-            && !(reading.selectedWindowID.map(mayRunOver.contains) ?? false))
-        let liveReading = !stale && !loading && !failed && !awaitingConsent
-        let runOut = liveReading && !usedUp ? hardLimit?.runOutAt : nil
-        let overage = liveReading && !usedUp && runOut == nil && paidWindow != nil && reading.remainingPercent != nil
-        let reset: Date?
-        if blocked || runOut != nil {
-            reset = hardLimit?.restoresAt
-        } else {
-            reset = overage ? paidWindow?.resetsAt : reading.selectedResetAt
-        }
-        // "Week: 34% left, 61% of the time left": the two figures the verdict above it rests on.
-        func quotaAndTime(_ window: DockQuotaWindowInput?) -> String {
-            window.flatMap {
-                TEWidgetCardWords.quotaAndTime(period: $0.period, label: $0.label,
-                    remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
-                    timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
-                    chinese: !english)
-            } ?? ""
-        }
-        /// The window as a sentence names it, and the same word at the start of an English one.
-        func quotaName(_ window: DockQuotaWindowInput?) -> String {
-            window.map { Self.teQuotaName($0, english: english) } ?? (english ? "quota" : "额度")
-        }
-        func openingName(_ window: DockQuotaWindowInput?) -> String {
-            let name = quotaName(window)
-            return name.prefix(1).uppercased() + name.dropFirst()
-        }
-        let conclusion: String
-        let reason: String
-        if awaitingConsent {
-            conclusion = english ? "Waiting for consent" : "等你同意"
-            reason = english ? "Click to see what would be read" : "点这一格，看要读什么"
-        } else if loading {
-            conclusion = WidgetCardText.reading.value(preferences.language)
-            reason = ""
-        } else if failed {
-            let observed = row.cardReadingState == .errorLastGood && (live.remainingPercent != nil || headline != nil)
-                ? row.cardObservedAt(selectedWindowID: spokenWindowID) : nil
-            conclusion = TEWidgetTime.cannotRead(lastReadAt: observed, now: now, chinese: !english)
-            reason = [row.reason, row.nextStep].filter { !$0.isEmpty }.joined(separator: " · ")
-        } else if row.payAsYouGo {
-            conclusion = english ? "Pay as you go" : "按量付费，没有额度"
-            reason = row.paidToday.map { english ? "Today \($0)" : "今天 \($0)" } ?? ""
-        } else if overage {
-            conclusion = english ? "Available: \(shown.name) (PAYG)" : "现在能用：\(shown.name)（按量）"
-            reason = TEWidgetOverage.detail(until: paidWindow?.resetsAt, now: at, chinese: !english)
-        } else if stale {
-            // An old reading comes before "used up": the headline is the last value; the header says when it was read.
-            if let remaining = reading.remainingPercent {
-                let left = Int(remaining.rounded())
-                conclusion = english ? "\(openingName(window)) was \(left)%" : "\(quotaName(window))上次剩 \(left)%"
-            } else if let headline, headline.kept {
-                conclusion = headline.text
-            } else {
-                conclusion = english ? "Last reading" : "上次读数"
-            }
-            reason = ""
-        } else if usedUp {
-            // The window that comes back last holds the limit. One without a reset time comes back within its own length,
-            // so it holds the limit only when that can outlast every known reset; it leaves the time unknown either way.
-            let exhausted = shown.windows.filter {
-                $0.isGeneral && !mayRunOver.contains($0.id)
-                    && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) == 0
-            }
-            func latestReturn(_ window: DockQuotaWindowInput) -> Date {
-                window.resetsAt ?? window.durationSeconds.map { at.addingTimeInterval($0) } ?? .distantFuture
-            }
-            let stopping = exhausted.max { latestReturn($0) < latestReturn($1) } ?? window
-            let quota = quotaName(stopping), opening = openingName(stopping)
-            if exhausted.allSatisfy({ $0.resetsAt != nil }),
-               let back = TEWidgetTime.duration(until: stopping?.resetsAt, now: at, chinese: !english) {
-                conclusion = english ? "\(opening) used up, back in \(back)" : "\(quota)已用完，\(back)后恢复"
-                reason = ""
-            } else {
-                conclusion = english ? "\(opening) used up" : "\(quota)已用完"
-                reason = english ? "Reset time unknown" : "恢复时间未知"
-            }
-        } else if let runOut, let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
-            let early = shown.windows.first { $0.isGeneral && $0.runOutAt == runOut && $0.resetsAt == reset } ?? window
-            if let reset, let gap = Self.teEarlyGap(from: runOut, to: reset, english: english) {
-                conclusion = english ? "! \(openingName(early)) out ~\(gap) early" : "! \(quotaName(early))预计早用完约 \(gap)"
-            } else {
-                conclusion = estimate
-            }
-            reason = quotaAndTime(early)
-        } else if reading.remainingPercent != nil {
-            // "Lasts" is said only when the engine says it of every general window; its silence is not that claim.
-            let general = shown.windows.filter(\.isGeneral)
-            let lasts = !general.isEmpty && general.allSatisfy {
-                row.lastingWindowIDs.contains($0.id) && ($0.resetsAt ?? .distantPast) > at
-                    && DockInstrumentProjection.admittedRemaining($0, in: shown, now: at) != nil
-            }
-            if lasts {
-                conclusion = english ? "\(openingName(window)) lasts to its reset" : "\(quotaName(window))够用到下次重置"
-                reason = window.flatMap {
-                    TEWidgetCardWords.quotaLeftAndTimeLeft(
-                        remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
-                        timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
-                        chinese: !english)
-                } ?? ""
-            } else {
-                conclusion = english ? "Quota available" : "现在有额度可用"
-                reason = quotaAndTime(window)
-            }
-        } else if let headline {
-            let subject = shown.windows.first { $0.id == headline.windowID }
-            if headline.usedUp, tape != nil, let subject,
-               DockInstrumentProjection.admittedRemaining(subject, in: shown, now: at) == 100 {
-                // The preview has restored this model's quota and cleared its reset date.
-                conclusion = english ? "\(subject.label) 100% left" : "\(subject.label)剩 100%"
-                reason = ""
-            } else if !headline.usedUp {
-                conclusion = headline.text
-                reason = subject.flatMap {
-                    TEWidgetCardWords.quotaLeftAndTimeLeft(
-                        remainingPercent: DockInstrumentProjection.admittedRemaining($0, in: shown, now: at),
-                        timeLeft: TEWidgetCardWords.timeLeft(resetsAt: $0.resetsAt, durationSeconds: $0.durationSeconds, now: at),
-                        chinese: !english)
-                } ?? ""
-            } else if let back = TEWidgetTime.duration(until: subject?.resetsAt, now: at, chinese: !english) {
-                conclusion = english ? "\(headline.text), back in \(back)" : "\(headline.text)，\(back)后恢复"
-                reason = ""
-            } else {
-                conclusion = headline.text
-                reason = english ? "Reset time unknown" : "恢复时间未知"
-            }
-        } else {
-            conclusion = english ? "No quota reading" : "还没有额度读数"
-            reason = row.reason
-        }
-        var details = [String: String]()
-        if !loading {
-            for window in shown.windows {
-                // The reported reset is a separate fact from the quota value. In the tape preview
-                // use the simulated cycle, including the deliberate absence of a proven next reset.
-                let deadline = tape == nil ? (row.resetTimes[window.id] ?? window.resetsAt) : window.resetsAt
-                details[window.id] = row.expiryTimes[window.id].map { TEWidgetTime.expires(until: $0, now: at, chinese: !english) }
-                    ?? TEWidgetTime.after(until: deadline, now: at, chinese: !english)
-            }
-        }
-        var footer = row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
-            // The provider admits public reset events independently of the private quota read.
-            ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
-        }
-        // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
-        if !loading, row.cardReadingState != .error, let peak = row.peaks.first(where: {
-            !$0.tentative && $0.from <= at && ($0.to.map { at < $0 } ?? true)
-        }) {
-            footer.append(.init(id: "te.peak", kind: .reserve, label: english ? "Peak" : "高峰",
-                                value: TEWidgetCardWords.peakNow(until: peak.to, chinese: !english)))
-        }
-        if !loading, !failed, let model = tePrimaryModel?(shown.id, now) {
-            let label = model.partial ? (english ? "Main model (partial)" : "主力型号（部分数据）") : (english ? "Main model" : "主力型号")
-            footer.append(.init(id: "te.primaryModel", kind: .statistic, label: label, value: model.value))
-        }
-        let readAgain = WidgetCardText.readAgain.value(preferences.language)
-        let action = failed && row.actionLabel.isEmpty ? readAgain : row.actionLabel
-        let leading = [
-            DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)
-        ] + (reason.isEmpty ? [] : [.init(id: "te.basis", kind: .footnote, label: "", value: reason)])
-        // An old reading says its age once, beside the plan name in the header.
-        let observed = row.cardObservedAt(selectedWindowID: spokenWindowID)
-        let headerAge = stale && !failed && !loading && !awaitingConsent
-            ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) } : nil
-        var content = try DockCardProjection.content(input: shown, selectedWindowID: reading.selectedWindowID,
-            revision: application?.snapshot.revision ?? 0, plan: [row.plan, headerAge ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
-            sourceAndAge: headerAge != nil ? "" : loading ? WidgetCardText.reading.value(preferences.language)
-                : row.cardUpdatedText(at: now, language: preferences.language, selectedWindowID: spokenWindowID),
-            windowDetails: details,
-            leadingRows: leading,
-            additionalRows: footer, links: currentCardSourceLinks(for: shown.id, at: now),
-            enterLabel: EngineRowsText.cockpitAction.value(preferences.language),
-            dismissLabel: EngineRowsText.contextClose.value(preferences.language),
-            actionLabel: !failed && action == readAgain ? "" : action,
-            redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, teOverageCopy: !stale && !loading && !failed,
-            teTimeMarkers: true, usedUpText: english ? "used" : "用完", neverUsedUp: mayRunOver, at: at)
-        content.planKeepsWidth = headerAge != nil
-        return loading ? Self.withCardWindowPlaceholders(content) : content
-    }
-
-    /// The window as the hover card's sentences name it.
-    private static func teQuotaName(_ window: DockQuotaWindowInput, english: Bool) -> String {
-        switch window.period {
-        case .week: return english ? "weekly" : "周额度"
-        case .fiveHour: return english ? "5-hour" : "5时额"
-        case .month: return english ? "monthly" : "月额度"
-        case .day: return english ? "daily" : "日额度"
-        case .other: return window.label
-        }
-    }
-
-    /// How far before its reset a window runs out, in the largest whole unit. Nil when it does not run out early.
-    static func teEarlyGap(from runOut: Date, to reset: Date, english: Bool) -> String? {
-        let seconds = reset.timeIntervalSince(runOut)
-        guard seconds.isFinite, seconds > 0, seconds < Double(Int.max / 60) else { return nil }
-        let minutes = max(1, Int((seconds / 60).rounded()))
-        let hours = Int((seconds / 3600).rounded())
-        if minutes < 60 { return english ? "\(minutes) min" : "\(minutes) 分钟" }
-        if hours < 24 { return english ? "\(hours) h" : "\(hours) 小时" }
-        let days = Int((seconds / 86_400).rounded())
-        return english ? "\(days) day\(days == 1 ? "" : "s")" : "\(days) 天"
-    }
-
-    /// "read 25 min ago" under an hour, "last 04:02" after that.
-    static func teReadingAge(observedAt: Date, now: Date, english: Bool) -> String? {
-        let seconds = now.timeIntervalSince(observedAt)
-        guard seconds.isFinite, seconds >= 0 else { return nil }
-        if seconds < 3600 {
-            let minutes = max(1, Int(seconds / 60))
-            return english ? "read \(minutes) min ago" : "\(minutes) 分钟前读到"
-        }
-        let read = TEWidgetTime.lastRead(observedAt, now: now, chinese: !english)
-        return english ? "last \(read)" : "上次 \(read)"
-    }
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.
     public var emptyStationReason: (() -> String?)?
@@ -3372,8 +3071,8 @@ struct DockHelpInteraction: Equatable {
     }
     /// macrevb-1096-4: an open plugin card takes the latest sample without waiting for a ring redraw.
     public func refreshPluginCard() {
-        guard !retired, !card.isHidden, let id = cardID, model?.inputs.first(where: { $0.id == id })?.pluginRing != nil else { return }
-        if let controller = interactionController, controller.isActive { controller.refresh() } else { showCard(id) }
+        guard let id = cardID, model?.inputs.first(where: { $0.id == id })?.pluginRing != nil else { return }
+        refreshOpenCard()
     }
     /// D371 B4e: a subscription card's footer label when the cockpit can be opened from here; "" hides the row.
     func cockpitFooter(for id: String, language: SettingsLanguage) -> String {
@@ -3385,7 +3084,6 @@ struct DockHelpInteraction: Equatable {
                                    sourceAndAge: c.sourceAndAge, stateLabel: c.stateLabel, rows: c.rows, links: c.links,
                                    enterLabel: c.enterLabel, dismissLabel: c.dismissLabel, actionLabel: c.actionLabel,
                                    cockpitLabel: "", cockpitTarget: "")
-        copy.planKeepsWidth = c.planKeepsWidth
         return copy
     }
     private func isPluginCard(_ id: String) -> Bool { model?.inputs.first(where: { $0.id == id })?.pluginRing != nil }
@@ -3405,6 +3103,20 @@ struct DockHelpInteraction: Equatable {
         guard let expiry = attentionSignals.first(where: { $0.id == id })?.reset?.expiresAt, now < expiry else { return [] }
         return model?.presentationRows[id]?.links ?? []
     }
+    var teGlassCardStyle: DockCardStyle {
+        var style = DockCardStyle()
+        style.width = 240; style.showsActions = false
+        style.teHeadlineBaseline = preferences.size == .small ? 41 : preferences.size == .large ? 55 : 48
+        let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
+        style.plateRadius = Self.teCardRadius
+        style.background = TEAluminium.finish(dark: dark).glass
+        style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
+        style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
+        style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)
+        style.teFont = Self.teWidgetFont
+        return style
+    }
+
     /// G3-136: the reason card's id; never a subscription id (those are 16 hex digits).
     static let emptyCardID = "dock.empty"
     /// G3-136: shows the empty ring's reason card (hover or click on the empty station). The card says why there is
@@ -3436,6 +3148,7 @@ struct DockHelpInteraction: Equatable {
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
+        if usesTEWidget { style = teGlassCardStyle }
         do { try card.apply(content, style: style) } catch { dismissCard(); return }
         cardSize = card.frame.size
         guard createsNativePanels else { return }
@@ -3444,7 +3157,7 @@ struct DockHelpInteraction: Equatable {
     /// G3-136: the empty reason card is open now (for checks).
     @_spi(DockResourceChecks) public var emptyCardShownForChecks: Bool { cardID == Self.emptyCardID && !card.isHidden }
     private func interactionCardContent(_ id: String) -> DockCardContent? { try? cardContent(for:id) }
-    private func showCard(_ id: String, supplied: DockCardContent? = nil) {
+    func showCard(_ id: String, supplied: DockCardContent? = nil) {
         guard permitted, !retired, preferences.showDock,
               (try? memberSafePreferences.presentedSubscriptionIDs(model?.inputs.map(\.id) ?? []))?.contains(id) == true,
               let content = supplied ?? interactionCardContent(id), content.subscriptionID == id,
@@ -3508,24 +3221,11 @@ struct DockHelpInteraction: Equatable {
         var style = Self.prototypeCardStyle
         // D37 (11-06): Settings is in the widget's right-click menu.
         style.showsActions = purpose != .production
-        if usesTEWidget {
-            style = DockCardStyle()
-            // D24 card19HTML: ch6/fc6 shell, a nearly full-bleed pk6 recess and the 208 pt glass.
-            style.width = 240; style.plateRadius = Self.teCardRadius; style.showsActions = false
-            let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
-            style.background = dark ? NSColor(srgbRed: 35 / 255, green: 37 / 255, blue: 40 / 255, alpha: 1)
-                : NSColor(srgbRed: 209 / 255, green: 210 / 255, blue: 210 / 255, alpha: 1)
-            let glass: CGFloat = dark ? 6 : 10
-            style.window = NSColor(srgbRed: glass / 255, green: glass / 255, blue: (glass + 1) / 255, alpha: 1)
-            style.windowRadius = 5.5
-            style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
-            style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
-            style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)
-            style.seam = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.42)
-            style.teFont = Self.teWidgetFont
+        if usesTEWidget && !isPluginCard(id) {
+            style = teGlassCardStyle
         }
         do {
-            try card.apply(content, style: style, brandImage: cardBrandImage(id), enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,
+            try card.apply(content, style: style, brandImage: style.teFont == nil ? cardBrandImage(id) : nil, enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,
                            cockpitGlyph: CockpitEntryGlyph.image)
         } catch { dismissCard(); return }
         cardSize = card.frame.size
@@ -3557,8 +3257,11 @@ struct DockHelpInteraction: Equatable {
         let view = interactionView
         guard let local = id == Self.emptyCardID ? view.emptyStationAnchor : view.cardRingAnchor(id),
               let window = view.window else { dismissCard(); return }
-        let anchor = window.convertToScreen(view.convert(local, to: nil))
+        var anchor = window.convertToScreen(view.convert(local, to: nil))
         let actualEdge = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
+        if usesTEWidget && (actualEdge == .left || actualEdge == .right) {
+            anchor.origin.y += 6
+        }
         guard let frame = try? DockCardPlacement.frame(anchor: anchor, size: cardSize, edge: actualEdge,
                                                       usable: screen.visibleFrame, gap: 2, alignTop: true) else { dismissCard(); return }
         // #3048: a changed cell moves the open card there; so does a new place for a card already on its way, from
@@ -3584,6 +3287,9 @@ struct DockHelpInteraction: Equatable {
         if cardChrome.bounds.size != frame.size { cardChrome.layer?.mask = nil }
         cardChrome.frame = CGRect(origin: .zero, size: frame.size)
         card.frame = CGRect(origin: .zero, size: frame.size)
+        if usesTEWidget && cardID != Self.emptyCardID {
+            card.setTEDeckOverlap(teDeckFrame?()?.intersects(frame) == true)
+        }
         if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
         cardPanel.setFrame(frame, display: true)
         // In the same step, so the shadow is never at another place or size than the card. A card not on screen yet gets
@@ -3817,9 +3523,18 @@ extension StaticDockPreviewHost: PulsePanelMouseHandling {
     public func continuePanelMove(globalPoint: CGPoint) {
         guard permitted, !retired else { edge.cancelBackgroundMove(); return }
         edge.updateBackgroundMove(global: globalPoint)
+        if edge.isBackgroundMoving { updatePanelDragCursor(at: globalPoint) }
+    }
+    private func updatePanelDragCursor(at globalPoint: CGPoint) {
+        guard let panel, edge.presentation?.state == .expanded else { return }
+        let view = interactionView
+        view.updateDragCursor(at: view.convert(panel.convertPoint(fromScreen: globalPoint), from: nil))
     }
     public func finishPanelMove(globalPoint: CGPoint) {
-        defer { restorePanelMoveCursor() }
+        defer {
+            restorePanelMoveCursor()
+            updatePanelDragCursor(at: globalPoint)
+        }
         guard permitted, !retired else { edge.cancelBackgroundMove(); return }
         edge.endBackgroundMove(global: globalPoint)
     }
@@ -3832,59 +3547,5 @@ extension StaticDockPreviewHost: PulsePanelMouseHandling {
         defer { restorePanelMoveCursor() }
         if hasPanelControlCapture { interactionController?.cancelNozzle() }
         edge.cancelBackgroundMove()
-    }
-}
-
-/// The placement a drop committed, held by the host until a Settings snapshot carries it (see `onCommittedPlacement`).
-/// Bounded in time, so a save that never lands cannot override a later choice of the old placement for long.
-/// The placement a drop committed, held as the host's own until its asynchronous Settings save is reported.
-/// T3 (post-merge sampling 11-17): drops A -> B -> C can all be made before any save lands, and each save's
-/// snapshot (or one another writer saved in between) can arrive late. Every placement such a snapshot can still
-/// carry, the one shown before the first unacknowledged drop and each drop superseded since, is held back, so a
-/// delayed A cannot put the widget back after C. Only the latest drop's own save, a placement that was never
-/// dropped (a choice in Settings) or the time limit ends the hold.
-struct HeldDockDrop {
-    struct Fields: Equatable {
-        var displayID: String?, edge: SettingsDockEdge, alongFraction: Double, floats: Bool, spot: SettingsDockFloating?
-        /// A drop floats exactly when it has a spot; a saved Free float may have none.
-        init(displayID: String?, edge: SettingsDockEdge, alongFraction: Double, spot: SettingsDockFloating? = nil, floats: Bool? = nil) {
-            self.displayID = displayID; self.edge = edge; self.alongFraction = alongFraction; self.spot = spot
-            self.floats = floats ?? (spot != nil)
-        }
-        init(_ p: SettingsPreferences) {
-            self.init(displayID: p.dockDisplayID, edge: p.dockEdge, alongFraction: p.dockAlongFraction,
-                      spot: p.dockFloatingSpot, floats: p.dockFloating == true)
-        }
-        func write(to p: inout SettingsPreferences) {
-            p.dockDisplayID = displayID; p.dockEdge = edge; p.dockAlongFraction = alongFraction
-            p.dockFloating = floats ? true : nil; p.dockFloatingSpot = spot
-        }
-    }
-    static let limit: Duration = .seconds(10)
-    let dropped: Fields, superseded: [Fields], until: ContinuousClock.Instant
-    /// S11: the Settings revision the host showed when `dropped` was made. The latest drop's save lands at a later
-    /// revision; a republish at this revision or before (a context update re-sends the snapshot without a save) is
-    /// not its receipt, even when it carries the same placement (a drop back onto the still-saved placement).
-    var revision: UInt64 = 0
-
-    /// The hold after a drop onto `dropped` while the host shows `showing` at Settings `revision`; nil when no
-    /// earlier placement is pending.
-    static func after(drop dropped: Fields, showing: Fields, previous: HeldDockDrop?,
-                      revision: UInt64 = 0, now: ContinuousClock.Instant) -> HeldDockDrop? {
-        var superseded = previous.flatMap { now < $0.until ? $0.superseded : nil } ?? []
-        if !superseded.contains(showing) { superseded.append(showing) }
-        superseded.removeAll { $0 == dropped }
-        return superseded.isEmpty ? nil
-            : HeldDockDrop(dropped: dropped, superseded: superseded, until: now + limit, revision: revision)
-    }
-
-    /// A Settings snapshot at `revision` carries `placed`: the placement to show, and the hold that remains. Only a
-    /// snapshot newer than the latest drop that carries it (its save receipt) or another placement ends the hold.
-    /// A nil revision is treated as newer than the drop.
-    func admit(_ placed: Fields, revision snapshot: UInt64? = nil, now: ContinuousClock.Instant) -> (show: Fields, hold: HeldDockDrop?) {
-        guard now < until else { return (placed, nil) }
-        if superseded.contains(placed) { return (dropped, self) }
-        if placed == dropped, let snapshot, snapshot <= revision { return (dropped, self) }
-        return (placed, nil)
     }
 }

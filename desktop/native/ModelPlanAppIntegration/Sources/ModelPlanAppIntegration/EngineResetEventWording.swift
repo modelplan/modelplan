@@ -153,7 +153,7 @@ public struct EngineResetEventWording: Sendable {
         calendar.isDate(date, inSameDayAs: now) ? clock(date) : day(date) + " " + clock(date)
     }
     /// "今天 16:00" / "明天 16:00" / "12月5日 16:00" (English: Today / Tomorrow / Dec 5).
-    private func dayClock(_ date: Date, now: Date) -> String {
+    func dayClock(_ date: Date, now: Date) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return (english ? "Today " : "今天 ") + clock(date) }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
             return (english ? "Tomorrow " : "明天 ") + clock(date)

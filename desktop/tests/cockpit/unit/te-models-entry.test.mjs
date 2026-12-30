@@ -491,7 +491,7 @@ const mixed = () => {
     account: { subscriptionRef: ref, plan: { id: 'plus' } } }));
   return { data, rows };
 };
-const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false } = {}) => {
+const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = false, threeD = false } = {}) => {
   // Names are measured on a canvas; without one the chart estimates their width.
   globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
   const { data, rows } = from;
@@ -499,10 +499,49 @@ const rendered = (comparing, { from = mixed(), locale = 'en', lit, showAll = fal
   const c = { preview: null, holdingDial: false, draggingDial: false, tapeHome: null, range: '30d', showAllModels: showAll,
     detected: [], modelComparison: comparing, chartModels, models: chartModels.filter(entry => !entry.unused),
     appearance: { locale }, text: id => id };
-  const page = createModelsPage().render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
+  const modelsPage = createModelsPage();
+  if (threeD) modelsPage.onReselect();
+  const page = modelsPage.render(c, { model: { data }, rows, selected: undefined, models: c.models, chartModels,
     modelKey: chartModels.find(entry => entry.model.id === lit) ?? c.models[0], preview: null, appearance: c.appearance, now, form: 'deck', range: '30d' });
   return { ...page, header: page.header('') };
 };
+
+test('#4059 All includes an unread subscription even when its only model loses every comparison', () => {
+  const from = mixed();
+  const { details } = from.data;
+  details.subscriptions[0].reportedModels.push('ClaudeBetter', 'ClaudeCheaper');
+  details.subscriptions[1].reportedModels = ['Other'];
+  details.publication.models.push(offeredModel('Other', 5, 20));
+  const flat = rendered('', { from });
+  assert.equal(marks(flat.top).Other, 'unknown-model');
+  assert.doesNotMatch(flat.top, /Other · Unused/);
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-model-id="Other"/);
+});
+
+test('#4059 3D draws the flat catalogue without a lit key and keeps the history notice', () => {
+  const from = mixed();
+  delete from.data.history;
+  from.data.details.recentSessions = [];
+  const flat = rendered('', { from });
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-view="wireframe"/);
+  assert.match(solid.header, /no local history/);
+  assert.deepEqual([...solid.top.matchAll(/data-model-id="([^"]+)"/g)].map(m => m[1]).sort(), Object.keys(marks(flat.top)).sort());
+  assert.doesNotMatch(solid.top, /Unused/);
+});
+
+test('#4059 3D shows the published levels when history was read and nothing ran', () => {
+  const from = mixed();
+  from.data.details.recentSessions = [];
+  from.data.history.subscriptions.push({ subscriptionRef: second });
+  from.data.history.providerHistory = [];
+  const flat = rendered('', { from });
+  const solid = rendered('', { from, threeD: true });
+  assert.match(solid.top, /data-view="wireframe"/);
+  assert.deepEqual([...solid.top.matchAll(/data-model-id="([^"]+)"/g)].map(m => m[1]).sort(), Object.keys(marks(flat.top)).sort());
+  assert.match(solid.top, /Ability ↑ 40 · Cost → ×2\.0 · Speed ↗ 2\.0 tasks\/min/);
+});
 
 test('#3217: the header says nothing is unused when the only other models are of a tool whose history is not read', () => {
   assert.doesNotMatch(rendered('').header, /not used/);
@@ -546,6 +585,50 @@ const withIdle = () => {
   from.data.details.subscriptions[0].reportedModels.push('CodexIdle');
   return from;
 };
+
+test('#3665: All checks history separately for two accounts of one tool', () => {
+  const from = withIdle();
+  const { data, rows } = from;
+  rows[1].row = rows[0].row;
+  data.history.providerHistory = [];
+  data.details.publication.models = [offeredModel('CodexUsed', 20, 2), offeredModel('CodexIdle', 30, 1.5),
+    offeredModel('CodexOther', 40, 1)];
+  data.details.subscriptions[1].reportedModels = ['CodexOther'];
+
+  const { top } = rendered('', { from, showAll: true });
+  assert.equal(marks(top).CodexOther, 'unknown-model');
+  assert.doesNotMatch(top, /<title>CodexOther [^<]*Unused/);
+  assert.equal(marks(top).CodexIdle, 'unused-model');
+  assert.match(top, /<title>CodexIdle [^<]*Unused/);
+});
+
+test('#3665: All draws the unread account’s dominated model as unknown with Show all models off', () => {
+  const from = mixed();
+  const { data, rows } = from;
+  rows[1].row = rows[0].row;
+  data.history.providerHistory = [{ tool: 'codex', availability: 'ok' }];
+  const used = [1, 2, 3, 4].map(index => offeredModel('Used' + index, 20 + index, index));
+  const other = offeredModel('CodexOther', 10, 5);
+  other.efforts[0].time = 60;
+  data.details.publication.models = [...used, other];
+  data.details.subscriptions[0].reportedModels = used.map(model => model.id);
+  data.details.subscriptions[1].reportedModels = [other.id];
+  data.details.recentSessions = used.map((model, index) => ({
+    ...session(model.id, first, 'medium', '2026-11-04T12:00:00Z'), sessionRef: String(index), totalTokens: 10,
+  }));
+
+  const { top } = rendered('', { from, showAll: false });
+  assert.deepEqual(marks(top), {
+    Used1: 'used-model lit-model', Used2: 'used-model', Used3: 'used-model', Used4: 'used-model',
+    CodexOther: 'unknown-model',
+  });
+  const point = top.match(/data-model-id="CodexOther"[^>]*aria-label="([^"]+)"[^>]*><g><title>([^<]+)<\/title>/);
+  assert.ok(point);
+  for (const text of point.slice(1)) {
+    assert.match(text, /CodexOther/);
+    assert.doesNotMatch(text, /Unused/);
+  }
+});
 
 test('#3217: a point of unknown use has its own mark, lit or not, and only a model known unused has the ring', () => {
   const resting = marks(rendered('', { from: withIdle(), showAll: true }).top);
