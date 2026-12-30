@@ -79,13 +79,22 @@ import ModelPlanWire
     /// ended between the Keychain and `readerkey/kept`: it is offered for use or removal, and its key is not read.
     private func compared(_ provider: ReaderKeyProvider, _ result: WireReaderKeyResult?) async -> ReaderKeyStatus {
         let recorded = reply(result).status
-        guard let vault, let result else { return recorded }
+        guard let vault else { return recorded }
+        guard let result else {
+            // Without an answer only the items tell. A waiting pair stays unconfirmed, whatever was last seen (#4292).
+            guard await vault.holdsUnconfirmedPair(wire(provider).rawValue) else { undecided.remove(provider); return recorded }
+            found.remove(provider); undecided.insert(provider)
+            return recorded.unconfirmedSave()
+        }
         guard vault.keepsKeys else {
             if recorded.inKeychain { signedAppKeys.insert(provider) } else { signedAppKeys.remove(provider) }
             return recorded.inKeychain ? recorded.keptBySignedBuild() : recorded
         }
-        // An unfinished replacement ends here, after a restart too: by the same comparison as in `keep`.
-        if result.outcome == .ok, await vault.recover(wire(provider).rawValue, record: record(result)) {
+        // An unfinished replacement ends here, after a restart too: by the same comparison as in `keep`. Any other
+        // answer than a status decides nothing, and a pair that is still there after it is unconfirmed.
+        let waits = result.outcome == .ok ? await vault.recover(wire(provider).rawValue, record: record(result))
+            : await vault.holdsUnconfirmedPair(wire(provider).rawValue)
+        if waits {
             found.remove(provider); undecided.insert(provider)
             return recorded.unconfirmedSave()
         }
@@ -130,7 +139,8 @@ import ModelPlanWire
         // Snapshot the record before staging. Its count distinguishes a lost reply to a
         // save the engine recorded from an interruption before it did.
         guard let previous = await call(.status, provider, key: "", region: nil), previous.outcome == .ok else {
-            return reply(nil)
+            let stored = await compared(provider, nil)
+            return stored.saveUnconfirmed ? .init(outcome: .failed, status: stored, saveFailure: .earlierUnconfirmed) : reply(nil)
         }
         let mayReadEarlier = await earlierKeyAccess(provider)
         let before = await compared(provider, previous)
@@ -150,7 +160,9 @@ import ModelPlanWire
         } else {
             // Leave the pending pair blocked when the engine cannot tell us what it recorded.
             guard let record = await call(.status, provider, key: "", region: nil), record.outcome == .ok else {
-                return .init(outcome: .failed, status: before, saveFailure: .unconfirmed)
+                // The pair is on the Keychain now, so the status from before the save no longer holds.
+                let waits = await compared(provider, nil).saveUnconfirmed
+                return .init(outcome: .failed, status: waits ? before.unconfirmedSave() : before, saveFailure: .unconfirmed)
             }
             result = record
         }
@@ -160,7 +172,7 @@ import ModelPlanWire
         guard let taken else { return .init(outcome: .failed, status: await current(provider), saveFailure: .unconfirmed) }
         if taken {
             guard await vault.accept(kept, for: wire(provider).rawValue) else {
-                return .init(outcome: .keychainUnavailable, status: reply(result).status, saveFailure: .unconfirmed)
+                return .init(outcome: .keychainUnavailable, status: await compared(provider, result), saveFailure: .unconfirmed)
             }
             return .init(outcome: .saved, status: await compared(provider, result))
         }
@@ -233,8 +245,11 @@ import ModelPlanWire
             let stored = await status(provider)
             if stored.keptBySignedApp { return .init(outcome: .keptBySignedApp, status: stored) }
         }
-        // #4292: of two unconfirmed keys neither is tested. The comparison may decide them first.
-        if key == nil, savesInKeychain, undecided.contains(provider) {
+        // #4292: of two unconfirmed keys neither is tested, and a typed one is not sent while they wait: the engine's
+        // answer about it says nothing of the pair. The comparison may decide them first.
+        var waits = savesInKeychain && undecided.contains(provider)
+        if key != nil, savesInKeychain, let vault { waits = await vault.holdsUnconfirmedPair(wire(provider).rawValue) }
+        if waits {
             let stored = await status(provider)
             if stored.saveUnconfirmed { return .init(outcome: .failed, status: stored) }
         }
@@ -255,7 +270,10 @@ import ModelPlanWire
         let stored = await compared(provider, answer)
         // The item goes first: while it cannot be deleted, the engine's record of it stays.
         if vault.keepsKeys {
-            guard await vault.forget(wire(provider).rawValue) else { return .init(outcome: .keychainUnavailable, status: stored) }
+            guard await vault.forget(wire(provider).rawValue) else {
+                // One of two unconfirmed keys may be gone, and then the other one is no longer blocked.
+                return .init(outcome: .keychainUnavailable, status: stored.saveUnconfirmed ? await compared(provider, answer) : stored)
+            }
             found.remove(provider); undecided.remove(provider)
         } else {
             // This build cannot delete the item, so it must not drop the record that says where the key is.

@@ -1260,7 +1260,8 @@ test("the unconfirmed key scenario presents the app's own sheet, dialog and entr
   assert.equal(p.npm, true, "the Deck page is the official bundle");
   const [scenario] = p.scenarios;
   const names = ["sheet-unconfirmed", "dialog-paste-refused", "subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed",
-    "entry-paste-refused", "deck-unconfirmed"];
+    "entry-test-typed-unconfirmed", "entry-paste-refused", "entry-reply-lost", "subs-manager-row-unconfirmed",
+    "subs-manager-open-unconfirmed", "deck-unconfirmed"];
   const pictures = names.flatMap(name => ["silver", "black"].flatMap(finish => ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)));
   assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
   assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify_reader_key_unconfirmed.py");
@@ -1272,9 +1273,15 @@ test("the unconfirmed key scenario presents the app's own sheet, dialog and entr
   assert.match(harness, /TEManagedSubscriptions\.keyResultAlert\(message, language: language\)/);
   assert.match(harness, /edgeDeck\(capture, area: "unconfirmed"/);
   assert.match(deck, /"unconfirmed": "key_save_unconfirmed"/);
-  for (const name of ["subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed", "entry-paste-refused"]) {
-    assert.ok(settings.includes(`("${name}", [`), name);
-  }
+  const entries = ["subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed", "entry-test-typed-unconfirmed",
+    "entry-paste-refused", "entry-reply-lost"];
+  for (const name of entries) assert.ok(settings.includes(`("${name}", [`), name);
+  const managers = ["subs-manager-row-unconfirmed", "subs-manager-open-unconfirmed"];
+  for (const name of managers) assert.ok(harness.includes(`("${name}", `), name);
+  assert.match(harness, /losesReply: true\) \{ await lostReplyBackend\(\) \}/);
+  // The verifier counts every measured picture, so a family that is dropped or not measured fails the job.
+  const count = (entries.length + managers.length) * 4;
+  assert.match(read(scenario.verifier), new RegExp(`len\\(measured\\) != ${count}:`));
 });
 
 test("the three later scenarios are offered for the registered directories they show (#3621, #3515)", () => {

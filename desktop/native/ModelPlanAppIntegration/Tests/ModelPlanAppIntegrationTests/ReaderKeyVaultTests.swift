@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import Security
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
-import ModelPlanSettings
+@testable import ModelPlanSettings
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -37,7 +38,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     private let journal: Journal
     private var keys: [String: String] = [:]
     private var markers: [String: ReaderKeyMarker] = [:]
-    private var blocked: [String: WireCredentialOutcome] = [:], spoilsWrites = false, deleteStatus = errSecSuccess, keepsSpare = false
+    private var blocked: [String: WireCredentialOutcome] = [:], spoilsWrites = false, deleteStatus = errSecSuccess, keepsSpare = false, refusesMarks = false
     init(_ journal: Journal, _ keys: [String: String] = [:]) { self.journal = journal; self.keys = keys }
     func key(_ account: String) -> String? { lock.withLock { keys[account] } }
     /// Every item that is there now cannot be read; an item written later can.
@@ -45,6 +46,8 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
     func spoilWrites() { lock.withLock { spoilsWrites = true } }
     /// The provider's first item cannot be deleted; with `ofSpare`, no item can.
     func failDeletes(ofSpare: Bool = false) { lock.withLock { deleteStatus = errSecInteractionNotAllowed; keepsSpare = ofSpare } }
+    /// No marker can be changed.
+    func failMarks() { lock.withLock { refusesMarks = true } }
     /// The next read stops inside the store until `release`, so later work waits in the vault's queue.
     private var gate: (entered: DispatchSemaphore, release: DispatchSemaphore)?
     private var onRead: (@Sendable () -> Void)?
@@ -86,8 +89,11 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
         return status
     }
     func mark(_ account: String, accepted: Bool) -> OSStatus {
-        lock.withLock { markers[account] = accepted ? .accepted : .plain }
-        return errSecSuccess
+        lock.withLock {
+            guard !refusesMarks else { return errSecInteractionNotAllowed }
+            markers[account] = accepted ? .accepted : .plain
+            return errSecSuccess
+        }
     }
     func delete(_ account: String) -> OSStatus {
         note("delete", account)
@@ -116,6 +122,8 @@ private actor VaultEngine: EngineClient {
     private var recordUnavailable = false
     /// The count of the last recorded save (`savedGeneration`); with `saysNoCount` an answer leaves it out.
     private(set) var generation: UInt64
+    /// No status question is answered from now on, or again.
+    func answerStatus(_ value: Bool) { recordUnavailable = !value }
     private var saysNoCount = false
     func leaveOutTheCount(_ value: Bool) { saysNoCount = value }
     private var probe: (any CredentialAgent)?
@@ -252,6 +260,17 @@ private actor VaultEngine: EngineClient {
     _ = await backend.set(.zai, key: keyA, region: .global)
     await engine.refuse(.none)
     return backend
+}
+
+/// #4292: a GLM key that is saved and in use. The next Save is recorded, but neither its reply nor the status question
+/// after it arrives.
+@MainActor func lostReplyBackend() async -> AppServerReaderKeyBackend {
+    let journal = Journal(), store = EngineStore()
+    let items = MemoryItems(journal, [ReaderKeyProvider.zai.rawValue: keyB])
+    let engine = VaultEngine(store, journal, inKeychain: true)
+    await engine.refuse(.lostWithUnreadableRecord)
+    return AppServerReaderKeyBackend(client: engine, store: store, vault: ReaderKeyVault(items: items, keepsKeys: true),
+                                     allow: { _ in false })
 }
 
 @MainActor func makeMemoryReaderKeyVault(keepsKeys: Bool) -> ReaderKeyVault {
@@ -604,7 +623,9 @@ private actor VaultEngine: EngineClient {
     // MARK: an end during a save or a removal
 
     /// The next launch over the state an earlier one left.
-    private func relaunch(_ s: Setup, region: WireReaderKeyRegion? = nil, generation: UInt64? = nil, statesCount: Bool = true) async -> Setup {
+    /// The app settles every provider then, which is the first comparison; with `settles` false it has not come to that yet.
+    private func relaunch(_ s: Setup, region: WireReaderKeyRegion? = nil, generation: UInt64? = nil, statesCount: Bool = true,
+                          settles: Bool = true) async -> Setup {
         let store = EngineStore()
         let recorded = await s.engine.generation
         let engine = VaultEngine(store, s.journal, fileKey: await s.engine.fileKey, inKeychain: await s.engine.inKeychain,
@@ -620,7 +641,7 @@ private actor VaultEngine: EngineClient {
         let backend = AppServerReaderKeyBackend(client: engine, store: store, vault: vault,
                                                 allow: { [journal = s.journal] _ in journal.add("allow"); return true })
         let next = Setup(backend: backend, engine: engine, items: s.items, vault: vault, journal: s.journal)
-        await next.backend.settleAtLaunch()
+        if settles { await next.backend.settleAtLaunch() }
         _ = next.journal.take()
         return next
     }
@@ -1017,16 +1038,144 @@ private actor VaultEngine: EngineClient {
         XCTAssertEqual(decided.outcome, .ok); XCTAssertFalse(decided.status.saveUnconfirmed)
     }
 
-    /// A launch has not compared the pair yet when the engine asks for the key: the refused Test is told apart afterwards.
+    /// A launch has not settled the providers yet when the engine asks for the key: the refused Test is told apart afterwards.
     func testATestBeforeTheFirstComparisonFindsTheUnconfirmedPair() async {
         let s = setup(item: keyB, inKeychain: true)
         await s.engine.refuse(.lostWithoutACount)
         _ = await s.backend.set(.zai, key: keyA, region: .global)
-        let next = await relaunch(s, statesCount: false)
+        let next = await relaunch(s, statesCount: false, settles: false)
         await next.engine.testsSavedKeys(through: agent(next), scope: next.engine.live)
         XCTAssertFalse(next.backend.leavesSaveUnconfirmed(.zai))
         let tested = await next.backend.test(.zai, key: nil, region: .global)
         XCTAssertEqual(tested.outcome, .failed); XCTAssertTrue(tested.status.saveUnconfirmed)
+        XCTAssertTrue(next.backend.leavesSaveUnconfirmed(.zai))
+        XCTAssertEqual(next.journal.take().filter { $0.hasPrefix("readerkey/") || $0 == "sent" }, ["readerkey/test"], "the engine asked and was given no key")
+        let settled = await relaunch(s, statesCount: false)
+        XCTAssertTrue(settled.backend.leavesSaveUnconfirmed(.zai), "a launch that settled knows the pair already")
+    }
+
+    /// An entry in a Settings row as the user reads it: its visible sentences and its placeholder.
+    private func shown(_ view: NSView) -> (texts: [String], placeholder: String?) {
+        func all(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(all) }
+        let fields = all(view).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+        return (fields.filter { !($0 is NSSecureTextField) }.map(\.stringValue),
+                fields.first { $0 is NSSecureTextField }?.placeholderString)
+    }
+    private func checkUnconfirmed(_ view: ReaderKeyEntryView, _ language: SettingsLanguage, _ name: String) {
+        let seen = shown(view)
+        XCTAssertTrue(view.entry.status.saveUnconfirmed, name)
+        XCTAssertTrue(seen.texts.contains(ReaderKeyStatus.unconfirmedReason.value(language)), name + ": the heading")
+        XCTAssertTrue(seen.texts.contains(ReaderKeyStatus.unconfirmedLine.value(language)), name + ": the standing line")
+        XCTAssertFalse(seen.texts.contains(language == .english ? "A key is saved" : "已保存密钥"), name)
+        XCTAssertFalse(seen.texts.contains(ReaderKeyOutcome.ok.message(for: .zai).value(language)), name + ": no key works")
+        XCTAssertEqual(seen.placeholder, language == .english ? "Paste your API key" : "粘贴你的密钥", name)
+        XCTAssertTrue(view.entry.canRemove, name); XCTAssertFalse(view.entry.canTest, name)
+    }
+
+    /// The reply to a Save and the status question after it are both lost. The entry and the row leave the earlier state at
+    /// once, and the next paste goes to no provider, because the pair is known before it is tested.
+    func testAReplacementWithoutAnyAnswerIsUnconfirmedAtOnce() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            for loss in [VaultEngine.Refusal.lostWithUnreadableRecord, .noAnswerWithUnreadableRecord] {
+                let name = "\(loss), \(language)"
+                let s = setup(item: keyB, inKeychain: true)
+                await s.engine.refuse(loss)
+                let view = ReaderKeyEntryView(entry: ReaderKeyEntry(provider: .zai, backend: s.backend), language: language, inline: true)
+                await view.entry.load()
+                XCTAssertEqual(shown(view).placeholder, language == .english ? "Paste a new key to replace it" : "粘贴新密钥可替换", name)
+                view.entry.setTyped(keyA)
+                await view.entry.save()
+                checkUnconfirmed(view, language, name)
+                XCTAssertEqual(view.entry.message, SettingsText("Couldn't confirm whether the key was saved.", "无法确认密钥是否已保存。"), name)
+                XCTAssertTrue(s.backend.leavesSaveUnconfirmed(.zai), name + ": the row offers the removal")
+                XCTAssertFalse(s.backend.offersFoundKey(.zai), name)
+                // A question without an answer changes nothing, here or after a new load.
+                await view.entry.refreshStatus()
+                checkUnconfirmed(view, language, name + ", asked again")
+                await view.entry.load()
+                checkUnconfirmed(view, language, name + ", loaded again")
+                _ = s.journal.take()
+                view.entry.setTyped("fake-vault-key-cccc")
+                await view.entry.save()
+                checkUnconfirmed(view, language, name + ", another paste")
+                XCTAssertEqual(view.entry.message, SettingsText("This key was not saved. An earlier save is still unconfirmed; remove the saved keys first.",
+                                                                "这次的密钥没有保存。之前的一次保存仍未确认，请先移除已存的密钥。"), name)
+                XCTAssertFalse(s.journal.take().contains { $0.hasPrefix("readerkey/") }, name + ": the key went nowhere")
+                XCTAssertTrue(s.items.key("zai") == keyB, name); XCTAssertTrue(s.items.key(spare) == keyA, name)
+            }
+        }
+    }
+    /// Without an earlier key there is no pair, so the same loss leaves the status as it was.
+    func testAFirstSaveWithoutAnyAnswerIsNoUnconfirmedPair() async {
+        let s = setup()
+        await s.engine.refuse(.lostWithUnreadableRecord)
+        let reply = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(reply.saveFailure, .unconfirmed)
+        XCTAssertFalse(reply.status.hasKey); XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai))
+        XCTAssertTrue(s.items.key("zai") == keyA)
+    }
+
+    /// A launch has not settled the providers yet. A typed key is neither tested nor saved beside the pair, whether the
+    /// engine answers the status question or not, and the entry then says what the pair needs.
+    func testATypedKeyBeforeTheFirstComparisonFindsTheUnconfirmedPair() async {
+        for answers in [true, false] {
+            for saves in [true, false] {
+                let name = "answers \(answers), saves \(saves)"
+                let s = setup(item: keyB, inKeychain: true)
+                await s.engine.refuse(.lostWithoutACount)
+                _ = await s.backend.set(.zai, key: keyA, region: .global)
+                let next = await relaunch(s, statesCount: false, settles: false)
+                await next.engine.answerStatus(answers)
+                let view = ReaderKeyEntryView(entry: ReaderKeyEntry(provider: .zai, backend: next.backend), language: .english, inline: true)
+                view.entry.setTyped("fake-vault-key-cccc")
+                XCTAssertFalse(next.backend.leavesSaveUnconfirmed(.zai), name)
+                if saves { await view.entry.save() } else { await view.entry.test() }
+                checkUnconfirmed(view, .english, name)
+                XCTAssertEqual(view.entry.message?.english,
+                               saves ? "This key was not saved. An earlier save is still unconfirmed; remove the saved keys first." : nil, name)
+                XCTAssertFalse(next.journal.take().contains { $0.hasPrefix("readerkey/") || $0 == "sent" }, name)
+                let direct = await next.backend.set(.zai, key: "fake-vault-key-cccc", region: .global)
+                XCTAssertEqual(direct.saveFailure, .earlierUnconfirmed, name); XCTAssertTrue(direct.status.saveUnconfirmed, name)
+                XCTAssertTrue(next.items.key("zai") == keyB, name); XCTAssertTrue(next.items.key(spare) == keyA, name)
+            }
+        }
+    }
+
+    /// The Keychain refuses to end the pair after the engine's answer: both keys stay and neither is read, so no status
+    /// says that one is saved.
+    func testAPairTheKeychainDoesNotEndStaysUnconfirmed() async {
+        for refusal in [VaultEngine.Refusal.none, .refused] {
+            let s = setup(item: keyB, inKeychain: true)
+            await s.engine.refuse(refusal)
+            if refusal == .none { s.items.failMarks() } else { s.items.failDeletes(ofSpare: true) }
+            let reply = await s.backend.set(.zai, key: keyA, region: .global)
+            XCTAssertEqual(reply.saveFailure, .unconfirmed, "\(refusal)")
+            XCTAssertTrue(reply.status.saveUnconfirmed, "\(refusal)")
+            let later = await s.backend.status(.zai), held = await s.vault.read("zai")
+            XCTAssertTrue(later.saveUnconfirmed, "\(refusal)"); XCTAssertTrue(s.backend.leavesSaveUnconfirmed(.zai), "\(refusal)")
+            XCTAssertEqual(held, .unreadable(.saveUnconfirmed), "\(refusal)")
+        }
+    }
+
+    /// Remove while the engine or the Keychain does not answer. The status says what is still there.
+    func testARemovalThatFailsKeepsWhatIsLeftOfThePair() async {
+        for answers in [true, false] {
+            let s = setup(item: keyB, inKeychain: true)
+            await s.engine.refuse(.lostWithoutACount)
+            _ = await s.backend.set(.zai, key: keyA, region: .global)
+            await s.engine.answerStatus(answers)
+            s.items.failDeletes(ofSpare: true)
+            let none = await s.backend.remove(.zai)
+            XCTAssertEqual(none.outcome, .keychainUnavailable); XCTAssertTrue(none.status.saveUnconfirmed, "answers \(answers)")
+            XCTAssertTrue(s.backend.leavesSaveUnconfirmed(.zai))
+            s.items.failDeletes() // the replacement can be deleted now, the earlier key cannot
+            let one = await s.backend.remove(.zai)
+            XCTAssertEqual(one.outcome, .keychainUnavailable)
+            XCTAssertFalse(one.status.saveUnconfirmed, "one key is left, and it is no longer blocked")
+            XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai))
+            let held = await s.vault.read("zai")
+            XCTAssertTrue(held == .key(keyB))
+        }
     }
 
     /// A pair that an app of before #4292 left names only the earlier region. The same region proves nothing, another

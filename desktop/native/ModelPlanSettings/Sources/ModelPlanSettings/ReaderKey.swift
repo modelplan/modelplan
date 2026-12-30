@@ -235,9 +235,9 @@ public extension ReaderKeyBackend {
     private var effectiveRegion: ReaderKeyRegion? { provider.hasRegion ? region : nil }
 
     public func setTyped(_ text: String) { typed = text; message = nil; if text.trimmingCharacters(in: .whitespacesAndNewlines) != verifiedKey { verifiedKey = nil }; onChange?() }
-    /// Test is available with a typed key, or with a saved one when the field is empty. Of two unconfirmed keys (#4292)
-    /// neither is read, so there is no saved one to test.
-    public var canTest: Bool { !isBusy && (!trimmed.isEmpty || status.present && !status.saveUnconfirmed) }
+    /// Test is available with a typed key, or with a saved one when the field is empty. Beside two unconfirmed keys (#4292)
+    /// there is nothing to test: neither is read, and a typed key cannot be saved before both are removed.
+    public var canTest: Bool { !isBusy && !status.saveUnconfirmed && (!trimmed.isEmpty || status.present) }
     public var canSave: Bool { !isBusy && !trimmed.isEmpty }
     public var canRemove: Bool { !isBusy && status.hasKey }
     public var canUseFound: Bool { !isBusy && status.foundInKeychain }
@@ -249,10 +249,12 @@ public extension ReaderKeyBackend {
         onChange?()
     }
     /// After a new reading: take the engine's current answer for the saved key (present, region, whether
-    /// another key was also found). What is typed, the picker and any message stay as they are.
+    /// another key was also found). What is typed, the picker and any message stay as they are, but a result from
+    /// before a save became unconfirmed goes: it spoke of a key in use.
     public func refreshStatus() async {
         let current = await backend.status(provider)
         guard current != status else { return }
+        if current.saveUnconfirmed && !status.saveUnconfirmed { message = nil }
         status = current; onChange?()
     }
     public func test() async {
@@ -260,8 +262,9 @@ public extension ReaderKeyBackend {
         let key: String? = trimmed.isEmpty ? nil : trimmed
         begin()
         let reply = await backend.test(provider, key: key, region: effectiveRegion)
+        if reply.status.saveUnconfirmed { finishUntested(reply.status); return }
         if reply.outcome == .ok, let key { verifiedKey = key }
-        if key == nil, reply.status.saveUnconfirmed { finishUntested(reply.status) } else { finish(reply) }
+        finish(reply)
     }
     /// Save tests the key first (unless this exact text just passed a Test), saves only a key that
     /// works, then grants the provider's consent so it starts reading without a second step.
@@ -279,6 +282,8 @@ public extension ReaderKeyBackend {
         }
         if verifiedKey != key {
             let check = await backend.test(provider, key: key, region: effectiveRegion)
+            // The backend found the pair only now, for example before its first comparison, and sent nothing.
+            if check.status.saveUnconfirmed { finish(check, saveFailure: .earlierUnconfirmed); return }
             guard check.outcome == .ok else {
                 // A failed check during Save stopped the write before it started.
                 let failure = ReaderKeyReply.SaveFailure.notSaved(earlierKeyKept: check.status.hasKey || status.hasKey)
@@ -330,8 +335,8 @@ public extension ReaderKeyBackend {
         message = saveFailure?.message ?? reply.outcome.message(for: provider)
         onChange?()
     }
-    /// The pair became unconfirmed while its saved key was tested: nothing is wrong with the Keychain or the check, and
-    /// the standing line says what to do.
+    /// A Test found an unconfirmed pair, so no key was tested: nothing is wrong with the Keychain or the check, and the
+    /// standing line says what to do.
     private func finishUntested(_ status: ReaderKeyStatus) {
         isBusy = false; self.status = status; message = nil
         onChange?()

@@ -470,21 +470,28 @@ private actor SettingsSceneEngine: EngineClient {
         try manifest.write(to: folder.appendingPathComponent("manifest.json"))
     }
 
+    /// The app over GLM's own row, with its key scope allowed and the given backend.
+    func launchWithGLMKeys(_ rows: WireRowsSnapshot, dark: Bool, english: Bool, readerKeys: any ReaderKeyBackend) async throws -> EngineDockMenuApplication {
+        let scenes = Scenes(now: Date(), rows: rows, tools: [ReaderKeyProvider.zai.rawValue], notices: [])
+        let app = try await launch(scenes, finish: dark ? .black : .silver, english: english, keyProvider: .zai)
+        app.scopeConsentEntry.readerKeys = readerKeys
+        return app
+    }
     /// #4292: the GLM row while a save is unconfirmed, then its open key entry, the entry after a press of Test with an
-    /// empty field, and after a refused paste. The caller supplies the rows and the keys.
-    func drawUnconfirmedSave(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String,
+    /// empty field and with a typed key, and after a refused paste. The caller supplies the rows and the keys.
+    /// With `losesReply` the backend holds one saved key, and the Save pressed here is the one that is never answered.
+    func drawUnconfirmedSave(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String, losesReply: Bool = false,
                              makeBackend: @MainActor () async -> any ReaderKeyBackend) async throws -> [[String: Any]] {
         let english = locale == "en-US", tool = ReaderKeyProvider.zai.rawValue, id = "readerkey." + tool
         let finish: TEWindowFrame.Finish = dark ? .black : .silver
         let language: SettingsLanguage = english ? .english : .chinese
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let scenes = Scenes(now: Date(), rows: rows, tools: [tool], notices: [])
-        let app = try await launch(scenes, finish: finish, english: english, keyProvider: .zai)
+        let app = try await launchWithGLMKeys(rows, dark: dark, english: english, readerKeys: await makeBackend())
         defer { app.settingsHost.suspend() }
-        app.scopeConsentEntry.readerKeys = await makeBackend()
 
         func text(_ label: String, _ frame: NSView) -> NSTextField? { control("\(id).\(label)", in: frame) as? NSTextField }
-        func openEntry(_ frame: NSView) async throws {
+        func openRow(_ frame: NSView) async throws {
             if control(id + ".field", in: frame) == nil {
                 let subscription = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == tool })
                 let details = "subscriptions.details." + subscription.id
@@ -492,6 +499,9 @@ private actor SettingsSceneEngine: EngineClient {
                 try XCTUnwrap(control(details, in: frame) as? NSButton, details).performClick(nil)
                 frame.layoutSubtreeIfNeeded()
             }
+        }
+        func openEntry(_ frame: NSView) async throws {
+            try await openRow(frame)
             try await wait("the entry says that the save is not confirmed") {
                 text("keychain", frame)?.stringValue == ReaderKeyStatus.unconfirmedLine.value(language)
             }
@@ -511,11 +521,53 @@ private actor SettingsSceneEngine: EngineClient {
             try await Task.sleep(for: .milliseconds(200))
             XCTAssertEqual(text("result", frame)?.isHidden, true, "nothing speaks of the Keychain")
         }
-        func pasteAnotherKey(_ frame: NSView) async throws {
-            try await openEntry(frame)
+        func typeKey(_ frame: NSView) throws {
             let field = try XCTUnwrap(control(id + ".field", in: frame) as? NSSecureTextField)
             field.stringValue = "synthetic"
             field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+        }
+        /// The heading, the standing line and the placeholder, which no press may change while the pair waits.
+        func namesUnconfirmed(_ frame: NSView) throws {
+            func labels(_ view: NSView) -> [String] {
+                var found: [String] = []
+                for child in view.subviews where !child.isHidden {
+                    if let label = child as? NSTextField { found.append(label.stringValue) }
+                    found += labels(child)
+                }
+                return found
+            }
+            let entry = try XCTUnwrap(control(id, in: frame)), field = try XCTUnwrap(control(id + ".field", in: frame) as? NSSecureTextField)
+            XCTAssertTrue(labels(entry).contains(ReaderKeyStatus.unconfirmedReason.value(language)), "the heading")
+            XCTAssertEqual(text("keychain", frame)?.stringValue, ReaderKeyStatus.unconfirmedLine.value(language))
+            XCTAssertEqual(field.placeholderString, english ? "Paste your API key" : "粘贴你的密钥")
+        }
+        func pressTestWithATypedKey(_ frame: NSView) async throws {
+            try await openEntry(frame)
+            try typeKey(frame)
+            let test = try XCTUnwrap(control(id + ".test", in: frame) as? NSButton)
+            XCTAssertFalse(test.isEnabled, "a typed key is not tested beside the pair")
+            test.performClick(nil)
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual((control(id + ".field", in: frame) as? NSTextField)?.stringValue, "synthetic")
+            XCTAssertEqual(text("result", frame)?.isHidden ?? true, true, "nothing says that a key works")
+            try namesUnconfirmed(frame)
+        }
+        func loseTheReply(_ frame: NSView) async throws {
+            try await openRow(frame)
+            try await wait("the entry says that a key is saved") {
+                (control(id + ".field", in: frame) as? NSTextField)?.placeholderString == (english ? "Paste a new key to replace it" : "粘贴新密钥可替换")
+            }
+            try typeKey(frame)
+            try XCTUnwrap(control(id + ".save", in: frame) as? NSButton).performClick(nil)
+            let said = english ? "Couldn't confirm whether the key was saved." : "无法确认密钥是否已保存。"
+            try await wait("the entry says that the save is not confirmed") {
+                text("result", frame)?.stringValue == said && text("keychain", frame)?.isHidden == false
+            }
+            try namesUnconfirmed(frame)
+        }
+        func pasteAnotherKey(_ frame: NSView) async throws {
+            try await openEntry(frame)
+            try typeKey(frame)
             let save = try XCTUnwrap(control(id + ".save", in: frame) as? NSButton)
             XCTAssertTrue(save.isEnabled)
             save.performClick(nil)
@@ -525,12 +577,14 @@ private actor SettingsSceneEngine: EngineClient {
                 text("result", frame)?.stringValue == said && (control(id + ".remove", in: frame) as? NSButton)?.isEnabled == true
             }
         }
-        let pictures: [(name: String, labels: [String], prepare: @MainActor (NSView) async throws -> Void)] = [
+        var pictures: [(name: String, labels: [String], prepare: @MainActor (NSView) async throws -> Void)] = [
             ("subs-row-unconfirmed", [], { try await rowNamesIt($0) }),
             ("entry-unconfirmed", ["keychain"], { try await openEntry($0) }),
             ("entry-test-unconfirmed", ["keychain"], { try await pressTest($0) }),
+            ("entry-test-typed-unconfirmed", ["keychain"], { try await pressTestWithATypedKey($0) }),
             ("entry-paste-refused", ["keychain", "result"], { try await pasteAnotherKey($0) }),
         ]
+        if losesReply { pictures = [("entry-reply-lost", ["keychain", "result"], { try await loseTheReply($0) })] }
         var images = [[String: Any]]()
         for step in pictures {
             let file = "\(step.name)-\(finish.rawValue)-\(locale).png"

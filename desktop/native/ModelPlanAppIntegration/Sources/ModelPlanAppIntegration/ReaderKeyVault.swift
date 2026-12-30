@@ -163,7 +163,7 @@ protocol ReaderKeyItems: Sendable {
 
     /// A pending item was written under the free name. The engine's record decides which of the two counts: the
     /// pending one when a save was recorded since, else the other, including when that is the spare. While the
-    /// record does not tell, both stay and the pair blocks reads. Returns whether that is so.
+    /// record does not tell, or the Keychain refuses to end the pair, both stay and block reads. Returns whether that is so.
     nonisolated func recover(_ provider: String, record: ReaderKeyRecord) async -> Bool {
         await run { items in
             var undecided = false
@@ -172,12 +172,21 @@ protocol ReaderKeyItems: Sendable {
                 let old = Self.other(account, of: provider)
                 let taken: Bool? = items.exists(old) ? earlier.replaced(by: record) : true
                 switch taken {
-                case .some(true): _ = Self.accept(account, replacing: old, in: items)
-                case .some(false): _ = items.delete(account)
+                case .some(true): if !Self.accept(account, replacing: old, in: items), items.exists(old) { undecided = true }
+                case .some(false): if !Self.gone(items.delete(account)) { undecided = true }
                 case .none: undecided = true
                 }
             }
             return undecided
+        }
+    }
+    /// Whether a pending item stands beside another one, so neither is read. Decides nothing and reads no key.
+    nonisolated func holdsUnconfirmedPair(_ provider: String) async -> Bool {
+        await run { items in
+            [provider, Self.spare(provider)].contains { account in
+                guard case .pending = items.marker(account) else { return false }
+                return items.exists(Self.other(account, of: provider))
+            }
         }
     }
 

@@ -334,8 +334,49 @@ private let fakeKey = "fake-test-key-0001"
         XCTAssertFalse(button(view, "test").isEnabled)
         await view.entry.test()
         XCTAssertEqual(backend.calls.map(\.verb), ["test"], "the second press asked nothing")
-        type(view, fakeKey)
-        XCTAssertTrue(button(view, "test").isEnabled, "a typed key can still be tested")
+    }
+    /// #4292: a typed key is not tested beside an unconfirmed pair, and no press changes what the entry says of the pair:
+    /// neither when the entry knows it, nor when the backend's answer to the Test is the first to name it.
+    func testATypedKeyBesideAnUnconfirmedSaveIsNotTestedAndTheEntryStaysAsItIs() async {
+        for language in [SettingsLanguage.english, .chinese] {
+            for known in [true, false] {
+                for outcome in [ReaderKeyOutcome.ok, .keyRefused, .failed] {
+                    let name = "\(language), known \(known), \(outcome)"
+                    let saved = ReaderKeyStatus(present: true, region: .global, inKeychain: true)
+                    let backend = FakeKeyBackend(stored: known ? saved.unconfirmedSave() : saved)
+                    backend.setTestOutcome(outcome)
+                    let view = ReaderKeyEntryView(entry: .init(provider: .zai, backend: backend), language: language, inline: true)
+                    await view.entry.load()
+                    backend.stored = saved.unconfirmedSave()
+                    type(view, fakeKey)
+                    XCTAssertEqual(button(view, "test").isEnabled, !known, name)
+                    await view.entry.test()
+                    XCTAssertEqual(backend.calls.count, known ? 0 : 1, name)
+                    let labels = descendants(view).compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue)
+                    XCTAssertTrue(labels.contains(ReaderKeyStatus.unconfirmedReason.value(language)), name)
+                    XCTAssertFalse(labels.contains(language == .english ? "A key is saved" : "已保存密钥"), name)
+                    XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.unconfirmedLine.value(language), name)
+                    let field = find(view, "readerkey.zai.field", as: NSSecureTextField.self)
+                    XCTAssertEqual(field?.placeholderString, language == .english ? "Paste your API key" : "粘贴你的密钥", name)
+                    XCTAssertEqual(field?.stringValue, fakeKey, name)
+                    XCTAssertTrue(find(view, "readerkey.zai.result", as: NSTextField.self)?.isHidden ?? true, name)
+                    XCTAssertNil(view.entry.message, name)
+                    XCTAssertFalse(button(view, "test").isEnabled, name)
+                }
+            }
+        }
+    }
+    /// #4292: a reading that finds the pair takes back a result that spoke of a key in use.
+    func testAReadingThatFindsAnUnconfirmedSaveClearsAnEarlierResult() async {
+        let backend = FakeKeyBackend(stored: .init(present: true, region: .global, inKeychain: true))
+        let view = made(.zai, backend)
+        await view.entry.load()
+        await view.entry.test()
+        XCTAssertNotNil(view.entry.message)
+        backend.stored = backend.stored.unconfirmedSave()
+        await view.entry.refreshStatus()
+        XCTAssertNil(view.entry.message)
+        XCTAssertEqual(find(view, "readerkey.zai.keychain", as: NSTextField.self)?.stringValue, ReaderKeyStatus.unconfirmedLine.english)
     }
     /// #4292: a paste while the earlier save is unconfirmed is refused in its own words and never sent anywhere.
     func testAPasteBesideAnUnconfirmedSaveSaysThatItWasNotSaved() async {
