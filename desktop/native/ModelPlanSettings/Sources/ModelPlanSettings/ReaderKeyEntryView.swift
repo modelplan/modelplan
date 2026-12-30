@@ -82,6 +82,11 @@ import AppKit
         addArrangedSubview(actions)
         addArrangedSubview(help)
         addArrangedSubview(result)
+        // The stack aligns the label's alignment rect. Leave room for the frame
+        // beyond its trailing edge, as the hosted row does for its own text fields.
+        result.widthAnchor.constraint(equalTo: widthAnchor, constant: -result.alignmentRectInsets.right).isActive = true
+        result.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        result.setContentCompressionResistancePriority(.required, for: .vertical)
         entry.onChange = { [weak self] in
             guard let self else { return }
             self.refresh()
@@ -91,6 +96,15 @@ import AppKit
         refresh()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+    override func layout() {
+        super.layout()
+        let width = result.bounds.width
+        if width > 0, abs(result.preferredMaxLayoutWidth - width) > 0.5 {
+            result.preferredMaxLayoutWidth = width
+            result.invalidateIntrinsicContentSize()
+        }
+    }
 
     private var fieldWell: SettingsFieldWell?
     private lazy var fieldWidth: NSLayoutConstraint? = self.field.constraints.first(where: { $0.firstAttribute == .width })
@@ -180,6 +194,8 @@ import AppKit
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")
         result.isHidden = result.stringValue.isEmpty
+        // Save can replace the one-line progress label with a wrapped result at the same width.
+        result.invalidateIntrinsicContentSize()
         otherKey.stringValue = entry.status.present && entry.status.otherKeyFound && !isRefused ? ReaderKeyStatus.otherKeyLine.value(language) : ""
         otherKey.isHidden = otherKey.stringValue.isEmpty
         if look != nil {

@@ -360,6 +360,17 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
 });
 
+test("#4219: only a successful plan can start the Mac and its compile verdict", { skip: !HAVE_YAML }, () => {
+  const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc;
+  assert.equal(caller.on.workflow_dispatch.inputs.diagnostic_reason.required, false);
+  const { plan, mac, result } = caller.jobs;
+  assert.equal(plan.steps.find(step => step.id === "plan").env.DIAGNOSTIC_REASON, "${{ inputs.diagnostic_reason }}");
+  assert.equal(mac.needs, "plan");
+  assert.equal(mac.if, "${{ needs.plan.outputs.mac == 'true' }}");
+  assert.equal(plan.permissions.statuses, undefined);
+  assert.match(result.steps[1].env.EXPECT, /"plan": "success"/);
+});
+
 test("#3393: the caller carries the planner's base to the build attempt's successful step", { skip: !HAVE_YAML }, () => {
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
@@ -406,7 +417,7 @@ test("#3032 review 4: a job that waited for its lane builds only an open head th
       GITHUB_OUTPUT: path.join(dir, "outputs"), GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, PR: "7", SHA: sha } }).status === 0;
   };
   assert.equal(builds(), true);
-  assert.equal(builds({ base: { ref: "main", sha: "invalid" } }), false);
+  assert.equal(builds({ base: { ref: "../main", sha } }), false);
   assert.equal(builds({ head: { sha: "b".repeat(40) } }), false, "superseded");
   assert.equal(builds({ state: "closed" }), false);
   assert.equal(builds({ draft: true }), false);
@@ -422,8 +433,10 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   assert.equal(merge["timeout-minutes"], 1);
   assert.ok(steps.indexOf(merge) < steps.findIndex((s) => s.name === "Build"));
   assert.equal(steps.find((s) => s.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
-  assert.equal(merge.env.BASE, "${{ steps.live.outputs.base }}");
-  assert.equal(merge.env.KIND, "${{ steps.live.outputs.kind }}");
+  const resolve = steps.find((s) => s.id === "base");
+  assert.equal(resolve.env.REF, "${{ steps.live.outputs.ref }}");
+  assert.equal(merge.env.BASE, "${{ steps.base.outputs.base }}");
+  assert.equal(merge.env.KIND, "${{ steps.base.outputs.kind }}");
   const dir = mkdtempSync(path.join(tmpdir(), "mac-merge-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
@@ -442,8 +455,11 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   const head = commit("feature", "upper layer");
   git("checkout", "-q", "main");
   const repaired = commit("test", "repaired");
+  git("merge", "-q", "--no-edit", parent);
+  const landed = git("rev-parse", "HEAD");
+  git("checkout", "-qb", "conflict", repaired);
   const conflict = commit("feature", "incompatible");
-  git("update-ref", "refs/remotes/origin/main", conflict);
+  git("update-ref", "refs/remotes/origin/parent", parent);
   const run = (ref, sha, COMPARISON) => {
     git("checkout", "-qf", "--detach", head);
     const env = { PATH: `${dir}:${process.env.PATH}`, PR: "7", SHA: head, GITHUB_REPOSITORY: "o/r",
@@ -454,20 +470,35 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
     writeFileSync(env.GITHUB_OUTPUT, "");
     const shell = (script) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd: dir, env, encoding: "utf8" });
     assert.equal(shell(check.run).status, 0);
+    const resolved = shell(`source "$GITHUB_OUTPUT"\nREF=$ref\n${resolve.run}`);
+    if (resolved.status !== 0) return resolved;
     return shell(`source "$GITHUB_OUTPUT"\nBASE=$base KIND=$kind COMPARISON=${COMPARISON}\n${merge.run}`);
   };
-  const result = run("main", repaired, `main:${planned}`);
+  // #4208: GitHub still reports the old tip after main absorbed the lower layer.
+  git("update-ref", "refs/remotes/origin/main", landed);
+  const stale = run("main", planned, `main:${parent}`);
+  assert.equal(stale.status, 0, stale.stdout + stale.stderr);
+  assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${landed}\n${head}`);
+  const changed = run("main", planned, `main:${planned}`);
+  assert.equal(changed.status, 1);
+  assert.match(changed.stdout, new RegExp(`comparison changed from main:${planned} to main:${parent}`));
+  assert.equal(git("rev-parse", "HEAD"), head);
+  git("update-ref", "refs/remotes/origin/main", repaired);
+  const result = run("main", planned, `main:${planned}`);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(git("show", "HEAD:test"), "repaired");
   assert.equal(git("show", "HEAD:feature"), "upper layer");
   assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${repaired}\n${head}`);
   const outputs = readFileSync(path.join(dir, "outputs"), "utf8");
   assert.ok(outputs.includes(`merged=${git("rev-parse", "HEAD")}\n`));
-  assert.ok(outputs.includes(`main=${conflict}\n`));
+  assert.ok(outputs.includes(`main=${repaired}\n`));
   assert.match(readFileSync(path.join(dir, "summary"), "utf8"), new RegExp(`${head} merged into main ${repaired}`));
-  assert.equal(run("parent", parent, `parent:${parent}`).status, 0);
+  assert.equal(run("parent", planned, `parent:${parent}`).status, 0);
+  assert.equal(run("parent", parent, `main:${parent}`).status, 1);
+  assert.equal(run("missing", parent, `parent:${parent}`).status, 1);
   assert.equal(git("rev-parse", "HEAD"), head);
   assert.equal(git("show", "HEAD:test"), "broken");
+  git("update-ref", "refs/remotes/origin/main", conflict);
   const failed = run("main", conflict, `main:${planned}`);
   assert.equal(failed.status, 1);
   assert.equal(failed.stdout.trim(), "::error::Merge the base into your branch to resolve the conflict.");
@@ -616,7 +647,7 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
   const bin = (name, body) => writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   bin("bash", `echo "BASE=$BASE HEAD=$HEAD SCRATCH=$SCRATCH TOKEN=$GH_TOKEN"`);
-  assert.equal(step.env.BASE, "${{ steps.live.outputs.base }}");
+  assert.equal(step.env.BASE, "${{ steps.base.outputs.base }}");
   assert.equal(step.env.HEAD, "${{ steps.merge.outputs.merged }}");
   assert.equal(step.env.ROCKET_FROZEN_BASE_REF, "${{ steps.merge.outputs.main }}");
   const base = (git) => {

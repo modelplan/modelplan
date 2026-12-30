@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { client } from "../merge-gates/github.mjs";
+import { NONGUI_NOTICE } from "../ci-pool/select.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
 import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
@@ -73,6 +74,32 @@ export function headlessLoss(job) {
     job.status === "completed" && runnerOk(job, "owner-nongui") &&
     ["failure", "cancelled"].includes(job.conclusion) && Array.isArray(job.steps) &&
     !job.steps.some((step) => step.conclusion === "failure");
+}
+
+// #4211: report the physical job, including an earlier owner attempt when a hosted retry passed.
+// GitHub timestamps on skipped and unassigned jobs do not measure runner time.
+async function headlessEvidence(gh, run, jobs) {
+  const job = jobs.find((j) => j.name === POLICY.legs.find((leg) => leg.key === "native-headless").job);
+  if (!job) return null;
+  const pick = jobs.find((j) => j.name === "nongui-pool / pick");
+  const assigned = !!job.runner_name && job.conclusion !== "skipped";
+  const pool = !assigned ? "unassigned" : runnerOk(job, "owner-nongui") ? "owner" :
+    runnerOk(job, "pooled-headless") ? "hosted" : "unknown";
+  let reason = "selection unavailable";
+  if (run.run_attempt > 1 && pool === "hosted") reason = "train retry uses hosted macOS";
+  else if (pick?.id) {
+    try {
+      const notes = await gh.get("/check-runs/" + pick.id + "/annotations");
+      const message = notes?.find((note) => note.message?.startsWith(NONGUI_NOTICE))?.message;
+      if (message) reason = message.slice(NONGUI_NOTICE.length).replace(/[\r\n|<>]/g, " ").slice(0, 300);
+    } catch { /* Reporting must never change the train verdict. */ }
+  }
+  const seconds = (from, to) => {
+    const elapsed = Date.parse(to) - Date.parse(from);
+    return assigned && elapsed >= 0 ? elapsed / 1000 + "s" : "unknown";
+  };
+  const lost = !assigned || job.status !== "completed" ? "unknown" : headlessLoss(job) ? "yes" : "no";
+  return `train ${run.id}/${run.run_attempt} native-headless pool=${pool} reason=${reason} wait=${seconds(job.created_at, job.started_at)} runtime=${seconds(job.started_at, job.completed_at)} lost=${lost}`;
 }
 
 // #4149: no owner Mac took the leg, and the sweep (start-publisher.mjs) or a person released it: it measured nothing.
@@ -605,10 +632,21 @@ export async function publish({ gh, app = null, git, dryRun = false, say = () =>
     if (green) await app.patch("/git/refs/heads/" + policy.greenRef, { sha: next, force: false });
     else await app.post("/git/refs", { ref: "refs/heads/" + policy.greenRef, sha: next });
   }
-  summary?.(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged" + (held ? ": " + held : "") + ")") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
+  if (!summary) return { green, next, held, records };
+  const evidence = [];
+  for (const { train } of records) {
+    if (train.state === "void" || train.state === "pending") continue;
+    for (let attempt = 1; attempt <= train.attempt; attempt++) {
+      const jobs = cache.get(train.run + "#" + attempt);
+      const line = await headlessEvidence(gh, { id: train.run, run_attempt: attempt }, jobs ?? []);
+      if (line) evidence.push(line);
+    }
+  }
+  summary(["## main train (" + policy.context + ")", "", "green: " + (green ?? "unset") + (next ? " -> **" + next + "**" : " (unchanged" + (held ? ": " + held : "") + ")") + (dryRun ? " (dry run)" : ""), "policy " + POLICY_HASH, "",
     "| commit | tree | run/attempt | state | detail |", "|---|---|---|---|---|",
     ...records.map((e) => "| " + e.sha.slice(0, 12) + " | " + String(e.tree).slice(0, 12) + " | " + e.train.run + "/" + e.train.attempt + " | " + e.state + " | " + describe(e).replaceAll("|", "\\|") + " |"),
     ...records.filter((e) => trainNotes(e.train)).map((e) => "\n" + e.sha.slice(0, 12) + ":" + trainNotes(e.train)),
+    "", ...evidence.map((line) => "- " + line),
     "", "<details><summary>evidence</summary>", "", FENCE + "json", JSON.stringify(records, null, 1), FENCE, "</details>"].join("\n"));
   return { green, next, held, records };
 }

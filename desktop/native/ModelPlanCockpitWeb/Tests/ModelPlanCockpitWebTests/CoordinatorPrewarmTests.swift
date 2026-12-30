@@ -334,7 +334,7 @@ final class CoordinatorPrewarmTests: XCTestCase {
     first.freezesOnClose = true
     coordinator.open()
     coordinator.requestClose()
-    coordinator.memoryPressureChanged(pressured: false)
+    coordinator.memoryPressureChanged(.normal)
     XCTAssertNil(coordinator.prewarmTask)
     XCTAssertFalse(first.discarded)
     XCTAssertFalse(coordinator.presented)
@@ -729,6 +729,7 @@ final class CoordinatorPrewarmTests: XCTestCase {
     let client = CountingClient(); coordinator.bind(client: client)
     coordinator.onClosed = { closed += 1 }
     coordinator.replacementPrewarmDelay = .zero
+    let now = ContinuousClock.now; coordinator.pressureNow = { now }
     coordinator.prewarmEnabled = true
     let session = delivery()
     await coordinator.consume(.context(session))
@@ -739,11 +740,11 @@ final class CoordinatorPrewarmTests: XCTestCase {
     let warm = try XCTUnwrap(pages.first)
     coordinator.requestClose()
     XCTAssertFalse(warm.discarded, "a close request is for a shown page only")
-    coordinator.memoryPressureChanged(pressured: true)
+    coordinator.memoryPressureChanged(.critical)
     XCTAssertTrue(warm.discarded)
     XCTAssertEqual(closed, 0)
-    XCTAssertNil(coordinator.prewarmTask)
-    coordinator.memoryPressureChanged(pressured: false)
+    XCTAssertEqual(coordinator.prewarmWait, .seconds(60), "without a report of normal the page waits for a quiet minute")
+    coordinator.memoryPressureChanged(.normal)
     await coordinator.prewarmTask?.value
     XCTAssertEqual(pages.count, 2)
     let replacement = try XCTUnwrap(pages.last)
@@ -782,6 +783,8 @@ final class CoordinatorPrewarmTests: XCTestCase {
     XCTAssertNil(coordinator.prewarmTask)
     let second = delivery()
     await coordinator.consume(.context(second))
+    XCTAssertNil(coordinator.prewarmTask, "a session that arrives before the app recovered builds nothing")
+    coordinator.recover()
     await coordinator.prewarmTask?.value
     XCTAssertEqual(pages.count, 2)
     let replacement = try XCTUnwrap(pages.last)
@@ -805,24 +808,25 @@ final class CoordinatorPrewarmTests: XCTestCase {
     var pages: [WarmProbe] = []
     let coordinator = EngineCockpitCoordinator { let page = WarmProbe($0); pages.append(page); return page }
     let client = CountingClient(); coordinator.bind(client: client)
+    let now = ContinuousClock.now; coordinator.pressureNow = { now }
     coordinator.prewarmEnabled = true
     await coordinator.consume(.context(delivery()))
     await coordinator.prewarmTask?.value
-    coordinator.memoryPressureChanged(pressured: true)
-    coordinator.memoryPressureChanged(pressured: false)
+    coordinator.memoryPressureChanged(.critical)
+    coordinator.memoryPressureChanged(.normal)
     let waiting = try XCTUnwrap(coordinator.prewarmTask)
-    coordinator.memoryPressureChanged(pressured: false)
+    coordinator.memoryPressureChanged(.normal)
     XCTAssertEqual(coordinator.prewarmTask, waiting)
-    coordinator.memoryPressureChanged(pressured: true)
+    coordinator.memoryPressureChanged(.critical)
     XCTAssertTrue(waiting.isCancelled)
-    XCTAssertNil(coordinator.prewarmTask)
+    XCTAssertEqual(coordinator.prewarmWait, .seconds(60))
 
     coordinator.replacementPrewarmDelay = .zero
-    coordinator.memoryPressureChanged(pressured: false)
+    coordinator.memoryPressureChanged(.normal)
     let next = try XCTUnwrap(coordinator.prewarmTask)
     await waiting.value
     await next.value
-    coordinator.memoryPressureChanged(pressured: false)
+    coordinator.memoryPressureChanged(.normal)
     XCTAssertNil(coordinator.prewarmTask)
     XCTAssertEqual(pages.count, 2)
     XCTAssertEqual(pages.filter { !$0.discarded }.count, 1)
@@ -836,8 +840,8 @@ final class CoordinatorPrewarmTests: XCTestCase {
     coordinator.prewarmEnabled = true
     await coordinator.consume(.context(delivery()))
     await coordinator.prewarmTask?.value
-    coordinator.memoryPressureChanged(pressured: true)
-    coordinator.memoryPressureChanged(pressured: false)
+    coordinator.memoryPressureChanged(.critical)
+    coordinator.memoryPressureChanged(.normal)
     let waiting = try XCTUnwrap(coordinator.prewarmTask)
     coordinator.open()
     XCTAssertTrue(waiting.isCancelled)
@@ -848,6 +852,148 @@ final class CoordinatorPrewarmTests: XCTestCase {
     await waiting.value
     XCTAssertEqual(pages.count, 2)
     await coordinator.shutdown(); await client.complete()
+  }
+
+  /// A coordinator whose hidden page is built, with a clock for the pressure events that only the test moves.
+  @MainActor private final class PressureRig {
+    var pages: [WarmProbe] = [], now = ContinuousClock.now
+    let client = CountingClient()
+    let session: EngineDeliveryContext
+    private(set) var coordinator: EngineCockpitCoordinator!
+    var live: Int { pages.filter { !$0.discarded }.count }
+    init(_ session: EngineDeliveryContext) async {
+      self.session = session
+      coordinator = EngineCockpitCoordinator { [unowned self] in
+        let page = WarmProbe($0); self.pages.append(page); return page
+      }
+      coordinator.bind(client: client)
+      coordinator.pressureNow = { [unowned self] in self.now }
+      coordinator.prewarmEnabled = true
+      await coordinator.consume(.context(session))
+      await coordinator.prewarmTask?.value
+    }
+    /// The lock: the app closes the Deck, then the engine stops.
+    func lock() async {
+      coordinator.close()
+      await coordinator.consume(.clearPrivateViews(.init(revision: 3, reason: .stopped, previous: session, nextFloor: nil)))
+    }
+    func finish() async { await coordinator.shutdown(); await client.complete() }
+  }
+
+  /// #4131: the system never reports normal again. The unlock brings the page back all the same, once.
+  @MainActor func testPressureWithoutNormalThenUnlockBuildsOnePage() async throws {
+    let rig = await PressureRig(delivery()), coordinator = rig.coordinator!
+    coordinator.memoryPressureChanged(.critical)
+    XCTAssertEqual(rig.live, 0)
+    await rig.lock()
+    XCTAssertNil(coordinator.prewarmTask)
+    rig.now += .seconds(20)
+    await coordinator.consume(.context(delivery()))
+    XCTAssertNil(coordinator.prewarmTask, "nothing is built before the app has recovered")
+    coordinator.recover()
+    XCTAssertEqual(coordinator.prewarmWait, .seconds(40), "the quiet minute ends later than the 5 s after the unlock")
+
+    await rig.lock()
+    rig.now += .seconds(38)
+    await coordinator.consume(.context(delivery()))
+    coordinator.recover()
+    XCTAssertEqual(coordinator.prewarmWait, .seconds(5), "the 5 s after the unlock end later than the quiet minute")
+
+    await rig.lock()
+    coordinator.replacementPrewarmDelay = .zero
+    rig.now += .seconds(10)
+    await coordinator.consume(.context(delivery()))
+    coordinator.recover()
+    await coordinator.prewarmTask?.value
+    XCTAssertEqual(rig.pages.count, 2)
+    XCTAssertTrue(try XCTUnwrap(rig.pages.last).prewarmed)
+    coordinator.recover()
+    XCTAssertNil(coordinator.prewarmTask)
+    XCTAssertEqual(rig.live, 1)
+    await rig.finish()
+  }
+
+  /// #4131: one attempt when the quiet minute has passed, although the level never changed back.
+  @MainActor func testPressureWithoutNormalBuildsOnePageAfterTheQuietPeriod() async throws {
+    let rig = await PressureRig(delivery()), coordinator = rig.coordinator!
+    coordinator.replacementPrewarmDelay = .zero
+    coordinator.pressureQuietDelay = .milliseconds(20)
+    coordinator.memoryPressureChanged(.warning)
+    XCTAssertEqual(rig.live, 0)
+    XCTAssertEqual(coordinator.prewarmWait, .milliseconds(20))
+    await coordinator.prewarmTask?.value
+    XCTAssertEqual(rig.pages.count, 2)
+    XCTAssertEqual(rig.live, 1)
+    XCTAssertNil(coordinator.prewarmTask, "one attempt for the quiet period")
+    await rig.finish()
+  }
+
+  /// #4131: a recovery that finds the same delivery schedules the rebuild that the close cancelled, and only one.
+  @MainActor func testRecoveryWithTheSameDeliveryBuildsOnePage() async throws {
+    let rig = await PressureRig(delivery()), coordinator = rig.coordinator!
+    coordinator.memoryPressureChanged(.critical)
+    coordinator.memoryPressureChanged(.normal)
+    let waiting = try XCTUnwrap(coordinator.prewarmTask)
+    coordinator.close() // no page is there, only the pending rebuild
+    XCTAssertTrue(waiting.isCancelled)
+    coordinator.memoryPressureChanged(.normal)
+    await coordinator.consume(.context(rig.session))
+    XCTAssertNil(coordinator.prewarmTask, "closed by the system: neither pressure nor a context builds")
+    coordinator.recover()
+    let next = try XCTUnwrap(coordinator.prewarmTask)
+    XCTAssertEqual(coordinator.prewarmWait, .seconds(5))
+    coordinator.recover()
+    XCTAssertEqual(coordinator.prewarmTask, next, "a second recovery keeps the pending rebuild")
+
+    coordinator.close()
+    coordinator.replacementPrewarmDelay = .zero
+    coordinator.recover()
+    await coordinator.prewarmTask?.value
+    XCTAssertEqual(rig.pages.count, 2)
+    XCTAssertEqual(rig.live, 1)
+    await rig.finish()
+  }
+
+  /// #4131: continued critical pressure moves the one attempt; it never builds in between.
+  @MainActor func testRepeatedCriticalPressureMovesTheOneAttempt() async throws {
+    let rig = await PressureRig(delivery()), coordinator = rig.coordinator!
+    var tasks: [Task<Void, Never>] = []
+    for _ in 0..<4 {
+      coordinator.memoryPressureChanged(.critical)
+      XCTAssertEqual(coordinator.prewarmWait, .seconds(60), "each event starts the quiet minute again")
+      tasks.append(try XCTUnwrap(coordinator.prewarmTask))
+      rig.now += .seconds(59)
+    }
+    XCTAssertEqual(tasks.map(\.isCancelled), [true, true, true, false])
+    XCTAssertEqual(rig.pages.count, 1)
+    coordinator.replacementPrewarmDelay = .zero
+    coordinator.pressureQuietDelay = .zero
+    coordinator.memoryPressureChanged(.critical)
+    await coordinator.prewarmTask?.value
+    for task in tasks { await task.value }
+    XCTAssertEqual(rig.pages.count, 2)
+    XCTAssertEqual(rig.live, 1)
+    await rig.finish()
+  }
+
+  /// #4131: a click does not wait for the quiet minute, and the cancelled rebuild adds no second page.
+  @MainActor func testOpenDuringThePressureWaitBuildsAtOnceAndNothingAfterwards() async throws {
+    let rig = await PressureRig(delivery()), coordinator = rig.coordinator!
+    coordinator.pressureQuietDelay = .milliseconds(20)
+    coordinator.replacementPrewarmDelay = .zero
+    coordinator.memoryPressureChanged(.critical)
+    let waiting = try XCTUnwrap(coordinator.prewarmTask)
+    coordinator.open()
+    XCTAssertTrue(waiting.isCancelled)
+    XCTAssertEqual(rig.pages.count, 2)
+    XCTAssertEqual(rig.pages.last?.opened, 1)
+    await waiting.value
+    coordinator.recover()
+    coordinator.memoryPressureChanged(.normal)
+    XCTAssertNil(coordinator.prewarmTask)
+    XCTAssertEqual(rig.pages.count, 2)
+    XCTAssertFalse(try XCTUnwrap(rig.pages.last).discarded, "pressure never takes a shown page")
+    await rig.finish()
   }
 
   @MainActor func testThreeHiddenFailuresStopPrewarmingUntilAnOpen() async throws {
@@ -864,7 +1010,7 @@ final class CoordinatorPrewarmTests: XCTestCase {
       await settle { await client.requests == attempt }
       page.failWhileHidden()
       await client.complete()
-      coordinator.memoryPressureChanged(pressured: false)
+      coordinator.memoryPressureChanged(.normal)
     }
     XCTAssertNil(coordinator.prewarmTask)
     XCTAssertEqual(pages.count, 3)
@@ -1028,6 +1174,31 @@ final class CoordinatorPrewarmTests: XCTestCase {
       XCTAssertFalse(line.contains(session.sessionID), line)
     }
     await coordinator.shutdown(); await client.complete()
+  }
+  /// #4131: each pressure event leaves its level, and a cold open says why no hidden page was there, before it resets it.
+  @MainActor func testTimingLogNamesThePressureLevelAndTheCauseOfAColdOpen() async throws {
+    var lines: [String] = []
+    let saved = CockpitTimingLog.verificationLine
+    CockpitTimingLog.verificationLine = { lines.append($0) }
+    defer { CockpitTimingLog.verificationLine = saved }
+    let rig = await PressureRig(delivery()), coordinator = rig.coordinator!
+    try XCTUnwrap(rig.pages.last).failWhileHidden()
+    coordinator.memoryPressureChanged(.warning)
+    coordinator.memoryPressureChanged(.critical)
+    rig.now += .seconds(7)
+    coordinator.open()
+    coordinator.close()
+    coordinator.memoryPressureChanged(.normal)
+    coordinator.open()
+    XCTAssertEqual(lines.filter { $0.hasPrefix("prewarm pressure") },
+      ["prewarm pressure level=warning", "prewarm pressure level=critical", "prewarm pressure level=normal"])
+    XCTAssertEqual(lines.filter { $0.hasPrefix("open cold-cause") }, [
+      "open cold-cause level=critical eventAgeMs=7000 pending=true failures=1 refused=none cancelledBy=pressure",
+      "open cold-cause level=normal eventAgeMs=0 pending=false failures=0 refused=closed cancelledBy=none",
+    ])
+    let cause = try XCTUnwrap(lines.firstIndex { $0.hasPrefix("open cold-cause") })
+    XCTAssertLessThan(cause, try XCTUnwrap(lines.firstIndex { $0.hasPrefix("open page=cold") }))
+    await rig.finish()
   }
   #endif
 }
