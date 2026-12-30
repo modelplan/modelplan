@@ -26,9 +26,7 @@ const { findRouteContracts, replayPassed, routeContracts } = await import("./mer
 const { portTouch, referenceGroups } = await import("./merge-gates/rules.mjs");
 const { parseVisualChange, visualPathsChanged } = await import("./merge-gates/visual.mjs");
 const { missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR } = await import("./design-captures-plan.mjs");
-const { comparisonBase } = await import("./mac-compile/pr.mjs");
 const { client } = await import("./merge-gates/github.mjs");
-const { completeList } = await import("./merge-gates/native-stacks.mjs");
 const { isAncestor } = await import("./merge-gates/git.mjs");
 const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
 
@@ -570,19 +568,21 @@ async function runNodeBatch(files, options) {
   return { status: failures.length ? 1 : 0, timedOut, stdout: failures.join("\n"), stderr: "" };
 }
 
-// The live PR may still point to the previous push. Validate its stack with
-// the Mac planner, then require the local head to contain the same comparison.
+// The PR identifies the base branch. Only the local head includes unpushed repairs.
 async function partitionBase(snap, branch, main, head) {
   if (!branch) throw new Error("no current branch");
   const repo = process.env.GITHUB_REPOSITORY || "modelplan/modelplan";
   const gh = client({ repo, token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN });
-  const pulls = await completeList(gh, `/pulls?state=open&head=${encodeURIComponent(repo.split("/")[0] + ":" + branch)}`);
+  const path = `/pulls?state=open&head=${encodeURIComponent(repo.split("/")[0] + ":" + branch)}`;
+  const { items: pulls, complete } = await gh.pages(path, undefined, 2);
   const [pr] = pulls;
-  if (pulls.length > 1 || (pr && pr.head.ref !== branch)) throw new Error("ambiguous pull request");
-  if (!pr) return main;
-  const base = await comparisonBase(pr, { gh, repo, number: pr.number, sha: pr.head.sha });
-  if (!isAncestor(snap, base, head)) throw new Error("the local head does not contain the comparison base");
-  return pr.base.ref === "main" ? main : base;
+  if (!complete || pulls.length > 1 || (pr && pr.head.ref !== branch)) throw new Error("ambiguous pull request");
+  if (!pr || pr.base.ref === "main") return main;
+  const ref = pr.base.ref;
+  git(["fetch", "--no-tags", "origin", `refs/heads/${ref}`], snap);
+  const base = git(["rev-parse", "FETCH_HEAD^{commit}"], snap);
+  if (!isAncestor(snap, base, head)) throw new Error(`the local head does not contain the current parent '${ref}'; update the stack`);
+  return base;
 }
 
 // Only the partition sees the PR merge. Keep the head and its comparison base for

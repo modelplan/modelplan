@@ -609,7 +609,7 @@ function routeRepo(t) {
   t.after(() => { for (const d of [dir, bin]) rmSync(d, { recursive: true, force: true }); });
   const source = fileURLToPath(new URL("../../", import.meta.url));
   const copy = (path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); cpSync(join(source, path), join(dir, path), { recursive: true }); };
-  for (const path of ["scripts/preflight.mjs", "scripts/mac-compile/pr.mjs", "scripts/mac-compile/plan.mjs", "scripts/desktop-surface-copy.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-captures.d", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
+  for (const path of ["scripts/preflight.mjs", "scripts/desktop-surface-copy.mjs", "scripts/approved-target.mjs", "scripts/design-captures-plan.mjs", "desktop/native/tools/ci/design-captures.d", "scripts/merge-gates", "scripts/ci-ok", "cli/internal/quota/routes.registry.json", "cli/go.mod",
     ...new Set(routeContracts.flatMap(({ inputs }) => inputs))]) copy(path);
   for (const stub of ["scripts/check-source-policy.mjs", "scripts/changelog.mjs", "scripts/third-party-notices.py"]) writeFileSync(join(dir, stub), "");
   writeFileSync(join(bin, "go"), `#!/usr/bin/env node
@@ -959,22 +959,19 @@ test("#4216: a stack child checks merged sources under fresh main policy, with t
   assert.equal(git("diff", "--name-only", "parent", "child").trim(), tools + "/gui-left-out.json");
   const repo = { full_name: "modelplan/modelplan" };
   const pull = (number, ref, baseRef) => ({
-    number, state: "open", draft: true, merged_at: null, stack: { number: 1 },
+    number, state: "open",
     head: { ref, repo, sha: git("rev-parse", ref).trim() },
-    base: { ref: baseRef, repo, sha: git("rev-parse", baseRef).trim() },
+    base: { ref: baseRef },
   });
   const child = pull(2, "child", "parent");
-  const members = [pull(1, "parent", "main"), child];
-  const stack = { id: 1, number: 1, open: true, base: { ref: "main" }, pull_requests: members };
-  // Keep the real planner and membership checks, replacing only GitHub's responses.
   write(".git/github.mjs", `
     globalThis.fetch = async (url) => {
       if (process.env.OFFLINE) throw new Error("offline");
       const { pathname, searchParams } = new URL(url);
-      const items = pathname.endsWith("/stacks") ? [${JSON.stringify(stack)}]
-        : !searchParams.has("head") ? ${JSON.stringify(members)}
-        : [JSON.parse(process.env.PULL)].filter(pr => searchParams.get("head") === "modelplan:" + pr.head.ref);
-      return Response.json(items);
+      const pr = JSON.parse(process.env.PULL);
+      if (!pathname.endsWith("/pulls") || searchParams.get("state") !== "open" ||
+          searchParams.get("head") !== "modelplan:" + pr.head.ref) throw new Error("unexpected GitHub request");
+      return Response.json([pr]);
     };
   `);
   const check = (pr, extra = {}) => preflight({
@@ -1014,8 +1011,28 @@ test("#4216: a stack child checks merged sources under fresh main policy, with t
   assert.ok(existsSync(join(dir, swift)));
   assert.equal(git("status", "--porcelain"), "");
 
+  // The PR still reports the previous push throughout the local repair.
+  git("switch", "-q", "parent");
+  git("merge", "--no-edit", "main");
+  git("switch", "-q", "child");
+  const behind = check(child);
+  assert.equal(behind.status, 1, behind.stdout + behind.stderr);
+  assert.match(behind.stdout, /local head does not contain the current parent 'parent'; update the stack/);
+  git("merge", "--no-edit", "parent");
+  const local = git("rev-parse", "HEAD").trim();
+  assert.notEqual(local, child.head.sha);
+  const repaired = check(child);
+  assert.equal(repaired.status, 0, repaired.stdout + repaired.stderr);
+  assert.match(repaired.stdout, /PASS  native test partition/);
+  const repairedStamp = join(dir, ".git/preflight", local + ".ok");
+  assert.ok(existsSync(repairedStamp));
+  const missing = check({ ...child, base: { ref: "missing-parent" } });
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr);
+  assert.match(missing.stdout, /Check the connection and stack, then rerun preflight/);
+  assert.ok(!existsSync(repairedStamp));
+
   git("switch", "-qc", "proposal", "main");
-  write(swift, git("show", "child:" + swift));
+  write(swift, git("show", child.head.sha + ":" + swift));
   write(frozen, JSON.stringify({ browserSpecs: [], nativeGuiClasses: [name], nativeGuiReasons: { [name]: "proposed exclusion" } }));
   commit("propose a new exclusion");
   const proposal = check(pull(3, "proposal", "main"));
