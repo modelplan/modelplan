@@ -2198,10 +2198,36 @@ product.test("#4229: all walkthrough legs require the one verified package of th
   assert.equal(uploads.length, 2);
   const evidence = uploads[1];
   assert.equal(evidence.if, "always()");
-  assert.equal(evidence.with.name, "${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}");
-  assert.equal(evidence.with.overwrite, "${{ github.run_attempt > 1 }}");
+  assert.equal(evidence.with["retention-days"], 7);
+  assert.ok(!("overwrite" in evidence.with));
   assert.deepEqual(evidence.with.path.trim().split("\n"), ["*.png", "*.json", "*.jsonl", "*.log", "SUMMARY.md", "crash-reports/*.redacted.json"]
     .map(file => "${{ runner.temp }}/walkthrough/" + file));
+
+  // Model two uploads within the retention window, with a fresh evidence directory on retry.
+  const base = "${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}";
+  const suffix = "github.run_attempt > 1 && format('-attempt-{0}', github.run_attempt) || ''";
+  assert.equal(evidence.with.name, base + "${{ " + suffix + " }}");
+  const attemptSuffix = new Function("github", "format", "return " + suffix);
+  const resolved = "a".repeat(40);
+  const patterns = evidence.with.path.trim().split("\n").map(p => p.replace("${{ runner.temp }}/walkthrough/", ""));
+  for (const { prefix } of walk.strategy.matrix.include) {
+    const artifacts = new Map();
+    const publish = (run_attempt, files) => {
+      const name = evidence.with.name.replace("${{ matrix.prefix }}", prefix)
+        .replace("${{ needs.resolve.outputs.sha }}", resolved)
+        .replace("${{ " + suffix + " }}", attemptSuffix({ run_attempt }, (fmt, n) => fmt.replace("{0}", n)));
+      assert.ok(!artifacts.has(name), name);
+      artifacts.set(name, Object.fromEntries(Object.entries(files).filter(([file]) => patterns.some(p => path.matchesGlob(file, p)))));
+    };
+    const failure = { "manifest.json": "failure", "launch.png": "before crash", "restart.png": "after crash",
+      "crash-reports/ModelPlan.redacted.json": "original report" };
+    const success = { "manifest.json": "success", "launch.png": "retry" };
+    publish("1", failure);
+    publish("2", success);
+    const first = prefix + "-" + resolved;
+    assert.deepEqual(artifacts.get(first), failure);
+    assert.deepEqual(artifacts.get(first + "-attempt-2"), success);
+  }
 });
 
 product.test("#4229: only a missing or expired artifact on retry triggers a local rebuild", { skip: !HAVE_YAML }, (t) => {

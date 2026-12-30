@@ -285,7 +285,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}
+          name: ${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}${{ github.run_attempt > 1 && format('-attempt-{0}', github.run_attempt) || '' }}
           # Even on a failed walk, publish only the harness's evidence files.
           path: |
             ${{ runner.temp }}/walkthrough/*.png
@@ -294,7 +294,6 @@ jobs:
             ${{ runner.temp }}/walkthrough/*.log
             ${{ runner.temp }}/walkthrough/SUMMARY.md
             ${{ runner.temp }}/walkthrough/crash-reports/*.redacted.json
-          overwrite: ${{ github.run_attempt > 1 }}
           if-no-files-found: warn
           retention-days: 7
   notch-geometry:
