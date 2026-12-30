@@ -1060,8 +1060,10 @@ with `pr=`) ask GitHub for a Mac as soon as they are ready, and GitHub's limit f
 `priority:P0` does not change when a Mac job starts. The one running and one waiting `mac pr` run per pull request
 (above) stays.
 
-This relies on a GitHub plan with many concurrent hosted Macs. **Before a plan downgrade, revert the commit that added
-this section**: it brings back the four pull request Mac lanes of #3032.
+This relies on a GitHub plan with many concurrent hosted Macs. **Before a plan downgrade, revert the whole pull
+request that added this section** (its merge commit). That brings back the four pull request Mac lanes of #3032 and their
+section here, with the limits for going back to three. Check that a run takes each of the four groups, let the extra
+jobs finish, then downgrade.
 
 ## Mac compile pools
 
