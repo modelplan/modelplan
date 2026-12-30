@@ -4,6 +4,7 @@
 // (test.fail) naming the pull request that changes the code. No pictures. Fixed clock, synthetic subscriptions only.
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, openSubscriptions, panelTool, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
@@ -1048,7 +1049,10 @@ for (const locale of LOCALES) test(`rule: every key on the screen leads somewher
       await expect.poll(async () => (await d.sent()).length > posted || await d.glass() !== before,
         { message: `${act} does something (scene ${which}, key ${index})` }).toBe(true);
       for (const action of await d.sent()) expect(HOST_ACTIONS).toContain(action);
-      if (await page.locator(TITLE).count()) await expect(page.locator(TITLE)).toHaveText(pages);
+      const title = page.locator(TITLE);
+      // #4237: a chosen moment's title gives up "Quota" for room, never the name or the time; its hover title has all three.
+      if (await title.count()) await (await title.getAttribute('data-forms') ?
+        expect(title).toHaveAttribute('title', pages) : expect(title).toHaveText(pages));
     }
   }
 });
@@ -1070,18 +1074,65 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
   await expect(page.locator(NAMES)).toHaveCount(total - names.length);
   expect(new Set([...names, ...await d.texts(NAMES)]).size).toBe(total);
 
-  // Three subscriptions, two with local usage: the third says it has none, and the share is of the two.
-  await d.open(scene([sub('codex'), sub('claude'), sub('kimi')], { history: true }));
-  const usage = await d.texts(`${ROWS} [data-role=quota-home-usage]`);
-  const tokens = usage.map(text => text.match(/^([\d.]+) ?M tokens/)?.[1]).filter(Boolean).map(Number);
-  expect(tokens).toHaveLength(2);
-  expect(usage[2]).toContain('No record');
-  await d.openRow();
-  // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
-  // #3192: the sentence names no count; the number is still the share of the two with a reading.
-  const [, share] = (await d.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ').match(/(\d+)% of all subscriptions/);
-  expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
+  // Three subscriptions, two with measured usage and one with no record.
+  for (const locale of LOCALES) {
+    const localized = deck(page, locale);
+    await localized.open(scene([sub('codex'), sub('claude'), sub('kimi')], { history: true }));
+    const usage = await localized.texts(`${ROWS} [data-role=quota-home-usage]`);
+    const amount = locale === 'en' ? /^([\d.]+) ?M tokens/ : /^([\d.]+) ?M/;
+    const tokens = usage.map(text => text.match(amount)?.[1]).filter(Boolean).map(Number);
+    expect(tokens).toHaveLength(2);
+    expect(usage[2]).toContain(locale === 'en' ? 'No record' : '没有记录');
+    await localized.openRow();
+    // #2501: the page has a Today row and a 7 days row; the amounts compared above are the seven days'.
+    const detail = (await localized.texts('[data-role=quota-home-single-usage][data-range="7d"]')).join(' ');
+    const wording = locale === 'en' ? /(\d+)% of measured usage/ : /占已统计用量的 (\d+)%/;
+    expect(detail).toMatch(wording);
+    const [, share] = detail.match(wording);
+    expect(Math.abs(Number(share) - 100 * tokens[0] / (tokens[0] + tokens[1]))).toBeLessThanOrEqual(3);
+  }
 });
+
+// #3775: use the same three scenes and finishes as the native Deck captures.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (const locale of LOCALES) {
+  for (const scenario of ['share-no-record', 'share-local-count', 'share-unassigned'])
+  test(`Deck share fits beside Usage (${scenario}, ${finish}, ${locale})`, async ({ page }) => {
+    const data = teEdgeFixture(scenario);
+    const d = deck(page, locale);
+    await d.open({ data, now: edgeClock, theme, range: '7d', scope: 'all', hiddenMembers: [] });
+    await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+    await d.openRow();
+    await page.evaluate(() => document.fonts.ready);
+    for (const range of ['today', '7d']) {
+      const detail = page.locator(`[data-role=quota-home-single-usage][data-range="${range}"] .te-home-usage-detail`);
+      const model = detail.locator('.te-home-line-one');
+      const line = detail.locator('.te-home-line-two');
+      await expect(detail).toBeInViewport({ ratio: 1 });
+      await expect(model).toContainText(locale === 'en' ? 'Top model' : '主力');
+      await expect(line).toContainText(locale === 'en' ? '50% of measured usage' : '占已统计用量的 50%');
+      await expect(line.locator('button')).toHaveText(locale === 'en' ? 'See Usage' : '看「用量」页');
+      const layout = await line.evaluate(node => {
+        const text = document.createRange();
+        text.selectNodeContents(node.firstChild);
+        const share = text.getBoundingClientRect();
+        const link = node.querySelector('button').getBoundingClientRect();
+        const above = node.previousElementSibling.getBoundingClientRect();
+        const cell = node.getBoundingClientRect();
+        const list = node.closest('[data-role=quota-home-window-scroll]').getBoundingClientRect();
+        return {
+          boxes: { share, link, above, cell, list },
+          visible: above.top >= list.top && cell.bottom <= list.bottom,
+          fits: node.scrollWidth <= node.clientWidth && share.left >= cell.left && link.right <= cell.right,
+          // WebKit rounds inline text and button edges independently to fractions of a pixel.
+          oneLine: text.getClientRects().length === 1 && Math.round(share.right) <= Math.round(link.left) &&
+            share.top < link.bottom && link.top < share.bottom,
+          clear: above.bottom <= Math.min(share.top, link.top),
+        };
+      });
+      expect(layout, range + ' ' + JSON.stringify(layout.boxes)).toMatchObject({ visible: true, fits: true, oneLine: true, clear: true });
+    }
+  });
+}
 
 /* ---------- transitions ---------- */
 

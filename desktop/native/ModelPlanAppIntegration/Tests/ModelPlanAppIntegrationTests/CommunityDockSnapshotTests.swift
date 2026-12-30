@@ -614,8 +614,7 @@ import ModelPlanWire
             XCTAssertEqual(opens, 0, "identity/revision mismatches cannot enter")
             let live = try retainedConsoleButton(in: host.card)
             XCTAssertEqual(live.title, hide ? "完整面板" : "Deck")
-            // MENU-11: the Dock context-menu action is 打开完整面板 / Open Cockpit.
-            XCTAssertTrue(host.menu().items.contains { $0.title == (hide ? "打开完整面板" : "Open Deck") })
+            XCTAssertFalse(host.menu().items.contains { $0.title == "打开完整面板" || $0.title == "Open Deck" })
             _ = (try XCTUnwrap(live.target as? NSObject)).perform(try XCTUnwrap(live.action), with: live)
             XCTAssertEqual(opens, 1, "a current selector still enters once")
             opens = 0

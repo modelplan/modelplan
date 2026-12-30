@@ -279,10 +279,11 @@ struct DockHelpInteraction: Equatable {
         }
     }
     public var showSettings: (() -> Void)?
+    var requestSize: ((SettingsSize) -> Void)?
+    var requestHide: (() -> Void)?
+    var requestHelp: (() -> Void)?
     /// #2976: where the empty widget leads: the consent page while a tool waits, otherwise Settings.
     public var showConsent: (() -> Void)?
-    /// Widget context menu "Reset Position"; the app host supplies it.
-    public var resetPosition: (() -> Void)?
     var openCardSourceURL: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
     /// G3-28: the widget menu's Auto-Collapse item. The app writes the same stored setting
     /// as Settings' auto-collapse switch; without an app the preview applies nothing.
@@ -2733,50 +2734,39 @@ struct DockHelpInteraction: Equatable {
             else { self.menuDidClose(menu) }
         }
         component.retainWithMenu()
-        // G3-28 + owner HIG decision (11-06): [Auto-Collapse ✓, Settings…] — [Quit ModelPlan].
-        // D37 (11-06): no shortcut hints in this contextual menu; ⌘, and ⌘Q stay in the status menu.
-        // No Hide item here: the widget is turned off from the status menu or Settings.
-        // "收起/Collapse" only names the edge-strip state.
-        let english = application == nil || preferences.language == .english
-        let quit: String
-        switch (purpose, english) {
-        case (.production, true): quit = "Quit ModelPlan"
-        case (.production, false): quit = "退出 ModelPlan"
-        case (.selfTest, true): quit = "Quit Preview"
-        case (.selfTest, false): quit = "退出自测版"
-        }
         let available = permitted && !lifecycleSuspended
         var items: [DockMenuPresentationItem] = []
         let closePlugin = ringID.flatMap(pluginCloseItem)
         if let closePlugin { items.append(closePlugin); items.append(.init(title: nil)) }
-        if lifecycleSuspended {
-            items.append(.init(title: statedSuspension.value(preferences.language)))
-            items.append(.init(title: nil))
-        } else if cockpitEntryEnabled {
-            items.append(.init(title: english ? "Open Deck" : "打开完整面板", action: { [weak self] in self?.openConsole() }))
-            items.append(.init(title: nil))
-        }
         let autoCollapse = preferences.autoHide
-        // A floating widget never auto-collapses: the saved tick stays, the item is off and says why.
         let floating = edge.presentation?.placement?.floating != nil
-        items.append(.init(title: EngineRowsText.autoCollapse.value(preferences.language), accessibilityID: "dock.menu.autoCollapse",
-                           checked: autoCollapse,
-                           action: !floating && available && requestAutoCollapse != nil ? { [weak self] in self?.toggleAutoCollapseFromMenu(!autoCollapse) } : nil))
-        if floating {
-            items.append(.init(title: SettingsDockPlacementText.unavailableWhileFloating.value(preferences.language),
-                               accessibilityID: "dock.menu.autoCollapse.reason"))
+        var actions: [SurfaceMenu.Key: () -> Void] = [:]
+        if available {
+            actions[.settings] = { [weak self] in self?.openSettings() }
+            if requestHide != nil { actions[.hideQuotaBar] = { [weak self] in self?.requestHide?() } }
+            if requestHelp != nil { actions[.help] = { [weak self] in self?.requestHelp?() } }
+            if !floating && requestAutoCollapse != nil {
+                actions[.autoCollapse] = { [weak self] in self?.toggleAutoCollapseFromMenu(!autoCollapse) }
+            }
         }
-        items.append(.init(title: EngineRowsText.settings.value(preferences.language), accessibilityID: "dock.menu.settings",
-                           action: available ? { [weak self] in self?.openSettings() } : nil))
-        if resetPosition != nil {
-            items.append(.init(title: EngineRowsText.resetPosition.value(preferences.language), accessibilityID: "dock.menu.resetPosition",
-                               action: available ? { [weak self] in self?.resetPosition?() } : nil))
-        }
-        items.append(.init(title: nil))
-        items.append(.init(title: quit, accessibilityID: "dock.menu.quit",
-                           target: NSApplication.shared, selector: #selector(NSApplication.terminate(_:))))
+        items += SurfaceMenu.widget.items(language: preferences.language, actions: actions,
+                                         checked: [.autoCollapse: autoCollapse], sizeMenu: available ? sizeMenu() : nil)
         component.replace(with: items)
         if closePlugin != nil { ringSpecificMenu = menu }
+        return menu
+    }
+    private func sizeMenu() -> NSMenu {
+        let component = DockSliverMenu(labels: [:], handlers: [:])
+        let menu = component.menu
+        component.retainWithMenu()
+        let choices: [(SettingsSize, SettingsText)] = [
+            (.small, EngineRowsText.sizeSmall), (.medium, EngineRowsText.sizeMedium), (.large, EngineRowsText.sizeLarge)
+        ]
+        component.replace(with: choices.map { size, label in
+            .init(title: label.value(preferences.language), accessibilityID: "dock.menu.size.\(size)",
+                  checked: size == preferences.size,
+                  action: requestSize == nil ? nil : { [weak self] in self?.requestSize?(size) })
+        })
         return menu
     }
     public func menuWillOpen(_ menu: NSMenu) {
@@ -3502,6 +3492,7 @@ struct DockHelpInteraction: Equatable {
         overflowTray.dispose(); overflowPanel?.orderOut(nil); overflowPanel = nil
         collapseGhost.stop(); orderOutDockPanel(); cardShadow?.detach(); cardPanel?.orderOut(nil); panel = nil; cardPanel = nil; detachedShadow = nil; cardShadow = nil
         reportVisibility(false); visibilityChanged = nil
+        requestSize = nil; requestHide = nil; requestHelp = nil
         showConsole = nil; showSettings = nil; showConsent = nil; requestAutoCollapse=nil; catalogueChanged = nil; commitPlacement = nil; commitDisplayPlacement = nil; commitFloatingPlacement = nil; displayChoicesChanged = nil
     }
 }
