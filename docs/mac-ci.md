@@ -1023,10 +1023,10 @@ declared capture.
 For a manual draft start, `plan` first decides whether a Mac is needed and checks for reuse. A new build requires
 `cli` to pass in the latest attempt of the newest `ci.yml` pull request run for this exact head, including for a
 stack child. The rest of CI may still be running. If the evidence is missing, running, failed or unreadable,
-`plan` fails before lane selection and publishes no compile status. Follow the Linux link, fix or retry CI as
+`plan` fails and publishes no compile status. Follow the Linux link, fix or retry CI as
 needed, then re-run the failed jobs after `cli` passes. If every earlier attempt failed in `plan` before the Mac
 started, the retry can reuse a successful automatic build for the same head and comparison, including one started
-by `ready_for_review` after the refusal. The usual body and capture checks apply. Reuse needs no Linux lookup or lane.
+by `ready_for_review` after the refusal. The usual body and capture checks apply. Reuse needs no Linux lookup.
 Automatic starts and ready pull requests keep their usual rules.
 
 **Starting by hand.** For one head, dispatch on the pull request's own branch; a dispatch from `main` is refused:
@@ -1040,8 +1040,8 @@ The plan summary records the reason. The usual Mac tests, required checks and me
 
 **Waiting and cancelling.** One run per pull request waits while one runs; a newer head replaces the waiting one, and a
 running job is never cancelled by a push. A run that will start no job (another label, a draft without `pictures`) has a
-group of its own and replaces nothing. A run that waits for a lane counts as running: when its head was replaced, it
-ends without building once it reaches the front, and the newer run follows it. Cancel a run to free its lane earlier.
+group of its own and replaces nothing. A run that waits for a Mac counts as running: when its head was replaced, it
+ends without building once it gets one, and the newer run follows it. Cancel a run to let the newer one start earlier.
 
 **Back in draft or closed.** `mac-compile-pr-withdraw.yml` cancels the pull request's runs of that head that are older than the
 event and whose `mac / build` job has not started. It does so only for an open draft without the label `pictures`, or a
@@ -1052,52 +1052,16 @@ and the cancel is cancelled too).
 **A failed verdict.** "Re-run failed jobs" builds again and judges the new build. When the build step did not run to an
 end (a lost runner, a failed checkout), no status is posted.
 
-## Pull request Mac lanes (#3032)
+## Pull request Mac jobs at the same time
 
-Three hosted Mac jobs of pull requests share four lanes, so at most four of those run at once. Merge groups,
-the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lanes are
-the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
+No workflow limits how many pull requests may run or wait for a hosted Mac. The `mac` job (`mac-compile-pr.yml`),
+the updater's `compile` (`macos-updater-compile.yml`) and a hand-started `native-headless` (`desktop.yml`, a dispatch
+with `pr=`) ask GitHub for a Mac as soon as they are ready, and GitHub's limit for the account decides when they start.
+`priority:P0` does not change when a Mac job starts. The one running and one waiting `mac pr` run per pull request
+(above) stays.
 
-**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the four lanes with
-`GET /repos/{owner}/{repo}/actions/concurrency_groups/{name}` (5 s each; 404 means empty). Of the lanes with the fewest
-runs and jobs, running or waiting, it takes the one the run number picks (`run number % how many tie`) and gives it
-out as `lane`. When any read fails, `lane` follows the last digit of the pull request number (table below), and `plan`
-does not fail over it. The `mac` job uses `lane` only when it is one of the four names, and `mac-pr-lane-7-9`
-otherwise: that is what happens while `main`'s `plan` script gives none, as on the pull request that adds it. The run's
-summary says which lane it took and why. A run that waits in a lane does not move to one that becomes free later. Two
-runs planned at the same moment can pick the same lane; then one waits.
-
-A hand-started `native-headless` and the updater compile keep the lane of the last digit, and so does `plan` when it
-cannot read the lanes:
-
-| Last digit | Concurrency group |
-|---|---|
-| 0, 1 | `mac-pr-lane-0-3` |
-| 2, 3 | `mac-pr-lane-2-3` |
-| 4, 5, 6 | `mac-pr-lane-4-6` |
-| 7, 8, 9 | `mac-pr-lane-7-9` |
-
-The key `mac-pr-lane-0-3` keeps its old name on purpose, although the table gives it only the numbers ending in 0 or
-1. A head with older workflow files still puts the numbers ending in 0 to 3 in that group, so old and new files share
-that one place and together never hold more places than meant.
-
-The updater compile is in the lanes since #3737: on 2026-12-26 it took a third of a Mac on average outside them, and one
-merge-group Mac job waited 46 minutes. This is a trial, measured on 2026-12-27. Go back to three lanes, with the updater
-compile inside, if any of these happens (remove `mac-pr-lane-2-3` from the `mac` group and from `plan`'s list in `scripts/mac-compile/pr.mjs`, and
-let the numbers ending in 0 to 3 share `mac-pr-lane-0-3` again in the digit rules):
-
-- the median wait of merge-group Mac jobs is over 10 minutes;
-- one merge-group Mac job waits over 30 minutes;
-- a Mac job of the main train waits over 30 minutes.
-
-The jobs are `mac` (`mac-compile-pr.yml`, the job above), `compile` (`macos-updater-compile.yml`, only for pull requests
-that touch the updater's files) and a hand-started run of `native-headless` (`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
-waiting jobs in a group and cancels further ones, and it does not guarantee their order. Every other run of these jobs
-gets its own group. A lane cancels nothing.
-
-A pull request labelled `priority:P0` takes no lane: its `mac` and `compile` jobs start as soon as GitHub has a free Mac. `plan` reads
-the label when it runs, so set it before the push; for a run that already waits, cancel it and re-run all jobs. A
-hand-started `native-headless` keeps its lane.
+This relies on a GitHub plan with many concurrent hosted Macs. **Before a plan downgrade, revert the commit that added
+this section**: it brings back the four pull request Mac lanes of #3032.
 
 ## Mac compile pools
 

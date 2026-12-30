@@ -57,7 +57,7 @@ jobs:
       run:
         shell: bash
     steps:
-      # The lane can hold this job back for a long time: a head that was replaced meanwhile builds nothing, and neither
+      # The wait for a Mac can be long: a head that was replaced meanwhile builds nothing, and neither
       # does a pull request that was closed or went back to draft (a draft builds with the label pictures or by hand).
       - name: Check that this is still the pull request's head
         id: live

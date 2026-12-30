@@ -330,7 +330,7 @@ test("every macOS workflow in this repository draft-guards its jobs and keeps a 
 });
 
 // #3044: the plan job's own `if:` of the pull request Mac job, evaluated as GitHub evaluates it (#3032: the captures are
-// its last steps). The run's concurrency group is evaluated in mac-pr-lanes.test.mjs.
+// its last steps). The run's concurrency group is evaluated in mac-pr-plan.test.mjs.
 function macStarts(doc, { action, label, draft = true, labels = [], head = "modelplan/modelplan", event = "pull_request" }) {
   const contains = (list, item) => (list ?? []).some((entry) => entry.toLowerCase() === item.toLowerCase());
   const expression = doc.jobs.plan.if.slice(3, -2)
@@ -642,9 +642,7 @@ test("desktop.yml pr=<N> dispatch builds refs/pull/<N>/merge in every job it own
     assert.match(body, /- uses: actions\/checkout@v4\n        with:\n(?:          .*\n)*?          ref: \$\{\{ inputs\.pr && needs\.pr-ref\.outputs\.sha \|\| /, `${name} checks out the merge`);
   }
   // trusted-mac.yml is SHA-pinned and takes no ref: its callers stay unchanged and test the dispatched commit.
-  // The lane group of #3032 reads inputs.pr to pick a queue; it hands the job nothing to test.
-  const lane = /^    concurrency:\n      group: .*\n      queue: max\n      cancel-in-progress: false\n/m;
-  for (const name of ["native", "native-hosted", "native-owner-gui", "native-headless"]) assert.doesNotMatch(job(name).replace(lane, ""), /pr-ref|inputs\.pr/, name);
+  for (const name of ["native", "native-hosted", "native-owner-gui", "native-headless"]) assert.doesNotMatch(job(name), /pr-ref|inputs\.pr/, name);
 });
 
 // D169 (owner 2026-11-11): a branch dispatch runs only the GUI classes related to its change; the merge queue and the

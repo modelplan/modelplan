@@ -292,7 +292,7 @@ function overlap({ first = "pull_request", second = dispatch, asked = time("10")
   return reused(gh, REPO, 7, H, "99", captures, second, attempt, base);
 }
 
-test("#4219: a refused draft dispatch retried after ready reuses the build without reading a lane", async t => {
+test("#4219: a refused draft dispatch retried after ready reuses the build", async t => {
   const cwd = mkdtempSync(join(tmpdir(), "mac-proof-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=t@example.invalid",
@@ -322,10 +322,6 @@ test("#4219: a refused draft dispatch retried after ready reuses the build witho
     if (path.startsWith("/actions/workflows/mac-compile-pr.yml/")) return send({ workflow_runs: runs });
     const history = /^\/actions\/runs\/(10|20)\/jobs\?filter=all/.exec(path);
     if (history) return send({ jobs: jobs[history[1]] });
-    if (path.startsWith("/actions/concurrency_groups/")) {
-      reads.push("lane");
-      return send({ total_count: 0 });
-    }
     if (path.startsWith("/actions/workflows/ci.yml/")) {
       reads.push("linux");
       if (cli === "unreadable") return res.writeHead(403).end();
@@ -359,7 +355,6 @@ test("#4219: a refused draft dispatch retried after ready reuses the build witho
   cli = "unreadable";
   const retry = await plan(manual);
   assert.match(retry, /^mac=false$/m);
-  assert.match(retry, /^lane=$/m);
   assert.deepEqual(reads, []);
   manual.status = "completed";
   manual.conclusion = "success";
@@ -369,12 +364,11 @@ test("#4219: a refused draft dispatch retried after ready reuses the build witho
   assert.equal(result.state, R.SUCCESS, result.why);
   jobs[10] = [{ ...jobs[10][0], conclusion: "success" }, build("success", { base, head_sha: sha, run_id: 10 })];
   assert.match(await plan(manual), /^mac=true$/m, "a dispatch that built requests a rebuild");
-  assert.ok(reads.includes("lane"));
   jobs[10] = [];
   pull.draft = true;
   cli = "success";
   assert.match(await plan(manual), /^mac=true$/m, "unclear history requests a new build with green cli");
-  assert.ok(reads.includes("linux") && reads.includes("lane"));
+  assert.ok(reads.includes("linux"));
 });
 
 test("#4219: a refused retry requires a successful automatic proof for the same head and comparison", async () => {

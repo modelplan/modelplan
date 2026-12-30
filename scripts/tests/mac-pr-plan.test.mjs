@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: MIT
-// #3032: the hosted Mac jobs of pull requests share four lanes. The workflows' own group expressions are evaluated
-// here as GitHub evaluates them.
+// #3032: the plan of the pull request Mac job, run as the workflow runs it, and the workflow-level run groups,
+// evaluated here as GitHub evaluates them.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { jobLines, read } from "../mac-ci-routing.mjs";
-import { LANE_READ_MS, MAC_PR_LANES, pickLane } from "../mac-compile/pr.mjs";
+import { read } from "../mac-ci-routing.mjs";
 import { SCENE_DIR } from "../design-captures-plan.mjs";
-
-// Lane 0-1 keeps the key of the former lane 0-3, so old and new workflow files share that place (docs/mac-ci.md).
-const LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((r) => "mac-pr-lane-" + r);
-const JOBS = [["mac-compile-pr.yml", "mac"], ["desktop.yml", "native-headless"], ["macos-updater-compile.yml", "compile"]];
 
 function evaluate(source, context) {
   const js = source.trim().replace(/^\$\{\{/, "").replace(/\}\}$/, "")
@@ -29,13 +24,6 @@ function evaluate(source, context) {
   return new Function("github", "inputs", "needs", "vars", "format", "endsWith", "contains", "fromJSON", `return (${js});`)(github, inputs, needs, vars, format, endsWith, contains, JSON.parse);
 }
 
-function laneBlock(workflow, job) {
-  const text = jobLines(workflow, job).join("\n");
-  const m = /^    concurrency:\n      group: (\$\{\{ .+ \}\})\n      queue: max\n      cancel-in-progress: false$/m.exec(text);
-  assert.ok(m, `${workflow} ${job}: a queue: max group without cancellation`);
-  return m[1];
-}
-
 function topGroup(workflow) {
   const m = /^concurrency:\n  group: (.+)\n  cancel-in-progress: (.+)$/m.exec(read(".github/workflows/" + workflow));
   assert.ok(m, workflow + ": workflow-level concurrency");
@@ -43,158 +31,18 @@ function topGroup(workflow) {
   return (context) => ({ group: fill(m[1], context), cancel: fill(m[2], context) === "true" });
 }
 
-const pr = (number, more = {}) => ({ github: { event_name: "pull_request", run_id: 90, run_attempt: "1", event: { pull_request: { number } } }, ...more });
-const dispatch = (inputs, more = {}) => ({ github: { event_name: "workflow_dispatch", run_id: 90, run_attempt: "1", event: {} }, inputs, ...more });
-const event = (event_name, run_id = 90) => ({ github: { event_name, run_id, run_attempt: "1", event: {} }, inputs: {} });
-// The mac job's group when the plan gave these outputs.
-const planned = (outputs, run_id = 90) => ({ github: { event_name: "pull_request", run_id, event: {} }, needs: { plan: { outputs } } });
-
-test("#3032: each last digit of a pull request number has its lane in native-headless", () => {
-  const headless = laneBlock("desktop.yml", "native-headless");
-  const keys = new Set();
-  for (let digit = 0; digit <= 9; digit++) {
-    for (const number of [digit || 10, 3030 + digit]) {
-      const lane = LANES[number % 10];
-      assert.equal(evaluate(headless, pr(number)), lane, `native-headless #${number}`);
-      assert.equal(evaluate(headless, dispatch({ pr: String(number) })), lane, `native-headless dispatch pr=${number}`);
-      keys.add(evaluate(headless, pr(number)));
-    }
-  }
-  assert.deepEqual([...keys].sort(), ["mac-pr-lane-0-3", "mac-pr-lane-2-3", "mac-pr-lane-4-6", "mac-pr-lane-7-9"]);
-});
-
-test("#3737: the updater compile of a pull request has the lane of its last digit; P0 and a hand start have none", () => {
-  const updater = laneBlock("macos-updater-compile.yml", "compile");
-  const labelled = (number, ...names) => ({ github: { event_name: "pull_request", run_id: 90, event: { pull_request: { number, labels: names.map((name) => ({ name })) } } } });
-  for (let digit = 0; digit <= 9; digit++) {
-    for (const number of [digit || 10, 3030 + digit]) {
-      assert.equal(evaluate(updater, labelled(number, "priority:P1")), LANES[digit], `#${number}`);
-      assert.equal(evaluate(updater, labelled(number, "priority:P0")), "mac-outside-lanes-updater-90", `P0 #${number}`);
-    }
-  }
-  assert.equal(evaluate(updater, dispatch({})), "mac-outside-lanes-updater-90");
-});
-
-test("#3032: merge groups, pushes, schedules, the train, main dispatches and the owner pool stay outside the lanes", () => {
-  const headless = laneBlock("desktop.yml", "native-headless");
-  const own = (context) => {
-    const group = evaluate(headless, context);
-    assert.equal(group, "mac-outside-lanes-headless-" + context.github.run_id);
-    return group;
-  };
-  // ci.yml calls desktop.yml for a merge group, and train.yml calls it on a push or a dispatch of main, both without pr.
-  for (const name of ["merge_group", "push", "schedule"]) own(event(name));
-  own(dispatch({ pr: "" }));
-  assert.notEqual(own(event("merge_group", 91)), own(event("merge_group", 92)), "a merge group never waits for another");
-  const picked = (attempt) => ({ "nongui-pool": { outputs: { pool: "owner", attempt } } });
-  own(pr(3032, { needs: picked("1") }));
-  // A selection from an earlier attempt runs hosted (trusted-mac.yml), so it takes the lane.
-  assert.equal(evaluate(headless, pr(3032, { needs: picked("0") })), LANES[2]);
-  assert.equal(evaluate(headless, pr(3032, { needs: { "nongui-pool": { outputs: { pool: "hosted", attempt: "1" } } } })), LANES[2]);
-});
-
-test("#3032, #3163: a priority:P0 pull request takes a free Mac and waits in no lane, whatever lane is given", () => {
-  const mac = laneBlock("mac-compile-pr.yml", "mac");
-  for (const lane of ["", ...MAC_PR_LANES]) {
-    assert.equal(evaluate(mac, planned({ pr: "3030", p0: "true", lane })), "mac-outside-lanes-pr-90", lane);
-    assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), lane || "mac-pr-lane-7-9", lane);
-  }
-});
-
-test("#3163: the mac job waits in the lane the plan read, whatever the last digit is", () => {
-  const mac = laneBlock("mac-compile-pr.yml", "mac");
-  assert.match(jobLines("mac-compile-pr.yml", "plan").join("\n"), /^      lane: \$\{\{ steps\.plan\.outputs\.lane \}\}$/m);
-  for (let digit = 0; digit <= 9; digit++)
-    for (const lane of MAC_PR_LANES) assert.equal(evaluate(mac, planned({ pr: String(3030 + digit), p0: "false", lane })), lane, `#${3030 + digit} ${lane}`);
-});
-
-test("#3163: an empty or unknown lane takes the last lane, never a group of its own making", () => {
-  const mac = laneBlock("mac-compile-pr.yml", "mac");
-  // Empty is what a plan from main's scripts gives before this change is there.
-  for (const lane of [undefined, "", "mac-pr-lane-9-9", "mac-pr-lane", "mac-outside-lanes-pr-1", "[]"])
-    assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), "mac-pr-lane-7-9", String(lane));
-});
-
-// One answer of GitHub per lane, in the order of MAC_PR_LANES: a count, or an HTTP status that is not 200.
-const answers = (...given) => async (url) => {
-  const lane = MAC_PR_LANES.findIndex((name) => url === `https://api.github.com/repos/o/r/actions/concurrency_groups/${name}`);
-  assert.notEqual(lane, -1, url);
-  const { status = 200, body } = typeof given[lane] === "number" ? { body: group(given[lane]) } : given[lane];
-  return new Response(JSON.stringify(body ?? { message: "Not Found" }), { status });
-};
-// Invented, in the shape of the published API description.
-const group = (count) => ({ group_name: "g", group_url: "https://api.github.com/g", total_count: count,
-  group_members: Array.from({ length: count }, (_, i) => ({ run_id: i + 1, status: i ? "pending" : "in_progress" })) });
-const gone = { status: 404 };
-const pick = async (given, { number = 3030, runNumber = 0, ...more } = {}) =>
-  (await pickLane({ number, runNumber, repo: "o/r", token: "t", fetch: answers(...given), ...more })).lane;
-
-test("#3163: the lanes are the four of the workflows", () => {
-  assert.deepEqual(MAC_PR_LANES, [...new Set(LANES)]);
-  assert.match(laneBlock("mac-compile-pr.yml", "mac"), new RegExp(JSON.stringify(MAC_PR_LANES).replace(/[[\]]/g, "\\$&")));
-});
-
-test("#3163: the empty lane is chosen", async () => {
-  for (let runNumber = 0; runNumber < 8; runNumber++) {
-    assert.equal(await pick([2, 1, 0, 3], { runNumber }), "mac-pr-lane-4-6");
-    assert.equal(await pick([2, 1, 3, 1], { runNumber }), ["mac-pr-lane-2-3", "mac-pr-lane-7-9"][runNumber % 2], "none empty: the shortest");
-  }
-});
-
-test("#3163: a busy digit lane with two empty ones takes an empty one", async () => {
-  // #3037 ends in 7: by its digit it would wait behind the busy lane 7-9.
-  const busy = [1, gone, gone, 4];
-  assert.equal(await pick(busy, { number: 3037, runNumber: 10 }), "mac-pr-lane-2-3");
-  assert.equal(await pick(busy, { number: 3037, runNumber: 11 }), "mac-pr-lane-4-6");
-});
-
-test("#3163: lanes that tie are shared by the run number", async () => {
-  for (let runNumber = 40; runNumber < 48; runNumber++) assert.equal(await pick([0, 0, 0, 0], { runNumber }), MAC_PR_LANES[runNumber % 4]);
-  // The environment gives the run number as a string.
-  assert.equal(await pick([1, 0, 0, 0], { runNumber: "41" }), "mac-pr-lane-7-9");
-});
-
-test("#3163: 404 is an empty lane, not a failed read", async () => {
-  assert.equal(await pick([1, 1, gone, 1], { number: 3037 }), "mac-pr-lane-4-6");
-  for (let runNumber = 0; runNumber < 4; runNumber++) assert.equal(await pick([gone, gone, gone, gone], { runNumber }), MAC_PR_LANES[runNumber]);
-});
-
-test("#3163: when any lane cannot be read, the last digit decides as before", async () => {
-  const bad = [{ status: 403 }, { status: 422 }, { status: 500 }, { body: {} }, { body: { total_count: "0" } }, { body: { total_count: -1 } }, { body: null, status: 200 }];
-  for (const answer of bad) {
-    // The other lanes are empty, so a pick from the three that were read would differ.
-    for (let digit = 0; digit <= 9; digit++) assert.equal(await pick([answer, 0, 0, 0], { number: 3030 + digit, runNumber: 1 }), LANES[digit], JSON.stringify(answer));
-  }
-  for (const fetch of [async () => { throw new TypeError("fetch failed"); }, async () => new Response("<html>", { status: 200 })]) {
-    const { lane, why } = await pickLane({ number: "3037", runNumber: "1", repo: "o/r", token: "t", fetch });
-    assert.equal(lane, "mac-pr-lane-7-9");
-    assert.match(why, /^by the last digit, a lane could not be read: /);
-  }
-});
-
-test("#3163: a read that does not answer is given up after 5 s", async () => {
-  assert.equal(LANE_READ_MS, 5000);
-  const silent = (url, { signal }) => new Promise((ok, no) => {
-    const held = setTimeout(ok, 60_000, new Response("{}"));
-    signal.addEventListener("abort", () => { clearTimeout(held); no(signal.reason); });
-  });
-  const { lane, why } = await pickLane({ number: 3032, runNumber: 1, repo: "o/r", token: "t", fetch: silent, timeout: 20 });
-  assert.equal(lane, "mac-pr-lane-2-3");
-  assert.match(why, /timeout/i);
-});
+const pr = (number) => ({ github: { event_name: "pull_request", run_id: 90, run_attempt: "1", event: { pull_request: { number } } } });
+const dispatch = (inputs) => ({ github: { event_name: "workflow_dispatch", run_id: 90, run_attempt: "1", event: {} }, inputs });
 
 // The plan itself, run as the workflow runs it, against an invented GitHub and a temporary repository.
-async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate, ready,
+async function runPlan({ labels = [], file = "desktop/native/ModelPlanSettings/Sources/A.swift", stack, duplicate, ready,
   linux = "success", dispatch, diagnostic, compile }) {
-  const dir = mkdtempSync(path.join(tmpdir(), "mac-lane-"));
-  const asked = [];
+  const dir = mkdtempSync(path.join(tmpdir(), "mac-plan-"));
   let upper, parent, membership, previous;
   const statuses = compile ? [{ context: "mac-compile", state: compile }] : [];
   let ciReads = 0;
   const server = createServer((req, res) => {
     const send = (status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    const lane = /^\/repos\/o\/r\/actions\/concurrency_groups\/(.+)$/.exec(req.url)?.[1];
-    if (lane) { asked.push(lane); const count = lanes[MAC_PR_LANES.indexOf(lane)]; return count === null ? send(500, {}) : count ? send(200, group(count)) : send(404, {}); }
     if (req.url === "/repos/o/r/pulls/3037") return send(200, upper);
     if (req.url === "/repos/o/r/stacks?pull_request=3037&per_page=100")
       return stack.unreadable ? send(403, {}) : send(200, stack.undeclared ? [] : [membership]);
@@ -299,7 +147,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
     const output = path.join(dir, "output"), summary = path.join(dir, "summary");
     const env = { PATH: process.env.PATH, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GITHUB_REPOSITORY: "o/r", GITHUB_TOKEN: "t",
-      PR: "3037", SHA: sha, EVENT: "pull_request", RUN_ID: "90", RUN_ATTEMPT: "1", RUN_SHA: sha, GITHUB_RUN_NUMBER: "7", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
+      PR: "3037", SHA: sha, EVENT: "pull_request", RUN_ID: "90", RUN_ATTEMPT: "1", RUN_SHA: sha, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary };
     const plan = async () => {
       writeFileSync(output, "");
       await promisify(execFile)(process.execPath, [fileURLToPath(new URL("../mac-compile/pr.mjs", import.meta.url))], { cwd: dir, env, timeout: 30_000 });
@@ -310,7 +158,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
     if (dispatch) {
       let error;
       try { await plan(); } catch (e) { error = e.stdout || e.message; }
-      return { error, output: readFileSync(output, "utf8"), asked, statuses, ciReads,
+      return { error, output: readFileSync(output, "utf8"), statuses, ciReads,
         summary: error ? "" : readFileSync(summary, "utf8") };
     }
     const initial = await plan();
@@ -323,7 +171,6 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
       if (duplicate || ready) {
         env.EVENT = duplicate ? "workflow_dispatch" : "pull_request";
         upper.draft = Boolean(duplicate);
-        asked.length = 0;
       } else if (stack.retarget) {
         parent.state = "closed";
         delete upper.stack;
@@ -332,18 +179,18 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
         parent.head.sha = git("rev-parse", "HEAD~2");
       }
       env.RUN_ID = "91";
-      return { initial, output: await plan(), base: upper.base.sha, summary: readFileSync(summary, "utf8"), asked };
+      return { initial, output: await plan(), base: upper.base.sha, summary: readFileSync(summary, "utf8") };
     }
-    return { output: initial, summary: readFileSync(summary, "utf8"), asked };
+    return { output: initial, summary: readFileSync(summary, "utf8") };
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const draftDispatch = { lanes: [0, 0, 0, 0], dispatch: "draft" };
+const draftDispatch = { dispatch: "draft" };
 
-test("#4219: a refusal fails plan before outputs, lanes and compile publication", async () => {
+test("#4219: a refusal fails plan before outputs and compile publication", async () => {
   for (const [linux, compile] of [
     ["running", "success"], ["failure", "failure"], ["missing"], ["unreadable"], ["jobs unreadable"],
     ["no cli"], ["retry"], ["wrong attempt"], ["racing"],
@@ -352,7 +199,6 @@ test("#4219: a refusal fails plan before outputs, lanes and compile publication"
     assert.match(result.error, /::error title=Mac pull request plan::Linux cli .*https:\/\/github.com\/o\/r\/actions\/.*re-run plan/, linux);
     if (linux === "running" || linux === "failure") assert.match(result.error, /runs\/20\/job\/30/);
     assert.equal(result.output, "");
-    assert.deepEqual(result.asked, []);
     assert.deepEqual(result.statuses, compile ? [{ context: "mac-compile", state: compile }] : []);
   }
 });
@@ -362,7 +208,6 @@ test("#4219: green cli admits a draft while CI runs, including the latest retry 
     const result = await runPlan({ ...draftDispatch, ...options });
     assert.match(result.output, /^mac=true$/m);
     assert.equal(result.ciReads, 2);
-    assert.deepEqual(result.asked.sort(), [...MAC_PR_LANES].sort());
   }
   const child = await runPlan({ ...draftDispatch, stack: {}, linux: "missing", labels: ["priority:P0"] });
   assert.match(child.error, /Linux cli .*missing/);
@@ -382,39 +227,35 @@ test("#4219: diagnosis records the reason, ready dispatch and automatic starts n
 });
 
 test("#3393: only the upper layer's changes decide whether the plan asks for a Mac", async () => {
-  const options = { stack: {}, lanes: [0, 0, 0, 0] };
+  const options = { stack: {} };
   const docs = await runPlan({ ...options, file: "docs/a.md" });
   assert.match(docs.output, /^mac=false$/m);
-  assert.deepEqual(docs.asked, []);
   const native = await runPlan(options);
   assert.match(native.output, /^mac=true$/m);
 });
 
-test("#4220: ready_for_review keeps the green build and takes no lane", async () => {
+test("#4220: ready_for_review keeps the green build", async () => {
   for (const captures of [false, true]) {
     const labels = captures ? ["pictures"] : [];
-    const { initial, output, summary, asked } = await runPlan({ ready: true, labels, lanes: [0, 0, 0, 0] });
+    const { initial, output, summary } = await runPlan({ ready: true, labels });
     assert.match(initial, /^mac=true$/m);
     assert.ok(initial.includes(`captures=${captures}\n`));
     assert.match(output, /^mac=false$/m);
-    assert.match(output, /^lane=$/m);
-    assert.deepEqual(asked, []);
     assert.match(summary, /run 10 already did this job/);
   }
 });
 
-test("#4215: a duplicate draft dispatch takes no Mac lane after a capture attempt, even with unreadable Linux evidence", async () => {
-  const { initial, output, summary, asked } = await runPlan({ duplicate: true, linux: "unreadable", labels: ["pictures"], lanes: [0, 0, 0, 0] });
+test("#4215: a duplicate draft dispatch takes no Mac after a capture attempt, even with unreadable Linux evidence", async () => {
+  const { initial, output, summary } = await runPlan({ duplicate: true, linux: "unreadable", labels: ["pictures"] });
   assert.match(initial, /^captures=true$/m);
   assert.match(output, /^mac=false$/m);
-  assert.deepEqual(asked, []);
   assert.match(summary, /run 10 already did this job/);
   assert.doesNotMatch(summary, /made and kept/);
 });
 
 for (const change of ["retarget", "rewind"]) {
   test(`#3393: a ${change} at the same head requires the wider plan after a successful stack build`, async () => {
-    const { initial, output, base } = await runPlan({ stack: { [change]: true }, file: "desktop/native/Package.swift", lanes: [0, 0, 0, 0] });
+    const { initial, output, base } = await runPlan({ stack: { [change]: true }, file: "desktop/native/Package.swift" });
     assert.match(initial, /^mac=true$/m);
     assert.doesNotMatch(initial, /TEOuterShadowPanelTests/);
     assert.match(output, /^mac=true$/m);
@@ -426,7 +267,7 @@ for (const change of ["retarget", "rewind"]) {
 test("#3393: a parent cannot exclude a changed test before its exclusion lands on main", async () => {
   const frozen = "app-integration:DockAccessibilityFrameTests/testHitTestAtAPaintedRowAnswersThatRow";
   const file = "desktop/native/ModelPlanAppIntegration/Tests/DockAccessibilityFrameTests.swift";
-  const { output } = await runPlan({ stack: { frozen }, file, lanes: [0, 0, 0, 0] });
+  const { output } = await runPlan({ stack: { frozen }, file });
   assert.match(output, /filter\tDockAccessibilityFrameTests\t/);
   assert.doesNotMatch(output, /testHitTestAtAPaintedRowAnswersThatRow/);
 });
@@ -453,36 +294,7 @@ test("#3393: an unproven base stops the plan even for documentation", async () =
   }
 });
 
-test("#3163: the plan gives out the lane it read, and does not fail when it cannot read one", async () => {
-  const free = await runPlan({ lanes: [1, 1, 0, 2] });
-  assert.match(free.output, /^mac=true$/m);
-  assert.match(free.output, /^lane=mac-pr-lane-4-6$/m);
-  assert.deepEqual([...free.asked].sort(), [...MAC_PR_LANES], "each lane once");
-  assert.match(free.summary, /^Lane: mac-pr-lane-4-6 \(entries: .*mac-pr-lane-7-9 2\)\.$/m);
-  const failed = await runPlan({ lanes: [0, 0, null, 0] });
-  assert.match(failed.output, /^lane=mac-pr-lane-7-9$/m);
-  assert.match(failed.summary, /by the last digit, a lane could not be read: mac-pr-lane-4-6: HTTP 500/);
-});
-
-test("#3163: the plan reads no lane for a priority:P0 pull request or without a Mac job", async () => {
-  for (const more of [{ labels: ["priority:P0"] }, { file: "docs/a.md" }]) {
-    const { output, asked } = await runPlan({ lanes: [0, 0, 0, 0], ...more });
-    assert.match(output, /^lane=$/m, JSON.stringify(more));
-    assert.deepEqual(asked, [], JSON.stringify(more));
-  }
-});
-
-test("#3032, #3737: only those three jobs use a lane", () => {
-  const dir = new URL("../../.github/workflows/", import.meta.url);
-  const users = readdirSync(dir).filter((f) => read(".github/workflows/" + f).includes("mac-pr-lane-")).sort();
-  assert.deepEqual(users, JOBS.map(([w]) => w).sort());
-  for (const [workflow, job] of JOBS) {
-    const inJob = jobLines(workflow, job).join("\n").split("mac-pr-lane-").length;
-    assert.equal(read(".github/workflows/" + workflow).split("mac-pr-lane-").length, inJob, `${workflow}: only ${job}`);
-  }
-});
-
-test("#3032: a lane cancels nothing; the workflow groups decide which waiting run a newer one replaces", () => {
+test("#3032: the workflow groups decide which waiting run a newer one replaces", () => {
   const desktop = topGroup("desktop.yml"), mac = topGroup("mac-compile-pr.yml");
   const context = pr(3032);
   context.github.ref_type = "branch";
