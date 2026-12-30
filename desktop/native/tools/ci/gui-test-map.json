@@ -88,6 +88,7 @@
           "D535BoundaryDotTests",
           "D544APIAccountTests",
           "D65ZeroQuotaTests",
+          "DesignCapture3048",
           "DockBehaviourTests",
           "DockCardCockpitEntryTests",
           "DockContentProviderTests",
@@ -193,7 +194,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,TEGlanceMount}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Place,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -379,6 +380,7 @@
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
+          "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
           "DesignCapture3048",
           "DockBehaviourTests",
@@ -389,6 +391,7 @@
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "IgnitionEntryTests",
+          "NativeDeckMountTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",
@@ -455,13 +458,14 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
           "CommunityDockSnapshotTests",
+          "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
           "DesignCapture3048",
           "DockBehaviourTests",
@@ -472,6 +476,8 @@
           "H33DockPresenterTests",
           "HeldDockDropTests",
           "IgnitionEntryTests",
+          "IgnitionHoldEntryTests",
+          "NativeDeckMountTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
           "ProductionDockFactoryTests",

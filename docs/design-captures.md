@@ -14,8 +14,9 @@ declaration](#missing-declaration). The hold label does not stop a capture.
 ## Pictures of a draft
 
 A draft starts no Mac job by itself. Set the label `pictures` on it: with a change under `desktop/native`, the job runs
-once when the label is set and again for every later push while the label stays. A newer push replaces the waiting run
-of the pull request; a running one finishes. Other labels start and replace nothing. No person has to start a run.
+once when the label is set. While the label stays, every later push is eligible to start it again, so push by review
+round ([AGENTS.md](../AGENTS.md#implementation-and-verification)). A newer push replaces the waiting run of the pull
+request; a running one finishes. Other labels start and replace nothing. No person has to start a run.
 
 - **Who sets it, and when.** The author of the change, in their last turn, when the change draws something native and no
   conflict with `main` is left. A change that draws nothing native gets no label. Declare the scenarios as usual
@@ -63,6 +64,7 @@ registered ids. An empty line fails too.
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
 | `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
 | `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
+| `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. | none |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
 | `2083-te-deck-light` | the TE Deck (Quota overview) with the experimental light that follows it switched on and the Deck a full display away from its opening place: `deck-light-far-left-*`, `deck-light-far-right-*`, `deck-light-low-*`; silver and black, en, 1x. The harness puts the menu-bar icon at the other side for each side. Only for a PR that contains #2083; without it the light never moves and the scenario fails | same |
 | `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |

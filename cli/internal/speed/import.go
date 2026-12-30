@@ -47,12 +47,16 @@ const (
 	ImportDefaultDays = 30
 	ImportMaxDays     = LongDays
 
-	StatusImported    = "imported"
-	StatusNoConsent   = "skipped_no_consent"
-	StatusNothing     = "nothing_found"
-	StatusOff         = "off"
-	maxImportFiles    = 200000
-	importCancelEvery = 512 // lines between cancel checks
+	StatusImported      = "imported"
+	StatusNoConsent     = "skipped_no_consent"
+	StatusNothing       = "nothing_found"
+	StatusIncomplete    = "incomplete"
+	IncompleteListing   = "listing"
+	IncompleteRead      = "read"
+	IncompleteMigration = "migration"
+	StatusOff           = "off"
+	maxImportFiles      = 200000
+	importCancelEvery   = 512 // lines between cancel checks
 )
 
 // Span is the part of the timeline one source's imported rows cover: turns that started in
@@ -323,7 +327,7 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (historysource.Importer(source) != "rollout" || c.Archived && c.Background) {
+	if has && len(c.Retry) == 0 && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (historysource.Importer(source) != "rollout" || c.Archived && c.Background) {
 		return time.Time{}, false // imported
 	}
 	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
@@ -435,6 +439,7 @@ type ImportOptions struct {
 type SourceResult struct {
 	Source string `json:"source"`
 	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 	Turns  int    `json:"turns"`
 }
 
@@ -460,27 +465,29 @@ type importJob struct {
 	root        *ImportRoot
 	dirs        []string // under the root
 	// reread: the source's older span is replaced, rows included, by this run's (glm-967-2).
-	reread bool
-	db     bool   // the source is a database file (root.Dir), not a folder of logs
-	prefix string // file name prefix, "" for any
-	newP   func() parser
-	parser string
-	ranges []span
-	list   []string
-	pend   []RetryFile // unreadable logs of an earlier run, read again alone
-	failed []RetryFile // logs of this run that could not be read
-	rows   []PerfRow
-	turns  int
-	status string
+	reread   bool
+	keepDays map[string]bool // saved days without a replacement in a migration
+	db       bool            // the source is a database file (root.Dir), not a folder of logs
+	prefix   string          // file name prefix, "" for any
+	newP     func() parser
+	parser   string
+	ranges   []span
+	list     []string
+	pend     []RetryFile // unreadable logs of an earlier run, read again alone
+	failed   []RetryFile // logs of this run that could not be read
+	rows     []PerfRow
+	turns    int
+	status   string
 	// epoch: the grant the run was admitted under; live reads the grant in force now (nil: no
 	// live check). withdrawn: the grant changed mid-run, so nothing of this source is written.
 	epoch         *GrantEpoch
 	live          func() consent.Admission
 	walkAdmission func() error
 	withdrawn     bool
-	// unreadable: the source's database was absent, inaccessible or had no recognisable usage table, so
-	// nothing was scanned: the span is not recorded as covered and stays owed (AUD-06).
-	unreadable        bool
+	// An incomplete listing cannot establish a span. A failed read can be
+	// retried alone only when its turns have never been counted.
+	incomplete        string
+	unreadable        bool // absent database or unsupported layout (AUD-06)
 	baseCoverage      Span
 	removalGeneration uint64
 	// cleared: the source's clear boundary (cleared.go) when the run started; nothing before it
@@ -587,8 +594,8 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 				jfrom = cut
 			}
 		}
-		if c.AccountingVersion < 1 && c.PartialDay == "" {
-			if !c.From.IsZero() && c.From.Before(jfrom) {
+		if c.AccountingVersion < 1 && c.PartialDay == "" && !c.From.IsZero() {
+			if c.From.Before(jfrom) {
 				jfrom = c.From
 			}
 			c, j.reread = Span{}, true
@@ -619,7 +626,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		if j.projectRescan.hi.After(cutoff) {
 			j.projectRescan.hi = cutoff
 		}
-		j.pend = c.Retry
+		j.pend = append([]RetryFile(nil), c.Retry...)
 		j.cache = cache
 		j.now = now
 		j.epoch, j.live, j.pause = currentEpoch(adm, j.source), live, o.Pause
@@ -633,19 +640,18 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() {
 			var complete bool
 			j.list, complete = j.walk(ctx, j.earliest())
-			if !complete && len(j.ranges) > 0 {
-				j.unreadable = true
+			if !complete {
+				j.incomplete = IncompleteListing
 				continue
 			}
-			j.backgroundUnread = !complete && !j.backgroundRescan.empty()
-			if !complete && j.projectRescan.lo.Before(j.projectRescan.hi) {
-				j.namesUnread = true // part of the logs were not listed: the names are not all read
-			}
-			prog.total += len(j.list)
 		}
 		if len(j.pend) > 0 { // find the unreadable logs again by their hash (no path is stored)
 			byKey := map[string]string{}
 			found, complete := j.walk(ctx, time.Time{})
+			if !complete {
+				j.incomplete = IncompleteListing
+				continue
+			}
 			for _, f := range found {
 				// Codex may have compressed (or restored) the log since it failed: it is still owed.
 				if other := otherRolloutEncoding(f); other != "" && j.isRollout() {
@@ -655,22 +661,16 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			for _, f := range found { // a log still under its own name wins
 				byKey[RetryKey(f)] = f
 			}
-			// An unfound log counts as deleted only after a complete scan. While a folder cannot be
-			// listed (or the scan stops at its cap) the log is left out of this run and stays owed.
-			var pend []RetryFile
-			for _, r := range j.pend {
-				r.Path = byKey[r.Key]
-				if r.Path != "" || complete {
-					pend = append(pend, r)
-				}
+			// Only a complete scan can establish that a pending log is gone.
+			for i := range j.pend {
+				j.pend[i].Path = byKey[j.pend[i].Key]
 			}
-			j.pend = pend
 		}
-		prog.total += len(j.pend)
+		prog.total += len(j.list) + len(j.pend)
 	}
 	prog.report()
 	for _, j := range active {
-		if j.unreadable {
+		if j.incomplete != "" {
 			continue
 		}
 		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() {
@@ -684,15 +684,36 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			}
 			return res, err
 		}
+		if j.reread && !j.withdrawn && !j.unreadable {
+			if j.incomplete != "" {
+				// An additive retry would count the saved turns again.
+				j.turns = 0
+				continue
+			}
+			j.keepDays = map[string]bool{}
+			for _, r := range led.Rows {
+				if r.Source == j.source && sameEpoch(r.GrantEpoch, j.epoch) {
+					j.keepDays[r.Day] = true
+				}
+			}
+			for _, r := range j.rows {
+				delete(j.keepDays, r.Day)
+			}
+			if len(j.keepDays) > 0 {
+				j.incomplete = IncompleteMigration
+			}
+		}
 	}
 	for _, j := range jobs {
-		if j.status == "" {
+		if j.incomplete != "" && !j.withdrawn {
+			j.status = StatusIncomplete
+		} else if j.status == "" {
 			j.status = StatusImported
 			if j.turns == 0 && !j.backgroundUsage && len(j.ranges) > 0 {
 				j.status = StatusNothing
 			}
 		}
-		res.Sources = append(res.Sources, SourceResult{Source: j.source, Status: j.status, Turns: j.turns})
+		res.Sources = append(res.Sources, SourceResult{Source: j.source, Status: j.status, Reason: j.incomplete, Turns: j.turns})
 	}
 	// A cancel that arrives after the reads and before the first write still writes nothing.
 	if ctx.Err() != nil {
@@ -705,7 +726,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		j.withdrawn, j.status, j.rows, j.turns = true, StatusNoConsent, nil, 0
 		for i := range res.Sources {
 			if res.Sources[i].Source == j.source {
-				res.Sources[i].Status, res.Sources[i].Turns = StatusNoConsent, 0
+				res.Sources[i].Status, res.Sources[i].Reason, res.Sources[i].Turns = StatusNoConsent, "", 0
 			}
 		}
 	}
@@ -715,7 +736,10 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	committed := false
 	for i, j := range active {
 		j := j
-		if j.withdrawn || j.unreadable {
+		if j.withdrawn || j.unreadable || j.incomplete == IncompleteListing || (j.reread && j.incomplete == IncompleteRead) {
+			if !j.withdrawn && grantChanged(j) {
+				skip(j)
+			}
 			continue
 		}
 		write := func() error {
@@ -761,7 +785,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	// source was withdrawn before its commit stays owed.
 	finished := false
 	for _, j := range active {
-		finished = finished || (!j.withdrawn && !j.unreadable)
+		finished = finished || (!j.withdrawn && !j.unreadable && j.incomplete == "")
 	}
 	if !committed && o.Auto && finished {
 		return res, markAutoRan(cache, now, resets)
@@ -989,6 +1013,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 
 // owe records an unreadable log and the turn spans it still owes for the next import.
 func (j *importJob) owe(path string, ranges []span) {
+	j.incomplete = IncompleteRead
 	if !j.backgroundRescan.empty() {
 		j.backgroundUnread = true // it may be a background thread: leave the rescan owed
 	}
@@ -1313,19 +1338,9 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	if led.Coverage == nil {
 		led.Coverage = map[string]Span{}
 	}
-	// A migration replaces days it could read. A rotated or deleted log
-	// cannot supply a replacement for the day already on disk.
-	keepDays := map[string]bool{}
-	if j.reread && sameEpoch(c.Epoch, epoch) {
-		for _, r := range led.Rows {
-			if r.Source == j.source && sameEpoch(r.GrantEpoch, epoch) {
-				keepDays[r.Day] = true
-			}
-		}
-		for _, r := range j.rows {
-			delete(keepDays, r.Day)
-		}
-	}
+	// Keep unreplaced days under the old version so the next run replaces
+	// them too, even if the log was absent from this listing altogether.
+	keepDays := j.keepDays
 	if !sameEpoch(c.Epoch, epoch) || j.reread {
 		kept := led.Rows[:0]
 		for _, r := range led.Rows {
@@ -1377,12 +1392,17 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	}
 	c.Epoch = epoch
 	c.AccountingVersion = 1
-	if !j.namesUnread {
+	if !j.namesUnread && j.incomplete != IncompleteMigration {
 		c.ProjectsVersion = projectsVersion
 	}
 	c.Archived = j.isRollout()
 	c.Background = j.isRollout() && !j.backgroundUnread
-	c.Complete = true
+	if j.incomplete == IncompleteMigration {
+		c.AccountingVersion = j.baseCoverage.AccountingVersion
+		c.Archived = j.baseCoverage.Archived
+		c.Background = j.baseCoverage.Background
+	}
+	c.Complete = j.incomplete == ""
 	// Every pending log was tried this run: the ones that read are done, the ones that failed
 	// again (and new failures) are in j.failed.
 	tried := map[string]bool{}
@@ -1410,7 +1430,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	c.Retry = retry
 	led.Coverage[j.source] = c
 	delete(led.Removed, j.source) // imported again on purpose
-	if !j.backgroundUnread {      // still owed: the retries keep their backoff and cap
+	if j.incomplete == "" {       // still owed: the retries keep their backoff and cap
 		delete(led.Attempts, j.source)
 	}
 	delete(led.Cancelled, j.source)
@@ -1688,7 +1708,14 @@ func ImportStatus(cache string) ImportState {
 				n++
 			}
 		}
-		st.Coverage = append(st.Coverage, ImportCoverage{Source: src, From: day(c.From), Through: day(c.Through.Add(-time.Second)), Rows: n})
+		start := c.PartialDay
+		if start == "" && !c.From.IsZero() {
+			start = day(c.From)
+		}
+		if start == "" || c.Through.IsZero() {
+			continue
+		}
+		st.Coverage = append(st.Coverage, ImportCoverage{Source: src, From: start, Through: day(c.Through.Add(-time.Second)), Rows: n})
 	}
 	return st
 }

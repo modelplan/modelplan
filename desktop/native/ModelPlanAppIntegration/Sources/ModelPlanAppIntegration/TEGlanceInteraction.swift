@@ -88,7 +88,7 @@ struct TEGlanceInteraction: Equatable {
         press = Press(control: control, start: point)
     }
 
-    /// Sliding off Full panel cancels its place cue and the release, even if the pointer comes back.
+    /// Sliding off Full panel cancels the press, even if the pointer comes back.
     mutating func drag(_ target: TEGlanceTarget?, to point: CGPoint) {
         guard var current = press else { return }
         if current.control.target == .panelKey, target != .panelKey {

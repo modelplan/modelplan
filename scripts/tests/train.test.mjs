@@ -931,6 +931,29 @@ const lineGit = (line) => ({
 });
 const pub = (gh, line, extra = {}) => publish({ gh, app: gh.app, git: lineGit(line), ...extra });
 
+test("#4211: train-ok reports the lost owner job and the hosted retry from their own attempts", async () => {
+  const first = run(A, { conclusion: "failure" });
+  const retry = { ...first, run_attempt: 2, conclusion: "success" };
+  const times = { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:00:10Z", completed_at: "2026-01-01T00:02:10Z" };
+  const initial = jobs(first, { "native-headless": { ...times, conclusion: "failure", steps: [] } });
+  initial.push({ name: "nongui-pool / pick", id: 88, run_attempt: 1, conclusion: "success" });
+  const current = jobs(retry, { "native-headless": { ...HOSTED, ...times, created_at: null } });
+  const gh = fakeGitHub({ trainRuns: [retry], jobsByRun: { [retry.id]: current }, green: G0 });
+  const { all, get } = gh;
+  gh.all = async (path) => path.endsWith("/attempts/1/jobs") ? initial : all(path);
+  gh.get = async (path) => path === "/check-runs/88/annotations"
+    ? [{ message: "Non-GUI selection: owner idle slot" }] : get(path);
+  let summary;
+  const result = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(result.next, A);
+  assert.ok(summary.includes(`train ${first.id}/1 native-headless pool=owner reason=owner idle slot wait=10s runtime=120s lost=yes`));
+  assert.ok(summary.includes(`train ${first.id}/2 native-headless pool=hosted reason=train retry uses hosted macOS wait=unknown runtime=120s lost=no`));
+  gh.get = get;
+  const again = await pub(gh, [A, G0], { summary: (text) => { summary = text; } });
+  assert.equal(again.records[0].state, "pass");
+  assert.match(summary, /pool=owner reason=selection unavailable wait=10s/);
+});
+
 test("canary: pushes A, B, C during a train: the latest pending (C) runs, B acquires nothing, green moves A -> C (by the gates App)", async () => {
   const ra = run(A), rb = run(B, { conclusion: "cancelled" }), rc = run(C);
   const gh = fakeGitHub({ trainRuns: [rc, rb, ra], jobsByRun: { [ra.id]: jobs(ra), [rc.id]: jobs(rc) }, green: G0 });
