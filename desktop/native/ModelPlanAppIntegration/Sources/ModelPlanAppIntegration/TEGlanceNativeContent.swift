@@ -12,7 +12,7 @@ import ModelPlanWire
         /// The usable area of the display the Glance stands on; nil once it is closed.
         var want: @MainActor (CGRect?) -> Void
         /// The unread alerts. The names are those of the rows, by subscription.
-        var alerts: @MainActor (_ names: [String: String], _ now: Date, _ chinese: Bool) -> TEGlanceAlerts
+        var alerts: @MainActor (_ names: [String: String], _ now: Date, _ chinese: Bool, _ countsUsed: Bool) -> TEGlanceAlerts
         /// Marks as read: the ids of unread records, and an app update.
         var acknowledge: @MainActor ([String], UUID?) -> Void
         var chinese: @MainActor () -> Bool
@@ -102,7 +102,7 @@ import ModelPlanWire
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
         for row in surface.rows where !row.memberId.isEmpty { names[row.memberId] = chinese ? row.name.zh : row.name.en }
-        var alerts = environment.alerts(names, now, chinese)
+        var alerts = environment.alerts(names, now, chinese, display.countsUsed)
         if let opened {
             alerts.hasNewerAlerts = !Set(alerts.ids).isSubset(of: opened.ids)
                 || (alerts.update != nil && alerts.update != opened.update)
@@ -181,7 +181,7 @@ import ModelPlanWire
                 opened = nil
                 environment.acknowledge(read.ids, read.update)
             } else {
-                let unread = environment.alerts([:], environment.now(), environment.chinese())
+                let unread = environment.alerts([:], environment.now(), environment.chinese(), environment.display().countsUsed)
                 opened = (unread.ids, unread.update)
             }
             redraw()

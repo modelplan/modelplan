@@ -237,10 +237,10 @@ extension G1SettingsJourneys {
             glanceWindow = glance
             defer { glance.handOffToDeck(); cue.cancel(); glanceWindow = nil }
             let content = TEGlanceNativeContent(environment: .init(
-                surface: { rows }, want: { _ in },
-                alerts: { _, _, _ in TEGlanceAlerts(rows: [], ids: [], update: nil, chinese: false) },
+                display: { (rows, false) }, want: { _ in },
+                alerts: { _, _, _, _ in TEGlanceAlerts(rows: [], ids: [], update: nil, chinese: false) },
                 acknowledge: { _, _ in }, chinese: { false }, dark: { false }, zaiMarkEnabled: true,
-                now: { now }, addSubscription: {}, reviewConsent: { _ in }, deckPlace: { CGPoint(x: 0, y: 0) }))
+                now: { now }, addSubscription: {}, manageSubscriptions: {}, reviewConsent: { _ in }, deckPlace: { CGPoint(x: 0, y: 0) }))
             content.enabled = true
             glance.content = content
             glance.show(origin: .mark, offersDeck: false, display: nil)
