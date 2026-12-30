@@ -676,3 +676,132 @@ test('#4206 privacy, consent, sleep and quit do not read the open batch', async 
   expect(await send('unload', {})).toBe(true);
   expect(await acks(page)).toEqual([]);
 });
+
+// #4210: a press in another window of the app ends the list too. The Deck is often not the key window then, and an
+// acknowledgement from it is refused, so the opening batch waits until the Deck is key.
+const outsidePresses = {
+  'a quota press': (receive, data) => receive('shell',
+    { ...shell, scope: data.projection.rows[0].accounts[0].subscriptionRef, scopeRevision: 1 }),
+  'a consent review': receive => receive('consentReview', { tool: 'grok' }),
+};
+const updateAcks = page => page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').map(m => m.key));
+const deckKey = (receive, key) => receive('visibility', { visible: true, occluded: false, key });
+
+async function openListForPress(page) {
+  const data = reminderFixture();
+  const receive = await openReminders(page, data);
+  expect(await receive('appearance', { ...appearance, teUpdateReminder: offer })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'grok', name: 'Grok', detected: true, quotaSources: ['status'] }] })).toBe(true);
+  await reminderKey(page).press('Enter');
+  await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+  // A later arrival is not part of the opening batch.
+  const [row] = data.projection.rows, [account] = row.accounts;
+  const daily = { ...account.windows[0], id: 'daily', role: 'daily', durationSeconds: 86_400 };
+  account.windows.push(daily);
+  data.projection.unread.records.push(unreadRecord(row, account, daily, dailyID));
+  expect(await receive('display', { data })).toBe(true);
+  return { data, receive };
+}
+
+for (const [name, press] of Object.entries(outsidePresses)) {
+  for (const key of [true, false]) {
+    test(`#4210 ${name} reads the opening batch once, Deck ${key ? 'key' : 'not key'}`, async ({ page }) => {
+      const { data, receive } = await openListForPress(page);
+      const lamp = reminderKey(page);
+      expect(await deckKey(receive, key)).toBe(true);
+      expect(await press(receive, data)).toBe(true);
+      await expect(page.locator('[data-role=te-reminder-list]')).toHaveCount(0);
+      expect((await acks(page)).map(message => message.ids)).toEqual(key ? [[weeklyID]] : []);
+      expect(await updateAcks(page)).toEqual(key ? [offer] : []);
+      // Another repaint and a second change of the key window send nothing twice.
+      for (const state of [true, false, true]) {
+        expect(await deckKey(receive, state)).toBe(true);
+        expect(await receive('display', { data })).toBe(true);
+      }
+      expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+      expect(await updateAcks(page)).toEqual([offer]);
+      data.projection.unread.records = [];
+      expect(await receive('appearance', { ...appearance, teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+      expect(await receive('display', { data })).toBe(true);
+      await expect(lamp).toHaveAttribute('data-unread', '0');
+    });
+  }
+
+  test(`#4210 a privacy clear forgets the batch of ${name} before the Deck is key`, async ({ page }) => {
+    const { data, receive } = await openListForPress(page);
+    expect(await deckKey(receive, false)).toBe(true);
+    expect(await press(receive, data)).toBe(true);
+    await expect(page.locator('[data-role=te-reminder-list]')).toHaveCount(0);
+    expect(await receive('clear', { viewRevision: '4' })).toBe(true);
+    const next = { viewRevision: '4' };
+    expect(await receive('visibility', { visible: true, occluded: false, key: true, ...next })).toBe(true);
+    expect(await receive('display', { data, ...next })).toBe(true);
+    await expect(reminderKey(page)).not.toHaveAttribute('data-unread', '0');
+    expect(await acks(page)).toEqual([]);
+    expect(await updateAcks(page)).toEqual([]);
+  });
+
+  test(`#4210 a dismissal sends the batch of ${name} from the view it clears`, async ({ page }) => {
+    const { data, receive } = await openListForPress(page);
+    expect(await deckKey(receive, false)).toBe(true);
+    expect(await press(receive, data)).toBe(true);
+    expect(await receive('clear', { viewRevision: '4', dismissed: true })).toBe(true);
+    expect((await acks(page)).map(message => [message.ids, message.viewRevision])).toEqual([[[weeklyID], '3']]);
+    expect(await updateAcks(page)).toEqual([offer]);
+  });
+}
+
+// `after`: the host takes back its own fade. `during`: the page's fade stops because the Deck loses the key window.
+for (const when of ['after', 'during']) {
+  test(`#4210 a Deck shown again ${when} the page's fade does not keep the read list`, async ({ page }) => {
+    const data = reminderFixture();
+    const receive = await openReminders(page, data);
+    const key = reminderKey(page), list = page.locator('[data-role=te-reminder-list]');
+    const closes = () => page.evaluate(() => window.sent.filter(message => message.action === 'close').length);
+    await key.press('Enter');
+    await expect(list).toBeVisible();
+    if (when === 'after') {
+      await page.locator('[data-role=te-close]').press('Enter');
+      await expect.poll(closes).toBe(1);
+    } else {
+      // Right after the press, so that the fade cannot end before the Deck loses the key window.
+      const lose = commands()('visibility', { visible: true, occluded: false, key: false }).replace(/"sequence":"\d+"/, '"sequence":"500"');
+      await page.evaluate(raw => {
+        const { sent } = window, push = sent.push;
+        sent.push = message => {
+          if (message.action === 'unreadAck') {
+            sent.push = push;
+            setTimeout(() => { window.lost = window.modelPlanCockpit.receive(raw); });
+          }
+          return push.call(sent, message);
+        };
+      }, lose);
+      await page.locator('[data-role=te-close]').press('Enter');
+      await expect.poll(() => page.evaluate(() => window.lost)).toBe(true);
+      expect(await closes()).toBe(0);
+    }
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID]]);
+    await expect(list).toBeVisible();
+    data.projection.unread.records[0].id = dailyID;
+    const late = when === 'after' ? {} : { sequence: '501' };
+    expect(await receive('visibility', { visible: true, occluded: false, key: true, ...late })).toBe(true);
+    await expect(list).toHaveCount(0);
+    await expect(key).toHaveAttribute('aria-pressed', 'false');
+    expect(await receive('display', { data, ...(when === 'after' ? {} : { sequence: '502' }) })).toBe(true);
+    await expect(key).toHaveAttribute('data-unread', '1');
+    // The next opening has its own batch.
+    await key.press('Enter');
+    await expect(list).toBeVisible();
+    await key.press('Enter');
+    expect((await acks(page)).map(message => message.ids)).toEqual([[weeklyID], [dailyID]]);
+  });
+}
+
+test('#4210 a list with nothing unread stays open when the Deck becomes key again', async ({ page }) => {
+  const data = teEdgeFixture('alerts-half-read', now.toISOString());
+  const receive = await openReminders(page, data);
+  await reminderKey(page).press('Enter');
+  for (const key of [false, true]) expect(await deckKey(receive, key)).toBe(true);
+  await expect(page.locator('[data-role=te-reminder-list]')).toBeVisible();
+  expect(await acks(page)).toEqual([]);
+});

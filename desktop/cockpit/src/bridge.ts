@@ -516,6 +516,8 @@ export class CockpitBridge {
     }
     if(action==='openHistory'?(!tool||!this.historyTools.has(tool)):tool!==undefined) return false;
     if(dismissal)this.hardwareClose=false;
+    // The host may show the Deck again while it still fades out: the next visible state is then an open.
+    if(action==='close')this.closed=true;
     this.emit('action',this.requestId(),{action,...(tool?{tool}:{})});return true;
   }
   /** D466: a look recorded outside a host message (paging, opening the alert list) changed the news deadline. */

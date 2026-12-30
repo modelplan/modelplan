@@ -35,18 +35,33 @@ const navigationKeys = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Arr
 // Keep an empty batch while the Deck closes so repaints cannot capture later arrivals.
 function acknowledgeAlerts(c: TE) {
   if (!c.alerts) return;
-  const ids = c.openedAlertIDs ?? [];
+  if (c.openedAlertIDs?.length) c.heldAlertIDs = c.openedAlertIDs;
   c.openedAlertIDs = [];
+  if (c.active) reportAlerts(c);
+}
+
+/** Sends the held batch once. The bridge and the host refuse it from a Deck that is not key, so it waits for that. */
+export function reportAlerts(c: TE) {
+  const ids = c.heldAlertIDs;
+  c.heldAlertIDs = null;
+  if (!ids) return;
   const records = ids.filter(id => id.length === 32);
   if (records.length) c.actions.acknowledgeUnread(records);
   const offer = c.appearance.teUpdateReminder;
   if (offer && !c.appearance.teUpdateRead && ids.includes(offer)) c.actions.action('teAcknowledgeUpdate', offer);
 }
 
+/** The user's own press ends the list: its opening batch is read. */
 export function closeAlerts(c: TE) {
   acknowledgeAlerts(c);
-  c.alerts = false;
+  c.alerts = c.alertsLeaving = false;
   c.openedAlertIDs = null;
+}
+
+/** A clear ends the list: nothing is read, and a batch still waiting is forgotten. */
+export function dropAlerts(c: TE) {
+  c.alerts = c.alertsLeaving = false;
+  c.openedAlertIDs = c.heldAlertIDs = null;
 }
 
 export function select(c: TE, index: number) {
@@ -147,6 +162,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   if (action === 'close') {
     if (c.root.dataset.tourStep === undefined) {
       acknowledgeAlerts(c);
+      c.alertsLeaving = c.alerts;
       moveForm(c, false);
     }
     return;
