@@ -693,10 +693,15 @@ func TestUnreadCacheFailure(t *testing.T) {
 			requireD667Windows(t, state, "weekly")
 			var unlock func()
 			if name == "locked" {
+				// The backend's first change scan can still be refreshing, and that refresh holds the lock for its own update.
 				var ok bool
-				unlock, ok = consent.TryCacheLock(path)
-				if !ok {
-					t.Fatal("lock")
+				for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+					if unlock, ok = consent.TryCacheLock(path); ok {
+						break
+					}
+					if !time.Now().Before(deadline) {
+						t.Fatal("lock")
+					}
 				}
 				defer func() {
 					if unlock != nil {
