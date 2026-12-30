@@ -595,9 +595,12 @@ export function wireInput(c: TE) {
   }, { signal, passive: false });
   let chartPress: { pointer: number; x: number; y: number; moved: boolean } | undefined;
   c.top.addEventListener('pointerdown', event => {
-    if (event.target instanceof Element && event.target.closest('svg[data-view=wireframe]')) {
-      chartPress = { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-    }
+    // Every new press starts a new record (#4159): a drag let go below the top of the glass gets no click that ends it.
+    chartPress = event.target instanceof Element && event.target.closest('svg[data-view=wireframe]') ?
+      { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false } : undefined;
+  }, { signal });
+  c.root.addEventListener('pointercancel', event => {
+    if (chartPress?.pointer === event.pointerId) chartPress = undefined;
   }, { signal });
   c.root.addEventListener('pointermove', event => {
     if (chartPress?.pointer === event.pointerId && Math.hypot(event.clientX - chartPress.x, event.clientY - chartPress.y) >= knob.dragStartPt) {
