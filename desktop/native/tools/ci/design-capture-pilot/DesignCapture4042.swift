@@ -13,7 +13,19 @@ import ModelPlanShell
     func testLightChinese() async throws { try await capture(.chinese, dark: false) }
     func testDarkChinese() async throws { try await capture(.chinese, dark: true) }
 
-    private func capture(_ language: SettingsLanguage, dark: Bool) async throws {
+    func testSubscriptionsAddEmpty() async throws {
+        for dark in [false, true] {
+            for language in [SettingsLanguage.english, .chinese] {
+                try await capture(language, dark: dark, emptyAdd: true)
+            }
+        }
+    }
+
+    @MainActor private func views(_ view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap { views($0) }
+    }
+
+    @MainActor private func capture(_ language: SettingsLanguage, dark: Bool, emptyAdd: Bool = false) async throws {
         let out = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"])
         let app = NSApplication.shared
         let previous = app.appearance
@@ -32,6 +44,12 @@ import ModelPlanShell
             settingsStore: store, createsNativePanels: false, activateSettings: {})
         let editor = application.settingsHost.application.editor
         await editor.reload()
+        if emptyAdd {
+            let entry = ScopeConsentEntry(client: application.composition.client, ready: { true })
+            entry.markImage = application.scopeConsentEntry.markImage
+            try await captureEmptyAdd(editor, entry: entry, language: language, dark: dark, out: out)
+            return
+        }
         var context = editor.context
         let tools = Array(GeneratedProviders.catalogue.providers.prefix(4))
         XCTAssertEqual(tools.count, 4)
@@ -39,9 +57,9 @@ import ModelPlanShell
         context.subscriptions = [
             .init(id: healthy, name: SettingsScopeConsentView.toolName(healthy), plan: "Pro", source: .fresh, tool: healthy),
             .init(id: failed, name: SettingsScopeConsentView.toolName(failed), plan: "Pro", source: .unavailable,
-                  causeCode: "timeout", tool: failed),
+                  cause: .words("timeout", tool: failed), tool: failed),
             .init(id: paused, name: SettingsScopeConsentView.toolName(paused), plan: "Pro", source: .unavailable,
-                  causeCode: "never_read", tool: paused, lastCauseCode: "not_signed_in"),
+                  cause: .words("never_read", tool: paused, lastCause: "not_signed_in"), tool: paused),
         ]
         editor.update(context: context)
         // Use the ready test seam so the detected tool has a real, enabled Add action.
@@ -65,8 +83,7 @@ import ModelPlanShell
         let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
         XCTAssertEqual(frame.selectedSection, "section-subs")
         for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
-        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
-        func button(_ id: String) throws -> NSButton {
+        @MainActor func button(_ id: String) throws -> NSButton {
             try XCTUnwrap(views(frame).first { $0.accessibilityIdentifier() == id } as? NSButton, id)
         }
         try button("subscriptions.connect").performClick(nil)
@@ -104,11 +121,71 @@ import ModelPlanShell
                 }
             }
         }
-        preview.hostWindow.displayIfNeeded()
+        try save(frame, prefix: "subscriptions", language: language, dark: dark, out: out)
+    }
+
+    @MainActor private func captureEmptyAdd(_ editor: SettingsEditor, entry: ScopeConsentEntry,
+                                            language: SettingsLanguage, dark: Bool, out: String) async throws {
+        let codex = SettingsConnectionTool.codex.rawValue
+        var context = editor.context
+        context.subscriptions = [
+            .init(id: "0000000000000011", name: SettingsScopeConsentView.toolName(codex),
+                  source: .fresh, tool: codex, readRoute: .runtimeRpc)
+        ]
+        for number in 1...4 {
+            let tool = "declared:sample\(number)"
+            context.subscriptions.append(.init(id: tool, name: .init("Sample \(number)", "示例 \(number)"),
+                                               source: .fresh, tool: tool))
+        }
+        editor.update(context: context)
+        let login = try WireConsentScope(scope: codex + ".account_usage.saved_login", tool: codex, route: .savedLoginApi,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let history = try WireConsentScope(scope: codex + ".local_history", tool: codex, route: .localLog,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let runtime = try WireConsentScope(scope: codex + ".runtime_usage", tool: codex, route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [login, history, runtime]))
+        XCTAssertEqual(entry.controller.settingsTools.map(\.tool), [codex])
+
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: editor, presence: presence, consentEntry: entry)
+        defer { preview.hide() }
+        let window = preview.hostWindow
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        let target = NSRect(x: 0, y: 0, width: 640, height: 580)
+        frame.maximumContentHeight = window.contentRect(forFrameRect: target).height
+        preview.show(paneID: "subscriptions")
+        for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
+        let controls = views(frame)
+        for row in context.subscriptions {
+            XCTAssertTrue(controls.contains { $0.accessibilityIdentifier() == "subscriptions.row." + row.id })
+        }
+        let add = try XCTUnwrap(controls.first { $0.accessibilityIdentifier() == "subscriptions.connect" } as? NSButton)
+        XCTAssertTrue(add.isEnabled)
+        add.performClick(nil)
+        for _ in 0..<10 { await Task.yield(); frame.layoutSubtreeIfNeeded() }
+
+        // Keep the scroll position chosen by Add.
+        XCTAssertEqual(window.frame.size, target.size)
+        let clip = try XCTUnwrap(frame.bodyView.superview as? NSClipView)
+        for id in ["subscriptions.detected.heading", "subscriptions.detected.empty"] {
+            let field = try XCTUnwrap(views(frame).first { $0.accessibilityIdentifier() == id } as? NSTextField, id)
+            XCTAssertFalse(field.isHiddenOrHasHiddenAncestor || field.bounds.isEmpty, id)
+            XCTAssertTrue(clip.bounds.contains(clip.convert(field.bounds, from: field)), id)
+            XCTAssertTrue(field.visibleRect.contains(field.bounds), id)
+        }
+        try save(frame, prefix: "subscriptions-add-empty", language: language, dark: dark, out: out)
+    }
+
+    @MainActor private func save(_ frame: TEWindowFrame, prefix: String, language: SettingsLanguage,
+                                 dark: Bool, out: String) throws {
+        let window = try XCTUnwrap(frame.window)
+        window.displayIfNeeded()
         let chrome = try XCTUnwrap(frame.superview)
         let bitmap = try XCTUnwrap(chrome.bitmapImageRepForCachingDisplay(in: chrome.bounds))
         chrome.cacheDisplay(in: chrome.bounds, to: bitmap)
-        let name = "subscriptions-\(dark ? "dark" : "light")-\(language == .english ? "en" : "zh-CN").png"
+        let name = "\(prefix)-\(dark ? "dark" : "light")-\(language == .english ? "en" : "zh-CN").png"
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         let rendered = try XCTUnwrap(NSBitmapImageRep(data: png))
         // Sample the empty right-hand margin, away from the title bar and overlay scroller.

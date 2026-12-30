@@ -108,6 +108,84 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
     }
 
+    @MainActor func testAddExplainsEmptyListsInBothLanguages() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            let (manager, entry, _) = try await Self.manager(.unset, language: language)
+            let detected = try XCTUnwrap(entry.controller.facts)
+            entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: []))
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            try page.press("connect")
+            let first = try XCTUnwrap(page.find("subscriptions.added.empty") as? NSTextField)
+            let result = try XCTUnwrap(page.find("subscriptions.detected.empty") as? NSTextField)
+            XCTAssertEqual(first.stringValue, english ? "Nothing is being read yet." : "目前没有在读取的订阅。")
+            XCTAssertEqual(result.stringValue, english ? "No tools found yet." : "目前还没有发现可添加的工具。")
+
+            entry.acceptedFacts(detected)
+            XCTAssertNotNil(page.find("subscriptions.row.kiro"))
+            let invitation = try XCTUnwrap(page.find("subscriptions.added.empty") as? NSTextField)
+            XCTAssertEqual(invitation.stringValue, english ? "Nothing is being read yet. Add a detected tool below."
+                                                          : "目前没有在读取的订阅，可以从下面添加已检测到的工具。")
+            XCTAssertNil(page.find("subscriptions.detected.empty"))
+        }
+    }
+
+    @MainActor func testAddWithOneSubscriptionSaysOtherTools() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let (manager, entry, _) = try await Self.manager(.allowed, language: language)
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            try page.press("connect")
+            XCTAssertNil(page.find("subscriptions.added.empty"))
+            let result = try XCTUnwrap(page.find("subscriptions.detected.empty") as? NSTextField)
+            XCTAssertEqual(result.stringValue, language == .english ? "No other tools found yet." : "目前还没有发现其他可添加的工具。")
+        }
+    }
+
+    @MainActor func testAddWithOnlyCodexReportedThenAnotherSupportedTool() async throws {
+        let (manager, entry, _) = try await Self.manager(.allowed)
+        var context = manager.editor.context
+        for number in 1...4 {
+            let tool = "declared:sample\(number)"
+            context.subscriptions.append(.init(id: tool, name: .init(tool, tool),
+                                               source: .fresh, tool: tool))
+        }
+        manager.editor.update(context: context)
+        let login = try WireConsentScope(scope: "codex.account_usage.saved_login", tool: "codex", route: .savedLoginApi,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let history = try WireConsentScope(scope: "codex.local_history", tool: "codex", route: .localLog,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let runtime = try WireConsentScope(scope: "codex.runtime_usage", tool: "codex", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: true, cleanupPending: false)
+        let codex = [login, history, runtime]
+        entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: codex))
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        for row in context.subscriptions { XCTAssertNotNil(page.find("subscriptions.row." + row.id)) }
+        XCTAssertNotNil(page.find("scope.notice.codexSavedLogin"))
+        XCTAssertEqual(entry.controller.settingsTools.map(\.tool), ["codex"])
+        let heading = "subscriptions.detected.heading", toggle = "subscriptions.notInstalled.toggle"
+        XCTAssertNil(page.find(heading))
+        try page.press("connect")
+        XCTAssertNotNil(page.find(heading))
+        let empty = try XCTUnwrap(page.find("subscriptions.detected.empty"))
+        XCTAssertFalse(empty.visibleRect.isEmpty)
+        try page.press("connect")
+        XCTAssertNil(page.find(heading))
+        try page.press("connect")
+        let kiro = try WireConsentScope(scope: "kiro.runtime_usage", tool: "kiro", route: .runtimeRpc,
+            detected: false, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        entry.acceptedFacts(try .init(consentTextVersion: 17, scopes: codex + [kiro]))
+        try await page.wait { page.find("subscriptions.row.kiro") != nil }
+        XCTAssertNotNil(page.find(toggle))
+        XCTAssertNil(page.find("subscriptions.detected.empty"))
+        try page.press("connect")
+        XCTAssertNil(page.find(toggle))
+        try page.press("connect")
+        XCTAssertNotNil(page.find("subscriptions.row.kiro"))
+    }
+
     @MainActor func testStopOutcomesStayOnTheirRowAndAreSpokenOnce() async throws {
         let refused = try EngineClientError.rpc(code: -32021, context: WireErrorContext(sessionId: "synthetic"))
         for (error, unknown) in [(refused, false), (.interrupted(.notSent), false), (.interrupted(.outcomeUnknown), true)] {
@@ -219,11 +297,15 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let page = try SubscriptionPage(manager, entry: entry, update: { updates += 1 })
             defer { page.close() }
             let id = "0000000000000011"
-            func fail(_ cause: String, updater: Bool = true) {
+            func fail(_ code: String, updater: Bool = true) {
                 var context = manager.editor.context
                 context.capabilities.updateServiceAvailable = updater
+                // The engine reports this detection block outside the reader failure table.
+                let cause: ReaderCause = code == "update_required"
+                    ? .init(code: code, kind: .notApplicable, reason: .init("Update ModelPlan to read this", "更新 ModelPlan 后才能读取"))
+                    : .words(code, tool: "codex")
                 context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .unavailable,
-                                               causeCode: cause, tool: "codex", readRoute: .runtimeRpc)]
+                                               cause: cause, tool: "codex", readRoute: .runtimeRpc)]
                 manager.editor.update(context: context)
             }
             fail("file_unreadable")
@@ -299,7 +381,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let id = "0000000000000011"
             var context = manager.editor.context
             context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), plan: "Pro", source: .unavailable,
-                                           causeCode: "not_signed_in", tool: "codex", readRoute: .runtimeRpc),
+                                           cause: .words("not_signed_in", tool: "codex"), tool: "codex", readRoute: .runtimeRpc),
                                      .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .fresh, tool: "claude")]
             manager.editor.update(context: context)
             entry.controller.onRetryTool = { _ in }
@@ -848,7 +930,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         func paused(_ tool: String, _ name: String, lastCause: String) -> SettingsSubscription {
             SettingsSubscription(id: tool, name: .init(name, name), source: .unavailable, isUnstable: true,
-                                 causeCode: "never_read", tool: tool, lastCauseCode: lastCause)
+                                 cause: .words("never_read", tool: tool, lastCause: lastCause), tool: tool)
         }
         var context = SettingsPageContext()
         context.subscriptions = [paused("kiro", "Kiro", lastCause: "not_signed_in"), paused("cursor", "Cursor", lastCause: "network")]
@@ -923,7 +1005,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         let answer = try XCTUnwrap(RetryNotice.reply([scheduled], tool: tool))
         var context = SettingsPageContext()
         context.subscriptions = [.init(id: tool, name: .init("Test", "Test"), source: .stale,
-                                       causeCode: "timeout", tool: tool, observedAt: Date().addingTimeInterval(-3600))]
+                                       cause: .words("timeout", tool: tool), tool: tool, observedAt: Date().addingTimeInterval(-3600))]
         let editor = SettingsEditor(store: try SettingsStore(url: directory.appendingPathComponent("preferences.json")), context: context)
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
         entry.controller.onRetryTool = { [weak controller = entry.controller] in controller?.setRetryNotice(answer, tool: $0) }
@@ -944,6 +1026,10 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let time = try XCTUnwrap(row()["last"] as? String)
             XCTAssertTrue(try page.words(tool).contains((language == .english ? "Last read " : "上次读到 ") + time))
             XCTAssertEqual(try row()["notice"] as? String, answer.short.value(language))
+            let cause = try XCTUnwrap(context.subscriptions.first?.cause)
+            XCTAssertEqual(try row()["reasonLabel"] as? String, cause.reason.value(language))
+            XCTAssertEqual(try row()["reasonStep"] as? String, cause.stepBesideReason?.value(language))
+            XCTAssertEqual(try row()["reasonClass"] as? String, cause.kind?.rawValue)
             XCTAssertFalse(try XCTUnwrap(row()["last"] as? String).isEmpty)
             try await editor.store.update { $0.subscriptions.hiddenIDs = [tool] }
             await editor.reload()

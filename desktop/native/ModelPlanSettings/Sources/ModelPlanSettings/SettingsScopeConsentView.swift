@@ -95,17 +95,16 @@ import ModelPlanWire
         availableExpanded.toggle()
         notInstalledExpanded = availableExpanded
         render()
-        if availableExpanded {
-            scrollToAvailableTools()
-        }
+        if availableExpanded { scrollToAvailableTools() }
     }
 
     private func scrollToAvailableTools() {
         layoutSubtreeIfNeeded()
-        rowsView?.scrollToIdentifier("subscriptions.detected.heading")
-        if rowsView?.configuration.model.detected.isEmpty == true {
-            rowsView?.scrollToIdentifier("subscriptions.notInstalled.toggle")
-        }
+        guard let rowsView else { return }
+        let model = rowsView.configuration.model
+        if !model.detected.isEmpty { rowsView.scrollToIdentifier("subscriptions.detected.heading") }
+        else if !model.notInstalled.isEmpty { rowsView.scrollToIdentifier("subscriptions.notInstalled.toggle") }
+        else { rowsView.scrollToIdentifier("subscriptions.detected.empty") }
     }
     private var fixNotices: [String: SettingsText] = [:]
     private var highlightedRowID: String?
@@ -646,7 +645,8 @@ import ModelPlanWire
                          "未登录 " + name.chinese + "。登录后会自动读取。")
         case .unsupportedLogin where ["zai", "zcode", "glm"].contains(tool):
             // Owner 11-22: the pasted-key route still reads the quota (the row's "Paste key…" opens the D90 field).
-            return ReaderCauseTable.zcodeUnreadable.reason
+            return .init("Can't read the ZCode sign-in automatically · Paste a Zhipu / Z.ai API key to read the quota",
+                         "无法自动读取 ZCode 登录 · 可粘贴智谱 / Z.ai 的 API key 读取额度")
         case .unsupportedLogin:
             // G3-155: ZCode's QR-code sign-in is readable behind its own opt-in (D369); this says only that no readable
             // sign-in was found, never "unsupported".
@@ -946,9 +946,9 @@ import ModelPlanWire
                   expandedDetails.remove(tool) != nil else { continue }
             expandedDetails.insert(row.id)
         }
-        // A row without its key can move into the collapsed list; that list opens once, so the row stays in view.
+        // A row without its key can move into the collapsed list under Add; both open once, so the row stays in view.
         let moved = removedKeyTools.intersection(model.notInstalled.map(\.tool))
-        if !moved.isEmpty { notInstalledExpanded = true; removedKeyTools.subtract(moved) }
+        if !moved.isEmpty { availableExpanded = true; notInstalledExpanded = true; removedKeyTools.subtract(moved) }
         var handlers = SubscriptionRowsView.Handlers()
         handlers.setVisible = { [weak self] id, visible in self?.rowActions.setVisible?(id, visible) }
         handlers.move = { [weak self] id, delta in self?.rowActions.move?(id, delta) }
@@ -1093,7 +1093,8 @@ public struct SubscriptionRowsContext {
         let fieldSeparator: String = "\u{1F}", rowSeparator: String = "\u{1E}"
         var rows: [String] = []
         for sub in subscriptions {
-            let cause: String = (sub.causeCode ?? "") + "/" + (sub.lastCauseCode ?? "")
+            let cause = [sub.causeCode, sub.lastCauseCode, sub.cause?.reason.english, sub.cause?.reason.chinese,
+                         sub.cause?.nextStep?.english, sub.cause?.nextStep?.chinese].map { $0 ?? "" }.joined(separator: fieldSeparator)
             let stability: String = sub.isUnstable ? "u" : "s"
             let fields: [String] = [sub.id, sub.name.english, sub.plan, sub.vendor, sub.tool, sub.source.rawValue, cause, stability]
             rows.append(fields.joined(separator: fieldSeparator))
