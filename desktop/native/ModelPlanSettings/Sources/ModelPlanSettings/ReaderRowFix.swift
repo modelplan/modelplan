@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// D87 slice 6: where one fix button on a Subscriptions row leads.
 public enum RowFixTarget: String, Sendable, Equatable {
@@ -48,9 +49,19 @@ public enum ReaderRowFix {
     private static func isDeepSeek(_ tool: String?) -> Bool { ReaderKeyProvider(rawValue: (tool ?? "").lowercased()) == .deepseek }
     static func isKeyProvider(_ tool: String?) -> Bool { isGLM(tool) || isDeepSeek(tool) || ["opencodego", "opencode"].contains((tool ?? "").lowercased()) }
 
+    /// #4290: whether a 401 refused a saved sign-in. The engine words it by the route it read, also inside a paused row's
+    /// line. Without its sentence, only a tool that takes no key was refused one.
+    public static func refusedSignIn(_ tool: String?, reason: SettingsText? = nil) -> Bool {
+        if let said = reason?.english, !said.isEmpty { return said.lowercased().contains("sign-in expired") }
+        let id = (tool ?? "").lowercased()
+        let scopes = GeneratedProviders.catalogue.providers.first { $0.id == id || $0.aliases.contains(id) }?.consentScopes ?? []
+        return !scopes.contains { $0.hasSuffix(".account_usage.api_key") }
+    }
+
     /// `keyEntryAvailable`: the app can show the manual key entry (D90). A missing key then offers "Add key"
     /// for the key-based providers, after auto-detect found nothing.
-    public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil, keyEntryAvailable: Bool = false) -> RowFixEntry? {
+    public static func entry(code rawCode: String, tool: String? = nil, toolName: String? = nil, keyEntryAvailable: Bool = false,
+                             reason: SettingsText? = nil) -> RowFixEntry? {
         let name = toolName.flatMap { $0.isEmpty ? nil : $0 }
         let canon = canonical(rawCode)
         if isKiro(tool) {
@@ -116,7 +127,10 @@ public enum ReaderRowFix {
             // #2986: the button opens this row's key field, which replaces or removes the saved key.
             return .init(action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
         case "http_401":
-            return .init(action: .init("Check the sign-in", "检查登录状态"), target: .openTool)
+            if refusedSignIn(tool, reason: reason) { return .init(action: .init("Check the sign-in", "检查登录状态"), target: .openTool) }
+            // A tool whose key is pasted here gets its key field; a key set outside the app is checked where it is set.
+            let field = keyEntryAvailable && ReaderKeyProvider(rawValue: (tool ?? "").lowercased()) != nil
+            return .init(action: .init("Check the key", "检查密钥"), target: field ? .addKey : .explain)
         case "http_403":
             return .init(action: .init("Review access with the provider", "问一下服务商这个账号的访问权限"), target: .explain)
         case "http_429":

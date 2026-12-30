@@ -137,8 +137,14 @@ func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool stri
 
 // askingCause is the cause that a kept reading behind "?" names: the engine's words for the tool (#3313).
 func askingCause(tool string, code rows.Code) rows.Text {
-	if tool == "zai" && code == rows.CodeHTTP401 {
-		return text("GLM 密钥被拒绝", "GLM key rejected")
+	// A tool that is only read with a key says that the key was rejected (#4290).
+	if code == rows.CodeHTTP401 {
+		switch tool {
+		case "zai":
+			return text("GLM 密钥被拒绝", "GLM key rejected")
+		case "minimax", "opencodego", "deepseek":
+			return text("密钥被拒绝", "Key rejected")
+		}
 	}
 	return rows.Describe(code).Text
 }

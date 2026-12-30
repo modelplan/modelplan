@@ -209,6 +209,8 @@ type SourceState struct {
 	Reason    string
 	ErrorCode string
 	Blocked   string
+	// APIKey: this read went out with an API key, for a tool that can also be read with a sign-in (#4290).
+	APIKey bool
 }
 
 // KeychainBlock is READERS' actual credential-read-blocked fact. A saved unset
