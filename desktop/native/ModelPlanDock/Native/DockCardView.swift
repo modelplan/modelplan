@@ -222,7 +222,6 @@ import CryptoKit
     private var lines: [(line: CTLine, offset: CGFloat)] = []
     private var signFill: NSColor?
     private(set) var firstIndent: CGFloat = 0
-    private var secondScale: CGFloat = 1
     override var isFlipped: Bool { true }
     override var firstBaselineOffsetFromTop: CGFloat { baseline }
     var lastLineOffset: CGFloat { lines.last?.offset ?? 0 }
@@ -230,13 +229,12 @@ import CryptoKit
     // Inspect the runs passed to CTLineDraw, including fallback fonts and any truncation.
     var drawnLines: [(text: String, width: CGFloat)] {
         let source = stringValue as NSString
-        return lines.enumerated().compactMap { index, run in
+        return lines.compactMap { run in
             let line = run.line
             let range = CTLineGetStringRange(line)
             guard range.location >= 0, range.length <= source.length - range.location else { return nil }
             let visible = Self.advance(line) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
-            let scale = index == 1 ? secondScale : 1
-            return (source.substring(with: NSRange(location: range.location, length: range.length)), visible * scale)
+            return (source.substring(with: NSRange(location: range.location, length: range.length)), visible)
         }
     }
 
@@ -261,6 +259,19 @@ import CryptoKit
                 let part = NSAttributedString(string: text, attributes: attributes)
                 lines.append((CTLineCreateWithAttributedString(part), CGFloat(index) * 18))
             }
+        } else if badgeIndent > 0 && string.length > 0 {
+            // Only the first line shares the column with the sign.
+            let setter = CTTypesetterCreateWithAttributedString(string)
+            firstIndent = badgeIndent
+            var start = 0
+            while start < string.length {
+                let limit = lines.isEmpty ? width : width + badgeIndent
+                let count = CTTypesetterSuggestLineBreak(setter, start, Double(limit))
+                guard count > 0 else { break }
+                let line = CTTypesetterCreateLine(setter, CFRangeMake(start, count))
+                lines.append((line, CGFloat(lines.count) * 18))
+                start += count
+            }
         } else if wraps && string.length > 0 {
             let setter = CTFramesetterCreateWithAttributedString(string)
             let size = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRangeMake(0, 0), nil,
@@ -275,18 +286,6 @@ import CryptoKit
             for (index, run) in runs.enumerated() {
                 lines.append((run, origins[0].y - origins[index].y))
             }
-            // A long cause has two headline lines. Only the first shares its width
-            // with the badge. Fit the remaining words across the full glass column,
-            // retaining the bold face, its height and the original word break.
-            if badgeIndent > 0, runs.count > 2 {
-                let split = CTLineGetStringRange(runs[0]).length
-                let typesetter = CTTypesetterCreateWithAttributedString(string)
-                let second = CTTypesetterCreateLine(typesetter, CFRangeMake(split, string.length - split))
-                let available = width + badgeIndent
-                firstIndent = badgeIndent
-                secondScale = min(1, available / Self.advance(second))
-                lines = [(runs[0], 0), (second, origins[0].y - origins[1].y)]
-            }
         } else if Self.advance(full) > width {
             let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
             if let clipped = CTLineCreateTruncatedLine(full, Double(width), .end, token) {
@@ -295,10 +294,9 @@ import CryptoKit
         } else {
             lines.append((full, 0))
         }
-        let measured = string.boundingRect(with: CGSize(width: wraps ? width : 10000, height: 10000),
+        let measured = string.boundingRect(with: CGSize(width: wraps ? width + firstIndent : 10000, height: 10000),
                                            options: [.usesLineFragmentOrigin, .usesFontLeading])
-        let height = firstIndent > 0 ? baseline + ceil(descent + leading) + 1
-            : max(ceil(measured.height) + 2, baseline + ceil(descent + leading) + 1)
+        let height = max(ceil(measured.height) + 2, baseline + ceil(descent + leading) + 1)
         return max(height, baseline + lastLineOffset + ceil(descent + leading) + 1)
     }
 
@@ -321,8 +319,7 @@ import CryptoKit
             default: x = 0
             }
             let indent = index == 0 ? firstIndent : 0
-            let scale = index == 1 ? secondScale : 1
-            context.textMatrix = CGAffineTransform(scaleX: scale, y: -1)
+            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
             context.textPosition = CGPoint(x: 2 + x + indent, y: baseline + run.offset)
             CTLineDraw(line, context)
         }
@@ -815,32 +812,35 @@ import CryptoKit
             lines.append(current)
             return lines
         }
-        let nameWidth = min(120, width(value.name, bold))
-        _ = field("name", value.name, x: left, baseline: header, width: nameWidth, large: true, colour: style.ink)
-        let arrow = CGMutablePath()
-        arrow.move(to: CGPoint(x: 0, y: 0))
-        arrow.addLine(to: CGPoint(x: 3.5, y: 3.5))
-        arrow.addLine(to: CGPoint(x: 0, y: 7))
-        let chevron = CAShapeLayer()
-        chevron.path = arrow
-        chevron.strokeColor = style.ink.cgColor
-        chevron.fillColor = nil
-        chevron.lineWidth = 1.4
-        let mark = NSView(frame: CGRect(x: left + nameWidth + 5, y: header - 8, width: 5, height: 8))
-        mark.wantsLayer = true
-        mark.layer?.addSublayer(chevron)
-        mark.setAccessibilityElement(false)
-        addSubview(mark)
-        var planEnd = right
-        if !value.stateLabel.isEmpty {
-            let x = right - width(value.stateLabel, small)
-            _ = solid(CGRect(x: x - 8, y: header - 6, width: 3, height: 3), style.ink, radius: 1.5)
-            _ = field("running", value.stateLabel, x: x, baseline: header, width: right - x, colour: style.ink)
-            planEnd = x - 14
-        }
-        if !value.plan.isEmpty {
-            let x = left + nameWidth + 18
-            _ = field("plan", value.plan, x: x, baseline: header, width: planEnd - x, colour: style.muted)
+        let emptyReason = value.rows.first { $0.id == "empty-reason" }
+        if emptyReason == nil {
+            let nameWidth = min(120, width(value.name, bold))
+            _ = field("name", value.name, x: left, baseline: header, width: nameWidth, large: true, colour: style.ink)
+            let arrow = CGMutablePath()
+            arrow.move(to: CGPoint(x: 0, y: 0))
+            arrow.addLine(to: CGPoint(x: 3.5, y: 3.5))
+            arrow.addLine(to: CGPoint(x: 0, y: 7))
+            let chevron = CAShapeLayer()
+            chevron.path = arrow
+            chevron.strokeColor = style.ink.cgColor
+            chevron.fillColor = nil
+            chevron.lineWidth = 1.4
+            let mark = NSView(frame: CGRect(x: left + nameWidth + 5, y: header - 8, width: 5, height: 8))
+            mark.wantsLayer = true
+            mark.layer?.addSublayer(chevron)
+            mark.setAccessibilityElement(false)
+            addSubview(mark)
+            var planEnd = right
+            if !value.stateLabel.isEmpty {
+                let x = right - width(value.stateLabel, small)
+                _ = solid(CGRect(x: x - 8, y: header - 6, width: 3, height: 3), style.ink, radius: 1.5)
+                _ = field("running", value.stateLabel, x: x, baseline: header, width: right - x, colour: style.ink)
+                planEnd = x - 14
+            }
+            if !value.plan.isEmpty {
+                let x = left + nameWidth + 18
+                _ = field("plan", value.plan, x: x, baseline: header, width: planEnd - x, colour: style.muted)
+            }
         }
         var x = left
         var basisBaseline = headline + 18
@@ -858,7 +858,14 @@ import CryptoKit
                              colour: style.muted, wraps: wraps)
             basisBaseline += line.lastLineOffset + 18
         }
-        if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
+        if let emptyReason {
+            let line = field(emptyReason.id, emptyReason.value, x: left, baseline: headline, width: right - left,
+                             large: true, colour: style.ink, wraps: true)
+            basisBaseline += line.lastLineOffset
+            if let hint = value.rows.first(where: { $0.id == "empty-hint" }) {
+                greyLine(hint.id, hint.value, wraps: true)
+            }
+        } else if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
             let badge = sentence.hasPrefix("! ") || sentence.hasPrefix("? ")
             if badge {
                 _ = field("sign", String(sentence.prefix(1)), x: left, baseline: headline, width: 10,
@@ -877,7 +884,7 @@ import CryptoKit
             let (text, time) = fitReadingTime(basis, face: small, available: right - left)
             greyLine("te.basis", text, wraps: value.teWrapBasis || time != nil)
             if let time { greyLine("lastOK", time, wraps: false) }
-        } else if !value.sourceAndAge.isEmpty, !value.rows.contains(where: { $0.id == "te.conclusion" }) {
+        } else if emptyReason == nil, !value.sourceAndAge.isEmpty, !value.rows.contains(where: { $0.id == "te.conclusion" }) {
             // A bare community card has no TE sentence. Its original account time belongs on the grey line.
             greyLine("source", value.sourceAndAge, wraps: false)
         }
@@ -886,7 +893,7 @@ import CryptoKit
                 greyLine(id, text, wraps: true)
             }
         }
-        var y = max(headline + 18, basisBaseline - 18) + 12
+        var y = basisBaseline - 18 + 12
         func drawBar(_ row: DockCardRow, main: Bool, baseline: CGFloat) {
             let rect = main ? CGRect(x: left, y: baseline, width: 212, height: 7)
                 : CGRect(x: 82, y: baseline - 6, width: 62, height: 4)
@@ -897,7 +904,7 @@ import CryptoKit
             bar.frame = rect
             bar.setAccessibilityValue(row.remainingFraction.map { NSNumber(value: $0 * 100) })
             addSubview(bar)
-            if let time = row.timeLeftFraction {
+            if !main || value.teLegend?.time != nil, let time = row.timeLeftFraction {
                 let position = CGFloat(time) * rect.width
                 bar.timeMarker = position
                 let thickness: CGFloat = main ? 2 : 1.5
@@ -941,7 +948,9 @@ import CryptoKit
                     _ = field(rowID + ".value", notice, x: left, baseline: y, width: 212, colour: style.muted)
                     continue
                 }
-                let parts = [("label", row.label), ("value", row.value), ("detail", row.detail), ("pill", row.pill)]
+                let parts = row.teResetArrived
+                    ? [("label", row.label), ("pill", row.pill), ("value", row.value), ("detail", row.detail)]
+                    : [("label", row.label), ("value", row.value), ("detail", row.detail), ("pill", row.pill)]
                 let present = parts.filter { !$0.1.isEmpty }
                 for (index, part) in present.enumerated() {
                     if index > 0 { y += 18 }

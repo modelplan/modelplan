@@ -301,7 +301,7 @@ import ModelPlanWire
                 (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 1_500, balance: 12.5),
                  english ? "read 25 min ago" : "25 分钟前读到"),
                 (Sub(name: "Wallet", windows: [], state: "failed", value: "retained", age: 4_800,
-                     failure: "network", balance: 12.5), english ? "last 09:20" : "上次 09:20")
+                     failure: "network", balance: 12.5), "09:20")
             ]
             for (sub, age) in cases {
                 let scene = try await launch([sub], language: language)

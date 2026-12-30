@@ -84,6 +84,7 @@ extension StaticDockPreviewHost {
             return name.prefix(1).uppercased() + name.dropFirst()
         }
         var mainID = headline?.windowID ?? reading.selectedWindowID
+        var unknownReturn = false
         var wrapBasis = false
         var lastOKText: String?
         var step = ""
@@ -99,7 +100,12 @@ extension StaticDockPreviewHost {
             conclusion = wallet.value + (english ? " Wallet balance" : " 钱包余额")
             if stale {
                 let warning = WidgetCardText.lastKnownReading.value(preferences.language)
-                let read = observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
+                let read = observed.flatMap { date -> String? in
+                    let age = now.timeIntervalSince(date)
+                    guard age >= 0 else { return nil }
+                    if age < 3600 { return Self.teReadingAge(observedAt: date, now: now, english: english) }
+                    return TEWidgetTime.lastRead(date, now: now, chinese: !english)
+                }
                 reason = [warning, read].compactMap { $0 }.joined(separator: " · ")
             } else {
                 reason = english ? "Pay as you go · No reset" : "按量付费 · 没有重置"
@@ -170,6 +176,7 @@ extension StaticDockPreviewHost {
             } else {
                 conclusion = english ? "\(opening) used up" : "\(quota)已用完"
                 reason = english ? "Reset time unknown" : "恢复时间未知"
+                unknownReturn = true
             }
         } else if let runOut, let estimate = TEWidgetTime.earlyRunOut(until: runOut, now: at, chinese: !english) {
             let early = shown.windows.first { $0.isGeneral && $0.runOutAt == runOut && $0.resetsAt == reset } ?? window
@@ -210,6 +217,7 @@ extension StaticDockPreviewHost {
             } else {
                 conclusion = headline.text
                 reason = english ? "Reset time unknown" : "恢复时间未知"
+                unknownReturn = true
             }
         } else {
             conclusion = english ? "No quota reading" : "还没有额度读数"
@@ -273,9 +281,9 @@ extension StaticDockPreviewHost {
         if !keptModels, let mainID, let main = content.rows.first(where: { $0.id == "quota:" + mainID }),
            let fraction = main.remainingFraction {
             content.teMainRowID = main.id
-            if !overage && (!usedUp || stale) {
+            if !overage {
                 content.teLegend = TEWidgetCardWords.legend(remainingPercent: fraction * 100,
-                                                           timeLeft: main.timeLeftFraction, chinese: !english)
+                                                           timeLeft: unknownReturn ? nil : main.timeLeftFraction, chinese: !english)
             }
         }
         return content

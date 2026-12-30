@@ -3103,6 +3103,20 @@ struct DockHelpInteraction: Equatable {
         guard let expiry = attentionSignals.first(where: { $0.id == id })?.reset?.expiresAt, now < expiry else { return [] }
         return model?.presentationRows[id]?.links ?? []
     }
+    var teGlassCardStyle: DockCardStyle {
+        var style = DockCardStyle()
+        style.width = 240; style.showsActions = false
+        style.teHeadlineBaseline = preferences.size == .small ? 41 : preferences.size == .large ? 55 : 48
+        let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
+        style.plateRadius = Self.teCardRadius
+        style.background = TEAluminium.finish(dark: dark).glass
+        style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
+        style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
+        style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)
+        style.teFont = Self.teWidgetFont
+        return style
+    }
+
     /// G3-136: the reason card's id; never a subscription id (those are 16 hex digits).
     static let emptyCardID = "dock.empty"
     /// G3-136: shows the empty ring's reason card (hover or click on the empty station). The card says why there is
@@ -3134,7 +3148,7 @@ struct DockHelpInteraction: Equatable {
         card.onFocusChange = { [weak self] in self?.refreshCardFocusSoon() }
         var style = Self.prototypeCardStyle
         style.showsActions = purpose != .production
-        if usesTEWidget { applyCardMetal(to: &style, dark: Self.teWidgetIsDark(preferences.te.appearance, in: interactionView), radius: Self.teCardRadius) }
+        if usesTEWidget { style = teGlassCardStyle }
         do { try card.apply(content, style: style) } catch { dismissCard(); return }
         cardSize = card.frame.size
         guard createsNativePanels else { return }
@@ -3208,16 +3222,7 @@ struct DockHelpInteraction: Equatable {
         // D37 (11-06): Settings is in the widget's right-click menu.
         style.showsActions = purpose != .production
         if usesTEWidget && !isPluginCard(id) {
-            style = DockCardStyle()
-            style.width = 240; style.showsActions = false
-            style.teHeadlineBaseline = preferences.size == .small ? 41 : preferences.size == .large ? 55 : 48
-            let dark = Self.teWidgetIsDark(preferences.te.appearance, in: interactionView)
-            style.plateRadius = Self.teCardRadius
-            style.background = TEAluminium.finish(dark: dark).glass
-            style.ink = NSColor(srgbRed: 240 / 255, green: 240 / 255, blue: 236 / 255, alpha: 1)
-            style.muted = NSColor(srgbRed: 149 / 255, green: 149 / 255, blue: 146 / 255, alpha: 1)
-            style.track = NSColor(srgbRed: 60 / 255, green: 60 / 255, blue: 58 / 255, alpha: 1)
-            style.teFont = Self.teWidgetFont
+            style = teGlassCardStyle
         }
         do {
             try card.apply(content, style: style, brandImage: style.teFont == nil ? cardBrandImage(id) : nil, enterDisabledReason: unavailable ? EngineRowsText.comingSoon.value(preferences.language) : nil,

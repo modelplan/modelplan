@@ -612,6 +612,8 @@ actor WP15Engine: EngineClient {
                 XCTAssertEqual(content.rows.first?.value, back.map { "\(name) used up, back in \($0)" } ?? "\(name) used up")
                 XCTAssertNil(tile.widgetRunOutAt)
                 XCTAssertEqual(basis, fixture.recoveryHours == nil ? "Reset time unknown" : nil)
+                XCTAssertEqual(content.teLegend?.quota, "quota left 0%")
+                XCTAssertEqual(content.teLegend?.time, fixture.recoveryHours == nil ? nil : fixture.weekly == 0 ? "time left 35%" : "time left 40%")
             } else {
                 XCTAssertEqual(content.rows.first?.value, fixture.sessionResetKnown ? "! 5-hour out ~1 h early" : "Est. out in 40m")
                 XCTAssertEqual(tile.widgetRunOutAt, base.addingTimeInterval(40 * 60))
@@ -872,6 +874,27 @@ actor WP15Engine: EngineClient {
         XCTAssertEqual(noReset.rows.first { $0.id == "quota:w" }?.value, unknown.row, "the window's row is unchanged")
         let known = try await card(remaining: 0, reset: usedUp.back)
         XCTAssertEqual(known.rows.first?.value, usedUp.headline)
+        for card in [known, noReset] {
+            let timed = card.rows.first { $0.id == "te.basis" } == nil
+            let main = try XCTUnwrap(card.rows.first { $0.id == card.teMainRowID })
+            XCTAssertEqual(main.remainingFraction, 0)
+            XCTAssertEqual(card.teLegend?.quota, language == .english ? "quota left 0%" : "额度剩 0%")
+            XCTAssertEqual(card.teLegend?.time, timed ? TEWidgetCardWords.legend(
+                remainingPercent: 0, timeLeft: main.timeLeftFraction, chinese: language == .chinese).time : nil)
+            if timed { XCTAssertNotNil(card.teLegend?.time) }
+            let view = DockCardView(frame: .zero)
+            var style = DockCardStyle()
+            style.width = 240
+            style.teFont = StaticDockPreviewHost.teWidgetFont
+            try view.apply(card, style: style)
+            let message = view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+            let bar = try XCTUnwrap(view.subviews.first { $0.accessibilityIdentifier() == "dock.card.quota.quota:w" }, message)
+            XCTAssertEqual(bar.frame, CGRect(x: 14, y: timed ? 61 : 79, width: 212, height: 7), message)
+            XCTAssertEqual(view.subviews.contains { $0.accessibilityIdentifier() == "dock.card.reset.quota:w" }, timed, message)
+            let legend = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }
+                .first { $0.accessibilityIdentifier() == "dock.card.text.legend.quota" }, message)
+            XCTAssertEqual(legend.frame.minY + legend.firstBaselineOffsetFromTop, timed ? 83 : 101, message)
+        }
         let early = try await card(remaining: 8, reset: runOut.reset, out: runOut.out)
         XCTAssertEqual(early.rows.first?.value, runOut.headline)
     }
@@ -985,6 +1008,37 @@ actor WP15Engine: EngineClient {
         }
     }
 
+    func testReasonCardsUseOnlyTheOccupiedLinesAtEverySize() throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let reason = WidgetCardText.noReadingYet.value(language)
+            let hint = WidgetCardText.noReadingYetHint.value(language)
+            for headline: CGFloat in [41, 48, 55] {
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                style.teHeadlineBaseline = headline
+                let view = DockCardView(frame: .zero)
+                for text in ["Reading…", "Overage · resets in 2h"] {
+                    let title = DockCardRow(id: "te.conclusion", kind: .event, label: "", value: text)
+                    try view.apply(DockCardContent(subscriptionID: "sample", name: "Test", rows: [title]), style: style)
+                    XCTAssertEqual(view.bounds.height, headline + 12, text)
+                }
+                let rows = [DockCardRow(id: "empty-reason", kind: .event, label: "", value: reason),
+                            DockCardRow(id: "empty-hint", kind: .footnote, label: "", value: hint)]
+                try view.apply(DockCardContent(subscriptionID: "dock.empty", name: "ModelPlan", rows: rows), style: style)
+                let fields = view.subviews.compactMap { $0 as? NSTextField }
+                XCTAssertEqual(view.bounds.height, headline + 30, fields.map { $0.stringValue }.joined(separator: "\n"))
+                XCTAssertEqual(fields.map(\.stringValue), [reason, hint])
+                for (index, field) in fields.enumerated() {
+                    XCTAssertEqual(field.frame.minX + 2, 14)
+                    XCTAssertEqual(field.frame.minY + field.firstBaselineOffsetFromTop, headline + CGFloat(index) * 18)
+                    XCTAssertEqual(field.font?.pointSize, index == 0 ? 14 : 10)
+                    XCTAssertEqual(field.textColor, index == 0 ? style.ink : style.muted)
+                }
+            }
+        }
+    }
+
     func testTECardHeaderKeepsTheRunningLabelAndCutsThePlanFirst() throws {
         for running in ["running", "运行中"] {
             let content = DockCardContent(subscriptionID: "kept", name: "A subscription with a very long name",
@@ -1008,7 +1062,7 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(activity.frame.maxX - 2, 226)
             XCTAssertLessThan(shown.frame.maxX, activity.frame.minX)
             XCTAssertLessThanOrEqual(name.frame.maxX, shown.frame.minX)
-            XCTAssertEqual(view.bounds.height, 78)
+            XCTAssertEqual(view.bounds.height, 60)
         }
     }
 

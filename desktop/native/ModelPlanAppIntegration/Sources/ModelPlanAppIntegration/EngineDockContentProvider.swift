@@ -464,6 +464,7 @@ public enum EngineDeadlineFacts {
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
                         : pending ? (english ? "Pending" : "待确认")
                         : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")))
+                notice.teResetArrived = arrivedAt != nil
                 if arrivedAt == nil, event.status == "confirmed" {
                     let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
                     notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"

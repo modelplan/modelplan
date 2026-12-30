@@ -227,7 +227,10 @@ import ModelPlanWire
     private func pixelCard(_ rows: [DockCardRow], headline: CGFloat, chinese: Bool) throws -> DockCardView {
         var content = DockCardContent(subscriptionID: "synthetic", name: "Codex", rows: rows)
         content.teMainRowID = "quota:main"
-        content.teLegend = TEWidgetCardWords.legend(remainingPercent: 60, timeLeft: 0.4, chinese: chinese)
+        if let main = rows.first(where: { $0.id == content.teMainRowID }), let left = main.remainingFraction {
+            content.teLegend = TEWidgetCardWords.legend(remainingPercent: left * 100, timeLeft: main.timeLeftFraction,
+                                                         chinese: chinese)
+        }
         var style = DockCardStyle()
         style.width = 240
         style.teHeadlineBaseline = headline
@@ -252,6 +255,7 @@ import ModelPlanWire
                     DockCardRow(id: "te.basis", kind: .footnote, label: "", value: chinese ? "2时后恢复" : "Back in 2h"),
                     DockCardRow(id: "quota:main", kind: .quota, label: "", value: "60%", remainingFraction: 0.6)
                 ]
+                rows[2].timeLeftFraction = 0.4
                 for (index, label) in labels.enumerated() {
                     rows.append(.init(id: "quota:\(index)", kind: .quota, label: label, value: "60%", remainingFraction: 0.6))
                 }
@@ -278,6 +282,32 @@ import ModelPlanWire
                         try pixels.baseline(chinese ? 14..<20 : 14..<47, at: baseline, label + " " + message)
                     }
                 }
+            }
+        }
+    }
+
+    func testUsedUpBarPaintsTwelveUnlitCellsAndOnlyAKnownReturnMarker() throws {
+        for chinese in [false, true] {
+            for known in [true, false] {
+                let title = DockCardRow(id: "te.conclusion", kind: .event, label: "", value: chinese ? "周额度已用完" : "Weekly used up")
+                var rows = [title]
+                if !known {
+                    rows.append(.init(id: "te.basis", kind: .footnote, label: "", value: chinese ? "恢复时间未知" : "Reset time unknown"))
+                }
+                var main = DockCardRow(id: "quota:main", kind: .quota, label: "", value: "0%", remainingFraction: 0)
+                main.timeLeftFraction = known ? 0.5 : nil
+                rows.append(main)
+                let card = try pixelCard(rows, headline: 48, chinese: chinese)
+                let pixels = try CardPixels(DesignCapture3051.cardImage(card))
+                let y = (known ? 61 : 79) * 2 + 7
+                let message = card.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+                let step = (212.0 + 2) / 12
+                for cell in 0..<12 {
+                    let x = Int((14 + (Double(cell) + 0.5) * step - 1) * 2)
+                    let colour = try XCTUnwrap(pixels.bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), message)
+                    XCTAssertEqual(colour.redComponent, 60 / 255, accuracy: 0.02, message)
+                }
+                XCTAssertEqual(!pixels.ink(x: 239..<241, y: y..<(y + 1)).isEmpty, known, message)
             }
         }
     }
@@ -320,7 +350,7 @@ import ModelPlanWire
         for (index, text) in ["Reported subset", "Details truncated"].enumerated() {
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
             let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-            let baseline = 96 + index * 18
+            let baseline = 78 + index * 18
             context.saveGState()
             context.scaleBy(x: 2, y: 2)
             context.textPosition = CGPoint(x: 226 - width, y: CGFloat(pixels.height) / 2 - CGFloat(baseline))
@@ -782,6 +812,13 @@ import ModelPlanWire
         XCTAssertTrue(host.emptyCardShownForChecks, "hovering the empty widget explains why there is no data")
         let shown = host.card.subviews.flatMap { [$0] + $0.subviews }.compactMap { ($0 as? NSTextField)?.stringValue }
         XCTAssertTrue(shown.contains("No subscriptions yet"), "the hovered card shows the cause line: \(shown)")
+        XCTAssertEqual(host.card.bounds.size, CGSize(width: 240, height: 60))
+        let reason = try XCTUnwrap(host.card.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertEqual(reason.frame.minX + 2, 14)
+        XCTAssertEqual(reason.font?.pointSize, 14)
+        XCTAssertNil(host.teGlassCardStyle.aluminiumDark)
+        XCTAssertNil(host.teGlassCardStyle.seam)
+        XCTAssertNil(host.teGlassCardStyle.window)
         XCTAssertFalse(shown.contains { $0.contains("?") })
         try write(card: host.card, "after-card-empty-en.png")
         view.hoverEmptyStationForChecks(atLocal: nil)

@@ -157,10 +157,13 @@ import ModelPlanEngineStore
                 XCTAssertTrue(view.bounds.contains(step.frame))
                 if tool == "gemini" && language == .english {
                     let reason = view.teLinesForChecks("te.conclusion")
-                    XCTAssertEqual(reason.count, 2)
+                    XCTAssertEqual(reason.count, 3, reason.map { $0.text }.joined(separator: "\n"))
+                    XCTAssertGreaterThanOrEqual(heading.frame.height, 54)
                     XCTAssertEqual(heading.stringValue, entry.text.en)
                     XCTAssertLessThanOrEqual(try XCTUnwrap(reason.first).width, 197)
-                    XCTAssertLessThanOrEqual(try XCTUnwrap(reason.last).width, 212)
+                    for line in reason.dropFirst() {
+                        XCTAssertLessThanOrEqual(line.width, 212, line.text)
+                    }
                     let clockLine = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.lastOK" })
                     XCTAssertEqual(view.teLinesForChecks("lastOK").count, 1)
                     XCTAssertEqual(clockLine.stringValue, card.teLastOK)
@@ -168,6 +171,35 @@ import ModelPlanEngineStore
                     XCTAssertGreaterThanOrEqual(clockLine.frame.minY, heading.frame.maxY)
                     XCTAssertGreaterThanOrEqual(step.frame.minY, clockLine.frame.maxY)
                 }
+            }
+        }
+    }
+
+    func testEveryCauseFitsThreeUnscaledHeadlineLinesInBothLanguages() throws {
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        let view = DockCardView(frame: .zero)
+        for entry in CauseWords.entries {
+            for language in [SettingsLanguage.english, .chinese] {
+                let cause = entry.text.text.value(language)
+                let clock = language == .english ? "last ok 09:20" : "上次成功 09:20"
+                let title = DockCardRow(id: "te.conclusion", kind: .event, label: "", value: "? " + cause + " · " + clock)
+                var card = DockCardContent(subscriptionID: "cause", name: "Tool", rows: [title])
+                card.teLastOK = clock
+                card.teWrapBasis = true
+                try view.apply(card, style: style)
+                let lines = view.teLinesForChecks("te.conclusion")
+                let message = "\(entry.code) \(language)\n" + lines.map { "\($0.width) \($0.text)" }.joined(separator: "\n")
+                XCTAssertLessThanOrEqual(lines.count, 3, message)
+                let text = lines.map { $0.text }.joined()
+                XCTAssertTrue(text == cause || text == cause + " · " + clock, message)
+                for (index, line) in lines.enumerated() {
+                    XCTAssertLessThanOrEqual(line.width, index == 0 ? 197 : 212, message)
+                    XCTAssertFalse(line.text.hasSuffix("…"), message)
+                }
+                let clockRows = text == cause ? 1 : 0
+                XCTAssertEqual(view.bounds.height, 60 + CGFloat(lines.count - 1 + clockRows) * 18, message)
             }
         }
     }

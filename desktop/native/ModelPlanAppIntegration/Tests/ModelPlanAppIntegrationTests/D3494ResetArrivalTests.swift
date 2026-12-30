@@ -214,6 +214,18 @@ import ModelPlanEngineStore
         }
     }
 
+    private func checkArrivalOrder(_ app: EngineDockMenuApplication, _ notice: DockCardRow) throws {
+        let host = app.composition.dock
+        let content = try XCTUnwrap(host.cardContent(for: a))
+        let view = DockCardView(frame: .zero)
+        try view.apply(content, style: host.teGlassCardStyle)
+        let prefix = "dock.card.text.row." + notice.id + "."
+        let lines = view.subviews.compactMap { $0 as? NSTextField }
+            .filter { $0.accessibilityIdentifier()?.hasPrefix(prefix) == true }
+            .sorted { $0.frame.minY < $1.frame.minY }
+        XCTAssertEqual(lines.map(\.stringValue), [notice.label, notice.pill, notice.value, notice.detail].filter { !$0.isEmpty })
+    }
+
     func testAnArrivalBeforeTheConfirmationNotifiesThatAccountOnce() async throws {
         let announced = event(first, "announced", published: -3_600, through: 3_600,
                               arrivals: [arrived(a, at: -600), answer(b, "not_arrived")])
@@ -223,6 +235,7 @@ import ModelPlanEngineStore
         let mine = try card(app, a, first)
         XCTAssertEqual(mine.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(mine.pill, "Announced")
+        try checkArrivalOrder(app, mine)
         XCTAssertEqual(mine.detail, "This Mac now reads the new weekly period")
         XCTAssertNil(dot(app, a), "an arrived reset leaves no dot")
         let other = try card(app, b, first)
@@ -310,6 +323,7 @@ import ModelPlanEngineStore
         let mine = try card(app, a, first)
         XCTAssertEqual(mine.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(mine.pill, "Confirmed")
+        try checkArrivalOrder(app, mine)
         XCTAssertNil(dot(app, a))
     }
 
