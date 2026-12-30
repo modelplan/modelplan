@@ -40,21 +40,68 @@ import XCTest
                          isARepeat: false, keyCode: code)!
     }
 
-    func testGlanceRechecksAnUnlaidMarkOnce() throws {
+    private func parkedGlance() -> (TEGlanceWindow, NSWindow) {
         let glance = glance()
-        defer { glance.closeAtOnce() }
-        let mark = CGRect(x: 1200, y: 958, width: 28, height: 24)
-        var reads = 0
-        glance.environment.anchorNeedsLayout = { true }
+        let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        mark.isReleasedWhenClosed = false
+        let screen = StatusItemAnchor.Display(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: visibleArea)
+        glance.environment.unplacedMarkWindow = { mark }
         glance.environment.anchor = { _, display in
-            reads += 1
-            let reported = reads == 1 ? CGRect(x: 0, y: 0, width: 36, height: 0) : mark
-            return EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: reported, display: display)
+            EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: mark.frame, display: display,
+                                                       displays: [screen], menuHeight: 24)
         }
         glance.show(origin: .mark, offersDeck: false, display: nil)
+        return (glance, mark)
+    }
+
+    private func placeMark(_ mark: NSWindow) {
+        mark.setFrame(CGRect(x: 1200, y: 958, width: 28, height: 24), display: false)
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: mark)
+    }
+
+    func testGlanceWaitsForTheMarkAcrossSeveralTurns() async throws {
+        let (glance, mark) = parkedGlance()
+        defer { glance.closeAtOnce() }
+        let panel = try XCTUnwrap(glance.panel)
+        let fallback = panel.frame
+        for _ in 0..<3 {
+            await withCheckedContinuation { next in
+                DispatchQueue.main.async { next.resume() }
+            }
+            NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: mark)
+            XCTAssertEqual(panel.frame, fallback)
+        }
+        mark.setFrame(CGRect(x: 0, y: 958, width: 36, height: 24), display: false)
+        NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: mark)
+        XCTAssertEqual(panel.frame, fallback)
+        placeMark(mark)
+        XCTAssertEqual(panel.frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
+        mark.setFrameOrigin(CGPoint(x: 900, y: 958))
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: mark)
+        XCTAssertEqual(panel.frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
+    }
+
+    func testClosingGlanceStopsWaitingForTheMark() throws {
+        let (glance, mark) = parkedGlance()
+        let panel = try XCTUnwrap(glance.panel)
+        let fallback = panel.frame
+        glance.closeAtOnce()
+        placeMark(mark)
+        XCTAssertEqual(panel.frame, fallback)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    func testDraggingGlanceStopsWaitingForTheMark() throws {
+        let (glance, mark) = parkedGlance()
+        defer { glance.closeAtOnce() }
         waitFor(.open, glance)
-        XCTAssertEqual(reads, 2)
-        XCTAssertEqual(try XCTUnwrap(glance.panel).frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
+        let panel = try XCTUnwrap(glance.panel)
+        let fallback = panel.frame
+        let point = CGPoint(x: 176, y: 400)
+        _ = glance.dragEvent(mouse(.leftMouseDown, point, window: panel.windowNumber))
+        _ = glance.dragEvent(mouse(.leftMouseDragged, CGPoint(x: 176, y: 340), window: panel.windowNumber))
+        placeMark(mark)
+        XCTAssertEqual(panel.frame, fallback)
     }
 
     func testD696GlanceOpensUnderTheMarkAndSettlesOpen() throws {

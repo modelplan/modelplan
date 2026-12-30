@@ -486,13 +486,20 @@ import XCTest
     /// G3: only the click that opens Glance anchors it; any other entry uses the mark where AppKit reports it now.
     func testD696GlanceAnchorsToTheRelocatedMarkOutsideTheClick() {
         let old = CGRect(x: 1200, y: 958, width: 28, height: 24), moved = CGRect(x: 1100, y: 958, width: 28, height: 24)
-        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: left), moved)
-        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: old, reported: moved, display: left), old,
+        let displays = [left, right].map { StatusItemAnchor.Display(frame: $0, visibleFrame: $0) }
+        func anchor(_ click: CGRect?, _ reported: CGRect, _ display: CGRect?) -> CGRect? {
+            EngineDockMenuApplication.glanceMarkAnchor(click: click, reported: reported, display: display,
+                                                       displays: displays, menuHeight: 24)
+        }
+        XCTAssertEqual(anchor(nil, moved, left), moved)
+        XCTAssertEqual(anchor(old, moved, left), old,
                        "during the click itself the pressed copy wins")
-        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: right))
+        XCTAssertNil(anchor(nil, moved, right))
         let parked = CGRect(x: 0, y: 0, width: 36, height: 0)
-        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: parked, display: left))
-        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: parked, reported: moved, display: left), moved)
-        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: parked, reported: .zero, display: left))
+        XCTAssertNil(anchor(nil, parked, left))
+        XCTAssertEqual(anchor(parked, moved, left), moved)
+        XCTAssertNil(anchor(parked, .zero, left))
+        XCTAssertNil(anchor(nil, CGRect(x: 0, y: 958, width: 36, height: 24), nil))
+        XCTAssertNil(anchor(nil, CGRect(x: 1200, y: -40, width: 36, height: 24), nil))
     }
 }

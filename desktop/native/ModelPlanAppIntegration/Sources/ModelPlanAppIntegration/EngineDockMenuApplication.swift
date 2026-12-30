@@ -2015,7 +2015,10 @@ struct StatusNoticePresentation {
     }
     /// The display of the status item copy AppKit reports (the menu opened from it).
     private var teStatusDisplay: CGRect? {
-        teStatusDisplayOverride ?? teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+        teStatusDisplayOverride ?? status?.button?.window.flatMap { menuBarDisplay(of: $0.frame)?.frame }
+    }
+    private func menuBarDisplay(of frame: CGRect) -> StatusItemAnchor.Display? {
+        StatusItemAnchor.menuBarDisplay(of: frame, displays: statusDisplays(), menuHeight: NSStatusBar.system.thickness)
     }
     /// Test seam for the display a status menu was used on (production: the status item copy's).
     var teStatusDisplayOverride: CGRect?
@@ -2039,10 +2042,14 @@ struct StatusNoticePresentation {
             TEAppearanceRule.glanceFinish(self?.composition.latestSettings?.snapshot.preferences,
                                           systemIsDark: TEAppearanceRule.systemIsDark(NSApp.effectiveAppearance))
         }
-        environment.anchor = { [weak self] origin, display in self?.teGlanceAnchor(origin: origin, display: display) }
-        environment.anchorNeedsLayout = { [weak self] in
-            guard let self else { return false }
-            return self.teMarkRect?.isEmpty == true || self.status?.button?.window?.frame.isEmpty == true
+        environment.anchor = { [weak self] _, display in
+            guard let self else { return nil }
+            return Self.glanceMarkAnchor(click: self.teMarkRect, reported: self.status?.button?.window?.frame,
+                                         display: display, displays: self.statusDisplays(), menuHeight: NSStatusBar.system.thickness)
+        }
+        environment.unplacedMarkWindow = { [weak self] in
+            guard let self, let window = self.status?.button?.window, self.menuBarDisplay(of: window.frame) == nil else { return nil }
+            return window
         }
         environment.visibleFrame = { display in
             (NSScreen.screens.first { screen in display.map { screen.frame == $0 } ?? false } ?? NSScreen.main)?.visibleFrame
@@ -2060,18 +2067,14 @@ struct StatusNoticePresentation {
     }
     /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
     /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
-    private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
-        return Self.glanceMarkAnchor(click: teMarkRect, reported: status?.button?.window.map(\.frame), display: display)
-    }
     /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
     /// else the copy AppKit reports now; nil when neither is on that display.
-    static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?) -> CGRect? {
-        for rect in [click, reported].compactMap({ $0 }) {
-            guard !rect.isEmpty else { continue }
-            if let display, !display.contains(CGPoint(x: rect.midX, y: rect.midY)) { continue }
-            return rect
-        }
-        return nil
+    static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?,
+                                 displays: [StatusItemAnchor.Display], menuHeight: CGFloat) -> CGRect? {
+        if let click, !click.isEmpty, display?.contains(CGPoint(x: click.midX, y: click.midY)) != false { return click }
+        guard let reported, let placed = StatusItemAnchor.menuBarDisplay(of: reported, displays: displays, menuHeight: menuHeight),
+              display == nil || placed.frame == display else { return nil }
+        return reported
     }
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = placePerformers()
