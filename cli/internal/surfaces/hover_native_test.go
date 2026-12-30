@@ -40,7 +40,7 @@ func nativeCards() map[string]*wire.SurfaceCard {
 		if c.query != nil {
 			query = c.query
 		}
-		for i, row := range at(p, c.now, query).Widget.Rows {
+		for i, row := range provedAt(p, c.now, query).Widget.Rows {
 			key := c.name
 			if i > 0 {
 				key += ":" + strconv.Itoa(i+1)
@@ -157,10 +157,14 @@ func nativeCases() []nativeCase {
 		{name: "native-language", now: now, ids: map[rows.Role]string{rows.RoleSession: "quota"}, subs: []sub{half("money"), half("other"), half("credits")},
 			state: func(p *rows.Projection) {
 				named(p, rows.Name{EN: "Tool", ZH: "合成工具"}, rows.Name{EN: "Standard plan", ZH: "标准方案"})
-				// These rows call their reading current whatever its age.
-				p.Rows[0].State = rows.StateFresh
+				// These rows call their reading current whatever its age, with every deadline far ahead.
+				p.Rows[0].State, p.Rows[0].ExpiresAt = rows.StateFresh, &century
 				for i := range p.Rows[0].Accounts {
-					p.Rows[0].Accounts[i].ValueState = rows.ValueStateCurrent
+					a := &p.Rows[0].Accounts[i]
+					a.ValueState, a.FreshUntil = rows.ValueStateCurrent, &century
+					for n := range a.Windows {
+						a.Windows[n].Current, a.Windows[n].ValidUntil = true, &century
+					}
 				}
 			}},
 		one("native-paid", winter, account, sub{age: time.Second, windows: []rows.WindowInput{full(until(week(0, 0), winter.Add(hour)))}}),

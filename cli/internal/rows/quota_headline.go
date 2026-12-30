@@ -79,6 +79,19 @@ func quotaHeadline(windows []judged, current bool, at time.Time) *QuotaHeadline 
 	return &QuotaHeadline{WindowID: least.ID, State: least.state, Text: text}
 }
 
+// HeadlineOf is the headline over these shown windows of the account alone, for a surface that may not list every one.
+func HeadlineOf(a Account, shown []QuotaWindowDisplay, at time.Time) *QuotaHeadline {
+	windows := make([]judged, 0, len(shown))
+	for _, w := range a.Windows {
+		for _, d := range shown {
+			if d.ID == w.ID && w.RemainingPercent != nil {
+				windows = append(windows, judged{Window: w, shown: true, state: d.State})
+			}
+		}
+	}
+	return quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
+}
+
 // lastsToReset: the forecast judged the pace safe up to a reset that is ahead. No judgement is no evidence.
 func lastsToReset(w Window, at time.Time) bool {
 	f := w.Forecast

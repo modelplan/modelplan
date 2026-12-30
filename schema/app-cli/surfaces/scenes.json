@@ -25030,8 +25030,8 @@
           "zh": "余额 12.5"
         },
         "expiry": {
-          "en": "Currency not reported · Last known reading",
-          "zh": "未说明币种 · 上次读数"
+          "en": "Currency not reported",
+          "zh": "未说明币种"
         }
       },
       "heldNote": {
@@ -25192,8 +25192,8 @@
           "zh": "13"
         },
         "expiry": {
-          "en": "Last known reading",
-          "zh": "上次读数"
+          "en": "",
+          "zh": ""
         }
       },
       "heldNote": {
@@ -25354,8 +25354,8 @@
           "zh": "点数 13"
         },
         "expiry": {
-          "en": "Last known reading",
-          "zh": "上次读数"
+          "en": "",
+          "zh": ""
         }
       },
       "heldNote": {
@@ -27709,8 +27709,8 @@
         "zh": "显示的是上次读到的数"
       },
       "legendQuota": {
-        "en": "quota left 30%",
-        "zh": "额度剩 30%"
+        "en": "",
+        "zh": ""
       },
       "legendTime": {
         "en": "",
@@ -27724,22 +27724,21 @@
       "dimmedHeadline": false,
       "wrapBasis": false,
       "heldMenuLine": {
-        "en": "Codex · Last reading · 30%",
-        "zh": "Codex · 上次读数 · 30%"
+        "en": "Codex · Last reading",
+        "zh": "Codex · 上次读数"
       },
       "conclusion": {
-        "en": "5-hour was 30%",
-        "zh": "5时额上次剩 30%"
+        "en": "Last reading",
+        "zh": "上次读数"
       },
       "basis": {
         "en": "last 08:30",
         "zh": "上次 08:30"
       },
       "menuLine": {
-        "en": "Codex · 30% · Showing the last reading",
-        "zh": "Codex · 30% · 显示的是上次读到的数"
+        "en": "Codex · Showing the last reading",
+        "zh": "Codex · 显示的是上次读到的数"
       },
-      "mainWindowId": "session:18000:main:main",
       "name": {
         "en": "Codex",
         "zh": "Codex"
@@ -27748,63 +27747,7 @@
         "en": "Pro",
         "zh": "Pro"
       },
-      "windows": [
-        {
-          "hover": {
-            "name": {
-              "en": "5h",
-              "zh": "5时额"
-            },
-            "value": {
-              "en": "30%",
-              "zh": "30%"
-            },
-            "detail": {
-              "en": "",
-              "zh": ""
-            }
-          },
-          "remainingFraction": 0.3,
-          "windowId": "session:18000:main:main",
-          "name": {
-            "en": "5h",
-            "zh": "5时"
-          },
-          "value": {
-            "en": "30",
-            "zh": "30"
-          },
-          "unit": {
-            "en": "%",
-            "zh": "%"
-          },
-          "detail": {
-            "en": "",
-            "zh": ""
-          },
-          "period": {
-            "en": "every 5h",
-            "zh": "每 5 小时"
-          },
-          "pace": {
-            "en": "",
-            "zh": ""
-          },
-          "paceBasis": {
-            "en": "",
-            "zh": ""
-          },
-          "mark": "none",
-          "emphasis": "none",
-          "bar": {
-            "lit": 4
-          },
-          "tooltip": {
-            "en": "last ok 08:30",
-            "zh": "上次成功 08:30"
-          }
-        }
-      ],
+      "windows": [],
       "lastOk": {
         "en": "last ok 08:30",
         "zh": "上次成功 08:30"
@@ -108538,8 +108481,8 @@
                   "zh": "Antigravity · 上次读数 · 62%"
                 },
                 "conclusion": {
-                  "en": "Quota available",
-                  "zh": "现在有额度可用"
+                  "en": "5-hour lasts to its reset",
+                  "zh": "5时额够用到下次重置"
                 },
                 "basis": {
                   "en": "resets in 3h · 13:30",
@@ -108559,57 +108502,6 @@
                   "zh": ""
                 },
                 "windows": [
-                  {
-                    "hover": {
-                      "name": {
-                        "en": "Week",
-                        "zh": "周额"
-                      },
-                      "value": {
-                        "en": "71%",
-                        "zh": "71%"
-                      },
-                      "detail": {
-                        "en": "in 4d",
-                        "zh": "4天后"
-                      }
-                    },
-                    "remainingFraction": 0.71,
-                    "windowId": "weekly:604800:main:main",
-                    "name": {
-                      "en": "Week",
-                      "zh": "周"
-                    },
-                    "value": {
-                      "en": "71",
-                      "zh": "71"
-                    },
-                    "unit": {
-                      "en": "%",
-                      "zh": "%"
-                    },
-                    "detail": {
-                      "en": "",
-                      "zh": ""
-                    },
-                    "period": {
-                      "en": "every 7d",
-                      "zh": "每 7 天"
-                    },
-                    "pace": {
-                      "en": "",
-                      "zh": ""
-                    },
-                    "paceBasis": {
-                      "en": "",
-                      "zh": ""
-                    },
-                    "mark": "none",
-                    "emphasis": "none",
-                    "bar": {
-                      "lit": 9
-                    }
-                  },
                   {
                     "hover": {
                       "name": {

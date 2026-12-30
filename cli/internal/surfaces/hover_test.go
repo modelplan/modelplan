@@ -28,7 +28,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 		if s.reserve != 0 {
 			p.Rows[0].Name = rows.Name{EN: "Tight", ZH: "Tight"}
 		}
-		cards[name] = at(p, now).Widget.Rows[0].Card
+		cards[name] = provedAt(p, now).Widget.Rows[0].Card
 	}
 	pair := func(name string, short, long rows.WindowInput) {
 		add(name, sub{windows: []rows.WindowInput{short, long}, reserve: 1, lapses: in(30 * hour)})
@@ -38,14 +38,14 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	pair("tight", early, weekly)
 	pair("overage", full(five(0, hour)), week(100, 58*hour))
 	previewHour := project(sub{tool: "codex", windows: []rows.WindowInput{early, weekly}})
-	cards["previewHour"] = at(previewHour, now, func(q *Input) { q.Params.At = in(hour) }).Widget.Rows[0].Card
+	cards["previewHour"] = provedAt(previewHour, now, func(q *Input) { q.Params.At = in(hour) }).Widget.Rows[0].Card
 	pair("current", session, weekly)
 	across := project(sub{tool: "codex", windows: []rows.WindowInput{five(5, 2*hour), week(20, 58*hour)}})
-	cards["acrossReset"] = at(across, now).Widget.Rows[0].Card
-	cards["afterReset"] = at(across, now, func(q *Input) { q.Params.At = in(3 * hour) }).Widget.Rows[0].Card
+	cards["acrossReset"] = provedAt(across, now).Widget.Rows[0].Card
+	cards["afterReset"] = provedAt(across, now, func(q *Input) { q.Params.At = in(3 * hour) }).Widget.Rows[0].Card
 	clock := project(sub{tool: "codex", windows: []rows.WindowInput{week(34, hour)}, age: 20 * time.Minute, failed: "network"})
 	clock.Rows[0].Accounts[0].Windows[0].ObservedAt = in(-70 * time.Minute)
-	cards["keptWindowClock"] = at(clock, now).Widget.Rows[0].Card
+	cards["keptWindowClock"] = provedAt(clock, now).Widget.Rows[0].Card
 	pair("spent", early, week(0, 58*hour))
 	pair("spentUnknown", early, noReset(week(0, 58*hour)))
 	pair("paidSpent", full(five(0, hour)), week(0, 58*hour))
@@ -54,7 +54,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	pair("paidEarly", full(five(0, hour)), weeklyEarly)
 	pair("bothEarly", early, weeklyEarly)
 	preview := project(sub{tool: "codex", windows: []rows.WindowInput{early, weeklyEarly}})
-	cards["preview"] = at(preview, now, func(q *Input) { q.Params.At = in(10 * time.Minute) }).Widget.Rows[0].Card
+	cards["preview"] = provedAt(preview, now, func(q *Input) { q.Params.At = in(10 * time.Minute) }).Widget.Rows[0].Card
 	pair("daysEarly", session, runsOut(week(8, 74*hour), 2*hour))
 	pair("lasts", judged(session), judged(weekly))
 	pair("oneLasts", judged(session), weekly)
@@ -72,10 +72,10 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	long := project(sub{tool: "claude", windows: []rows.WindowInput{runsOut(week(30, 96*hour), 12*hour), five(62, 3*hour)}})
 	long.Rows[0].Name = rows.Name{EN: "Claude Code of the research group", ZH: "研究小组的 Claude Code 工具"}
 	long.Rows[0].Accounts[0].Plan.Name = &rows.Name{EN: "Enterprise Business Unlimited", ZH: "企业无限订阅计划"}
-	cards["long-names"] = at(long, now).Widget.Rows[0].Card
+	cards["long-names"] = provedAt(long, now).Widget.Rows[0].Card
 	pLasts := project(sub{tool: "codex", running: true, windows: []rows.WindowInput{judged(week(64, 99*hour)), judged(five(82, 2*hour))}})
 	pLasts.Rows[0].Accounts[0].Plan.Name = &rows.Name{EN: "Pro 100", ZH: "Pro 100"}
-	cards["lastsCapture"] = at(pLasts, now).Widget.Rows[0].Card
+	cards["lastsCapture"] = provedAt(pLasts, now).Widget.Rows[0].Card
 	add("tableMonthly", sub{windows: []rows.WindowInput{judged(month(60, 12*day))}})
 	add("tableSeveral", sub{windows: []rows.WindowInput{five(0, 2*hour), week(40, 102*hour), month(50, 289*hour)}})
 	for name, age := range map[string]time.Duration{"tableWallet": time.Minute, "walletTen": 10 * time.Minute, "walletOld": 25 * time.Minute, "walletFailed": 80 * time.Minute} {
@@ -95,7 +95,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	} {
 		p := project(plan("codex", windows...))
 		renameWindows(&p.Rows[0].Accounts[0], map[rows.Role]string{rows.RoleSession: "five", rows.RoleWeekly: "week"})
-		cards[name] = at(p, now, func(q *Input) { q.Zone = time.FixedZone("noon", 9*3600+1800) }).Widget.Rows[0].Card
+		cards[name] = provedAt(p, now, func(q *Input) { q.Zone = time.FixedZone("noon", 9*3600+1800) }).Widget.Rows[0].Card
 		if name == "arrivalWeek" {
 			// An extra pool carries a reading but cannot stand in for the plan.
 			p.Rows[0].Accounts[0].Windows[0].LimitKey = "week"
@@ -132,7 +132,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 		}
 	}
 	wallet := project(sub{tool: "deepseek", age: 80 * time.Minute, failed: "network", balance: ptr(18.46), keepUntil: in(day)})
-	cards["kept-balance"] = at(wallet, now, func(q *Input) { q.Zone = time.FixedZone("wallet capture", 7*60) }).Widget.Rows[0].Card
+	cards["kept-balance"] = provedAt(wallet, now, func(q *Input) { q.Zone = time.FixedZone("wallet capture", 7*60) }).Widget.Rows[0].Card
 	add("models", sub{tool: "antigravity", windows: []rows.WindowInput{model("Flash", 80), judged(model("Pro", 20))}})
 	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}})
 	empty := &builder{in: Input{Now: now, Zone: time.UTC, Params: params()}}
@@ -147,12 +147,12 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	first.Rows[0].State, first.Rows[0].Reason = rows.StatePending, rows.Reason{Code: rows.CodeNotReadYet, Text: text("还没读过", "Waiting for the first reading")}
 	unread := &first.Rows[0].Accounts[0]
 	unread.ValueState, unread.ObservedAt, unread.Windows, unread.QuotaDisplay = rows.ValueStateNone, nil, nil, []rows.QuotaDisplay{{State: rows.QuotaStateNone}}
-	cards["loading"] = at(first, now, func(q *Input) { q.Params.Seen = &[]string{*unread.SubscriptionRef} }).Widget.Rows[0].Card
+	cards["loading"] = provedAt(first, now, func(q *Input) { q.Params.Seen = &[]string{*unread.SubscriptionRef} }).Widget.Rows[0].Card
 	// The window has passed its reset and a banked reset its end; the credit balance stays, marked as old.
 	lapsed := project(sub{tool: "codex", age: 6 * hour, windows: []rows.WindowInput{five(42.5, -hour)}, credits: credits(12.5, "credits", "")})
 	lapsed.Rows[0].State, lapsed.Rows[0].Accounts[0].ValueState = rows.StateStale, rows.ValueStateRetained
 	lapsed.Rows[0].Accounts[0].ResetCards = &rows.ResetCards{State: rows.ResetCardComplete, Count: ptr(1), EarliestExpiresAt: in(-hour)}
-	cards["keptCredits"] = at(lapsed, now).Widget.Rows[0].Card
+	cards["keptCredits"] = provedAt(lapsed, now).Widget.Rows[0].Card
 	for name, s := range map[string]sub{
 		"unknown":          {windows: []rows.WindowInput{early, weekly}},
 		"paidEarlyUnknown": {windows: []rows.WindowInput{full(five(0, hour)), weeklyEarly}},
@@ -177,9 +177,9 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	flash, pro := model("Flash", 80), model("Pro", 0)
 	flash.ResetsAt, pro.ResetsAt = in(58*hour), in(58*hour)
 	p := project(sub{tool: "antigravity", windows: []rows.WindowInput{flash, pro}})
-	cards["modelsSpent"] = at(p, now).Widget.Rows[0].Card
+	cards["modelsSpent"] = provedAt(p, now).Widget.Rows[0].Card
 	for name, delay := range map[string]time.Duration{"modelsBefore": 57 * hour, "modelsAfter": 59 * hour} {
-		cards[name] = at(p, now, func(q *Input) { q.Params.At = in(delay) }).Widget.Rows[0].Card
+		cards[name] = provedAt(p, now, func(q *Input) { q.Params.At = in(delay) }).Widget.Rows[0].Card
 	}
 	// A full set of failure cards accompanies the shared bilingual cause list.
 	// These synthetic rows have one weekly reading, just like CauseWordsTests.

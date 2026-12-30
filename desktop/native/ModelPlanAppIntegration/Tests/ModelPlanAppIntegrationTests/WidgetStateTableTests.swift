@@ -69,6 +69,40 @@ import ModelPlanWire
         XCTAssertTrue(Self.covered.isDisjoint(with: Self.leftOut.keys))
     }
 
+    /// The host withholds a whole card, with its menu line, when it cannot prove one window of it. So the engine may list
+    /// only windows that the provider's own admission (a current proof, or a retained window) accepts, in every scene.
+    func testTheHostProvesEveryWindowTheEngineListsInEveryScene() async throws {
+        struct Scenes: Decodable {
+            struct Scene: Decodable { let name: String }
+            let scenes: [Scene]
+        }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
+        let names = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes.map(\.name)
+        let read = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        var checked = 0
+        for name in names {
+            let (rows, finished) = try WidgetTableRow.live(name, at: read)
+            let store = EngineStore(), provider = EngineDockContentProvider(source: EngineDockMenuProvider(store: store))
+            let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+            await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                consentGeneration: 1, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
+            let pair = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: read))
+            for tile in finished.widget.rows + finished.widget.restRows {
+                guard let card = tile.card else { continue }
+                let proved = Set(pair.verifiedWindows.filter { $0.memberID == tile.memberId }.map(\.windowID)
+                    + pair.retainedWindows.filter { $0.memberID == tile.memberId }.map(\.windowID))
+                let listed = card.windows.compactMap(\.windowId)
+                XCTAssertEqual(listed.count, card.windows.count, name)
+                XCTAssertEqual(Set(listed).subtracting(proved), [], "\(name) \(tile.memberId)")
+                if let main = card.mainWindowId { XCTAssertTrue(listed.contains(main), "\(name) \(tile.memberId)") }
+                checked += listed.count
+            }
+        }
+        XCTAssertGreaterThan(checked, 100)
+    }
+
     // MARK: - Widget cells
 
     private func scene(_ row: String) throws -> WireSurface {

@@ -22,7 +22,7 @@ func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []wire.SurfaceRo
 	shown := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.reading })
 	if len(shown) == 0 {
 		if i := slices.IndexFunc(list, func(m member) bool { return m.reading }); i >= 0 {
-			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}, []wire.SurfaceRow{}
+			return []wire.SurfaceRow{b.widgetRow(list[i], nil, rows.Text{})}, []wire.SurfaceRow{}
 		}
 		return []wire.SurfaceRow{b.noTile()}, []wire.SurfaceRow{}
 	}
@@ -32,18 +32,28 @@ func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []wire.SurfaceRo
 		later.in.Now, later.next, later.live = *at, nil, b // what is written for a fixed instant does not change with the clock
 		ahead = &later
 	}
-	drawn := make([]*builder, len(shown))
-	for i, m := range shown {
-		drawn[i] = b
-		// An old reading, a wallet and an account without a quota have nothing that a later instant changes.
-		if ahead != b && (m.quotas() || m.headline() != nil) && !m.old() {
-			drawn[i], shown[i] = ahead, ahead.previewed(m, b.in.Now)
+	// An old reading, a wallet and an account without a reading have nothing that a later instant changes.
+	asked := func(m member) (*builder, member) {
+		if ahead != b && (m.quotas() || m.headline() != nil || len(m.counts()) != 0) && !m.old() {
+			return ahead, ahead.previewed(m, b.in.Now)
 		}
+		return b, m
+	}
+	drawn, cards := make([]*builder, len(shown)), make([]*wire.SurfaceCard, len(shown))
+	for i, m := range shown {
+		// The tile and the menu line speak of the card's windows. A tile whose card may list none keeps its own number.
+		listed := b.provable(m)
+		if listed.window != nil {
+			m = listed
+		}
+		with, listed := asked(listed)
+		cards[i] = with.card(listed)
+		drawn[i], shown[i] = asked(m)
 	}
 	words := twinWords(shown, b.in.Params.Aliases)
 	out := []wire.SurfaceRow{}
 	for i, m := range shown {
-		out = append(out, drawn[i].widgetRow(m, words[m.id]))
+		out = append(out, drawn[i].widgetRow(m, cards[i], words[m.id]))
 	}
 	slots := front(shown, MaxSlots)
 	if slots == len(shown) {
@@ -106,19 +116,69 @@ func (b *builder) previewed(m member, now time.Time) member {
 		return m // a one-time grant alone: no pace is known
 	}
 	first := slices.MinFunc(plan, func(x, y *rows.Window) int { return b.stopsFirst(m, x, y) })
-	m.LimitingWindowID, m.State = first.ID, m.display(first).State
-	if first.Full {
-		m.State = rows.QuotaStateNormal
+	return b.limitedBy(m, first)
+}
+
+// limitedBy is the member read again with this window as the limiting one; nil leaves the verdict's own.
+func (b *builder) limitedBy(m member, first *rows.Window) member {
+	if first != nil {
+		d := m.display(first)
+		m.LimitingWindowID = first.ID
+		if m.State != rows.QuotaStateFailed {
+			m.State = d.State
+			if first.Full && !kept(d) {
+				m.State = rows.QuotaStateNormal
+			}
+		}
 	}
 	running := m.runningUntil
-	m.window, m.short, m.long, m.blocker, m.returnsAt, m.forecast, m.runsOutAt, m.peak = nil, nil, nil, nil, nil, nil, nil, false
+	m.window, m.windowState, m.left, m.short, m.long, m.blocker, m.returnsAt, m.forecast, m.runsOutAt, m.peak = nil, "", nil, nil, nil, nil, nil, nil, nil, false
 	m = b.facts(m)
 	m.runningUntil = running // the lamp is about now
 	return m
 }
 
-// widgetRow is one tile; twin is the word that tells two subscriptions of one provider apart.
-func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
+// provable is the member with the windows that the native host can prove, the only ones a card lists. The host withholds
+// a card whole, with its menu line, when it cannot prove one window of it (HostVerifiedWindowAdapter).
+func (b *builder) provable(m member) member {
+	all := m.Windows
+	m.Windows = slices.DeleteFunc(slices.Clone(all), func(d rows.QuotaWindowDisplay) bool {
+		return !slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return w.ID == d.ID && b.proven(m, w) })
+	})
+	if len(m.Windows) == len(all) {
+		return m
+	}
+	m.withheld = true
+	m.Headline = rows.HeadlineOf(m.account, m.Windows, b.in.Now)
+	var first *rows.Window
+	if plan := m.plan(); len(plan) != 0 && !slices.ContainsFunc(plan, func(w *rows.Window) bool { return w.ID == m.LimitingWindowID }) {
+		first = slices.MinFunc(plan, func(x, y *rows.Window) int { return b.stopsFirst(m, x, y) })
+	}
+	return b.limitedBy(m, first)
+}
+
+// proven is the host's own admission of one window (EngineDockContentProvider): a current value before every deadline,
+// or a value kept on an old source, which only an end that the provider stated can close. A guessed end is no proof, so
+// a kept window without a reset is not listed, nor is one that is old beside a current reading of the same account.
+func (b *builder) proven(m member, w rows.Window) bool {
+	row, a := m.row, m.account
+	ahead := func(at *time.Time) bool { return at != nil && at.After(b.in.Now) }
+	past := row.ExpiresAt != nil && !ahead(row.ExpiresAt)
+	oldAfter := past && row.StateAfterExpiry != nil && row.StateAfterExpiry.State == rows.StateStale
+	if w.Current && a.ValueState == rows.ValueStateCurrent && (!past || oldAfter) && ahead(a.FreshUntil) && ahead(w.ValidUntil) &&
+		(row.State == rows.StateFresh || row.State == rows.StateStale && (row.Reason.Code == rows.CodeStaleReading || row.Reason.Code == rows.CodeObservationTimeUnknown)) {
+		return true
+	}
+	end := w.ResetsAt
+	if end == nil && w.Role == rows.RoleOther {
+		end = w.ExpiresAt
+	}
+	return (row.State == rows.StateStale || a.ValueState == rows.ValueStateRetained || oldAfter) &&
+		(w.ObservedAt != nil || a.ObservedAt != nil) && ahead(end) && (w.DisplayUntil == nil || ahead(w.DisplayUntil))
+}
+
+// widgetRow is one tile with its finished card; twin is the word that tells two subscriptions of one provider apart.
+func (b *builder) widgetRow(m member, card *wire.SurfaceCard, twin rows.Text) wire.SurfaceRow {
 	failed := m.State == rows.QuotaStateFailed
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
@@ -126,7 +186,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	row := b.base(m, showBalance && !unreadable)
 	row.Plan = twin
 	if !m.reading {
-		row.Card = b.card(m)
+		row.Card = card
 		row.Refill = m.account.WidgetRefill
 		row.Speech = b.speech(m, twin, row.Card)
 		if twin != (rows.Text{}) {
@@ -359,7 +419,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 				line.Tooltip = &read
 			}
 		}
-		b.hoverWindow(w, &line)
+		b.hoverWindow(m, w, &line)
 		c.Windows = append(c.Windows, line)
 	}
 	for _, peak := range b.peaksOf(m) {

@@ -157,7 +157,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		} else if w != nil {
 			c.Basis = b.hoverReset(w.ResetsAt)
 		}
-	case w == nil && m.old():
+	case w == nil && (m.old() || m.withheld):
 		c.Conclusion = text("上次读数", "Last reading")
 		c.Basis = b.hoverAge(m, w)
 	case w == nil:
@@ -203,11 +203,12 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 }
 
-// The approved hover headings and countdowns have their own column widths.
-func (b *builder) hoverWindow(w *rows.Window, window *wire.SurfaceWindow) {
+// The approved hover headings and countdowns have their own column widths. A heading is the short form of the plain period
+// alone: a second allowance over it keeps its own name.
+func (b *builder) hoverWindow(m member, w *rows.Window, window *wire.SurfaceWindow) {
 	line := &wire.SurfaceHoverLine{Name: window.Name, Value: plus(window.Value, window.Unit)}
 	window.Hover = line
-	if planWindow(*w) {
+	if planWindow(*w) && !furtherWindow(m, *w) {
 		switch w.Role {
 		case rows.RoleWeekly:
 			line.Name = text("周额", "Week")
@@ -532,7 +533,15 @@ func (b *builder) hoverReset(at *time.Time) rows.Text {
 	return wordf("%s后恢复 · %s", "resets in %s · %s", b.hoverDuration(at), clock)
 }
 
+// furtherWindow: one of several plan quotas over one period, which its own name tells apart ("Weekly 2", Kiro's "Agent").
+func furtherWindow(m member, w rows.Window) bool {
+	return planWindow(w) && !rows.PeriodNamed(w) && m.windowName(w) == w.Label
+}
+
 func hoverName(m member, w *rows.Window) rows.Text {
+	if furtherWindow(m, *w) {
+		return text(w.Label.ZH+" ", w.Label.EN)
+	}
 	switch w.Role {
 	case rows.RoleWeekly:
 		return text("周额度", "Weekly")
