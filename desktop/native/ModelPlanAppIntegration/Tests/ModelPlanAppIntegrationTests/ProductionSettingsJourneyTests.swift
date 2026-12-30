@@ -400,8 +400,7 @@ import ModelPlanDock
             return try XCTUnwrap(try SettingsCatalogue.rows(preferences: preferences, context: app.editor.context).first { $0.key == .autoHide })
         }
         XCTAssertEqual(try XCTUnwrap(menuItem("dock.menu.autoCollapse")).isEnabled, false)
-        XCTAssertEqual(menuItem("dock.menu.autoCollapse.reason")?.title,
-                       SettingsDockPlacementText.unavailableWhileFloating.value(saved.preferences.language))
+        XCTAssertNil(menuItem("dock.menu.autoCollapse.reason"))
         XCTAssertEqual(try autoCollapseRow().availability, .unavailableWhileFloating)
         _ = try await app.editor.commit(SettingsB21Edit.dockEdge(.left)) // not the pre-drop edge
         for _ in 0..<1000 where app.editor.context.dockPlacementObservation?.floating != false { host.refreshPresence(); await Task.yield() }

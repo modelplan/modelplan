@@ -98,6 +98,8 @@ export function cockpitMembers(data:WireCockpitData,includeHidden=false):{key:st
  const rank=new Map(savedOrder.map((key,i)=>[key,i] as const));
  return members.map((member,i)=>({member,i,r:rank.get(member.key)??savedOrder.length})).sort((a,b)=>a.r-b.r||a.i-b.i).map(x=>x.member);
 }
+/** Every subscription in the delivery, also one hidden here, never read or without a column: what "all subscriptions" covers (#3775). */
+export function deliveredMembers(data:WireCockpitData){return emittedMembers(data,data.projection?.rows??[]);}
 function emittedMembers(data:WireCockpitData,rows=dockRows(data)):{key:string;row:WireRow;account:WireAccount;unstable:boolean}[] {
   const verified=new Set(data.subscriptions.map(s=>s.subscriptionRef));
   const fallbackCounts=new Map<string,number>();

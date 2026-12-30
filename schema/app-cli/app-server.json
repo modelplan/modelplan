@@ -8426,6 +8426,9 @@
         "plan": {
           "$ref": "#/$defs/Text"
         },
+        "planIsAge": {
+          "type": "boolean"
+        },
         "refill": {
           "$ref": "#/$defs/WidgetRefill"
         },

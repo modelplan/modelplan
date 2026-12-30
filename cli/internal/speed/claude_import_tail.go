@@ -39,10 +39,25 @@ func claudeTailTimestamp(projectsRoot, path string) (newest time.Time) {
 	}
 	for line := range bytes.SplitSeq(tail, []byte("\n")) {
 		var entry struct {
+			Type      string    `json:"type"`
 			Timestamp time.Time `json:"timestamp"`
+			Data      struct {
+				Message struct {
+					Timestamp time.Time       `json:"timestamp"`
+					Message   json.RawMessage `json:"message"`
+				} `json:"message"`
+			} `json:"data"`
 		}
-		if json.Unmarshal(line, &entry) == nil && entry.Timestamp.After(newest) {
-			newest = entry.Timestamp
+		if json.Unmarshal(line, &entry) != nil {
+			continue
+		}
+		at := entry.Timestamp
+		// A progress record's usage has its own time, which can be newer than the record's (ccusage c6f5f11f).
+		if nested := entry.Data.Message; entry.Type == "progress" && nested.Timestamp.After(at) && bytes.Contains(nested.Message, []byte(`"usage"`)) {
+			at = nested.Timestamp
+		}
+		if at.After(newest) {
+			newest = at
 		}
 	}
 	return newest

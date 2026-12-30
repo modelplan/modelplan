@@ -46,8 +46,12 @@ export const tapeStep = (range: CockpitRange) => range === 'today' ? HOUR : rang
 /** The peak line's room under the lanes, and an upper bound of a text's width there (500 11 pt DM Sans), both in pt. */
 const PEAK_LINE = 330;
 const peakLineWidth = (text: string) => [...text].reduce((width, char) => width + (char > '\u2e80' ? 11 : ' ,:1'.includes(char) ? 3.7 : 7.6), 0);
+/** #4237: what a lane's band holds at one moment. */
+export interface MomentFact { kind: 'used' | 'expected' | 'peak'; row: QuotaRow; window?: QuotaWindow; hours?: string; tentative?: boolean }
+/** A chosen moment. The strip writes down its facts as it builds the bands, so the line under the time and the strip agree. */
+export interface Moment { at: number; facts: MomentFact[] }
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
-export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean }
+export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment }
 export { escapeHTML } from './label.js';
 
 // D24 laneSub0 and blockWin: the recovery markers follow the weekly window, unless
@@ -65,6 +69,17 @@ function monthMarkerWindow(windows: QuotaWindow[], now: number): QuotaWindow | u
 const recovery = (window: QuotaWindow, now: number) => window.reset > now ? window.reset : Infinity;
 
 type BandKind = 'available' | 'metered' | 'empty-rail' | 'forecast';
+
+/** A band holds its start; the last one of the strip holds the strip's end too. */
+const holds = (at: number, from: number, to: number, end: number) => from <= at && (at < to || at === to && to === end);
+
+/** The window behind an unavailable band at `at`: an empty one before one that is only expected to run out, the later reset first. */
+function blockedFact(row: QuotaRow, windows: QuotaWindow[], at: number, now: number, earlyReset = Infinity): MomentFact | undefined {
+  const blocked = windows.filter(window => window.remaining !== null && unavailable(window, at, now, earlyReset));
+  const spent = blocked.filter(window => window.remaining === 0);
+  const window = (spent.length ? spent : blocked).sort((a, b) => recovery(b, now) - recovery(a, now))[0];
+  return window && { kind: spent.length ? 'used' : 'expected', row, window };
+}
 
 function bandKind(windows: QuotaWindow[], at: number, now: number, metered: boolean, api: boolean, earlyReset = Infinity): BandKind {
   if (metered) return 'metered';
@@ -103,8 +118,10 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
     tail: string) {
   const length = 338;
   const includedStarts: number[] = [];
+  const spans: { from: number; to: number }[] = [];
   const x = (at: number) => +(Math.max(0, Math.min(1, (at - now) / (end - now))) * length).toFixed(1);
   const band = (from: number, through: number, kind: BandKind) => {
+    if (kind === 'empty-rail' || kind === 'forecast') spans.push({ from, to: through });
     const a = x(from), b = x(through);
     if (b - a < .5) return '';
     if (kind === 'available' && from > now) includedStarts.push(from);
@@ -146,7 +163,7 @@ function monthTrack(windows: QuotaWindow[], markerWindow: QuotaWindow | undefine
     bits += spacedPins(pins, end - now).map(at => mark(at, at === reset)).join('');
   }
   const svg = `<svg class="te-month-track" viewBox="0 0 ${length} 7" preserveAspectRatio="none" aria-hidden="true">${bits}</svg>`;
-  return { svg, includedStarts };
+  return { svg, includedStarts, unavailableSpans: spans };
 }
 
 // Drop the leading words a plan shares with the peers that start with its first word. Words end at a space
@@ -247,6 +264,11 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
   const peakHours = (peak: { startsAt: string; endsAt?: string | null }) => sameHours ? clockHours(peak) :
     !peak.endsAt ? teTapeLegend[locale].peakFrom(inView.length > 1 ? onItsDay(peak.startsAt) : tapeEventTime(locale, Date.parse(peak.startsAt), now).text) :
     onItsDay(peak.startsAt) + '–' + (sameDay(peak.startsAt, peak.endsAt) ? clockTime(peak.endsAt) : onItsDay(peak.endsAt));
+  // The hours of one peak, beside a time that already says its day. An open one that started on another day names that day.
+  const onePeakHours = (peak: { startsAt: string; endsAt?: string | null }) => !peak.endsAt ?
+    teTapeLegend[locale].peakFrom(view.moment && sameDay(peak.startsAt, new Date(view.moment.at).toISOString()) ?
+      clockTime(peak.startsAt) : onItsDay(peak.startsAt)) : Date.parse(peak.endsAt) - Date.parse(peak.startsAt) < DAY ?
+    clockHours(peak) : onItsDay(peak.startsAt) + '–' + onItsDay(peak.endsAt);
   const html = lanes.map(({ row, name, windows: laneWindows }, index) => {
     // #2988: one pool's two periods share its name in the rows; their strips say the period too.
     const plain = laneNames[index]!, seconds = selected && selectedWindows ? laneWindows[0]?.wire.durationSeconds : null;
@@ -271,6 +293,10 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return '';
       if (row.stale || windows.some(window => start >= lapsesAt(window))) return '';
       const kind = bandKind(windows, start, now, metered, row.account?.kind === 'api');
+      if (view.moment && (kind === 'empty-rail' || kind === 'forecast') && holds(view.moment.at, start, stop, end)) {
+        const fact = blockedFact(row, windows, view.moment.at, now);
+        if (fact) view.moment.facts.push(fact);
+      }
       return item(kind, label + ' · ' + teTapeLegend[locale][kind] + unknown, start, stop);
     }).join('');
     const resetTimes = windows.filter(window => window.remaining !== null)
@@ -308,6 +334,9 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
           hatchedHours.add(hours);
           hatchedStatus.add(peak.status === 'tentative');
         }
+        if (view.moment && drawn.some(([from, to]) => holds(view.moment!.at, from, to, end))) {
+          view.moment.facts.push({ kind: 'peak', row, hours: onePeakHours(peak), tentative: peak.status === 'tentative' });
+        }
         return drawn.map(([from, to]) => item('peak', label + ' · ' + hint + (selected ? ' · ' + hours : ''), from, to));
       }).join('');
     // A lane with data carries no text: missing rules are said by its accessible name, tooltip and the lines around the strip.
@@ -342,6 +371,12 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
     const track = unread ? `<span class="te-tape-unread" data-tip="${escapeHTML(label + ' · ')}${cannotRead}${escapeHTML(unknown)}">${cannotRead}</span>` :
       retained ? item('retained', label + ' · ' + review('tapeNoReading') + unknown, now, end) + peaks + retainedResets + (failedRead ? marks : '') :
       (monthBands?.svg ?? '') + bands + peaks + gapBand + resets + marks;
+    if (view.moment && monthBands && !unread && !retained) {
+      // #4237: a drawn stretch can join two windows' run-outs, so the window is the one that holds at the moment itself.
+      const blocked = monthBands.unavailableSpans.some(({ from, to }) => holds(view.moment!.at, from, to, end));
+      const fact = blocked ? blockedFact(row, windows, view.moment.at, now, earlyReset) : undefined;
+      if (fact) view.moment.facts.push(fact);
+    }
     const laneName = plan
       ? `<span class="te-name" data-tape-plan title="${escapeHTML(label)}"><span class="te-name">${escapeHTML(plain)}</span><span class="te-name"> ${escapeHTML(planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])))}</span></span>`
       : nameHTML(label);

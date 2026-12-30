@@ -175,10 +175,11 @@
     {
       "area": "menu-bar-status-item",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StatusItemAnchor,StatusAutoDisplay,StatusTitleKeeper,EngineMenuBarTitle,U6StatusItemFrameSampler,StatusMenuRange}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StatusItemAnchor,StatusAutoDisplay,StatusTitleKeeper,EngineMenuBarTitle,U6StatusItemFrameSampler,SurfaceMenu}.swift"
       ],
       "classes": {
         "app-integration": [
+          "CockpitContextMenusTests",
           "D377StatusAutoDisplayTests",
           "MENU04MenuBarDisplayTests",
           "MenuBarRangeSelectorTests",
@@ -382,6 +383,7 @@
         "app-integration": [
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
+          "CockpitContextMenusTests",
           "CommunityDockSnapshotTests",
           "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
@@ -467,6 +469,7 @@
         "app-integration": [
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
+          "CockpitContextMenusTests",
           "CommunityDockSnapshotTests",
           "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
