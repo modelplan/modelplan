@@ -199,6 +199,7 @@
           "en": "Weekly",
           "zh": "周"
         },
+        "planIsAge": true,
         "label": {
           "en": "Weekly",
           "zh": "周"

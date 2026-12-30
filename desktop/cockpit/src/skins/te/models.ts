@@ -438,9 +438,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     }
   }
   placeTiers(orderedTiers.filter(point => point.effort !== chosen?.current && point.effort !== chosen?.model.recommended));
-  // #2887: a level the knob can choose is a button of the same action.
-  const levelPress = (effort: string, detail: string) => !wireframe && facts?.pressable?.includes(effort) ?
-    `data-level="${effort}" data-act="effort:${effort}" role="button" aria-label="${html(detail)}"` : '';
+  // #2887: a level the knob can choose is a button of the same action. The chart's one Tab stop is placed by navigation.ts,
+  // and the arrows reach the levels from it in the order of their cost, as they reach the points of models (#3217).
+  const levelPress = (effort: string, detail: string, cost: number) => !wireframe && facts?.pressable?.includes(effort) ?
+    `data-level="${effort}" data-act="effort:${effort}" data-cost="${cost}" tabindex="-1" role="button" aria-label="${html(detail)}"` : '';
   const leaderHTML = (layout: Annotation) => layout.leader ? path(layout.leader, 'class="te-label-leader" aria-hidden="true"') : '';
   const anchorHTML = ({ anchor }: Annotation) => 'text-anchor="' + anchor + '"';
   const series = seriesData.map(({ key, shown, tip }) => {
@@ -465,7 +466,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const ring = wireframe ? previewed || unused : current || previewed || unused;
       const said = open ? detail + ' · ' + words.noSpeed : detail;
       const solid = wireframe && !open;
-      return `<g ${focus ? levelPress(point.effort, detail) : ''}><title>${html(said)}</title>
+      return `<g ${focus ? levelPress(point.effort, detail, point.cost) : ''}><title>${html(said)}</title>
         <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : open ? 3.5 : wireframe ? 2.2 : 2.7}"
           class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}${open ? ' no-speed' : solid && !ring ? ' solid' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>${solid && ring ? `<circle cx="${number(x)}" cy="${number(y)}" r="2.2" class="solid"/>` : ''}
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
@@ -555,7 +556,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     }
     if (layout) markerNames.set(marker, { caption, layout });
   }
-  const markers = wireframe ? '' : flatPoints.map(marker => {
+  // A chart of one model's levels emits them in effort order, as its unfolded line does, so that the chart's Tab stop
+  // stays on its level (#3217). Names keep their places.
+  const markers = wireframe ? '' : (levels ? [...flatPoints].sort((a, b) => tiers.indexOf(a.point.effort) - tiers.indexOf(b.point.effort)) : flatPoints).map(marker => {
     const { key, point, used } = marker;
     const [x, y] = at(point);
     const isLit = entry && marker.lit;
@@ -570,9 +573,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       'class="model-name" aria-label="' + html(full) + '" ' + (named.layout.forced ? 'data-forced="true" ' : '') + anchorHTML(named.layout)) : '';
     const detail = (level ? key.model.name + ' · ' + tierCaption(marker) : full) +
       (used ? ' · ' + words.used : facts?.read === false || key.useUnknown ? '' : ' · ' + words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
-    // Only another model's point can be chosen; the lit one and the levels of one model are read, not pressed.
+    // A level of the lit model is pressable only where the knob can choose it.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
-    const press = level ? levelPress(point.effort, detail) : '';
+    const press = level ? levelPress(point.effort, detail, point.cost) : '';
     const litCost = isLit ? ` data-cost="${point.cost}"` : '';
     const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ? `data-role="${role}"${litCost} role="img" aria-label="${html(detail)}"` :
       `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
