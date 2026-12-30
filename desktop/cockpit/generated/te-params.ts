@@ -418,6 +418,9 @@ export const teParams = {
     silver: {
       brand: [65, 66, 68],
       range: [54, 55, 58],
+      rangeSelected: [26, 26, 26],
+      rangeContrast: [26, 26, 26],
+      rangeLine: [65, 66, 68],
       grey: [244, 244, 240],
       nextDisabled: [140, 141, 143],
       page: [26, 26, 26],
@@ -427,7 +430,10 @@ export const teParams = {
     },
     black: {
       brand: [201, 203, 206],
-      range: [193, 195, 198],
+      range: [160, 162, 166],
+      rangeSelected: [255, 255, 255],
+      rangeContrast: [201, 203, 206],
+      rangeLine: [201, 203, 206],
       grey: [236, 236, 232],
       nextDisabled: [131, 133, 138],
       page: [17, 17, 17],

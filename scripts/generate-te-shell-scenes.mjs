@@ -42,7 +42,7 @@ function appKit(hull) {
     const t = Math.max(0, Math.min(1, (facing + fade) / (2 * fade)));
     return min + (1 - min) * t * t * (3 - 2 * t);
   });
-  const fields = { top: 'Top', middle: 'Middle', bottom: 'Bottom', glass: 'Glass', grip: 'TrackEdge', rim: 'Rim', blackLit: 'BlackLit', lip: 'Lip' };
+  const fields = { top: 'Top', middle: 'Middle', bottom: 'Bottom', glass: 'Glass', rim: 'Rim', blackLit: 'BlackLit', lip: 'Lip' };
   const lines = [
     '// SPDX-License-Identifier: ' + license,
     '// Generated from deck-scene.source.json. Do not edit by hand.',
@@ -59,13 +59,14 @@ function appKit(hull) {
     `  public static let pressedDepth: CGFloat = ${hull.pressedOverlay.depth}`,
     '  public static func finish(dark: Bool) -> Self { dark ? black : silver }',
   ];
-  for (const [theme, { uniforms: u, params: p, shadow }] of Object.entries(hull.finishes)) {
+  for (const [theme, { uniforms: u, params: p, shadow, widgetGrip }] of Object.entries(hull.finishes)) {
     const color = ([r, g, b], alpha = 1) => `NSColor(srgbRed: ${r} / 255, green: ${g} / 255, blue: ${b} / 255, alpha: ${alpha})`;
     const cast = ([x, y, sigma, alpha]) => `Shadow(x: ${x}, y: ${y}, sigma: ${sigma}, alpha: ${alpha})`;
     const key = ['x', 'y', 'sigma'].map(k => hull.params['shadow.key.' + k]);
     const opacity = { rim: p['edge.rimAlpha'], lip: p['lip.alpha'] };
     lines.push(`  private static let ${theme} = TEAluminium(`,
       ...Object.entries(fields).map(([k, name]) => `    ${k}: ${color(u['u' + name], opacity[k])},`),
+      `    grip: ${color(widgetGrip)},`,
       `    grey: ${color(u.uGreyTop.map((v, i) => (v + u.uGreyBottom[i]) / 2))},`,
       `    key: ${cast([...key, p['shadow.key.alpha']])},`,
       `    contact: ${cast(shadow[0])}, ambient: ${cast(shadow[1])})`);
@@ -73,7 +74,7 @@ function appKit(hull) {
   return [...lines, '}', ''].join('\n');
 }
 
-export function buildMetalScenes(shared, prototypeSHA256) {
+export function buildMetalScenes(shared, prototypeSHA256, deckPrint) {
   const captured = JSON.parse(readFileSync(source, 'utf8'));
   assert.equal(captured.prototypeSHA256, prototypeSHA256, 'Metal geometry and TE parameters come from different snapshots');
   const { WALL89, SEAL89, PRINT89, SLOT89 } = shared.shaderConstants;
@@ -95,6 +96,7 @@ export function buildMetalScenes(shared, prototypeSHA256) {
   for (const theme of ['silver', 'black']) {
     const finish = captured.hull.finishes[theme];
     const uniforms = { ...captured.uniforms, ...captured.hull.uniforms, ...finish.uniforms };
+    uniforms.uTrackLine = deckPrint[theme].rangeLine;
     const wells = uniforms.uWP.slice();
     const lcd = largeLCD(wells, uniforms.uNW[0]);
     assert.equal(wells[lcd], null, 'large LCD radius belongs to the shared parameter table');
