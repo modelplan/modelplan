@@ -114,7 +114,7 @@ var observedFiles = []string{
 	"pace-warning.lock", "effort-suggestion.lock", "advice-save-error.lock",
 	"deepseek-baseline.json",
 	"cycles.json", "pace.json", "pace-warning.json", "effort-suggestion.json", "advice.json", "advice-save-error.json",
-	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz",
+	"speed.json", "perf.json", "imported.json", "daily-long.json", "cleared.json", "accounting.json.gz", "import-subagents.json.gz",
 	"project-key", "project-worktrees.json", "project-roots.json", "manual-key-generations.json",
 	"native.json", "codexbar.json", "codex-account.json", "codex-cli.json", "claude-code.json", "subscriptions.json",
 	"manual-key-providers.json", "reminder-reads.json",

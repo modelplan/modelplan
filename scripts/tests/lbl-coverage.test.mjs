@@ -210,7 +210,12 @@ test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () =
   const source = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEGlanceNativeContent.swift:";
   const panelKeys = pairs.filter(p => p.at.startsWith(source) && p.en === key.en && p.zh === key.zh);
   assert.deepEqual(panelKeys.map(({ en, zh }) => [en, zh]), [["Full panel", "完整面板"]]);
-  const deckPairs = pairs.filter(p => p !== panelKeys[0]);
+  // D981 names the system Dock command explicitly. Require exactly one approved pair
+  // in the menu catalogue and apply the ordinary Deck glossary to every other string.
+  const dockSource = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsText.swift:";
+  const dockCommand = pairs.filter(p => p.at.startsWith(dockSource) && p.en === "Close Deck");
+  assert.deepEqual(dockCommand.map(({ en, zh }) => [en, zh]), [["Close Deck", "收起大面板"]]);
+  const deckPairs = pairs.filter(p => p !== panelKeys[0] && p !== dockCommand[0]);
   // These TE strings are stored in separate locale blocks with matching keys.
   for (const [file, key, literal] of [
     ["tour.ts", "label", single],

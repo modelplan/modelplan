@@ -12,7 +12,7 @@ import { gapStart } from './pages/quota.js';
 import { keepsCurrentPreview, moveForm, snapshotGlass, wipePage } from './screen.js';
 import { after, focusElement } from './state.js';
 import { scrollWhere } from './where.js';
-import { clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
+import { chartControl, clearNavigation, followRow, rowKey, wireRows } from './navigation.js';
 import type { TE } from './state.js';
 import { keepTape, moveToEvent, pickRange, resetTape, stepTape } from './tape-input.js';
 import { tapeStep, type TapeNote } from './tape.js';
@@ -676,11 +676,14 @@ export function wireInput(c: TE) {
     hovered = settledHover = null;
     updateComparison();
   }, { signal });
+  const chartStop = (target: EventTarget | null) => target instanceof Element ? target.closest<SVGElement>(chartControl) : null;
   c.top.addEventListener('focusin', event => {
-    const point = chartPoint(event.target);
+    const control = chartStop(event.target);
+    if (!control) return;
+    c.top.querySelector(`${chartControl}[tabindex="0"]`)?.setAttribute('tabindex', '-1');
+    control.setAttribute('tabindex', '0');
+    const point = chartPoint(control);
     if (!point) return;
-    c.top.querySelector('[data-role=te-model-point][tabindex="0"]')?.setAttribute('tabindex', '-1');
-    point.setAttribute('tabindex', '0');
     focused = point;
     updateComparison();
   }, { signal });
@@ -690,18 +693,18 @@ export function wireInput(c: TE) {
     if (!focused) updateComparison();
   }, { signal });
   c.top.addEventListener('keydown', event => {
-    const point = chartPoint(event.target);
-    if (!point) return;
+    const control = chartStop(event.target);
+    if (!control) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      c.act(point.dataset.act!);
+      c.act(control.dataset.act!);
     } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       c.root.dataset.kbdNav = '';
-      const points = [...c.top.querySelectorAll<SVGElement>('[data-role=te-model-point]')]
+      const controls = [...c.top.querySelectorAll<SVGElement>(chartControl)]
         .sort((a, b) => Number(a.dataset.cost) - Number(b.dataset.cost));
       const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
-      points[(points.indexOf(point) + step + points.length) % points.length]?.focus();
+      controls[(controls.indexOf(control) + step + controls.length) % controls.length]?.focus();
     }
   }, { signal });
   c.root.addEventListener('click', event => {
@@ -1078,7 +1081,7 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
   const place = (heading: HTMLElement) => {
     // Keep right-aligned totals and notes in place, even if the hint must truncate.
     if (hint.parentElement !== heading) heading.append(hint);
-    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([data-role=pace-lead])');
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([hidden], [data-role=pace-lead])');
     hint.style.right = right ? (heading.offsetWidth - (right as HTMLElement).offsetLeft + 5) + 'px' : '0';
     hint.style.top = (7 - heading.offsetTop) + 'px';
   };

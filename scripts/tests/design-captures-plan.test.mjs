@@ -90,7 +90,9 @@ test("#4230 captures both Deck windows from release, with a timing record even f
   assert.equal(result.error, undefined);
   const [scene] = result.scenarios;
   assert.equal(scene.npmBuild, true);
-  assert.deepEqual(scene.outputs, ["frames.json"]);
+  // #4268: the Deck before the page's first frame, in both finishes and languages.
+  assert.deepEqual(scene.outputs, ["frames.json", "names-silver-en.png", "names-silver-zh-CN.png",
+    "names-black-en.png", "names-black-zh-CN.png"]);
   const swift = fs.readFileSync(new URL("../../" + scene.harnessFiles[0], import.meta.url), "utf8");
   assert.ok(swift.includes(`func ${scene.filter.split("/")[1]}()`));
   assert.match(swift, /\[0, 16, 33, 66, 100, 200, 400\]/);
@@ -156,6 +158,33 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   assert.equal(p.npm, true);
   assert.equal(p.scenarios[0].filter, "G1SettingsJourneys/testHostedDesignCapture2417");
   assert.equal(plan("", registry).npm, false);
+});
+
+test("Glance captures the kept week in both finishes and languages", () => {
+  const p = plan("Design-captures: glance-face", registry);
+  assert.equal(p.error, undefined);
+  const outputs = p.scenarios[0].outputs.filter(name => name.startsWith("glance-face-dense-kept-week-"));
+  assert.deepEqual(outputs, [
+    "glance-face-dense-kept-week-silver-en.png",
+    "glance-face-dense-kept-week-silver-zh.png",
+    "glance-face-dense-kept-week-black-en.png",
+    "glance-face-dense-kept-week-black-zh.png",
+    "glance-face-dense-kept-week-tooltip-silver-en.png",
+    "glance-face-dense-kept-week-tooltip-silver-zh.png",
+    "glance-face-dense-kept-week-tooltip-black-en.png",
+    "glance-face-dense-kept-week-tooltip-black-zh.png",
+  ]);
+});
+
+test("Glance captures three rows with one kept week in both finishes and languages", () => {
+  const p = plan("Design-captures: glance-face", registry);
+  assert.equal(p.error, undefined);
+  assert.deepEqual(p.scenarios[0].outputs.filter(name => name.startsWith("glance-face-kept-week-three-")), [
+    "glance-face-kept-week-three-silver-en.png",
+    "glance-face-kept-week-three-silver-zh.png",
+    "glance-face-kept-week-three-black-en.png",
+    "glance-face-kept-week-three-black-zh.png",
+  ]);
 });
 
 test("the 2404 Settings pages run from the head's harness and require their pictures", () => {
