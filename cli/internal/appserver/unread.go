@@ -31,6 +31,7 @@ type unreadEntry struct {
 	record       wire.UnreadRecord
 	acknowledged bool
 	reset        int64
+	scope        string // of the reading behind the record and its reset
 }
 
 type unreadLedger struct {
@@ -44,6 +45,7 @@ type unreadLedger struct {
 type unreadObservation struct {
 	record            wire.UnreadRecord
 	reset             int64
+	scope             string
 	remaining         float64
 	forecastRecovered bool
 }
@@ -79,7 +81,10 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 				severity == wire.UnreadWarning && observation.forecastRecovered
 			if newCycle || recovered {
 				delete(next, key)
-			} else if previous.reset == 0 {
+			} else if previous.reset == 0 && observation.reset != 0 {
+				if previous.scope != observation.scope {
+					previous.scope = "" // two scopes' readings: a cleanup of either erases it
+				}
 				previous.reset = observation.reset
 				next[key] = previous
 			}
@@ -101,7 +106,7 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 		anchor := observation.reset
 		if known && !previous.acknowledged && now.Before(previous.record.ExpiresAt) && previous.sameCycle(observation.reset) {
 			record.ID = previous.record.ID
-			if previous.reset != 0 {
+			if previous.reset != 0 && previous.scope == observation.scope {
 				anchor = previous.reset
 			}
 		} else {
@@ -109,7 +114,7 @@ func (l *unreadLedger) update(now time.Time, observations []unreadObservation) {
 			rand.Read(id[:])
 			record.ID = hex.EncodeToString(id[:])
 		}
-		next[key] = unreadEntry{record: record, reset: anchor}
+		next[key] = unreadEntry{record: record, reset: anchor, scope: observation.scope}
 	}
 	l.entries = next
 }
@@ -128,7 +133,7 @@ func (l *unreadLedger) restore(reads []quota.ReminderRead) {
 			entry.record = wire.UnreadRecord{}
 		}
 		entry.acknowledged = true
-		entry.reset = read.Reset
+		entry.reset, entry.scope = read.Reset, read.Scope
 		next[key] = entry
 	}
 	l.entries = next
@@ -138,7 +143,7 @@ func (l *unreadLedger) reads() []quota.ReminderRead {
 	var reads []quota.ReminderRead
 	for key, entry := range l.entries {
 		if entry.acknowledged {
-			reads = append(reads, quota.ReminderRead{Tool: key.source, Ref: key.subscription, Window: key.window, Severity: string(key.severity), Reset: entry.reset})
+			reads = append(reads, quota.ReminderRead{Tool: key.source, Ref: key.subscription, Window: key.window, Severity: string(key.severity), Reset: entry.reset, Scope: entry.scope})
 		}
 	}
 	slices.SortFunc(reads, func(a, b quota.ReminderRead) int {
@@ -256,6 +261,7 @@ func projectUnread(projection rows.Projection, now time.Time) []unreadObservatio
 				}
 				observation := unreadObservation{
 					remaining: remaining,
+					scope:     window.ReadScope,
 					record: wire.UnreadRecord{Source: row.ID, SubscriptionRef: *account.SubscriptionRef,
 						WindowID: window.ID, Severity: severity, ExpiresAt: expires},
 				}

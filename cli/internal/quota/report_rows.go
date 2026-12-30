@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // The projection from a quota Report to the rows input every surface shows. It lives next to the
@@ -58,6 +59,21 @@ func windowPool(accountPool string, w Window) string {
 		return accountPool
 	}
 	return ""
+}
+
+// windowScope is the consent scope window was read under. The local feeds and Codex's two account
+// routes mark their windows; any other reading has the scope its cache was captured with.
+func (a Account) windowScope(w Window) string {
+	tool := rows.CanonicalTool(a.Source)
+	switch {
+	case w.Origin == "local_history":
+		return tool + ".local_history"
+	case tool == toolid.Codex && w.savedLogin:
+		return consent.ScopeCodexAccountUsageSavedLogin
+	case tool == toolid.Codex && w.scopedCodexRuntime:
+		return consent.ScopeCodexRuntimeUsage
+	}
+	return a.readScope
 }
 
 func reportTime(at time.Time) *time.Time {
@@ -165,7 +181,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 					source = rows.WindowSourceAPIKey
 				}
 			}
-			raw := rows.WindowInput{Source: source, Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window), ResetMode: window.ResetMode, OneTime: window.OneTime(), ExpiresAt: window.ExpiresAt, RemainingPercent: window.RemainingForDisplay(), MCPRemaining: window.MCPRemaining, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
+			raw := rows.WindowInput{Source: source, ReadScope: account.windowScope(window), Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window), ResetMode: window.ResetMode, OneTime: window.OneTime(), ExpiresAt: window.ExpiresAt, RemainingPercent: window.RemainingForDisplay(), MCPRemaining: window.MCPRemaining, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
 			if window.WindowMinutes > 0 && !window.DurationUnreported {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration
@@ -284,7 +300,15 @@ func (record *readBefore) forgetProfile(cache, tool, locator string) {
 	maps.DeleteFunc(record.ReadAt, func(ref string, _ time.Time) bool { return !kept[ref] })
 }
 
+// The saved-login reader calls this when it drops its readings: all of them with the grant they were
+// read under (no locator), or one profile's. Reminders read in another scope's readings stay.
 func forgetReadBeforeAccounts(cache, tool, locator string) error {
+	scope := tool + ".account_usage.saved_login"
+	if locator == "" {
+		if err := forgetReminderReads(cache, tool, scope, nil); err != nil {
+			return err
+		}
+	}
 	record, ok := loadReadBefore(cache, tool)
 	if !ok {
 		return nil
@@ -292,8 +316,8 @@ func forgetReadBeforeAccounts(cache, tool, locator string) error {
 	before := slices.Clone(record.SubscriptionRefs)
 	record.forgetProfile(cache, tool, locator)
 	removed := slices.DeleteFunc(before, func(ref string) bool { return slices.Contains(record.SubscriptionRefs, ref) })
-	if len(removed) > 0 {
-		if err := forgetReminderReads(cache, tool, removed); err != nil {
+	if locator != "" && len(removed) > 0 {
+		if err := forgetReminderReads(cache, tool, scope, removed); err != nil {
 			return err
 		}
 	}
@@ -452,6 +476,9 @@ type ReminderRead struct {
 	Window   string `json:"window"`
 	Severity string `json:"severity"`
 	Reset    int64  `json:"reset,omitempty"`
+	// Scope is the consent scope of the acknowledged reading. Without one, a cleanup of any scope of
+	// the tool erases the acknowledgement.
+	Scope string `json:"scope,omitempty"`
 }
 
 const maxReminderReads = 128
@@ -460,7 +487,8 @@ var reminderRef = regexp.MustCompile(`^[a-f0-9]{16}$`)
 
 func (r ReminderRead) valid() bool {
 	return len(r.Tool) > 0 && len(r.Tool) <= 32 && reminderRef.MatchString(r.Ref) &&
-		len(r.Window) > 0 && len(r.Window) <= 128 && (r.Severity == "critical" || r.Severity == "warning")
+		len(r.Window) > 0 && len(r.Window) <= 128 && (r.Severity == "critical" || r.Severity == "warning") &&
+		(r.Scope == "" || len(r.Scope) <= 128 && consent.ValidScope(r.Scope))
 }
 
 // UpdateReminderReads serializes the engine's read-modify-write with erasure.
@@ -508,13 +536,34 @@ func UpdateReminderReads(cache string, fence consent.Fence, update func([]Remind
 	return writeAtomic(path, append(data, '\n'))
 }
 
-func forgetReminderReads(cache, tool string, refs []string) error {
+// erasesReadingOf reports whether a cleanup of scope erases readings taken under read, so that what
+// was derived from them goes too. An empty scope is a cleanup of the whole tool.
+func erasesReadingOf(scope, read string) bool {
+	if scope == "" || read == "" || scope == read || strings.HasSuffix(scope, ".local_history"+consent.QuotaOnlySuffix) {
+		return true
+	}
+	from, _ := consent.Definition(read)
+	if from.Requires == scope {
+		return true
+	}
+	erased, known := consent.Definition(scope)
+	if !known {
+		return from.Class != consent.Local // a retired scope: forgetTool drops every account reading
+	}
+	// These two classes also drop the tool's native and bridge caches (forgetTool).
+	return (erased.Class == consent.Runtime || erased.Class == consent.ExplicitKey) &&
+		(from.Class == consent.Bridge || read == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore)
+}
+
+// forgetReminderReads erases the acknowledgements of readings that a cleanup of scope erases, for the
+// given subscriptions or, with nil, all of them. No tool means every tool.
+func forgetReminderReads(cache, tool, scope string, refs []string) error {
 	if cache == "" {
 		return nil
 	}
 	return UpdateReminderReads(cache, consent.Fence{}, func(reads []ReminderRead) []ReminderRead {
 		return slices.DeleteFunc(reads, func(r ReminderRead) bool {
-			return tool == "" || r.Tool == tool && (refs == nil || slices.Contains(refs, r.Ref))
+			return tool == "" || r.Tool == tool && erasesReadingOf(scope, r.Scope) && (refs == nil || slices.Contains(refs, r.Ref))
 		})
 	})
 }

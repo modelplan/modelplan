@@ -292,8 +292,10 @@ type Account struct {
 	// standsFor: the profile whose retained login reading this one stands in for (#3232).
 	signedInAs claudeAccountKeys
 	standsFor  string
-	Harness    *Harness `json:"harness,omitempty"`
-	Windows    []Window `json:"windows"`
+	// readScope: the consent scope of the capture, when the reader's cache names it. Memory only.
+	readScope string
+	Harness   *Harness `json:"harness,omitempty"`
+	Windows   []Window `json:"windows"`
 	// RevisionWindows preserves the source facts behind clock-projected Windows.
 	// Snapshot revisions use these to remain stable when a reset hides a window.
 	RevisionWindows []Window `json:"-"`

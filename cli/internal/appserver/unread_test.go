@@ -761,3 +761,80 @@ func TestUnreadMissingFileZeroFence(t *testing.T) {
 		t.Fatal("successful update skipped its callback")
 	}
 }
+
+// Forget of a scope takes the acknowledgements of its readings with it, and neither a restart nor a new
+// grant brings one back. An acknowledged reading of the tool's other scope stays read.
+func TestUnreadForgetLocalHistory(t *testing.T) {
+	const local, login = consent.ScopeClaudeLocalHistory, consent.ScopeClaudeAccountUsageSavedLogin
+	f := newUpgradeFixture(t)
+	grant := func(change consent.Grant) {
+		t.Helper()
+		fence := consent.Capture().Fence()
+		change.RequestID = "change-" + strconv.FormatUint(fence.Generation, 10)
+		change.ExpectStoreEpoch, change.ExpectGeneration, change.ConsentTextVersion = fence.StoreEpoch, fence.Generation, consent.TextVersion
+		receipt, err := consent.ApplyGrant(consent.Path(), change, consent.GrantHooks{
+			Admit: func(consent.ScopeDefinition) (consent.Record, error) {
+				return consent.Record{ReaderID: "native:claude", Backend: "native"}, nil
+			},
+			Cleanup: func(scope string, forget bool) error {
+				return quota.EraseScope(f.paths(consent.Capture()), scope, forget)
+			},
+		})
+		if err != nil || !receipt.Committed || len(receipt.CleanupPending) > 0 {
+			t.Fatalf("grant: %+v %v", receipt, err)
+		}
+	}
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	ref, remaining := "0123456789abcdef", 20.0
+	windows := []rows.Window{
+		{ID: "from-login", ReadScope: login, Current: true, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining},
+		{ID: "from-status-line", ReadScope: local, Current: true, ValidUntil: &reset, ResetsAt: &reset, RemainingPercent: &remaining},
+	}
+	// start is an engine that begins with an empty memory; its first view shows both readings.
+	start := func() (*Server, View) {
+		view := View{Stamp: stampOf(consent.Capture().Fence()), unreadCache: f.cache}
+		view.Projection.Rows = []rows.Row{{ID: "claude", Kind: rows.KindTool, Consent: rows.ConsentAllowed, Surfaces: []rows.Surface{rows.SurfaceDock},
+			Accounts: []rows.Account{{SubscriptionRef: &ref, ValueState: rows.ValueStateCurrent, Windows: windows}}}}
+		s := &Server{clientCapabilities: map[string]bool{CapabilityUnreadRecordsV1: true}}
+		s.updateUnreadLocked(view, now)
+		return s, view
+	}
+	allow := consent.Grant{Allow: []string{local, login}, Keychain: map[string]string{login: "allow"}}
+	grant(allow)
+	s, view := start()
+	opened := s.unread.snapshot(now)
+	requireD667Windows(t, opened, "from-login", "from-status-line")
+	if err := s.unread.change(view, func(l *unreadLedger) {
+		l.acknowledge(now, []string{opened.Records[0].ID, opened.Records[1].ID})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = start()
+	requireD667Windows(t, s.unread.snapshot(now))
+
+	grant(consent.Grant{Forget: []string{local}})
+	grant(allow)
+	for _, name := range []string{"new grant", "restart"} {
+		s, _ = start()
+		if state := s.unread.snapshot(now); len(state.Records) != 1 || state.Records[0].WindowID != "from-status-line" {
+			t.Fatalf("%s: unread %+v, want only the forgotten status-line reading", name, state.Records)
+		}
+	}
+}
+
+// A reset time learned from another scope's reading is that reading's data too.
+func TestUnreadScopeOfABorrowedReset(t *testing.T) {
+	now := time.Now()
+	record := wire.UnreadRecord{Source: "claude", SubscriptionRef: "0123456789abcdef", WindowID: "weekly", Severity: wire.UnreadCritical, ExpiresAt: now.Add(time.Hour)}
+	reset := now.Add(time.Hour).UnixMilli()
+	for _, tc := range []struct{ second, want string }{{"claude.local_history", "claude.local_history"}, {"claude.account_usage.saved_login", ""}} {
+		var ledger unreadLedger
+		ledger.update(now, []unreadObservation{{record: record, scope: "claude.local_history"}})
+		ledger.acknowledge(now, []string{ledger.snapshot(now).Records[0].ID})
+		ledger.update(now, []unreadObservation{{record: record, scope: tc.second, reset: reset}})
+		if reads := ledger.reads(); len(reads) != 1 || reads[0].Reset != reset || reads[0].Scope != tc.want {
+			t.Errorf("reset from %s: %+v, want scope %q", tc.second, reads, tc.want)
+		}
+	}
+}
