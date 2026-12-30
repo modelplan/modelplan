@@ -309,6 +309,23 @@ test('#3775 a hidden subscription stays in the total the share is of', async t =
   shares(listed, [50, false]);
 });
 
+test('#3775 a hidden subscription with incomplete token bindings leaves the listed shares drawn', async t => {
+  const { projectHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/display/home-usage.js');
+  const { data, refs, rows, shares } = await shareScene(t, ['kimi', 'kimi', 'codex']);
+  const bindings = refs.map((subscriptionRef, index) => ({ source: index < 2 ? 'kimi' : 'codex', subscriptionRef,
+    state: 'bound', sessions: 1, pricedTokens: 0, tokens: { total: 500, output: 100, complete: index < 2 } }));
+  data.history.usage = { today: { bindings }, recent7d: { bindings } };
+  shares(rows(), [33, true]);
+  const listed = rows([refs[2]]);
+  shares(listed, [33, true]);
+  // A zero in the unit of the share draws none, listed or not, though the written total is not zero.
+  bindings[0].tokens.output = 0;
+  for (const members of [listed, rows()]) {
+    const usage = projectHomeUsage(data, members, 'today', Date.parse('2026-11-04T12:00:00Z'), 'en', true, NaN);
+    assert.equal(usage.detail(members[0])?.share ?? null, null);
+  }
+});
+
 test('#3775 a listed tool\'s count without a subscription is usage missing from the share', async t => {
   const { data, rows, shares } = await shareScene(t, ['kimi', 'kimi']);
   const listed = rows();

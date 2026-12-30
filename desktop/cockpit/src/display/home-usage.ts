@@ -48,8 +48,10 @@ export function projectHomeUsage(data: WireCockpitData | undefined, rows: readon
       const unnamed = (window?.tokens ?? 0) - named.reduce((sum, entry) => sum + entry.tokens, 0);
       model = top && unnamed < top.tokens ? keys.find(key => key.model.id === top.model) : undefined;
     }
-    const share = !usage.localObserved && measured.length > 1 && measured.every(value => value.unit === usage.unit) ?
-      Math.round(100 * usage.tokens / total) : null;
+    // Both sides of the share come from `readings`: a member not listed can change the unit all of them are counted in.
+    const reading = readings.get(row.id);
+    const share = !usage.localObserved && reading?.tokens && measured.length > 1 &&
+      measured.every(value => value.unit === reading.unit) ? Math.round(100 * reading.tokens / total) : null;
     return { keys, model, share };
   }
   return { todaySpend, values, unassignedTools, completeShare, detail, missingFor: (row: QuotaRow) => missingUsageWords(data, row, locale) };
