@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #3032: the hosted Mac jobs of pull requests share four lanes. The workflows' own group expressions are evaluated
+// #3032: the hosted Mac jobs of pull requests share twenty lanes: the four of the last digit and sixteen that only the plan gives out. The workflows' own group expressions are evaluated
 // here as GitHub evaluates them.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -115,11 +115,14 @@ test("#3163: an empty or unknown lane takes the last lane, never a group of its 
     assert.equal(evaluate(mac, planned({ pr: "3030", p0: "false", lane })), "mac-pr-lane-7-9", String(lane));
 });
 
+const BUSY = 9;
 // One answer of GitHub per lane, in the order of MAC_PR_LANES: a count, or an HTTP status that is not 200.
 const answers = (...given) => async (url) => {
   const lane = MAC_PR_LANES.findIndex((name) => url === `https://api.github.com/repos/o/r/actions/concurrency_groups/${name}`);
   assert.notEqual(lane, -1, url);
-  const { status = 200, body } = typeof given[lane] === "number" ? { body: group(given[lane]) } : given[lane];
+  // A case names the lanes it is about; the further ones are busy.
+  const entry = given[lane] ?? BUSY;
+  const { status = 200, body } = typeof entry === "number" ? { body: group(entry) } : entry;
   return new Response(JSON.stringify(body ?? { message: "Not Found" }), { status });
 };
 // Invented, in the shape of the published API description.
@@ -129,8 +132,9 @@ const gone = { status: 404 };
 const pick = async (given, { number = 3030, runNumber = 0, ...more } = {}) =>
   (await pickLane({ number, runNumber, repo: "o/r", token: "t", fetch: answers(...given), ...more })).lane;
 
-test("#3163: the lanes are the four of the workflows", () => {
-  assert.deepEqual(MAC_PR_LANES, [...new Set(LANES)]);
+test("#3163, #4227: the twenty lanes are those of the workflow", () => {
+  assert.deepEqual(MAC_PR_LANES.slice(0, 4), [...new Set(LANES)]);
+  assert.equal(new Set(MAC_PR_LANES).size, 20);
   assert.match(laneBlock("mac-compile-pr.yml", "mac"), new RegExp(JSON.stringify(MAC_PR_LANES).replace(/[[\]]/g, "\\$&")));
 });
 
@@ -146,6 +150,13 @@ test("#3163: a busy digit lane with two empty ones takes an empty one", async ()
   const busy = [1, gone, gone, 4];
   assert.equal(await pick(busy, { number: 3037, runNumber: 10 }), "mac-pr-lane-2-3");
   assert.equal(await pick(busy, { number: 3037, runNumber: 11 }), "mac-pr-lane-4-6");
+});
+
+test("#4227: with the four digit lanes busy a further lane is taken, and twenty runs find twenty lanes", async () => {
+  assert.equal(await pick([1, 1, 1, 1, 1, gone], { number: 3037 }), "mac-pr-lane-extra-2");
+  const held = MAC_PR_LANES.map(() => 0);
+  for (let runNumber = 0; runNumber < 20; runNumber++) held[MAC_PR_LANES.indexOf(await pick(held, { runNumber }))]++;
+  assert.deepEqual(held, MAC_PR_LANES.map(() => 1));
 });
 
 test("#3163: lanes that tie are shared by the run number", async () => {
@@ -194,7 +205,7 @@ async function runPlan({ lanes, labels = [], file = "desktop/native/ModelPlanSet
   const server = createServer((req, res) => {
     const send = (status, body) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     const lane = /^\/repos\/o\/r\/actions\/concurrency_groups\/(.+)$/.exec(req.url)?.[1];
-    if (lane) { asked.push(lane); const count = lanes[MAC_PR_LANES.indexOf(lane)]; return count === null ? send(500, {}) : count ? send(200, group(count)) : send(404, {}); }
+    if (lane) { asked.push(lane); const at = MAC_PR_LANES.indexOf(lane), count = at < lanes.length ? lanes[at] : BUSY; return count === null ? send(500, {}) : count ? send(200, group(count)) : send(404, {}); }
     if (req.url === "/repos/o/r/pulls/3037") return send(200, upper);
     if (req.url === "/repos/o/r/stacks?pull_request=3037&per_page=100")
       return stack.unreadable ? send(403, {}) : send(200, stack.undeclared ? [] : [membership]);
@@ -457,8 +468,8 @@ test("#3163: the plan gives out the lane it read, and does not fail when it cann
   const free = await runPlan({ lanes: [1, 1, 0, 2] });
   assert.match(free.output, /^mac=true$/m);
   assert.match(free.output, /^lane=mac-pr-lane-4-6$/m);
-  assert.deepEqual([...free.asked].sort(), [...MAC_PR_LANES], "each lane once");
-  assert.match(free.summary, /^Lane: mac-pr-lane-4-6 \(entries: .*mac-pr-lane-7-9 2\)\.$/m);
+  assert.deepEqual([...free.asked].sort(), [...MAC_PR_LANES].sort(), "each lane once");
+  assert.match(free.summary, /^Lane: mac-pr-lane-4-6 \(entries: .*mac-pr-lane-7-9 2, .*\)\.$/m);
   const failed = await runPlan({ lanes: [0, 0, null, 0] });
   assert.match(failed.output, /^lane=mac-pr-lane-7-9$/m);
   assert.match(failed.summary, /by the last digit, a lane could not be read: mac-pr-lane-4-6: HTTP 500/);
