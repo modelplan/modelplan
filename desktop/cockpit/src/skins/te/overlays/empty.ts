@@ -16,8 +16,8 @@ import { escapeHTML as html } from '../tape.js';
 function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']['reason']['class'],
   recovery: NonNullable<QuotaRow['row']['nextStep']>['action'] | undefined, canUpdate: boolean, kept: boolean) {
   const update = recovery === 'update_cli' || (!recovery && code === 'update_required');
-  const asks = kind === 'user_must_act' || (!kept && (update ||
-    (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none')) || (!kind && selected.failed)));
+  const asks = kind === 'user_must_act' || (!kind && selected.failed) ||
+    (!kept && (update || (kind === 'not_applicable' && (selected.row.state === 'needs_action' || recovery === 'none'))));
   if (update) return { asks, action: canUpdate ? 'update' : 'subscriptions' };
   if (recovery === 'none' || kind === 'reading') return { asks, action: undefined };
   if (code === 'file_unreadable') return { asks, action: 'permission' };
