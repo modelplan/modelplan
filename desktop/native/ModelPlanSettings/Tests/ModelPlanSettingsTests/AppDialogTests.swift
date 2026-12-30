@@ -31,6 +31,50 @@ import XCTest
         XCTAssertNil(calling.attachedSheet)
     }
 
+    @MainActor private final class Seen { var ranWhileOpen = false, asked = 0 }
+
+    /// Ends the open modal session with `code`. Outside an event the loop looks at its answer only after the next one.
+    private func answer(_ code: NSApplication.ModalResponse) {
+        guard NSApplication.shared.modalWindow != nil else { return }
+        NSApplication.shared.stopModal(withCode: code)
+        if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApplication.shared.postEvent(wake, atStart: true)
+        }
+    }
+
+    /// #4053: the question is asked from a main-actor job and opens; a job started after that still gets its turn. When
+    /// the session holds the main queue, only the timer (run loop, not queue) can end it, and the job never ran.
+    func testAnAwaitedQuestionWithNoWindowLeavesTheMainActorRunning() async {
+        let alert = NSAlert()
+        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        let seen = Seen()
+        RunLoop.main.perform(inModes: [.modalPanel]) {
+            MainActor.assumeIsolated {
+                _ = Task { @MainActor in
+                    seen.ranWhileOpen = NSApplication.shared.modalWindow === alert.window
+                    self.answer(.alertSecondButtonReturn)
+                }
+            }
+        }
+        let giveUp = Timer(timeInterval: 5, repeats: false) { _ in MainActor.assumeIsolated { self.answer(.abort) } }
+        RunLoop.main.add(giveUp, forMode: .modalPanel)
+        defer { giveUp.invalidate() }
+        let response = await AppDialog.response(to: alert, for: nil)
+        XCTAssertTrue(seen.ranWhileOpen, "main-actor work started while the question is open runs")
+        XCTAssertEqual(response, .alertSecondButtonReturn)
+        XCTAssertNil(NSApplication.shared.modalWindow)
+    }
+
+    func testAQuestionNoLongerWantedWhenItsTurnComesIsNotOpened() async {
+        let alert = NSAlert()
+        let seen = Seen()
+        let response = await AppDialog.response(to: alert, for: nil) { seen.asked += 1; return false }
+        XCTAssertEqual(seen.asked, 1)
+        XCTAssertEqual(response, .abort)
+        XCTAssertFalse(alert.window.isVisible)
+    }
+
     func testOnlyAWindowOnScreenTakesASheet() {
         let shown = window()
         XCTAssertTrue(AppDialog.sheetParent(shown) === shown)

@@ -35,13 +35,23 @@ import AppKit
         }
     }
 
-    /// The same as `show`, for a caller that awaits the answer.
-    public static func response(to alert: NSAlert, for window: NSWindow?) async -> NSApplication.ModalResponse {
-        guard let parent = sheetParent(window) else { return run(alert) }
-        return await alert.beginSheetModal(for: parent)
+    /// The same as `show`, for a caller that awaits the answer. The way for every question the app opens by itself:
+    /// with no window it is app-modal, but the app's own work goes on (#4053). The main queue runs one job at a time, so a
+    /// modal session started inside a main-actor job holds every other one until the answer. This one starts from the
+    /// run loop, between two jobs, and its nested loop goes on draining the queue. In the default mode only: it waits for
+    /// an open menu or another question. `wanted` is asked once more just before it opens; false opens nothing (.abort).
+    public static func response(to alert: NSAlert, for window: NSWindow?,
+                                ifStill wanted: @escaping @MainActor @Sendable () -> Bool = { true }) async -> NSApplication.ModalResponse {
+        if let parent = sheetParent(window) { return await alert.beginSheetModal(for: parent) }
+        return await withCheckedContinuation { continuation in
+            RunLoop.main.perform(inModes: [.default]) {
+                MainActor.assumeIsolated { continuation.resume(returning: wanted() ? run(alert) : .abort) }
+            }
+        }
     }
 
-    /// A question with no window, answered before the caller goes on (a launch, before the run loop too).
+    /// A question with no window, answered before the caller goes on: for a press, and for a launch before the run loop.
+    /// Inside a main-actor job it stops the app's other work, so the app never opens one by itself this way.
     @discardableResult public static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
         alert.layout()
         bringForward(alert.window)

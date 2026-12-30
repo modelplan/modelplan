@@ -2771,10 +2771,11 @@ struct StatusNoticePresentation {
             if confirmed { self?.openPublicURL(draft.url) }
         }
     }
-    /// D534: after an unexpected quit, ask once. Real app launches only; tests never show the alert.
-    public var crashPrompt: @MainActor (SettingsLanguage) -> CrashPromptChoice = { FeedbackCopy.presentCrashPrompt(language: $0) }
-    /// What one launch's restart check reads. The shipped value needs a packaged app outside XCTest; startup tests
-    /// supply a synthetic marker, boot time and delay and still go through applicationDidFinishLaunching.
+    /// D534: after an unexpected quit, ask once. The question opens by itself, so it is awaited and the app works on (#4053).
+    public lazy var crashPrompt: @MainActor (SettingsLanguage) async -> CrashPromptChoice = { [weak self] language in
+        await FeedbackCopy.presentCrashPrompt(language: language) { [weak self] in self?.terminating == false }
+    }
+    /// What one launch's restart check reads: nil outside a packaged app and in XCTest, where startup tests supply their own.
     struct CrashCheckLaunch { var marker: UncleanQuitMarker; var bootTime: Date?; var delay: Duration }
     var crashCheckLaunch: @MainActor () -> CrashCheckLaunch? = {
         guard Bundle.main.bundleURL.pathExtension == "app", NSClassFromString("XCTestCase") == nil else { return nil }
@@ -2783,9 +2784,8 @@ struct StatusNoticePresentation {
     }
     func startCrashFeedbackCheck() {
         guard let launch = crashCheckLaunch() else { return }
-        let marker = launch.marker, bootTime = launch.bootTime, delay = launch.delay
-        uncleanQuitMarker = marker
-        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: marker, bootTime: bootTime, delay: delay) }
+        uncleanQuitMarker = launch.marker
+        Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: launch.marker, bootTime: launch.bootTime, delay: launch.delay) }
     }
     /// One launch's check; separate from the real-launch guard so tests drive it with a synthetic marker.
     func runCrashFeedbackCheck(marker: UncleanQuitMarker, bootTime: Date?, delay: Duration) async {
@@ -2794,10 +2794,10 @@ struct StatusNoticePresentation {
         try? await Task.sleep(for: delay)
         guard !terminating else { return }
         let language = settings.editor.snapshot?.preferences.language ?? .english
-        switch crashPrompt(language) {
+        switch await crashPrompt(language) {
+        case _ where terminating: break // the app began to quit while the question was open
         case .send: openFeedback(afterUnexpectedQuit: true)
-        case .exportDiagnostics:
-            if let exportDiagnostics { exportDiagnostics(language, settings.editor.context.about, nil) }
+        case .exportDiagnostics: exportDiagnostics?(language, settings.editor.context.about, nil)
         case .dismiss: break
         }
     }

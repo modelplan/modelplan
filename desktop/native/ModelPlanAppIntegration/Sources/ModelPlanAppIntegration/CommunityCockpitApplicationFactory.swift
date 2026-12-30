@@ -994,11 +994,22 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         pageOpened = false
         fallback?.hide()
     }
+    /// One notice at a time: the recovery timers go on while it is open. The same one again says nothing new; another
+    /// one, such as a bundle that needs repair, follows the answer.
+    private var openNotice: CockpitUnavailableNotice?
+    private var nextNotice: CockpitUnavailableNotice?
     private func presentNotice(_ notice: CockpitUnavailableNotice, initiatedInForeground: Bool) {
         // An injected notice sink (tests, verification) gets it at once, so its order against the recovery timers is exact.
         if let requestNotice { if initiatedInForeground { requestNotice(notice) }; return }
         Task { @MainActor [weak self] in
             guard let self,initiatedInForeground else { return }
+            if let openNotice { if notice != openNotice { nextNotice = notice }; return }
+            openNotice = notice
+            defer {
+                openNotice = nil
+                if let next = nextNotice { nextNotice = nil; presentNotice(next, initiatedInForeground: true) }
+            }
+            let wanted: @MainActor @Sendable () -> Bool = { [weak self] in self?.wantsVisible == true }
             let english=await owner.settingsStore.snapshot().preferences.language == .english
             let alert = NSAlert()
             alert.icon = NSApplication.shared.applicationIconImage
@@ -1008,9 +1019,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
                 alert.addButton(withTitle: english ? "OK" : "好")
                 if let feedback = owner.feedback {
                     alert.addButton(withTitle: FeedbackCopy.menuItem.value(english ? .english : .chinese))
-                    if AppDialog.run(alert) == .alertSecondButtonReturn { feedback() }
+                    if await AppDialog.response(to: alert, for: nil, ifStill: wanted) == .alertSecondButtonReturn { feedback() }
                 } else {
-                    AppDialog.run(alert)
+                    _ = await AppDialog.response(to: alert, for: nil, ifStill: wanted)
                 }
                 return
             }
@@ -1025,7 +1036,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
                 case .cancel:alert.addButton(withTitle:english ? "Cancel" : "取消")
                 }
             }
-            switch AppDialog.run(alert) {
+            switch await AppDialog.response(to: alert, for: nil, ifStill: wanted) {
             case .alertFirstButtonReturn:owner.settings?()
             case .alertSecondButtonReturn:
                 if fallback == nil { fallback=EngineRowsConsole(composition:composition) };fallback?.show()

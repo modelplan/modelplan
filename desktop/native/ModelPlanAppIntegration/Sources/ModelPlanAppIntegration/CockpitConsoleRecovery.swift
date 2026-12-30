@@ -4,7 +4,7 @@ import ModelPlanCockpitWeb
 import ModelPlanEngineClient
 
 enum CockpitRecoveryAction: Equatable { case settings, dockReadings, cancel }
-struct CockpitUnavailableNotice {
+struct CockpitUnavailableNotice: Equatable {
     let history: Bool
     /// G3-95: only a bundle that cannot be admitted or read is a reinstall problem. Every other cause is a state
     /// that can pass (engine, page, query), so the copy asks for a retry and the settings check instead.
