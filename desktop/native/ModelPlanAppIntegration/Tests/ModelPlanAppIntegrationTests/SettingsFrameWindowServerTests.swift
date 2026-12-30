@@ -19,6 +19,33 @@ import ModelPlanWire
 
 /// Real AppKit windows in WindowServer order, so this class runs on the GUI leg (not in the headless list).
 @MainActor final class SettingsFrameWindowServerTests: XCTestCase {
+    private enum ClickFailure: String, Error, CustomStringConvertible {
+        case inactive = "GUI environment: Settings click requires an active app"
+        case unfocused = "GUI environment: Settings click requires a key window"
+        case both = "GUI environment: Settings click requires an active app and a key window"
+
+        var description: String { rawValue }
+    }
+
+    private func requireClickFocus(appActive: Bool, windowKey: Bool) throws {
+        if !appActive && !windowKey { throw ClickFailure.both }
+        if !appActive { throw ClickFailure.inactive }
+        if !windowKey { throw ClickFailure.unfocused }
+    }
+
+    func testSettingsClickRequiresAnActiveAppAndAKeyWindow() {
+        XCTAssertThrowsError(try requireClickFocus(appActive: true, windowKey: false)) {
+            XCTAssertEqual($0 as? ClickFailure, .unfocused)
+        }
+        XCTAssertThrowsError(try requireClickFocus(appActive: false, windowKey: true)) {
+            XCTAssertEqual($0 as? ClickFailure, .inactive)
+        }
+        XCTAssertThrowsError(try requireClickFocus(appActive: false, windowKey: false)) {
+            XCTAssertEqual($0 as? ClickFailure, .both)
+        }
+        XCTAssertNoThrow(try requireClickFocus(appActive: true, windowKey: true))
+    }
+
     /// #4039: time each mouse press separately, including the first visit to every page.
     func testPageClicksDrawWithin100MillisecondsOnFirstAndLaterVisits() async throws {
         let app = try application()
@@ -41,6 +68,7 @@ import ModelPlanWire
                 let id = try XCTUnwrap(button.identifier?.rawValue)
                 let oldPage = try XCTUnwrap(frame.bodyView.subviews.first)
                 let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                try requireClickFocus(appActive: NSApp.isActive, windowKey: window.isKeyWindow)
                 let start = ProcessInfo.processInfo.systemUptime
                 func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
                     try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: start,
