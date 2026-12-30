@@ -1105,6 +1105,152 @@ func TestCodexSessionBindingChangesWithRuntimeAccount(t *testing.T) {
 	}
 }
 
+// Adapted from CodexBar 51d986f22, CodexUsageFetcherFallbackTests.swift:111-144.
+// Add valid windows and leave team_pool without an explicit ID to exercise the map key.
+func TestCodexRPCKeyStyles(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"camel", `{
+			"rateLimits":{"planType":"team"},
+			"rateLimitsByLimitId":{
+				"codex":{"limitId":"codex","planType":"team","rateLimitReachedType":"rate_limit_reached",
+					"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1792148400},
+					"secondary":{"usedPercent":48,"windowDurationMins":10080,"resetsAt":1792649570}},
+				"extra":{"limitName":"gpt-reserve","spendControlReached":true,
+					"primary":{"usedPercent":20,"windowDurationMins":300}},
+				"team_pool":{"limitName":"Team pool","primary":{"usedPercent":30,"windowDurationMins":300},
+					"individualLimit":{"limit":"400","used":100,"remainingPercent":75,"resetsAt":1793987862}}
+			},
+			"rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"a","status":"available","expiresAt":1793299977}]}
+		}`},
+		{"snake", `{
+			"rate_limits":{"plan_type":"team"},
+			"rate_limits_by_limit_id":{
+				"codex":{"limit_id":"codex","plan_type":"team","rate_limit_reached_type":"rate_limit_reached",
+					"primary":{"used_percent":12,"window_duration_mins":300,"resets_at":1792148400},
+					"secondary":{"used_percent":48,"window_duration_mins":10080,"resets_at":1792649570}},
+				"extra":{"limit_name":"gpt-reserve","spend_control_reached":true,
+					"primary":{"used_percent":20,"window_duration_mins":300}},
+				"team_pool":{"limit_name":"Team pool","primary":{"used_percent":30,"window_duration_mins":300},
+					"individual_limit":{"limit":"400","used":100,"remaining_percent":75,"resets_at":1793987862}}
+			},
+			"rate_limit_reset_credits":{"available_count":1,"credits":[{"id":"a","status":"available","expires_at":1793299977}]}
+		}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			codexGrant(t, consent.ScopeCodexRuntimeUsage)
+			bin, _ := fakeCodex(t, tc.body)
+			cache := t.TempDir()
+			if err := RefreshCodexAccount(t.Context(), cache, bin, acctNow); err != nil {
+				t.Fatal(err)
+			}
+			s := loadAccount(cache)
+			if s == nil || s.Plan != "team" || s.SubscriptionRef == "" || s.UsageRead || s.Usage != nil {
+				t.Fatalf("account or wallet: %+v", s)
+			}
+			if s.Credits == nil || s.Credits.Count != 1 || len(s.Credits.Expiries) != 1 ||
+				s.Credits.Expiries[0] == nil || s.Credits.Expiries[0].Unix() != 1793299977 {
+				t.Fatalf("reset cards: %+v", s.Credits)
+			}
+			want := []struct {
+				limit   string
+				used    float64
+				minutes int
+				reset   int64
+			}{
+				{"", 12, 300, 1792148400},
+				{"", 100, 10080, 1792649570},
+				{"reserve", 100, 300, 0},
+				{"team_pool", 30, 300, 0},
+				{"credits", 25, 0, 1793987862},
+			}
+			if len(s.Windows) != len(want) {
+				t.Fatalf("windows: %+v", s.Windows)
+			}
+			for i, expected := range want {
+				w := s.Windows[i]
+				var reset int64
+				if w.ResetsAt != nil {
+					reset = w.ResetsAt.Unix()
+				}
+				if w.Limit != expected.limit || w.UsedPercent == nil || *w.UsedPercent != expected.used ||
+					w.WindowMinutes != expected.minutes || reset != expected.reset {
+					t.Errorf("window %d: %+v, want %+v", i, w, expected)
+				}
+			}
+
+			var report Report
+			applyAccount(&report, cache, acctNow)
+			if len(report.Accounts) != 1 {
+				t.Fatalf("missing account: %+v", report.Accounts)
+			}
+			Evaluate(&report.Accounts[0], acctNow)
+			row := replayRow(t, report, "codex", acctNow)
+			if row == nil || len(row.Accounts) != 1 {
+				t.Fatalf("missing account row: %+v", row)
+			}
+			// The snapshot keeps team_pool. Rows use the public label for unreviewed limits.
+			found := false
+			for _, w := range row.Accounts[0].Windows {
+				if w.LimitKey == "other" && w.Label.EN == "Other limit" && w.RemainingPercent != nil && *w.RemainingPercent == 70 {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("missing team_pool window: %+v", row.Accounts[0].Windows)
+			}
+
+			bad, _ := fakeCodex(t, `{"rate_limits":{"primary":{"used_percent":"oops","window_duration_mins":300}}}`)
+			later := acctNow.Add(10 * time.Minute)
+			if err := RefreshCodexAccount(t.Context(), cache, bad, later); err == nil {
+				t.Fatal("malformed refresh succeeded")
+			}
+			failed := loadAccount(cache)
+			if failed == nil || failed.ErrorCode != "schema_changed" || failed.Good == nil || failed.Good.SubscriptionRef != s.SubscriptionRef {
+				t.Fatalf("failed refresh lost the prior account: %+v", failed)
+			}
+		})
+	}
+}
+
+func TestCodexRPCSingleBucketKeyStyles(t *testing.T) {
+	for _, body := range []string{
+		`{"ordinaryUsageAllowed":false,"rateLimits":{"limitId":"named_pool","planType":"pro",
+			"primary":{"usedPercent":31,"windowDurationMins":300},"credits":{"hasCredits":true,"balance":"18"}}}`,
+		`{"ordinary_usage_allowed":false,"rate_limits":{"limit_id":"named_pool","plan_type":"pro",
+			"primary":{"used_percent":31,"window_duration_mins":300},"credits":{"has_credits":true,"balance":"18"}}}`,
+	} {
+		var r rlResponse
+		if err := json.Unmarshal([]byte(body), &r); err != nil {
+			t.Fatal(err)
+		}
+		s := snapFrom(&r, acctNow)
+		if s.Plan != "pro" || len(s.Windows) != 1 || s.Windows[0].Limit != "named_pool" ||
+			s.Windows[0].UsedPercent == nil || *s.Windows[0].UsedPercent != 100 {
+			t.Fatalf("account-wide limit: %+v", s)
+		}
+		if !s.UsageRead || s.Usage == nil || s.Usage.Balance == nil || *s.Usage.Balance != 18 {
+			t.Fatalf("wallet: %+v", s.Usage)
+		}
+	}
+}
+
+func TestCodexRPCRejectsMalformedKeyStyles(t *testing.T) {
+	for _, body := range []string{
+		`{"rateLimits":{"primary":{"usedPercent":"oops"},"secondary":{"usedPercent":25,"windowDurationMins":10080}}}`,
+		`{"rate_limits":{"primary":{"used_percent":"oops"},"secondary":{"used_percent":25,"window_duration_mins":10080}}}`,
+		`{"rate_limits_by_limit_id":{"team_pool":{"primary":{"window_duration_mins":"300"}}}}`,
+		`{"rate_limits":{"primary":{"usedPercent":10,"used_percent":20}}}`,
+		`{"rate_limits":{"limit_id":42}}`,
+		`{"rate_limit_reset_credits":{"available_count":"1"}}`,
+	} {
+		var r rlResponse
+		if err := json.Unmarshal([]byte(body), &r); err == nil {
+			t.Errorf("accepted invalid RPC result: %s", body)
+		}
+	}
+}
+
 func TestCodexMonthlyCreditLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

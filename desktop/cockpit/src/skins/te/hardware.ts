@@ -270,7 +270,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
         return true;
       }
-      case 'key': if (c.active) press(event); return true;
+      case 'key':
+        if (c.active || event.key === 'w' && event.modifiers.includes('meta')) press(event);
+        return true;
       case 'lockedKeyHint': {
         // A printed tier is no part of its own: its line comes from the web dial's detent key.
         const button = parts.get(event.partId) ?? tierKeys.find((_, index) => tierPartId(index) === event.partId);

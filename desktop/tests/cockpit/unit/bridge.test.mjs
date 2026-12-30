@@ -69,6 +69,15 @@ test('a newer summary key still requires a valid message and display',()=>{
   assert.equal(f.bridge.receive(f.send('display',{data:{...data,summaryMessage:{key:'summary.new',args:{}},extra:true}}),source),false);
   assert.equal(f.retained(),null);
 });
+test('the Deck rejects messages from the retired field window without consuming their sequence',()=>{
+  const f=fixture();
+  const display=JSON.parse(f.send('display',{data:capture()}));
+  const {data,...envelope}=display;
+  assert.equal(f.bridge.receive(JSON.stringify({...envelope,type:'select',model:'m2'}),source),false);
+  assert.equal(f.bridge.receive(JSON.stringify({...envelope,type:'fieldClosed'}),source),false);
+  assert.equal(f.bridge.receive(JSON.stringify(display),source),true);
+  assert.deepEqual(f.retained(),data);
+});
 test('unknown, malformed, over-limit and unauthorized bridge messages have no effects',()=>{
   const f=fixture(),before=f.calls.length,base=JSON.parse(f.send('display',{data:capture()}));
   const mutations=[

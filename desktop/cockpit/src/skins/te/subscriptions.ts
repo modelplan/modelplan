@@ -184,8 +184,7 @@ export function subscriptionPanel(post: (message: string) => void) {
       retry: words.shortRetry, key: words.key };
     // The opened row, shared by connected and found rows.
     const opened = (tool: Tool, currentRoute: Route | undefined, primary: Action | undefined) => `<div class="te-sub-disclosure" id="te-sub-${html(tool.id)}">
-      ${!tool.dismissed && (tool.reasonClass || tool.reasonStep) && tool.reasonLabel && tool.status === 'failed' ? `<p class="te-sub-cause">${html(tool.reasonLabel)}</p>` : ''}
-      ${!tool.dismissed && tool.reasonStep ? `<p>${html(tool.reasonStep)}</p>` : ''}<dl>
+      ${!tool.dismissed && tool.status !== 'signed-out' && tool.reasonStep ? `<p class="te-sub-step">${html(tool.reasonStep)}</p>` : ''}<dl>
       ${definition(words.reads, routeDetails(tool, currentRoute, tool.savedInKeychain))}${definition(words.keeps, words.storage)}
       ${tool.keyRefused ? definition(words.keyName, words.keyRefused) : ''}
       ${definition(words.last, tool.last || words.dash)}
@@ -211,7 +210,8 @@ export function subscriptionPanel(post: (message: string) => void) {
         const replaces = !!tool.keyRefused;
         const selected = !tool.held && (expanded === tool.id || pending?.id === tool.id);
         const signIn = tool.status === 'signed-out';
-        const signInLine = (tool.reason === 'not_signed_in' ? tool.reasonLabel : tool.reasonStep) || words.relogin;
+        const signInLine = tool.reasonStep || words.relogin;
+        const wrapCause = tool.status === 'failed' && !!tool.reasonLabel || signIn && signInLine !== words.relogin;
         const declared = isDeclared(tool);
         const hidden = tool.dismissed === true && !declared;
         // #3344: only a held press keeps this row. Nothing is known of the tool yet, so it names no state and no route.
@@ -240,7 +240,7 @@ export function subscriptionPanel(post: (message: string) => void) {
           </button>`;
         return `<div class="te-sub-manage-row" data-expanded="${selected}" data-hidden="${hidden}" data-sub-row="${html(tool.id)}">
           ${handle}${visible}${summary}
-          <span class="te-sub-status" data-state="${tool.status}">${plate}<span>${html(status)}
+          <span class="te-sub-status" data-state="${tool.status}"${wrapCause ? ' data-wrap-cause' : ''}>${plate}<span>${html(status)}
             ${signIn && !hidden ? `<small>${html(signInLine)}</small>` : ''}${lastRead}${tool.notice && !hidden && !tool.permissionNotice ? `<small role="status">${html(tool.notice)}</small>` : ''}</span></span>
           <div class="te-sub-row-action">${hidden ? button(words.show, 'restore', tool.id, 'te-sub-outline', words.showRow.replace('{name}', () => tool.name)) : primary ? button(signIn ? words.retryLogin : primary === 'key' && replaces ? words.replaceKey : shortActions[primary],
             primary === 'allow' || primary === 'key' && !replaces ? 'pick' : primary, tool.id, 'te-sub-primary',

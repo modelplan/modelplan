@@ -228,7 +228,25 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   data.details.recentSessions = [];
   data.details.sessions = [];
   data.projection.unread = { records: [] };
-  if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
+  if (['date-reset-today', 'date-reset-tomorrow', 'date-reset-today-quiet', 'date-reset-today-30d'].includes(scenario)) {
+    // #4142: 10:00 local. The announced day runs from 16:00 to 16:00 across local midnight.
+    const quiet = scenario === 'date-reset-today-quiet';
+    const start = scenario === 'date-reset-tomorrow' ? 6 * 60 : -18 * 60;
+    const reset = {
+      ...resetEvent('announced', at(start)), publishedAt: at(-5), expiresAt: at(3 * 1440),
+      schedule: { precision: 'date', from: at(start), through: at(start + 1440) },
+    };
+    const plans = [sub('codex', { observed: at(-2), windows: [win('week', { left: 40, reset: at(3 * 1440) })] })];
+    if (!quiet) plans.push(sub('claude', { observed: at(-2), windows: [win('week', { left: 0, reset: at(2 * 1440) })] }));
+    const forecasts = quiet ? {} : { codex: { week: at(360) } };
+    const quota = scene(plans, { now: clock, resetEvents: [reset], forecasts }).data;
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.forecasts = quota.details.forecasts;
+    data.details.resetEvents = quota.details.resetEvents;
+    data.details.subscriptions = [];
+    withoutLedger(data);
+  } else if (['30d-overage-paid', '30d-overage-off', '30d-hard-stop-then-paid', '30d-announced-monthly'].includes(scenario)) {
     // The wire reports 300 of 300 requests used as zero remaining, with full indicating paid extra use.
     const paid = scenario !== '30d-overage-off';
     const announced = scenario === '30d-announced-monthly';
@@ -489,7 +507,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.effortComparisons = { publicationId: data.details.publication.publicationId,
       today: scopes, recent7d: scopes, recent30d: scopes, ladders: [], fallbackLadders: catalog.map(fallbackLadder),
       truncated: false };
-  } else if (scenario === 'models-mixed') {
+  } else if (scenario === 'models-mixed' || scenario === 'models-two-accounts') {
     // #3270: one tool's local history is read and the other's waits for permission. Each tool reports its own models.
     const [read, waiting] = data.projection.rows;
     data.projection.rows = [read, waiting];
@@ -518,6 +536,20 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       sessionRef: (300 + index).toString(16).padStart(16, '0'), subscriptionRef: readRef, source: read.id,
       model: entry.id, effort: 'medium', projectLabel: null, lastObservedAt: at(-10 - index), totalTokens: (2 - index) * 1000,
     }));
+    if (scenario === 'models-two-accounts') {
+      // Keep the same comparison, but give the second account of the read tool its own model and no history.
+      const other = { ...structuredClone(read.accounts[0]), subscriptionRef: waitingRef, accountLocator: 'fedcba9876543210' };
+      read.accounts.push(other);
+      data.projection.rows = [read];
+      data.subscriptions[1].accounts = [{ tool: read.id, account: structuredClone(other) }];
+      data.history.providerHistory = [{ tool: read.id, availability: 'ok' }];
+      data.history.subscriptions[0].sources[0].bindingBasis = 'session-binding';
+      const [used, , , idle, unknown] = catalog;
+      data.details.publication.models = data.details.publishedModels = [used, idle, unknown];
+      data.details.subscriptions[0].reportedModels = [used.id, idle.id];
+      data.details.subscriptions[1].reportedModels = [unknown.id];
+      data.details.recentSessions = data.details.recentSessions.slice(0, 1);
+    }
     withEffortComparisons(data);
   } else if (scenario === 'deck-waiting') {
     // No subscription yet. The host separately reports the detected tool that waits for consent (deckTools.waiting).
@@ -570,7 +602,75 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   return withQuotaDisplay(data);
 }
 
+// #4136: the Quota capture sends this function to WKWebView. Playwright runs it directly.
+export function verifyQuotaComparison() {
+  const zh = document.documentElement.lang.startsWith('zh');
+  const lower = document.querySelector('.te-lower');
+  const head = lower.querySelector('.te-compare-head');
+  const columns = [...lower.querySelectorAll('.te-comparison > div')];
+  const dot = document.querySelector('[data-role=te-dot] svg.preview');
+  const errors = [];
+  const rect = node => node.getBoundingClientRect();
+  // Allow one WebKit layout unit for independently rounded edges, never a whole pixel.
+  const epsilon = 1 / 64;
+  const textBounds = node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect();
+  };
+  const fits = node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth;
+  if (!head || head.querySelector('.te-badge')?.textContent !== (zh ? '预演 H' : 'Preview H') ||
+      ![...head.children].every(fits)) errors.push('comparison heading');
+  if (columns.length !== 3) errors.push('comparison columns');
+  columns.forEach((column, index) => {
+    const value = column.querySelector('[data-role=comparison-value]');
+    const marker = column.querySelector('[data-role=comparison-now]');
+    const caption = column.querySelector('small');
+    const needle = column.querySelector('.te-bar .needle');
+    if (value?.textContent !== ['±0%', '×1.0', '×1.0'][index] ||
+        marker?.textContent !== (zh ? '当前 H' : 'now H') || !needle?.classList.contains('lit')) {
+      errors.push('value or current marker ' + index);
+      return;
+    }
+    const rows = [column.querySelector('span'), value, column.querySelector('.te-bar'), marker, caption];
+    const names = ['label', 'value', 'bar', 'marker', 'caption'];
+    const display = rect(lower), assigned = rect(column);
+    let previous;
+    rows.forEach((node, i) => {
+      const box = rect(node);
+      const bounds = node.matches('.te-bar') ? box : textBounds(node);
+      const style = getComputedStyle(node);
+      const failures = [];
+      if (!bounds.width || !bounds.height) failures.push('empty bounds');
+      if (bounds.left < assigned.left - epsilon || bounds.right > assigned.right + epsilon)
+        failures.push('outside column');
+      if (bounds.left < display.left - epsilon || bounds.right > display.right + epsilon ||
+          bounds.top < display.top - epsilon || bounds.bottom > display.bottom + epsilon)
+        failures.push('outside lower display');
+      if (style.overflowX !== 'visible' &&
+          (bounds.left < box.left - epsilon || bounds.right > box.right + epsilon))
+        failures.push('clipped by element');
+      if (previous && previous.bottom > bounds.top + epsilon) failures.push('overlaps ' + names[i - 1]);
+      if (failures.length) {
+        errors.push('column ' + index + ' ' + names[i] + ': ' + failures.join(', ') + ' ' +
+          JSON.stringify({ display: style.display, client: [node.clientWidth, node.clientHeight],
+            scroll: [node.scrollWidth, node.scrollHeight], box, bounds, previous, assigned, lower: display }));
+      }
+      previous = bounds;
+    });
+  });
+  const labels = dot?.querySelectorAll('text[y="13"]');
+  if (dot?.querySelectorAll('.cur').length !== 1 || labels?.length !== 2 ||
+      labels[0].textContent !== (zh ? '预演' : 'Try') || labels[1].textContent !== (zh ? '当前 H' : 'now H') ||
+      rect(labels[0]).right >= rect(labels[1]).left) errors.push('small display');
+  return errors;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : process.argv[2] === 'count-tools' ? countTools :
-    process.argv[2] === 'unconfirmed-scenes' ? unconfirmedScenes : teEdgeFixture(process.argv[2], process.argv[3])));
+  if (process.argv[2] === 'quota-comparison-verifier') {
+    process.stdout.write('(' + verifyQuotaComparison + ')()');
+  } else {
+    process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : process.argv[2] === 'count-tools' ? countTools :
+      process.argv[2] === 'unconfirmed-scenes' ? unconfirmedScenes : teEdgeFixture(process.argv[2], process.argv[3])));
+  }
 }

@@ -2,11 +2,14 @@
 // P2-22: the page as the native shell loads it (main.ts, `hardware=native`), reached only through the bridge's messages.
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, capture, commands, pageId, sessionId, shell } from '../fixture.mjs';
-import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
+import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
+import { FIXTURES } from '../fidelity/fixtures.mjs';
+import { withEffortComparisons, withFiveEffortSessions } from '../te-comparison-fixture.mjs';
+import { edgeClock, teEdgeFixture, verifyQuotaComparison } from '../te-edge-fixture.mjs';
 
 const CONTEXT = [pageId, sessionId, '41', 'epoch-z'].join('/');
 
-async function load(page, query) {
+async function load(page, query, presentation = { theme: 'day' }) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.addInitScript(() => {
     window.posted = [];
@@ -16,7 +19,7 @@ async function load(page, query) {
   await page.waitForFunction(() => window.modelPlanCockpit);
   const send = commands();
   const receive = raw => page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), raw);
-  expect(await receive(send('load', { appearance: { ...appearance, theme: 'day' }, shell }))).toBe(true);
+  expect(await receive(send('load', { appearance: { ...appearance, ...presentation }, shell }))).toBe(true);
   const window_ = { visible: true, occluded: false, key: true };
   const input = (event, { head = {}, ...view } = {}) => send('hardware', { ...window_, ...head, input: { context: CONTEXT, viewRevision: 3, ...view, event } });
   return { send, receive, input, frames: () => page.evaluate(() => window.posted.filter(message => message.type === 'hardwareFrame')) };
@@ -65,6 +68,113 @@ test('#4063 the native Models lamp requests steady light throughout 3D', async (
   await check(steady);
   await press('key-page-quota');
   await check({ state: 'off' });
+});
+
+for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) {
+  for (const locale of ['en', 'zh-CN']) {
+    test(`#4136: released Quota comparison fits in ${finish}, ${locale}`, async ({ page }) => {
+      await page.clock.setFixedTime(Date.parse(NOW));
+      const { send, receive, input, frames } = await load(page, '&hardware=native', { locale, theme, reduceMotion: true });
+      expect(await receive(send('visibility', { visible: true, occluded: false, key: true }))).toBe(true);
+      expect(await receive(send('display', { data: teEdgeFixture('models-current-high', NOW) }))).toBe(true);
+      const drag = async (phase, tier) => {
+        const event = { kind: 'knobDrag', partId: 'knob', pointerGen: 1, mode: 'capCentre', phase, ...(tier ? { tier } : {}) };
+        expect(await receive(input(event))).toBe(true);
+      };
+      await drag('began');
+      await drag('changed', 'XH');
+      expect((await frames()).at(-1).frame.previewTier).toBe('XH');
+      await drag('changed', 'H');
+      await drag('ended');
+      const released = (await frames()).at(-1);
+      expect(lit(released)).toContain('key-page-quota-lamp');
+      expect(released.frame).toMatchObject({ currentTier: 'H', recommendedTier: 'M', previewTier: 'H' });
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      await page.evaluate(() => document.fonts.ready);
+      const verify = async () => {
+        const errors = await page.evaluate(verifyQuotaComparison);
+        for (const error of errors) console.log(finish, locale, error);
+        return errors;
+      };
+      expect(await verify()).toEqual([]);
+
+      const captions = page.locator('.te-lower .te-comparison > div > small');
+      await captions.nth(1).evaluate(node => { node.textContent = node.textContent.repeat(12); });
+      const clipped = await verify();
+      expect(clipped).toHaveLength(1);
+      expect(clipped[0]).toMatch(/^column 1 caption: .*outside column.*clipped by element/);
+
+      await captions.nth(1).evaluate(node => { node.textContent = node.title; });
+      await captions.nth(2).evaluate(node => { node.style.top = '61px'; });
+      const overlap = await verify();
+      expect(overlap).toHaveLength(1);
+      expect(overlap[0]).toMatch(/^column 2 caption: .*overlaps marker/);
+    });
+  }
+}
+
+test('#4136: Quota echoes the current preview through release and refresh until the native exit', async ({ page }) => {
+  const data = withEffortComparisons(withFiveEffortSessions(FIXTURES.normal.skin.mut(acceptanceFixture().data)));
+  const start = Date.parse(NOW);
+  await page.clock.setFixedTime(start);
+  const { send, receive, input, frames } = await load(page, '&hardware=native');
+  expect(await receive(send('visibility', { visible: true, occluded: false, key: true }))).toBe(true);
+  expect(await receive(send('display', { data }))).toBe(true);
+  const selected = page.locator('[data-role=te-model-key][aria-pressed=true]');
+  const model = await selected.innerText();
+  const actions = () => page.evaluate(() => window.posted.filter(message => message.type === 'action'));
+  const initialActions = await actions();
+  const values = page.locator('.te-lower [data-role=comparison-value]');
+  const check = async tier => {
+    const { frame } = (await frames()).at(-1);
+    expect(frame).toMatchObject({ currentTier: 'H', recommendedTier: 'H' });
+    expect(frame.previewTier).toBe(tier);
+    expect(await selected.innerText()).toBe(model);
+    if (!tier) {
+      expect(await values.count()).toBe(0);
+      return;
+    }
+    expect(await values.count()).toBe(3);
+    expect(await page.locator('.te-lower .te-comparison').isVisible()).toBe(true);
+    expect(await page.locator('[data-role=te-dot] .cur').count()).toBe(1);
+    if (tier === 'H') expect(await values.allTextContents()).toEqual(['±0%', '×1.0', '×1.0']);
+  };
+  const take = async (event, tier) => {
+    const raw = input(event.kind === 'key' ? event : { partId: 'knob', ...event });
+    expect(await receive(raw)).toBe(true);
+    expect((await frames()).at(-1).through).toBe(JSON.parse(raw).sequence);
+    await check(tier);
+  };
+  const drag = (pointerGen, phase, tier) => take({
+    kind: 'knobDrag', pointerGen, mode: 'capCentre', phase, ...(phase === 'changed' ? { tier } : {}),
+  }, tier);
+  const refresh = async elapsed => {
+    await page.clock.setFixedTime(start + elapsed);
+    expect(await receive(send('display', { data }))).toBe(true);
+    await check('H');
+  };
+
+  await check();
+  // With no control focused, the page handles both arrows and the shell sees only their frames.
+  await take({ kind: 'key', key: 'ArrowRight', code: 'ArrowRight', modifiers: [], isRepeat: false }, 'XH');
+  await take({ kind: 'key', key: 'ArrowLeft', code: 'ArrowLeft', modifiers: [], isRepeat: false }, 'H');
+  await take({ kind: 'knobPreviewExit' });
+  await drag(1, 'began');
+  await drag(1, 'changed', 'M');
+  await drag(1, 'changed', 'H');
+  await drag(1, 'changed', 'XH');
+  await drag(1, 'changed', 'H');
+  await drag(1, 'ended', 'H');
+  // The native clock test supplies the timing of this exit. A display alone never dismisses it.
+  await refresh(3999);
+  await refresh(4000);
+  await take({ kind: 'knobPreviewExit' });
+  await take({ kind: 'knobStep', tier: 'M' }, 'M');
+  await take({ kind: 'knobStep', tier: 'H' }, 'H');
+  await take({ kind: 'knobScroll', source: 'wheel', tier: 'XH' }, 'XH');
+  await take({ kind: 'knobStep', tier: 'H' }, 'H');
+  await take({ kind: 'knobPreviewExit' });
+  expect(await actions()).toEqual(initialActions);
 });
 
 test('a press before any visibility message lights its lamp once, and a clear ends its view', async ({ page }) => {
