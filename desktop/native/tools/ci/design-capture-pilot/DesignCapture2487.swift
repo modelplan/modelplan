@@ -930,6 +930,7 @@ extension G1SettingsJourneys {
                 try await visit(deck, owner.shell)
                 return []
             }
+            if locale == "en-US" { try checkPageAndModelLampReader(mount) }
             images.append(try await image("deck-quota-overview"))
             try await press("key-sub-2")
             try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('\(tools.second)')")
@@ -1582,14 +1583,52 @@ extension G1SettingsJourneys {
         }
     }
 
-    /// The lamp colours in a 1x window image. A lit lamp has a near-white centre, and an orange one a red rim.
+    /// Check the 1x reader against the actual Metal ink once per finish, independently of the page.
+    private func checkPageAndModelLampReader(_ mount: NativeDeckMount) throws {
+        let scene = mount.metal.scene
+        let renderer = try TEShellRenderer()
+        let animator = TEShellAnimator(clock: TEManualClock())
+        animator.reduceMotion = true
+        let ids = ["key-page-quota-lamp", "key-page-models-lamp", "key-model-1-lamp"]
+        for lit in [true, false] {
+            animator.setLamps(lit ? Dictionary(uniqueKeysWithValues: ids.map { ($0, TEShellAnimator.LampColor.orange) }) : [:])
+            let frame = try XCTUnwrap(animator.nextFrame())
+            let image = try renderer.render(scene, dpr: 1, frame: frame, layout: mount.surface)
+            let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+            for id in ids {
+                let rect = try XCTUnwrap(mount.surface.parts.first { $0.id == id }).rect
+                let x = Int(origin[0] + rect.x + rect.w / 2)
+                let y = Int(origin[1] + rect.y + rect.h / 2) + (id.hasPrefix("key-page-") ? 6 : 0)
+                let centre = image.pixel(x, y), right = image.pixel(x + 1, y)
+                let state = pageOrModelLamp(centre: (CGFloat(centre.r) - CGFloat(centre.b)) / 255,
+                                            right: (CGFloat(right.r) - CGFloat(right.b)) / 255)
+                XCTAssertEqual(state, lit ? "orange" : "off", "\(scene.theme) \(id): \(centre), \(right)")
+            }
+        }
+    }
+
+    // These keys only send orange or off. At 1x the silver groove can exceed the white
+    // cutoff, and the black lens has a pale centre. Its right rim carries the orange.
+    private func pageOrModelLamp(centre: CGFloat, right: CGFloat) -> String {
+        max(centre, right) > 0.25 ? "orange" : "off"
+    }
+
+    /// Sample the steady upper bar on page keys and the lens centre on round keys.
     private func edgeDrawnLamps(_ image: NSBitmapImageRep, _ window: NSWindow, _ mount: NativeDeckMount) -> [String: String] {
         var lamps: [String: String] = [:]
         for part in mount.surface.parts where part.id.hasPrefix("key-") && part.id.hasSuffix("-lamp") {
             let rect = mount.controls.convert(CGRect(x: part.rect.x, y: part.rect.y, width: part.rect.w, height: part.rect.h), to: nil)
-            let x = Int(rect.midX), y = Int(window.frame.height - rect.midY)
+            let page = part.id.hasPrefix("key-page-")
+            let yOffset: CGFloat = page ? 6 : 0
+            let x = Int(rect.midX), y = Int(window.frame.height - rect.midY + yOffset)
             func colour(_ dx: Int, _ dy: Int) -> NSColor? { image.colorAt(x: x + dx, y: y + dy)?.usingColorSpace(.deviceRGB) }
             guard let centre = colour(0, 0) else { continue }
+            if page || part.id.hasPrefix("key-model-") {
+                guard let right = colour(1, 0) else { continue }
+                lamps[part.id] = pageOrModelLamp(centre: centre.redComponent - centre.blueComponent,
+                                                  right: right.redComponent - right.blueComponent)
+                continue
+            }
             let lit = min(centre.redComponent, centre.greenComponent, centre.blueComponent) > 0.87
             let red = [(-1, 0), (1, 0), (0, -1), (0, 1)].compactMap { colour($0.0, $0.1) }
                 .contains { $0.redComponent - $0.blueComponent > 0.2 }

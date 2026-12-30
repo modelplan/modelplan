@@ -401,7 +401,7 @@ class JobStepTests(Repo):
         self.assertEqual(self.git("diff", "--name-only", merged), "")
         self.assertEqual(selection.select_types(self.base, unrelated, self.root), ("none", []))
         values = {
-            "${{ steps.live.outputs.base }}": self.base,
+            "${{ steps.base.outputs.base }}": self.base,
             "${{ steps.merge.outputs.merged }}": merged,
             "${{ steps.merge.outputs.main }}": self.base,
         }
