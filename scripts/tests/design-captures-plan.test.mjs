@@ -395,6 +395,7 @@ const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
+  GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
   HEADLESS_SCRATCH: path.join(dir, "headless"), STARTED: String(Math.floor(Date.now() / 1000)) });
 
 test("the Mac job bootstraps the scene reader before main has the directory and uses main's reader afterwards", { skip: !HAVE_YAML }, t => {
@@ -494,7 +495,7 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
         fs.copyFileSync(new URL(`../../${ci}/${file}`, import.meta.url), path.join(stepEnv(dir).SCENES, ci, file));
       }
     } else {
-      stub("python3", 'echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"');
+      stub("python3", 'if [ "$2" = --picture-names ]; then echo pilot.png; else echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"; fi');
     }
     const head = spawnSync("git", ["-C", path.join(dir, "capture-subject"), "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
     return { dir, head, bin, tests, step, stub };
@@ -533,6 +534,11 @@ for (const order of [["2417-settings-alerts", "settings-general"], ["settings-ge
 function runStep(t, ids, override = {}, options = {}) {
   const { dir, head, bin, step, stub } = stagedRun(t, options);
   for (const [name, body] of Object.entries(override)) stub(name, body);
+  for (const folder of ["design-captures", "design-captures-passed"]) {
+    const stale = path.join(dir, folder, "settings-general");
+    fs.mkdirSync(stale, { recursive: true });
+    fs.writeFileSync(path.join(stale, "settings-general.png"), "old head");
+  }
   const log = path.join(dir, "log");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
     cwd: path.join(dir, "capture-subject"), encoding: "utf8",
@@ -636,6 +642,8 @@ function assertVerifierFailure(t, id, swift, reason, pictures) {
   assert.ok(fs.existsSync(scene), `No partial upload for ${id}`);
   assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures].sort());
   for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
+  const summary = fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8");
+  assert.ok(summary.includes(`${id}: ${id === "2417-settings-alerts" ? "partial (51/52)" : "complete"} (failed)`), summary);
 }
 
 for (const empty of [false, true]) {
@@ -672,6 +680,7 @@ test("a scene that made nothing fails without staging an upload", { skip: !HAVE_
   assert.equal(result.status, 1, out);
   assert.match(out, /missing or empty output settings-general.png/);
   assert.equal(fs.existsSync(path.join(dir, "design-captures-passed")), false);
+  assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /settings-general: none \(failed\)/);
   assert.equal(jobSteps().at(-1).with["if-no-files-found"], "ignore");
 });
 
@@ -681,8 +690,8 @@ test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML
   assert.match(out, /::error title=Design capture 2417-settings-alerts::.*does not match the registered inventory/);
 });
 
-test("the images of scenarios that passed survive a later failure, and nothing of the failed one", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const swift = 'case "$*" in *SettingsGeneral*) echo half > "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"; exit 1;; esac\n'
+test("the images of scenarios that passed survive a later failure with no finished pictures", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const swift = 'case "$*" in *SettingsGeneral*) touch "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"; exit 1;; esac\n'
     + 'for f in manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done';
   const { result, out, dir } = runStep(t, "2417-settings-alerts, settings-general", { swift });
   assert.notEqual(result.status, 0, out);
@@ -692,6 +701,50 @@ test("the images of scenarios that passed survive a later failure, and nothing o
   assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome == 'failure' }}");
   assert.match(upload.with.name, /^design-captures-partial-pr-/);
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
+});
+
+test("#4228: all failures are reported even when the last scene passes", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { result, out } = runStep(t, "settings-general, 3561-te-knob-focus, 2417-settings-alerts", {
+    swift: 'case "$*" in *2417*) echo picture > "$MODELPLAN_DESIGN_CAPTURE_OUT/pilot.png";; *KnobFocus*) exit 7;; esac',
+  });
+  assert.equal(result.status, 1, out);
+  assert.match(out, /Design capture settings-general::.*missing or empty output/);
+  assert.match(out, /Design capture 3561-te-knob-focus::.*swift test failed/);
+  assert.match(out, /::group::2417-settings-alerts/);
+});
+
+test("#4228: a failed Swift scene keeps its finished pictures and the next scene runs once", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const middle = "3561-te-knob-focus";
+  const pictures = registry.scenarios[middle].outputs.filter(name => name.endsWith(".png"));
+  const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+    echo "${'$'}{PWD##*/}" >> "$LOG"
+    echo side > manifest.json
+    case "$*" in
+      *KnobFocus*)
+        echo "$MODELPLAN_DESIGN_CAPTURE_SHA" > ${pictures[0]}
+        touch ${pictures[1]}
+        ln -s manifest.json ${pictures[2]}
+        echo unfinished > frame.png.tmp
+        echo unrelated > unrelated.png
+        echo "error: timed out"
+        exit 1;;
+      *SettingsGeneral*) echo first > settings-general.png;;
+      *) echo last > contact-sheet.html; echo last > pilot.png;;
+    esac`;
+  const ids = ["settings-general", middle, "2417-settings-alerts"];
+  const { result, out, dir, log } = runStep(t, ids.join(", "), { swift });
+  assert.equal(result.status, 1, out);
+  assert.match(out, /Design capture 3561-te-knob-focus::.*timed out/);
+  assert.deepEqual(log.trim().split("\n").filter(line => !line.startsWith("VERIFY")), ids);
+  const partial = path.join(dir, "design-captures-passed");
+  assert.deepEqual(fs.readdirSync(path.join(partial, middle)), [pictures[0]]);
+  assert.match(fs.readFileSync(path.join(partial, middle, pictures[0]), "utf8"), /^[0-9a-f]{40}\n$/);
+  assert.ok(fs.existsSync(path.join(partial, ids[0], "settings-general.png")));
+  assert.ok(fs.existsSync(path.join(partial, ids[2], "pilot.png")));
+  const summary = fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8");
+  assert.match(summary, /settings-general.*complete/);
+  assert.ok(summary.includes(`${middle}: partial (1/${pictures.length})`), summary);
+  assert.match(summary, /2417-settings-alerts.*complete/);
 });
 
 test("a registry entry cannot name another scenario's id", () => {
