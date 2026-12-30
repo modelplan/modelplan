@@ -119,11 +119,11 @@ import ModelPlanWire
         }
         // Snapshot the record before staging. Its region distinguishes a lost reply
         // after a region change from an interruption before the engine committed.
-        guard let previous = await call(.status, provider, key: "", region: nil) else {
+        guard let previous = await call(.status, provider, key: "", region: nil), previous.outcome == .ok else {
             return reply(nil)
         }
         let mayReadEarlier = await earlierKeyAccess(provider)
-        _ = await compared(provider, previous)
+        let before = await compared(provider, previous)
         let previousRegion = previous.inKeychain ? previous.region.rawValue : ""
         guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true,
                                           previousRegion: previousRegion,
@@ -131,23 +131,33 @@ import ModelPlanWire
                                           confirmConsent: consentQuestion(provider)) else {
             return .init(outcome: .keychainUnavailable, status: await current(provider))
         }
-        guard let result = await call(.kept, provider, key: "", region: region) else {
-            // A missing answer may hide a committed region change. Resolve against
-            // the record, leaving both items blocked if status is unavailable too.
-            return .init(outcome: .failed, status: await current(provider))
-        }
-        // As on restart, a changed Keychain record selects the new key. The engine
-        // can report failure after committing the region if the first-read reset fails.
-        let regionChanged = result.inKeychain && result.region.rawValue != previousRegion
-        let outcome: ReaderKeyOutcome = regionChanged ? .saved : self.outcome(result.outcome)
-        if outcome == .saved {
-            guard await vault.accept(kept, for: wire(provider).rawValue) else {
-                return .init(outcome: .keychainUnavailable, status: reply(result).status)
-            }
+        let answer = await call(.kept, provider, key: "", region: region)
+        let result: WireReaderKeyResult
+        if let answer {
+            result = answer
         } else {
-            await vault.restore(kept)
+            // Leave the pending pair blocked when the engine cannot tell us what it recorded.
+            guard let record = await call(.status, provider, key: "", region: nil), record.outcome == .ok else {
+                return .init(outcome: .failed, status: before, saveFailure: .unconfirmed)
+            }
+            result = record
         }
-        return .init(outcome: outcome, status: await compared(provider, result))
+        // A changed record selects the new key, as on restart. The first-read reset can
+        // fail after the engine committed the region, or the reply itself can be lost.
+        let regionChanged = result.inKeychain && result.region.rawValue != previousRegion
+        if result.outcome == .saved || regionChanged {
+            guard await vault.accept(kept, for: wire(provider).rawValue) else {
+                return .init(outcome: .keychainUnavailable, status: reply(result).status, saveFailure: .unconfirmed)
+            }
+            return .init(outcome: .saved, status: await compared(provider, result))
+        }
+
+        // An interrupted first save leaves an unrecorded item available for adoption.
+        let keepFound = answer == nil && kept.before == .absent
+        let restored = keepFound ? true : await vault.restore(kept)
+        let status = await compared(provider, result)
+        let failure: ReaderKeyReply.SaveFailure = restored ? .notSaved(earlierKeyKept: before.hasKey) : .unconfirmed
+        return .init(outcome: answer == nil ? .failed : outcome(result.outcome), status: status, saveFailure: failure)
     }
     /// Whether a save may read the key it replaces: only while the engine's live consent allows the key's own scope.
     /// The answer holds as long as its delivery is current, which a consent change ends; no answer means no. That end

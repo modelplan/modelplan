@@ -206,9 +206,9 @@ protocol ReaderKeyItems: Sendable {
     }
 
     /// The earlier key stays in place. A refusal takes back only this paste's write.
-    nonisolated func restore(_ kept: Kept) async {
-        guard let written = kept.written else { return }
-        await run { _ = $0.delete(written) }
+    @discardableResult nonisolated func restore(_ kept: Kept) async -> Bool {
+        guard let written = kept.written else { return true }
+        return await run { Self.gone($0.delete(written)) }
     }
     /// Undoes a move the engine refused. Consent may be gone, so nothing is read; the key itself is still in the file.
     nonisolated func undoMove(_ kept: Kept) async {

@@ -282,13 +282,26 @@ private actor SettingsSceneEngine: EngineClient {
         let save = try XCTUnwrap(control("readerkey.deepseek.save", in: frame) as? NSButton)
         XCTAssertTrue(save.isEnabled)
         save.performClick(nil)
-        let message = ReaderKeyOutcome.failed.message.value(english ? .english : .chinese)
+        let message = english ? "The new key was not saved. The earlier key is unchanged." : "新密钥未保存，原密钥未改动。"
         try await wait("the refused paste leaves the saved key in place") {
             let result = control("readerkey.deepseek.result", in: frame) as? NSTextField
             let remove = control("readerkey.deepseek.remove", in: frame) as? NSButton
             return result?.stringValue == message && remove?.isEnabled == true && field.isEnabled
         }
+        XCTAssertEqual(field.stringValue, "synthetic")
         XCTAssertEqual(field.placeholderString, english ? "Paste a new key to replace it" : "粘贴新密钥可替换")
+        try await wait("the result has its wrapping width") {
+            frame.layoutSubtreeIfNeeded()
+            guard let label = control("readerkey.deepseek.result", in: frame) as? NSTextField else { return false }
+            return label.bounds.width > 0 && abs(label.preferredMaxLayoutWidth - label.bounds.width) <= 0.5
+        }
+        frame.layoutSubtreeIfNeeded()
+        let result = try XCTUnwrap(control("readerkey.deepseek.result", in: frame) as? NSTextField)
+        let row = try XCTUnwrap(control("subscriptions.row.deepseek", in: frame))
+        let box = result.convert(result.bounds, to: row)
+        XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box))
+        let needed = try XCTUnwrap(result.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: result.bounds.width, height: 10_000))
+        XCTAssertGreaterThanOrEqual(result.bounds.height + 0.5, needed.height)
         XCTAssertTrue((control("readerkey.deepseek.usefound", in: frame) as? NSButton)?.isHidden == true)
     }
 

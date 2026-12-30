@@ -104,7 +104,7 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
 /// The engine's side of `readerkey/*` for one provider (zai unless a test says another): a key in its file, or a record
 /// that the app has it.
 private actor VaultEngine: EngineClient {
-    enum Refusal { case none, refused, noAnswer, failedAfterCommit }
+    enum Refusal { case none, refused, noAnswer, failedAfterCommit, lostAfterCommit, lostWithUnreadableRecord }
     private let store: EngineStore, journal: Journal, provider: WireReaderKeyProvider
     /// The provider each `readerkey/*` request named, in order.
     private(set) var askedFor: [WireReaderKeyProvider] = []
@@ -113,6 +113,7 @@ private actor VaultEngine: EngineClient {
     private(set) var inKeychain: Bool
     private(set) var recordedRegion: WireReaderKeyRegion?
     private var handed = false, refusal = Refusal.none
+    private var recordUnavailable = false
     private var probe: (any CredentialAgent)?
     private(set) var readDuringSave: WireCredentialOutcome?
     func probeDuringSave(_ agent: any CredentialAgent) { probe = agent }
@@ -145,6 +146,7 @@ private actor VaultEngine: EngineClient {
     func readerKey(_ method: EngineReaderKeyMethod, _ params: WireReaderKeyParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         askedFor.append(params.provider)
         let own = params.provider == provider
+        if method == .status && recordUnavailable { throw EngineClientError.interrupted(.connectionLost) }
         if method != .status, own { journal.add(method.rawValue) }
         calls += 1
         let id = WireRequestID.string("vault-\(calls)")
@@ -167,6 +169,10 @@ private actor VaultEngine: EngineClient {
             if refusal == .noAnswer { throw EngineClientError.interrupted(.connectionLost) }
             outcome = refusal == .none ? .saved : .failed
             if refusal != .refused { fileKey = nil; inKeychain = true; if method == .kept { recordedRegion = params.region } }
+            if refusal == .lostAfterCommit || refusal == .lostWithUnreadableRecord {
+                recordUnavailable = refusal == .lostWithUnreadableRecord
+                throw EngineClientError.interrupted(.connectionLost)
+            }
         }
         if method == .set { fileKey = params.key; inKeychain = false; outcome = .saved }
         if method == .remove {
@@ -831,6 +837,76 @@ private actor VaultEngine: EngineClient {
         let refused = await s.backend.set(.zai, key: "two words", region: .global)
         XCTAssertEqual(refused.outcome, .notAccepted)
     }
+    private func saveEntry(_ s: Setup, refusal: VaultEngine.Refusal) async -> ReaderKeyEntry {
+        await s.engine.setConsent(.denied)
+        await s.engine.refuse(refusal)
+        let entry = ReaderKeyEntry(provider: .zai, backend: s.backend)
+        await entry.load()
+        entry.region = .china
+        entry.setTyped(keyA)
+        await entry.save()
+        return entry
+    }
+
+    func testRefusedSaveReportsWhichKeyRemains() async {
+        for earlier in [true, false] {
+            let s = setup(item: earlier ? keyB : nil, inKeychain: earlier)
+            let entry = await saveEntry(s, refusal: .refused)
+            XCTAssertEqual(entry.message, earlier
+                ? SettingsText("The new key was not saved. The earlier key is unchanged.", "新密钥未保存，原密钥未改动。")
+                : SettingsText("The new key was not saved.", "新密钥未保存。"))
+            XCTAssertTrue(entry.typed == keyA)
+            XCTAssertEqual(entry.status.present, earlier)
+            XCTAssertEqual(s.items.key("zai"), earlier ? keyB : nil)
+            XCTAssertNil(s.items.key(spare))
+        }
+    }
+
+    func testLostSaveReplyReportsTheRecoveredKey() async {
+        for committed in [false, true] {
+            let s = setup(item: keyB, inKeychain: true)
+            let entry = await saveEntry(s, refusal: committed ? .lostAfterCommit : .noAnswer)
+            XCTAssertEqual(entry.status.region, committed ? .china : .global)
+            XCTAssertEqual(entry.message, committed
+                ? SettingsText("Key saved on this Mac.", "密钥已保存在本机。")
+                : SettingsText("The new key was not saved. The earlier key is unchanged.", "新密钥未保存，原密钥未改动。"))
+            XCTAssertTrue(entry.typed == (committed ? "" : keyA))
+            XCTAssertEqual(s.items.key("zai"), committed ? nil : keyB)
+            XCTAssertEqual(s.items.key(spare), committed ? keyA : nil)
+            XCTAssertEqual(s.items.readAccounts, [spare])
+        }
+    }
+
+    func testLostSaveReplyAndUnreadableRecordLeaveBothKeysPending() async {
+        let s = setup(item: keyB, inKeychain: true)
+        let entry = await saveEntry(s, refusal: .lostWithUnreadableRecord)
+        XCTAssertEqual(entry.message, SettingsText("Couldn't confirm whether the key was saved.", "无法确认密钥是否已保存。"))
+        XCTAssertTrue(entry.status.inKeychain)
+        XCTAssertTrue(entry.typed == keyA)
+        XCTAssertEqual(s.items.key("zai"), keyB)
+        XCTAssertEqual(s.items.key(spare), keyA)
+        let held = await s.vault.read("zai")
+        XCTAssertEqual(held, .unreadable(.interactionRequired))
+        XCTAssertEqual(s.items.readAccounts, [spare])
+    }
+
+    func testFailedCheckDistinguishesTestFromSave() async {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.answerTest(.failed)
+        let entry = ReaderKeyEntry(provider: .zai, backend: s.backend)
+        entry.setTyped(keyA)
+        await entry.test()
+        XCTAssertEqual(entry.message, SettingsText("The check could not be completed.", "无法完成检查。"))
+        XCTAssertEqual(s.items.key("zai"), keyB)
+        XCTAssertNil(s.items.key(spare))
+        await entry.save()
+        XCTAssertEqual(entry.message, SettingsText("The new key was not saved. The earlier key is unchanged.", "新密钥未保存，原密钥未改动。"))
+        XCTAssertTrue(entry.typed == keyA)
+        XCTAssertFalse(s.journal.take().contains("readerkey/kept"))
+        XCTAssertEqual(s.items.key("zai"), keyB)
+        XCTAssertNil(s.items.key(spare))
+    }
+
     func testARefusalOrUnchangedRecordKeepsTheEarlierItem() async {
         let refused = setup(item: keyB)
         await refused.engine.refuse(.refused)

@@ -82,6 +82,9 @@ import AppKit
         addArrangedSubview(actions)
         addArrangedSubview(help)
         addArrangedSubview(result)
+        result.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        result.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        result.setContentCompressionResistancePriority(.required, for: .vertical)
         entry.onChange = { [weak self] in
             guard let self else { return }
             self.refresh()
@@ -91,6 +94,15 @@ import AppKit
         refresh()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+    override func layout() {
+        super.layout()
+        let width = result.bounds.width
+        if width > 0, abs(result.preferredMaxLayoutWidth - width) > 0.5 {
+            result.preferredMaxLayoutWidth = width
+            result.invalidateIntrinsicContentSize()
+        }
+    }
 
     private var fieldWell: SettingsFieldWell?
     private lazy var fieldWidth: NSLayoutConstraint? = self.field.constraints.first(where: { $0.firstAttribute == .width })
