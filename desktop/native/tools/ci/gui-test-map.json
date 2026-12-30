@@ -664,6 +664,18 @@
           "WP15WidgetRingCardGUITests"
         ]
       }
+    },
+    {
+      "area": "models-launch",
+      "paths": [
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{ModelsLaunchController,ModelsLaunchOverlay}.swift"
+      ],
+      "classes": {
+        "app-integration": [
+          "ModelsLaunchControllerTests",
+          "ModelsLaunchWindowTests"
+        ]
+      }
     }
   ]
 }

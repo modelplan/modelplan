@@ -9,29 +9,6 @@ import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
 
-// A test-only window experiment. The display-sized surface takes no input.
-// Only the small square above it is interactive. No flight or web scene.
-@MainActor private final class LaunchPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { nil }
-
-    init(_ rect: NSRect, view: NSView) {
-        super.init(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isReleasedWhenClosed = false
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        animationBehavior = .none
-        hidesOnDeactivate = false
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        contentView = view
-    }
-}
-
 @MainActor private final class ClickReceiver: NSView {
     var clicks = 0
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -41,7 +18,7 @@ import XCTest
 @MainActor private final class LaunchSurface: NSView {
     var times = [CFTimeInterval]()
     var mark = NSRect.zero
-    @objc func tick(_ sender: CADisplayLink) {
+    func tick() {
         if times.count < 120 { needsDisplay = true }
     }
     override func draw(_ dirtyRect: NSRect) {
@@ -57,50 +34,42 @@ import XCTest
     func windowDidExitFullScreen(_ notification: Notification) { inFullScreen = false }
 
     let surface = LaunchSurface()
-    let target = ClickReceiver()
+    let clock = TEManualClock()
     let locks = NotificationCenter()
-    let locked = Notification.Name("com.apple.screenIsLocked")
-    private var observer: NSObjectProtocol?
-    private var link: CADisplayLink?
-    private(set) var overlay: LaunchPanel?
-    private(set) var button: LaunchPanel?
+    private(set) var skips = 0
+    lazy var controller: ModelsLaunchController = {
+        let value = ModelsLaunchController(clock: clock, locks: locks)
+        value.onFrame = { [weak self] in self?.surface.tick() }
+        value.onSkip = { [weak self] in self?.skips += 1 }
+        return value
+    }()
 
     func receive(_ event: HardwareInputEvent, from window: NSWindow, at center: NSPoint) {
         switch event {
         case .commit(let key) where key.partId == "key-page-models":
-            guard overlay == nil, let screen = window.screen else { return }
             let frame = NSRect(x: center.x - 16, y: center.y - 16, width: 32, height: 32)
-            let panel = LaunchPanel(screen.frame, view: surface)
-            panel.ignoresMouseEvents = true
-            surface.mark = panel.convertFromScreen(frame)
             surface.times.removeAll()
-            panel.orderFrontRegardless()
-            overlay = panel
-            // A nonzero alpha gives WindowServer a hit region above the painted square.
-            let hit = LaunchPanel(frame, view: target)
-            hit.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.1)
-            hit.orderFrontRegardless()
-            button = hit
-            link = surface.displayLink(target: surface, selector: #selector(LaunchSurface.tick(_:)))
-            link?.add(to: .main, forMode: .common)
-            observer = locks.addObserver(forName: locked, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.close() }
-            }
-        case .commit(let key) where key.partId.hasPrefix("key-page-"): close()
-        case .key(let key) where key.key == "Escape": close()
+            guard controller.start(on: window, content: surface, target: frame, with: .click) else { return }
+            surface.mark = controller.overlay?.picture.convertFromScreen(frame) ?? .zero
+        case .commit(let key) where key.partId.hasPrefix("key-page-"): controller.close(.page)
+        case .key(let key) where key.key == "Escape": _ = controller.escape()
         default: break
         }
     }
+}
 
-    func close() {
-        if let observer { locks.removeObserver(observer) }
-        observer = nil
-        link?.invalidate()
-        link = nil
-        button?.close()
-        overlay?.close()
-        button = nil
-        overlay = nil
+// XCTest does not run NSApplication.run(). As in U6StatusItemFrameTests, deliver
+// AppKit's queued activation and window events while waiting for real state.
+@MainActor private func waitForAppKit(_ what: String, file: StaticString = #filePath, line: UInt = #line,
+                                      ready: () -> Bool) async throws {
+    try await g1Wait(what, file: file, line: line) {
+        // Give the deadline a chance to run even if new events keep arriving.
+        for _ in 0..<32 {
+            guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
+                                              dequeue: true) else { break }
+            NSApp.sendEvent(event)
+        }
+        return ready()
     }
 }
 
@@ -123,23 +92,8 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: pixels.pixelsWide - 2, y: y)).alphaComponent, 0)
     }
 
-    // XCTest does not run NSApplication.run(). As in U6StatusItemFrameTests, deliver
-    // AppKit's queued activation and window events while waiting for real state.
-    private func waitForAppKit(_ what: String, file: StaticString = #filePath, line: UInt = #line,
-                               ready: () -> Bool) async throws {
-        try await g1Wait(what, file: file, line: line) {
-            // Give the deadline a chance to run even if new events keep arriving.
-            for _ in 0..<32 {
-                guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
-                                                  dequeue: true) else { break }
-                NSApp.sendEvent(event)
-            }
-            return ready()
-        }
-    }
-
     // Only post on an isolated hosted runner with existing consent and a verified destination.
-    private func checkClick(_ point: NSPoint, on window: NSWindow, receiver: ClickReceiver) async throws {
+    private func checkClick(_ point: NSPoint, on window: NSWindow, clicks: () -> Int) async throws {
         let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
         XCTAssertEqual(number, window.windowNumber)
         guard number == window.windowNumber, NSApp.isActive, window.isOnActiveSpace,
@@ -148,13 +102,13 @@ import XCTest
             print("Models probe: OS click not run; WindowServer lookup only")
             return
         }
-        let before = receiver.clicks
+        let before = clicks()
         let location = CGPoint(x: point.x, y: try XCTUnwrap(NSScreen.screens.first).frame.maxY - point.y)
         let events = try [CGEventType.leftMouseDown, .leftMouseUp].map {
             try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: $0, mouseCursorPosition: location, mouseButton: .left))
         }
         for event in events { event.post(tap: .cghidEventTap) }
-        try await waitForAppKit("WindowServer to deliver the click") { receiver.clicks == before + 1 }
+        try await waitForAppKit("WindowServer to deliver the click") { clicks() == before + 1 }
         print("Models probe: OS click received")
     }
 
@@ -183,7 +137,7 @@ import XCTest
         let background = ClickReceiver(frame: NSRect(origin: .zero, size: rect.size))
         host.contentView = background
         let probe = LaunchProbe()
-        defer { deck.onInput = nil; probe.close(); host.close() }
+        defer { deck.onInput = nil; probe.controller.close(.page); host.close() }
         deck.install(WKWebView(), in: background)
         deck.place(in: deck.surfaceBounds, scale: 1)
         deck.apply(.init(context: "probe", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "Models"))
@@ -212,8 +166,8 @@ import XCTest
         for reason in ["Escape", "page", "lock notification"] {
             XCTAssertTrue(host.makeFirstResponder(models))
             XCTAssertTrue(deck.input.activate(models))
-            let overlay = try XCTUnwrap(probe.overlay)
-            let hit = try XCTUnwrap(probe.button)
+            let overlay = try XCTUnwrap(probe.controller.overlay?.picture)
+            let hit = try XCTUnwrap(probe.controller.overlay?.hit)
             try await waitForAppKit("both panels on the active Space and drawing") {
                 overlay.isOnActiveSpace && hit.isOnActiveSpace && overlay.occlusionState.contains(.visible)
                     && hit.occlusionState.contains(.visible) && probe.surface.times.count >= 2
@@ -228,9 +182,13 @@ import XCTest
                       "draws=\(times.count) drawIntervalMsP50=\(ms[ms.count / 2]) p95=\(ms[ms.count * 95 / 100]) " +
                       "processKiBBefore=\(before) open=\(try memoryKiB())")
                 try checkAlpha(probe.surface)
-                try await checkClick(center, on: hit, receiver: probe.target)
+                // During the count a click on the rockets would cancel; in flight it asks to skip.
+                probe.clock.advance(3000)
+                probe.controller.tick()
+                XCTAssertEqual(probe.controller.state, .launched)
+                try await checkClick(center, on: hit) { probe.skips }
                 XCTAssertTrue(NSApp.keyWindow === host && host.firstResponder === models)
-                try await checkClick(outside, on: host, receiver: background)
+                try await checkClick(outside, on: host) { background.clicks }
                 XCTAssertTrue(NSApp.keyWindow === host)
                 let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                     timestamp: 0, windowNumber: host.windowNumber, context: nil, characters: "\u{1b}",
@@ -239,7 +197,7 @@ import XCTest
             } else if reason == "page" {
                 XCTAssertTrue(deck.input.activate(quota))
             } else {
-                probe.locks.post(name: probe.locked, object: nil)
+                probe.locks.post(name: ModelsLaunchController.screenIsLocked, object: nil)
             }
             XCTAssertFalse(overlay.isVisible || hit.isVisible)
             try await waitForAppKit("WindowServer to drop the closed panels") {
@@ -253,5 +211,308 @@ import XCTest
             host.toggleFullScreen(nil)
             try await waitForAppKit("native full screen exit") { !probe.inFullScreen }
         }
+    }
+}
+
+/// Counts what is registered, so a forgotten observer shows after a close.
+private final class CountingCenter: NotificationCenter, @unchecked Sendable {
+    private(set) var live = 0
+    override func addObserver(_ observer: Any, selector aSelector: Selector, name aName: NSNotification.Name?,
+                              object anObject: Any?) {
+        live += 1
+        super.addObserver(observer, selector: aSelector, name: aName, object: anObject)
+    }
+    override func removeObserver(_ observer: Any) {
+        live = 0
+        super.removeObserver(observer)
+    }
+}
+
+@MainActor private final class LaunchBench {
+    let clock = TEManualClock(startMs: 5000)
+    let workspace = CountingCenter()
+    let locks = CountingCenter()
+    let windows = CountingCenter()
+    let deck: NSWindow
+    let content = NSView()
+    let display: ModelsLaunchDisplay
+    var displays: [ModelsLaunchDisplay]
+    var deckDisplay: ModelsLaunchDisplay
+    var hasKeyboard = true
+    var log = [String]()
+    var controller: ModelsLaunchController?
+
+    var observers: Int { workspace.live + locks.live + windows.live }
+    var numbers: [Int] {
+        guard let overlay = controller?.overlay else { return [] }
+        return [overlay.picture.windowNumber, overlay.hit.windowNumber]
+    }
+
+    init() throws {
+        display = try XCTUnwrap(ModelsLaunchDisplay(NSScreen.screens.first))
+        displays = [display]
+        deckDisplay = display
+        let frame = NSRect(x: display.frame.midX - 100, y: display.frame.midY - 60, width: 200, height: 120)
+        deck = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        deck.isReleasedWhenClosed = false
+        deck.orderFrontRegardless()
+        let value = ModelsLaunchController(
+            clock: clock, workspace: workspace, locks: locks, windows: windows,
+            displays: { [weak self] in self?.displays ?? [] }, displayOf: { [weak self] _ in self?.deckDisplay },
+            hasKeyboard: { [weak self] _ in self?.hasKeyboard ?? false })
+        value.onCount = { [weak self] in self?.log.append("\($0)") }
+        value.onIgnite = { [weak self] in self?.log.append("ignite") }
+        value.onSkip = { [weak self] in self?.log.append("skip") }
+        value.onClosed = { [weak self] in self?.log.append("closed \($0)") }
+        controller = value
+    }
+
+    func start(_ press: ModelsLaunchPress = .click) throws {
+        log = []
+        let target = NSRect(x: deck.frame.midX - 16, y: deck.frame.midY - 16, width: 32, height: 32)
+        XCTAssertTrue(try XCTUnwrap(controller).start(on: deck, content: content, target: target, with: press))
+    }
+
+    func advance(_ ms: Double) {
+        clock.advance(ms)
+        controller?.tick()
+    }
+}
+
+@MainActor final class ModelsLaunchControllerTests: XCTestCase {
+    /// Our windows that WindowServer still has, on any Space.
+    private func listed(_ numbers: [Int]) -> [Int] {
+        let all = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).map(\.intValue)
+        return numbers.filter(all.contains)
+    }
+
+    private func reach(_ state: ModelsLaunchController.State, _ bench: LaunchBench) throws {
+        try bench.start()
+        let controller = try XCTUnwrap(bench.controller)
+        if state != .count { bench.advance(3000) }
+        if state == .settled || state == .returning { controller.settle() }
+        if state == .returning { controller.beginReturn() }
+        XCTAssertEqual(controller.state, state)
+    }
+
+    func testThreeSecondsToIgnite() throws {
+        let bench = try LaunchBench()
+        defer { bench.controller?.close(.page); bench.deck.close() }
+        try bench.start()
+        XCTAssertEqual(bench.log, ["3"])
+        bench.advance(999)
+        XCTAssertEqual(bench.log, ["3"])
+        bench.advance(1)
+        XCTAssertEqual(bench.log, ["3", "2"])
+        bench.advance(1000)
+        XCTAssertEqual(bench.log, ["3", "2", "1"])
+        bench.advance(999)
+        XCTAssertEqual(bench.log, ["3", "2", "1"])
+        bench.advance(1)
+        bench.advance(1000)
+        XCTAssertEqual(bench.log, ["3", "2", "1", "ignite"])
+        XCTAssertEqual(bench.controller?.state, .launched)
+    }
+
+    func testAPressCancelsAtEachSecond() throws {
+        let bench = try LaunchBench()
+        defer { bench.deck.close() }
+        for ms in [0.0, 1000, 2000, 2999] {
+            for press in [ModelsLaunchPress.down, .click, .cancel] {
+                try bench.start()
+                bench.advance(ms)
+                bench.controller?.press(press)
+                // The release of the cancelling press, and time, change nothing any more.
+                bench.controller?.press(.up)
+                bench.advance(5000)
+                XCTAssertEqual(bench.log.last, "closed cancelled", "\(press) at \(ms) ms")
+                XCTAssertFalse(bench.log.contains("ignite"), "\(press) at \(ms) ms")
+                XCTAssertEqual(bench.controller?.state, .idle)
+            }
+        }
+    }
+
+    func testTapAndHold() throws {
+        let bench = try LaunchBench()
+        defer { bench.controller?.close(.page); bench.deck.close() }
+        // A tap: released within a second, the count goes on until the next press.
+        try bench.start(.down)
+        bench.advance(999)
+        bench.controller?.press(.up)
+        XCTAssertEqual(bench.controller?.state, .count)
+        bench.controller?.press(.down)
+        XCTAssertEqual(bench.log.last, "closed cancelled")
+        // A hold: the release cancels from one second on.
+        try bench.start(.down)
+        bench.advance(1000)
+        bench.controller?.press(.up)
+        XCTAssertEqual(bench.log.last, "closed cancelled")
+        // Held to the end: it launches, and that release does not ask to skip.
+        try bench.start(.down)
+        bench.advance(3000)
+        bench.controller?.press(.up)
+        XCTAssertEqual(bench.log, ["3", "ignite"])
+    }
+
+    func testAPressAfterThreeSecondsIsTooLateToCancel() throws {
+        let bench = try LaunchBench()
+        defer { bench.controller?.close(.page); bench.deck.close() }
+        try bench.start()
+        bench.clock.advance(3000) // no refresh in between
+        bench.controller?.press(.down)
+        XCTAssertEqual(bench.log, ["3", "ignite"])
+        bench.controller?.press(.up)
+        bench.controller?.press(.down)
+        XCTAssertEqual(bench.log, ["3", "ignite", "skip"])
+        bench.controller?.settle()
+        bench.controller?.press(.down)
+        XCTAssertEqual(bench.log, ["3", "ignite", "skip"], "nothing left to skip")
+        bench.controller?.beginReturn()
+        bench.controller?.finishReturn()
+        XCTAssertEqual(bench.log, ["3", "ignite", "skip", "closed returned"])
+    }
+
+    func testEscapeCountsOnlyWithTheKeyboardOnTheDeck() throws {
+        let bench = try LaunchBench()
+        defer { bench.deck.close() }
+        let controller = try XCTUnwrap(bench.controller)
+        XCTAssertFalse(controller.escape(), "nothing is open")
+        try bench.start()
+        bench.hasKeyboard = false
+        XCTAssertFalse(controller.escape())
+        bench.advance(1000)
+        XCTAssertEqual(bench.log, ["3", "2"], "without the keyboard the count goes on")
+        bench.hasKeyboard = true
+        XCTAssertTrue(controller.escape())
+        XCTAssertEqual(bench.log.last, "closed escape")
+    }
+
+    func testEveryEndingRemovesWindowsAndObserversFromEveryState() async throws {
+        let bench = try LaunchBench()
+        defer { bench.controller?.close(.page); bench.deck.close() }
+        let controller = try XCTUnwrap(bench.controller)
+        let resized = ModelsLaunchDisplay(id: bench.display.id, frame: bench.display.frame.insetBy(dx: 10, dy: 10))
+        let other = ModelsLaunchDisplay(id: bench.display.id &+ 1, frame: bench.display.frame)
+        let endings: [(String, String, () -> Void)] = [
+            ("Escape", "escape", { _ = controller.escape() }),
+            ("page", "page", { controller.close(.page) }),
+            ("Deck closed", "deckClosed", { bench.windows.post(name: NSWindow.willCloseNotification, object: bench.deck) }),
+            ("Deck hidden", "deckClosed", {
+                bench.deck.orderOut(nil)
+                bench.windows.post(name: NSWindow.didChangeOcclusionStateNotification, object: bench.deck)
+            }),
+            ("Deck on another display", "deckMoved", {
+                bench.displays = [bench.display, other]
+                bench.deckDisplay = other
+                bench.windows.post(name: NSWindow.didChangeScreenNotification, object: bench.deck)
+            }),
+            ("display removed", "displayChanged", {
+                bench.displays = []
+                bench.windows.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+            }),
+            ("display resized", "displayChanged", {
+                bench.displays = [resized]
+                bench.windows.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+            }),
+            ("sleep", "sleep", { bench.workspace.post(name: NSWorkspace.willSleepNotification, object: nil) }),
+            ("screens asleep", "screensAsleep", { bench.workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil) }),
+            ("session", "sessionResigned", {
+                bench.workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+            }),
+            ("lock", "screenLocked", { bench.locks.post(name: ModelsLaunchController.screenIsLocked, object: nil) }),
+        ]
+        for state in [ModelsLaunchController.State.count, .launched, .settled, .returning] {
+            for (what, ending, end) in endings {
+                bench.displays = [bench.display]
+                bench.deckDisplay = bench.display
+                bench.deck.orderFrontRegardless()
+                try reach(state, bench)
+                let numbers = bench.numbers
+                try await waitForAppKit("the launch windows, \(what) in \(state)") { self.listed(numbers).count == 2 }
+                // A change that leaves the Deck where it is ends nothing.
+                bench.windows.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+                XCTAssertEqual(controller.state, state)
+                XCTAssertGreaterThan(bench.observers, 0)
+                let before = bench.log
+                end()
+                XCTAssertEqual(bench.log, before + ["closed \(ending)"], "\(what) in \(state)")
+                XCTAssertEqual(bench.observers, 0, "\(what) in \(state)")
+                XCTAssertNil(controller.overlay)
+                controller.close(.page)
+                end()
+                bench.advance(5000)
+                XCTAssertEqual(bench.log, before + ["closed \(ending)"], "\(what) in \(state): once, and no ignition after it")
+                try await waitForAppKit("no window left, \(what) in \(state)") { self.listed(numbers).isEmpty }
+            }
+        }
+    }
+
+    func testARealDeckOrderedOutOrClosedEndsTheLaunch() async throws {
+        let bench = try LaunchBench()
+        defer { bench.deck.close() }
+        // AppKit's own notifications and display refreshes, nothing posted by the test.
+        let controller = ModelsLaunchController()
+        defer { controller.close(.page) }
+        var endings = [ModelsLaunchController.Ending]()
+        controller.onClosed = { endings.append($0) }
+        for hide in [{ bench.deck.orderOut(nil) }, { bench.deck.close() }] {
+            endings = []
+            bench.deck.orderFrontRegardless()
+            XCTAssertTrue(controller.start(on: bench.deck, content: bench.content, target: bench.deck.frame, with: .click))
+            hide()
+            try await waitForAppKit("the launch to end with the Deck") { !endings.isEmpty }
+            XCTAssertEqual(endings, [.deckClosed])
+        }
+    }
+
+    func testOneLaunchAtATimeAndAgainAfterAClose() throws {
+        let bench = try LaunchBench()
+        defer { bench.controller?.close(.page); bench.deck.close() }
+        let controller = try XCTUnwrap(bench.controller)
+        try bench.start()
+        let first = controller.overlay
+        XCTAssertFalse(controller.start(on: bench.deck, content: NSView(), target: .zero, with: .click))
+        XCTAssertTrue(controller.overlay === first)
+        // Closed from inside a callback: no ignition follows, and the next launch counts from three.
+        controller.onCount = { if $0 == 2 { controller.close(.page) } }
+        bench.advance(1000)
+        bench.advance(5000)
+        XCTAssertEqual(bench.log, ["3", "closed page"])
+        controller.onCount = nil
+        try bench.start()
+        bench.advance(2999)
+        XCTAssertEqual(controller.state, .count)
+        // A Deck that is not on screen starts nothing.
+        controller.close(.page)
+        bench.deck.orderOut(nil)
+        XCTAssertFalse(controller.start(on: bench.deck, content: bench.content, target: .zero, with: .click))
+    }
+
+    func testADroppedControllerLeavesNoWindow() async throws {
+        let bench = try LaunchBench()
+        defer { bench.deck.close() }
+        try bench.start()
+        let numbers = bench.numbers
+        try await waitForAppKit("the launch windows") { self.listed(numbers).count == 2 }
+        weak var dropped = bench.controller
+        bench.controller = nil
+        try await waitForAppKit("the controller and its windows to go") { dropped == nil && self.listed(numbers).isEmpty }
+        XCTAssertEqual(bench.observers, 0)
+    }
+
+    func testTheWindowsStayAboveTheCockpitAndNeverTakeTheKeyboard() throws {
+        let bench = try LaunchBench()
+        defer { bench.controller?.close(.page); bench.deck.close() }
+        try bench.start()
+        let overlay = try XCTUnwrap(bench.controller?.overlay)
+        for window in [overlay.picture, overlay.hit] {
+            XCTAssertGreaterThan(window.level.rawValue, CockpitWindowController.panelLevel.rawValue)
+            XCTAssertEqual(window.collectionBehavior, [.canJoinAllSpaces, .fullScreenAuxiliary])
+            XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
+            XCTAssertFalse(window.canBecomeKey || window.canBecomeMain)
+        }
+        XCTAssertEqual(overlay.picture.frame, bench.display.frame)
+        XCTAssertTrue(overlay.picture.ignoresMouseEvents)
+        XCTAssertFalse(overlay.hit.ignoresMouseEvents)
     }
 }
