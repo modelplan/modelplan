@@ -31,7 +31,7 @@ import XCTest
         XCTAssertNil(calling.attachedSheet)
     }
 
-    @MainActor private final class Seen { var ranWhileOpen = false, asked = 0 }
+    @MainActor private final class Seen { var opened = false, insideAJob = false, asked = 0 }
 
     /// Ends the open modal session with `code`. Outside an event the loop looks at its answer only after the next one.
     private func answer(_ code: NSApplication.ModalResponse) {
@@ -43,25 +43,31 @@ import XCTest
         }
     }
 
-    /// #4053: the question is asked from a main-actor job and opens; a job started after that still gets its turn. When
-    /// the session holds the main queue, only the timer (run loop, not queue) can end it, and the job never ran.
-    func testAnAwaitedQuestionWithNoWindowLeavesTheMainActorRunning() async {
+    /// Whether a Swift task is running on this thread right now, also further down the stack.
+    private func isInsideAJob() -> Bool { withUnsafeCurrentTask { $0 != nil } }
+
+    /// #4053: a modal session started inside a main-actor job holds the main queue until the answer. So the question opens
+    /// from the run loop: while it is open, no Swift task is current on the main thread. A session started by the caller's
+    /// job still has that task under it. The timer runs on the modal loop itself, so nothing here needs the main queue to be
+    /// drained in this test process; CrashLaunchHookJourneyTests and the packaged measurement show that in the app.
+    func testAnAwaitedQuestionWithNoWindowOpensOutsideTheCallersJob() async {
         let alert = NSAlert()
         alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
         let seen = Seen()
-        RunLoop.main.perform(inModes: [.modalPanel]) {
+        let look = Timer(timeInterval: 0.05, repeats: true) { _ in
             MainActor.assumeIsolated {
-                _ = Task { @MainActor in
-                    seen.ranWhileOpen = NSApplication.shared.modalWindow === alert.window
-                    self.answer(.alertSecondButtonReturn)
-                }
+                guard NSApplication.shared.modalWindow === alert.window else { return }
+                seen.opened = true
+                if self.isInsideAJob() { seen.insideAJob = true }
+                self.answer(.alertSecondButtonReturn)
             }
         }
-        let giveUp = Timer(timeInterval: 5, repeats: false) { _ in MainActor.assumeIsolated { self.answer(.abort) } }
-        RunLoop.main.add(giveUp, forMode: .modalPanel)
-        defer { giveUp.invalidate() }
+        RunLoop.main.add(look, forMode: .modalPanel)
+        defer { look.invalidate() }
+        XCTAssertTrue(isInsideAJob(), "the caller is a job, so the check below can fail")
         let response = await AppDialog.response(to: alert, for: nil)
-        XCTAssertTrue(seen.ranWhileOpen, "main-actor work started while the question is open runs")
+        XCTAssertTrue(seen.opened, "the question is app-modal")
+        XCTAssertFalse(seen.insideAJob, "the question does not hold the job that asked it")
         XCTAssertEqual(response, .alertSecondButtonReturn)
         XCTAssertNil(NSApplication.shared.modalWindow)
     }
