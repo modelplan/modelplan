@@ -1049,7 +1049,10 @@ for (const locale of LOCALES) test(`rule: every key on the screen leads somewher
       await expect.poll(async () => (await d.sent()).length > posted || await d.glass() !== before,
         { message: `${act} does something (scene ${which}, key ${index})` }).toBe(true);
       for (const action of await d.sent()) expect(HOST_ACTIONS).toContain(action);
-      if (await page.locator(TITLE).count()) await expect(page.locator(TITLE)).toHaveText(pages);
+      const title = page.locator(TITLE);
+      // #4237: a chosen moment's title gives up "Quota" for room, never the name or the time; its hover title has all three.
+      if (await title.count()) await (await title.getAttribute('data-forms') ?
+        expect(title).toHaveAttribute('title', pages) : expect(title).toHaveText(pages));
     }
   }
 });
