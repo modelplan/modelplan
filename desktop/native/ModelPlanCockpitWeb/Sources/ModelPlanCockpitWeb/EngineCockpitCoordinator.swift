@@ -374,8 +374,19 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var prewarmDelay: Duration = .zero
   /// Give the system time to recover after pressure or a privacy close.
   var replacementPrewarmDelay: Duration = .seconds(5)
+  /// #4131: the system may never report normal again. A hidden page comes back this long after the last pressure event.
+  var pressureQuietDelay: Duration = .seconds(60)
+  /// The clock of the pressure events. Injected in tests.
+  var pressureNow: @MainActor () -> ContinuousClock.Instant = { .now }
   private var replacingReleasedPage = false
   private(set) var prewarmTask: Task<Void, Never>?
+  /// The wait the pending rebuild was scheduled with.
+  private(set) var prewarmWait: Duration?
+  /// #4131: the app closed the Deck for a lock, sleep or a missing display. Nothing is built before it recovers or opens.
+  private var awaitsRecovery = false
+  /// Why no hidden page was there, for the timing line of a cold open. Fixed words only.
+  private var prewarmRefusal: String?
+  private var prewarmCanceller: String?
   /// Hidden pages that ended on their own (a failure, not a release or a clear) since the last open.
   /// Three stop prewarming until the next open, so a page that cannot load is not rebuilt in a loop.
   private var warmFailures = 0
@@ -386,7 +397,9 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public var diagnosticState: String {
     "client=\(client != nil) delivery=\(delivery != nil) page=\(page != nil) presented=\(presented) pendingOpen=\(pendingOpen) warmFailures=\(warmFailures)"
   }
-  private var memoryPressured = false
+  enum MemoryPressureLevel: String { case normal, warning, critical }
+  private var memoryLevel = MemoryPressureLevel.normal
+  private var memoryEventAt: ContinuousClock.Instant?
   private var releasingWarmPage = false
   private var memorySource: (any DispatchSourceMemoryPressure)?
   /// G3-42 timing lines: hidden pages built this launch, when the current one was built, and whether the
@@ -551,8 +564,10 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     guard client != nil else { onUnavailable?(.noClient); return }
     guard let delivery else { pendingOpen = true; onUnavailable?(.noDelivery); return }
     guard let context = try? Self.bridgeContext(delivery) else { onUnavailable?(.invalidContext); return }
-    cancelPrewarm()
-    warmFailures = 0
+    if page == nil { recordColdCause() }
+    cancelPrewarm(by: "open")
+    warmFailures = 0; awaitsRecovery = false
+    prewarmRefusal = nil; prewarmCanceller = nil
     if let page {
       if !presented {
         // The prewarmed page: the click only shows it. Its scope starts as a new page's does.
@@ -713,27 +728,44 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     trace("query.released")
     refresh()
   }
-  private func cancelPrewarm() {
-    prewarmTask?.cancel()
-    prewarmTask = nil
+  private func cancelPrewarm(by canceller: String) {
+    guard let task = prewarmTask else { return }
+    task.cancel()
+    prewarmTask = nil; prewarmWait = nil
+    prewarmCanceller = canceller
   }
+  /// Why no hidden page may be built now. Asked when a rebuild is scheduled and again when its wait ends.
+  private var prewarmBlock: String? {
+    if !prewarmEnabled { return "off" }
+    if awaitsRecovery { return "closed" }
+    if warmFailures >= 3 { return "failures" }
+    if client == nil || delivery == nil { return "session" }
+    return nil
+  }
+  /// One pending rebuild at most; a call while one waits changes nothing.
   private func schedulePrewarm() {
-    guard prewarmEnabled, !memoryPressured, warmFailures < 3, page == nil, prewarmTask == nil,
-      client != nil, delivery != nil else { return }
-    let delay = replacingReleasedPage ? replacementPrewarmDelay : prewarmDelay
+    guard page == nil, prewarmTask == nil else { return }
+    if let block = prewarmBlock { prewarmRefusal = block; return }
+    var delay = replacingReleasedPage ? replacementPrewarmDelay : prewarmDelay
+    if memoryLevel != .normal, let memoryEventAt {
+      delay = max(delay, pressureNow().duration(to: memoryEventAt + pressureQuietDelay))
+    }
+    prewarmWait = delay
     prewarmTask = Task { @MainActor [weak self] in
       if delay > .zero { do { try await Task.sleep(for: delay) } catch { return } }
       guard let self, !Task.isCancelled else { return }
-      self.prewarmTask = nil
+      self.prewarmTask = nil; self.prewarmWait = nil
       self.prewarmNow()
     }
   }
   private func prewarmNow() {
-    guard prewarmEnabled, !memoryPressured, warmFailures < 3, page == nil, client != nil,
-      let delivery, let context = try? Self.bridgeContext(delivery) else { return }
+    guard page == nil else { return }
+    if let block = prewarmBlock { prewarmRefusal = block; return }
+    guard let delivery, let context = try? Self.bridgeContext(delivery) else { return }
     do {
       let warm = try makeWiredPage(context)
       replacingReleasedPage = false
+      prewarmRefusal = nil; prewarmCanceller = nil
       page = warm
       warmBuilds += 1; warmBuiltAt = CockpitTimingLog.now
       CockpitTimingLog.record("prewarm build n=\(warmBuilds)")
@@ -781,7 +813,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   private var emptying: Task<Void, Never>?
   /// Discards the hidden page, never a shown one. A released page is not counted as a failure.
   public func releaseWarmPage() {
-    cancelPrewarm()
+    cancelPrewarm(by: "release")
     guard let warm = page, !presented else { return }
     cancelQuery()
     if let held = warm.heldPluginScreen { pluginScreenRequest = held }
@@ -791,10 +823,24 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     CockpitTimingLog.record("prewarm released")
     trace("warm.released")
   }
-  /// Under memory pressure the hidden page goes; it comes back once the system reports normal again.
-  func memoryPressureChanged(pressured: Bool) {
-    memoryPressured = pressured
-    if pressured { releaseWarmPage() } else { schedulePrewarm() }
+  /// Under memory pressure the hidden page goes. Each event moves the one attempt to bring it back; a report of normal
+  /// allows it after the ordinary wait.
+  func memoryPressureChanged(_ level: MemoryPressureLevel) {
+    let previous = memoryLevel
+    memoryLevel = level; memoryEventAt = pressureNow()
+    CockpitTimingLog.record("prewarm pressure level=\(level.rawValue)")
+    if level != .normal || previous != .normal { cancelPrewarm(by: "pressure") }
+    if level != .normal {
+      releaseWarmPage()
+      if page == nil { replacingReleasedPage = true }
+    }
+    schedulePrewarm()
+  }
+  /// Why this open finds no hidden page. Written before the open resets the state it names.
+  private func recordColdCause() {
+    let age = memoryEventAt.map { Int($0.duration(to: pressureNow()) / .milliseconds(1)) } ?? -1
+    CockpitTimingLog.record("open cold-cause level=\(memoryLevel.rawValue) eventAgeMs=\(age) pending=\(prewarmTask != nil)"
+      + " failures=\(warmFailures) refused=\(prewarmRefusal ?? "none") cancelledBy=\(prewarmCanceller ?? "none")")
   }
   private func watchMemoryPressure() {
     guard memorySource == nil else { return }
@@ -802,7 +848,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     source.setEventHandler { [weak self] in
       MainActor.assumeIsolated {
         guard let self, let event = self.memorySource?.data else { return }
-        self.memoryPressureChanged(pressured: !event.contains(.normal))
+        self.memoryPressureChanged(event.contains(.normal) ? .normal : event.contains(.critical) ? .critical : .warning)
       }
     }
     source.resume()
@@ -850,7 +896,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     if hiddenMembers.contains(selectedScope) {
       selectedScope = "all"; scopeMemory?.save(nil); page?.updateScope("all")
     }
-    if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { close() }
+    if let old = lastAppearance, old.skin.usesTE != appearance.skin.usesTE { closePage() }
     lastAppearance = appearance
     if let id = pluginScreenRequest, !supportsPluginScreen(id) { pluginScreenRequest = nil }
     page?.updateAppearance(appearance)
@@ -862,16 +908,21 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func centerCockpit(onDisplay displayFrame: CGRect?) { guard presented else { return }; page?.centerCockpit(onDisplay: displayFrame) }
   public func bringCockpitBack() { guard presented else { return }; page?.bringCockpitBack() }
   /// User close retains the page until its normal transition completes.
-  /// Privacy/shutdown continue to use close() for immediate disposal.
+  /// Privacy continues to use close() for immediate disposal; the hidden page then waits for recover() or an open.
   public func requestClose() {
     pendingOpen = false
     guard presented else { return }
     cancelQuery(); page?.requestClose()
   }
   public func close() {
+    // The rebuild that this ends is due again after the recovery, also when no page was there yet.
+    awaitsRecovery = true; replacingReleasedPage = true
+    closePage()
+  }
+  private func closePage() {
     pendingOpen = false
     cancelQuery()
-    cancelPrewarm()
+    cancelPrewarm(by: "close")
     let previous = page, wasPresented = presented
     if previous != nil { replacingReleasedPage = true }
     page = nil; pageGeneration = nil; scopeMembers.removeAll(); presented = false; presentedPageRendered = false
@@ -893,9 +944,12 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   }
   /// #2157 L4: the app's presentation is ready again. Ask once more although no row changed: the read made when the
   /// context arrived can have been refused before consent and rows were accepted, and nothing else would ask.
+  /// #4131: the hidden page that a lock or memory pressure took is due again too, also for an unchanged delivery.
   public func recover() {
+    awaitsRecovery = false
     cancelReadRetry(); readRetryAttempt = 0
     refresh()
+    schedulePrewarm()
   }
   /// Settings › Diagnostics came on screen. A hidden Deck does not ask again by itself, so the counts it left may be old:
   /// take them down and ask. Without a loaded page to ask through, none are shown.
@@ -963,7 +1017,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   #endif
   private func adopt(_ next: EngineDeliveryContext) async {
     guard delivery != next else { return }
-    cancelPrewarm()
+    cancelPrewarm(by: "context")
     cancelQuery()
     lastReply = nil; importState = nil
     // A restored scope (CKP-SHELL-50) waits for the first context; a change of session or floor after that returns to All.
@@ -979,14 +1033,14 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       schedulePrewarm()
     } catch {
       delivery = nil
-      close()
+      closePage()
       onUnavailable?(.contextRejected)
     }
   }
   public func consume(_ event: EngineClientEvent) async {
     switch event {
     case .clearPrivateViews(let invalidation):
-      cancelPrewarm()
+      cancelPrewarm(by: "clear")
       // b15: set before cancelQuery, whose endBusy shows it on the page that is being cleared.
       // macrevb-1785-2: the replacement child's own first floor arrives with no previous session (its launch closed the
       // delivery gate, so even an unchanged floor is a generationAdvanced clear): that leaves the restart state as it is.
@@ -1080,7 +1134,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
       warmFailures = 3
       // Capture the foreground recovery intent before onClosed retires it.
       onUnavailable?(.featureFailure)
-      close()
+      closePage()
     default: break
     }
     await downstream?.consume(event)
@@ -1089,7 +1143,7 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
   public func shutdown() async {
     prewarmEnabled = false
     engineRestarting = false
-    close()
+    closePage()
     delivery = nil; selectedScope="all"; scopeMembers.removeAll(); lastReply = nil
     let current = ownedClient
     ownedClient = nil; borrowedClient = nil
