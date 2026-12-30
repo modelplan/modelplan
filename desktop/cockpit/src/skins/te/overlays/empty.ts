@@ -82,7 +82,7 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
     action === 'update' ? c.text('checkUpdates') : quiet ? c.text('retry') : words.retry;
   const primary = action ? `<button type="button" data-primary data-act="${action}">${button}${quiet || action === 'subscriptions' ? '' : ' ⏎'}</button>` : '';
   const details = !quiet && kept && action && action !== 'subscriptions'
-    ? `<button type="button" class="te-outline" data-act="subscriptions">${subscriptions}</button>` : '';
+    ? `<button type="button" class="te-outline" data-glass-stop data-act="subscriptions">${subscriptions}</button>` : '';
   return `${heading}${mark}${title}${last}</h2>${note ? `<p class="te-muted">${note}</p>` : ''}${hint ? `<p>${hint}</p>` : ''}${primary}${details}`;
 }
 
