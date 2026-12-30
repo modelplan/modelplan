@@ -13,7 +13,7 @@ import (
 )
 
 // #4282, item 2 of "Wanted": the rules that keep a subagent log's copies apart from its own requests.
-// The accounting reads each log here directly, as it would once the observers pass it subagent logs.
+// The accounting reads each log here directly, one at a time and in every order.
 // The expected counts are those of ccusage 20.1.7 for the same logs.
 
 // agentRow is one synthetic usage record. A side row lies in a log under <session>/subagents.

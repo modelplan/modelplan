@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -79,6 +80,9 @@ type Span struct {
 	// Background: the Codex span also covers the usage of the threads Codex runs by itself. An older
 	// span without it reads those threads alone once more, within the range already granted (#2660).
 	Background bool `json:"background,omitempty"`
+	// Subagents: the Claude Code span also covers the usage in subagents' own logs. An older span
+	// without it reads its logs once more for that alone, within the range already granted (#4282).
+	Subagents bool `json:"subagents,omitempty"`
 	// Complete: an import of the source finished under Epoch, also when the eligible interval was
 	// empty (the live ledger or a clear already reaches back past it), so there is no From.
 	Complete bool `json:"complete,omitempty"`
@@ -274,8 +278,9 @@ func MarkOwedAttempt(cache string, sources []string, a consent.Admission, now ti
 
 // OwedSourcesAt: the history sources the engine still owes an import (G3-112). The first-run import
 // was requested (or ran under an older build), and the source holds a recorded grant (never a
-// default-on scope the user has not answered) but no span under that grant, or a Codex span
-// from before archived threads were read. A fresh profile owes nothing.
+// default-on scope the user has not answered) but no span under that grant, a Codex span
+// from before archived threads were read, or a Claude Code span from before subagents were. A fresh
+// profile owes nothing.
 func OwedSourcesAt(cache string, a consent.Admission, now time.Time) []string {
 	var owed []string
 	for _, source := range importSources {
@@ -327,7 +332,7 @@ func owedAt(cache string, a consent.Admission, source string) (time.Time, bool) 
 		return time.Time{}, false // the user cancelled an import under this grant
 	}
 	c, has := l.Coverage[source]
-	if has && len(c.Retry) == 0 && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (historysource.Importer(source) != "rollout" || c.Archived && c.Background) {
+	if has && len(c.Retry) == 0 && (c.Complete || !c.From.IsZero()) && c.AccountingVersion == 1 && c.ProjectsVersion == projectsVersion && sameEpoch(c.Epoch, epoch) && (historysource.Importer(source) != "rollout" || c.Archived && c.Background) && (historysource.Importer(source) != "transcript" || c.Subagents) {
 		return time.Time{}, false // imported
 	}
 	if at, tried := l.Attempts[source]; tried && sameEpoch(at.Epoch, epoch) {
@@ -505,7 +510,13 @@ type importJob struct {
 	// backgroundRescan: covered time read again solely for the usage of background threads.
 	backgroundRescan span
 	backgroundUnread bool // a log could not be read during that rescan: it is not done
-	backgroundUsage  bool // a background thread's usage was read
+	backgroundUsage  bool // a background thread's or subagent's usage was read
+	// subagentRescan: covered time read again solely for the usage of Claude Code subagents.
+	subagentRescan  span
+	subagentsUnread bool // a log could not be read while subagents were counted: they are counted again
+	unread          bool // a log with turns could not be read
+	copies          []countedRecord
+	sideMessages    map[string]bool // the messages of side records read so far
 }
 
 var errGrantWithdrawn = errors.New("history grant withdrawn during the import")
@@ -620,6 +631,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 			j.projectRescan = span{c.From, c.Through}
 		}
 		j.planBackgroundRescan(c, cutoff)
+		j.planSubagentRescan(c, cutoff)
 		if j.projectRescan.lo.Before(j.cleared) {
 			j.projectRescan.lo = j.cleared
 		}
@@ -637,7 +649,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	for _, j := range active {
 		if len(j.ranges) > 0 && j.db {
 			prog.total++
-		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() {
+		} else if len(j.ranges) > 0 || !j.projectRescan.empty() || !j.backgroundRescan.empty() || !j.subagentRescan.empty() {
 			var complete bool
 			j.list, complete = j.walk(ctx, j.earliest())
 			if !complete {
@@ -673,7 +685,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 		if j.incomplete != "" {
 			continue
 		}
-		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() {
+		if len(j.ranges) == 0 && len(j.pend) == 0 && j.projectRescan.empty() && j.backgroundRescan.empty() && j.subagentRescan.empty() {
 			j.status = StatusImported
 			continue
 		}
@@ -697,11 +709,16 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 				}
 			}
 			for _, r := range j.rows {
-				delete(j.keepDays, r.Day)
+				if !subagentImport(&r) {
+					delete(j.keepDays, r.Day)
+				}
 			}
 			if len(j.keepDays) > 0 {
 				j.incomplete = IncompleteMigration
 			}
+		}
+		if j.subagentsUnread && !j.withdrawn && j.incomplete == "" {
+			j.incomplete = IncompleteRead
 		}
 	}
 	for _, j := range jobs {
@@ -736,7 +753,7 @@ func Import(ctx context.Context, cache string, o ImportOptions) (ImportResult, e
 	committed := false
 	for i, j := range active {
 		j := j
-		if j.withdrawn || j.unreadable || j.incomplete == IncompleteListing || (j.reread && j.incomplete == IncompleteRead) {
+		if j.withdrawn || j.unreadable || j.incomplete == IncompleteListing || (j.reread && j.unread) {
 			if !j.withdrawn && grantChanged(j) {
 				skip(j)
 			}
@@ -826,11 +843,12 @@ func (p *importProgress) report() {
 	}
 }
 
-func (j *importJob) isRollout() bool { return historysource.Importer(j.source) == "rollout" }
+func (j *importJob) isRollout() bool    { return historysource.Importer(j.source) == "rollout" }
+func (j *importJob) isTranscript() bool { return historysource.Importer(j.source) == "transcript" }
 
 func (j *importJob) earliest() time.Time {
 	var e time.Time
-	for _, r := range append([]span{j.projectRescan, j.backgroundRescan}, j.ranges...) {
+	for _, r := range append([]span{j.projectRescan, j.backgroundRescan, j.subagentRescan}, j.ranges...) {
 		if !r.empty() && (e.IsZero() || r.lo.Before(e)) {
 			e = r.lo
 		}
@@ -902,6 +920,16 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			work[at].ranges = append(work[at].ranges, span{sp.From, sp.Through})
 		}
 	}
+	// Subagents' logs come first: which records of a transcript matter for their copies follows from them.
+	slices.SortStableFunc(work, func(a, b importItem) int {
+		first := func(it importItem) int {
+			if claudeSubagentOf(j.source, it.path) != "" {
+				return 0
+			}
+			return 1
+		}
+		return first(a) - first(b)
+	})
 	for i, it := range work {
 		p := it.path
 		if err := ctx.Err(); err != nil {
@@ -933,6 +961,17 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		}
 		if j.root.Background != nil && j.isRollout() && j.root.Background(p) {
 			if err := j.readBackground(admitted, p, it.ranges); errors.Is(err, errGrantWithdrawn) {
+				return withdraw(i)
+			} else if err != nil {
+				return err
+			}
+			continue
+		}
+		if j.isTranscript() && (claudeSubagentOf(j.source, p) != "" || len(it.ranges) == 0 && j.projectRescan.empty()) {
+			if len(j.subagentRanges()) == 0 {
+				continue // listed for folder names, or beside a log that is retried
+			}
+			if err := j.readForSubagents(admitted, p); errors.Is(err, errGrantWithdrawn) {
 				return withdraw(i)
 			} else if err != nil {
 				return err
@@ -974,6 +1013,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		if statErr == nil && len(it.ranges) > 0 {
 			j.keepUsage(p, infoBefore, usage, it.ranges)
 		}
+		j.collectCopies(p, usage)
 		if cp != nil {
 			for id := range cp.mine {
 				seen[id] = true
@@ -1008,12 +1048,14 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		r.Origin = OriginImport
 		j.rows = append(j.rows, r)
 	}
+	j.rows = append(j.rows, j.subagentRows()...)
+	j.dropImportedRepeats()
 	return nil
 }
 
 // owe records an unreadable log and the turn spans it still owes for the next import.
 func (j *importJob) owe(path string, ranges []span) {
-	j.incomplete = IncompleteRead
+	j.incomplete, j.unread, j.subagentsUnread = IncompleteRead, true, j.isTranscript()
 	if !j.backgroundRescan.empty() {
 		j.backgroundUnread = true // it may be a background thread: leave the rescan owed
 	}
@@ -1032,14 +1074,18 @@ func (j *importJob) keepUsage(path string, fi os.FileInfo, usage *accountingPars
 		j.usage = map[string]usageFile{}
 		j.usageRanges = map[string][]span{}
 	}
-	records := []usageRecord{}
-	for _, r := range usage.records {
+	records, read := []usageRecord{}, usage.records
+	transcript := claudeSubagentOf(j.source, path)
+	if transcript != "" {
+		read, transcript = withoutRepeats(read), fileKey(transcript)
+	}
+	for _, r := range read {
 		if inRange(ranges, r.At) && day(r.At) >= windowFrom(j.now, 35) && !r.At.Before(j.cleared) && !r.At.After(j.now) {
 			r.Imported = true
 			records = append(records, r)
 		}
 	}
-	j.usage[fileKey(path)] = usageFile{Tiered: true, Source: j.source, Epoch: j.epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(usage.session), Parent: usage.parent, Started: usage.started}
+	j.usage[fileKey(path)] = usageFile{Tiered: true, Source: j.source, Epoch: j.epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(usage.session), Parent: usage.parent, Started: usage.started, Copies: j.isTranscript(), Transcript: transcript}
 	j.usageRanges[fileKey(path)] = append([]span(nil), ranges...)
 	return len(records)
 }
@@ -1123,8 +1169,8 @@ var (
 	importOpen    = openLog
 )
 
-// files lists the source's logs that may hold records since `since`. Links, directories and
-// the harness's sub-agent folders are not followed.
+// files lists the source's logs that may hold records since `since`, the logs of Claude Code's
+// subagents included. Links are not followed.
 func (j *importJob) files(ctx context.Context, since time.Time) []string {
 	out, _ := j.walk(ctx, since)
 	return out
@@ -1165,7 +1211,7 @@ func (j *importJob) walkDir(ctx context.Context, root string, since time.Time, o
 			return nil
 		}
 		if d.IsDir() {
-			if d.Name() == "subagents" {
+			if d.Name() == "subagents" && !j.isTranscript() {
 				return fs.SkipDir
 			}
 			return nil
@@ -1344,7 +1390,7 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	if !sameEpoch(c.Epoch, epoch) || j.reread {
 		kept := led.Rows[:0]
 		for _, r := range led.Rows {
-			if r.Source != j.source || keepDays[r.Day] && sameEpoch(r.GrantEpoch, epoch) {
+			if r.Source != j.source || keepDays[r.Day] && sameEpoch(r.GrantEpoch, epoch) && !subagentImport(&r) {
 				kept = append(kept, r)
 			}
 		}
@@ -1356,6 +1402,12 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 			}
 		}
 		led.Projects = keptProjects
+	}
+	if !j.subagentRescan.empty() {
+		// This run counted the subagents of the whole span: what an incomplete one kept is replaced.
+		led.Rows = slices.DeleteFunc(led.Rows, func(r PerfRow) bool {
+			return r.Source == j.source && subagentImport(&r) && r.Day >= day(j.subagentRescan.lo)
+		})
 	}
 	for _, r := range j.rows {
 		r.GrantEpoch = epoch
@@ -1397,7 +1449,9 @@ func commitImport(ctx context.Context, cache string, j *importJob, auto bool, no
 	}
 	c.Archived = j.isRollout()
 	c.Background = j.isRollout() && !j.backgroundUnread
+	c.Subagents = j.isTranscript() && !j.subagentsUnread
 	if j.incomplete == IncompleteMigration {
+		c.Subagents = j.baseCoverage.Subagents
 		c.AccountingVersion = j.baseCoverage.AccountingVersion
 		c.Archived = j.baseCoverage.Archived
 		c.Background = j.baseCoverage.Background

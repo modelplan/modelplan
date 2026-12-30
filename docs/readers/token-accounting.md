@@ -18,7 +18,7 @@ Cache writes are also subtracted from inclusive Codex prompt input.
 
 Deduplication covers cumulative notices, response/notice pairs, remote compaction
 response identities, copied logs, fork replays, Claude streaming
-updates and sidechain copies. An occurrence ordinal preserves distinct identical
+updates and side conversation copies. An occurrence ordinal preserves distinct identical
 Codex records in one file. Live snapshots replace a changed file's prior live contribution. Imports replace
 only their requested per-file intervals, preserving earlier valid intervals and
 independently owned live records. Records seen by both paths are counted once.
@@ -116,6 +116,37 @@ copy auto-compact writes: it is skipped. So is a record whose `forkedFrom.sessio
 session (Agent SDK `forkSession`). Advisor iterations are not counted as entries of their own.
 Records stored by an earlier version are replaced when their transcript changes and is read again;
 otherwise they, and imported ones, stay until the 35-day retention drops them.
+
+Claude Code subagents. Claude Code writes a subagent's requests to `<session>/subagents/**/*.jsonl` beside
+the session's transcript. The accountant reads those logs and counts each request once, by its own model
+and for the account of the session that started the subagent. A request that is newer than that session's
+last finished turn counts for the session's account when Claude Code was signed in to that account while
+the request was first read; otherwise it stays unassigned until the turn ends. Totals by account, model,
+day and hour include these requests, live and imported. The session rows, the project rows, the "used the
+most tokens" sentence and all speed figures do not: a subagent's log makes no session, turn or sample.
+
+A message ID stands for one response in all of a session's logs. The copies are told apart as ccusage does
+(`rust/adapters/claude/src/dedupe.rs`), but over all copies at once, so the order of reading cannot matter:
+
+- A side question replays the conversation with new request IDs and times. The replay counts once with its
+  original, also when another session's log repeats it (2f5b067f).
+- A record without a request ID joins a request of another record only through a side copy with the same
+  session, time and prompt counts (9bf13595).
+- A gateway can reuse one message ID for every response. Then a side record repeats a main record only
+  with equal input and cache counts (3c85bd7e).
+- The main session's progress record of a subagent's response can hold fewer tokens than the subagent's
+  own. The full record counts (9ab770a3).
+
+ModelPlan differs in four points. A replay whose original is older than the recording, older than 35 days
+or cleared is dropped with it, because the original is no longer stored to compare with. An empty request ID
+counts as none. Lines of one session that repeat a message without a request ID and with equal counts are one
+response; ccusage links them by their record chain. ccusage gives a copy with a recorded price precedence; ModelPlan reads no recorded price.
+
+The live observer reads a subagent's log while it or its session is in use. After an update, logs written
+since recording began are read once in the background, and an existing import reads its logs once more, for
+subagents alone and within the range already granted. Importing again changes no total. A bounded import
+judges a log by its newest usage, which can stand in a progress record under an older outer time (ccusage
+c6f5f11f). Days that leave the 35-day cache keep the subagents' sums per day and model in `daily-long.json`.
 
 The private compressed cache contains token counts, timestamps, model names,
 consent epochs and hashed identities. It contains no transcript text or raw IDs or
