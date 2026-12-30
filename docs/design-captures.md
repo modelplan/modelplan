@@ -14,7 +14,7 @@ declaration](#missing-declaration). The hold label does not stop a capture.
 ## Pictures of a draft
 
 A draft starts no Mac job by itself. Set the label `pictures` on it: with a change under `desktop/native`, the job runs
-once when the label is set and again for every later push while the label stays. A newer push replaces the waiting run
+once when the label is set and while the label stays every later push is eligible to start it again, so push by review round ([AGENTS.md](../AGENTS.md#implementation-and-verification)). A newer push replaces the waiting run
 of the pull request; a running one finishes. Other labels start and replace nothing. No person has to start a run.
 
 - **Who sets it, and when.** The author of the change, in their last turn, when the change draws something native and no
