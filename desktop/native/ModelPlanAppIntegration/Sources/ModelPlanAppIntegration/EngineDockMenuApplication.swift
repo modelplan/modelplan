@@ -2040,6 +2040,10 @@ struct StatusNoticePresentation {
                                           systemIsDark: TEAppearanceRule.systemIsDark(NSApp.effectiveAppearance))
         }
         environment.anchor = { [weak self] origin, display in self?.teGlanceAnchor(origin: origin, display: display) }
+        environment.anchorNeedsLayout = { [weak self] in
+            guard let self else { return false }
+            return self.teMarkRect?.isEmpty == true || self.status?.button?.window?.frame.isEmpty == true
+        }
         environment.visibleFrame = { display in
             (NSScreen.screens.first { screen in display.map { screen.frame == $0 } ?? false } ?? NSScreen.main)?.visibleFrame
         }
@@ -2063,6 +2067,7 @@ struct StatusNoticePresentation {
     /// else the copy AppKit reports now; nil when neither is on that display.
     static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?) -> CGRect? {
         for rect in [click, reported].compactMap({ $0 }) {
+            guard !rect.isEmpty else { continue }
             if let display, !display.contains(CGPoint(x: rect.midX, y: rect.midY)) { continue }
             return rect
         }

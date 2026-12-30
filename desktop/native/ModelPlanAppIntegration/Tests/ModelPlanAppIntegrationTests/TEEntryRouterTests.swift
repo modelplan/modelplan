@@ -490,5 +490,9 @@ import XCTest
         XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: old, reported: moved, display: left), old,
                        "during the click itself the pressed copy wins")
         XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: moved, display: right))
+        let parked = CGRect(x: 0, y: 0, width: 36, height: 0)
+        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: parked, display: left))
+        XCTAssertEqual(EngineDockMenuApplication.glanceMarkAnchor(click: parked, reported: moved, display: left), moved)
+        XCTAssertNil(EngineDockMenuApplication.glanceMarkAnchor(click: parked, reported: .zero, display: left))
     }
 }

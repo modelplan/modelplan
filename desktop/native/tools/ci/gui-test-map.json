@@ -240,6 +240,7 @@
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
           "TEGlanceCloseFocusTests",
+          "TEGlanceWindowTests",
           "TEWidgetTileFaceTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",

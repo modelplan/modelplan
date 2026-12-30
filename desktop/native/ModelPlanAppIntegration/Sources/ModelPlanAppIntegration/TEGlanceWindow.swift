@@ -106,6 +106,8 @@ extension TEGlanceContent {
         var finish: @MainActor () -> TEGlanceFinish = { .silver }
         /// The mark's rect in the menu bar of `display` (nil: no drawn copy there).
         var anchor: @MainActor (TEEntryOrigin, CGRect?) -> CGRect? = { _, _ in nil }
+        /// An existing mark whose window has not been laid out yet.
+        var anchorNeedsLayout: @MainActor () -> Bool = { false }
         /// The usable area of `display` (nil display: the main one).
         var visibleFrame: @MainActor (CGRect?) -> CGRect? = { _ in nil }
         /// A press on the menu-bar mark is the mark's own click (routed as `markClick`), never a click-away.
@@ -175,7 +177,12 @@ extension TEGlanceContent {
     func show(origin: TEEntryOrigin, offersDeck: Bool, display: CGRect?) {
         self.offersDeck = offersDeck
         let visible = environment.visibleFrame(display) ?? .zero
-        guard let place = TEGlanceGeometry.place(origin: origin, anchor: environment.anchor(origin, display), visible: visible) else { return }
+        let anchor = environment.anchor(origin, display)
+        guard let place = TEGlanceGeometry.place(origin: origin, anchor: anchor, visible: visible) else { return }
+        let retry = anchor == nil && environment.anchorNeedsLayout()
+        defer {
+            if retry { checkAnchorAfterLayout(origin: origin, display: display, ticket: generation) }
+        }
         let panel = self.panel ?? makePanel()
         body.finish = environment.finish()
         // A Glance closing at the same place reverses from where it is; anywhere else it starts at its new origin.
@@ -208,6 +215,21 @@ extension TEGlanceContent {
             MainActor.assumeIsolated { self?.grow(ticket) }
         }
     }
+    /// Let AppKit finish laying out the mark. A closed, replaced or dragged panel must stay where it is.
+    private func checkAnchorAfterLayout(origin: TEEntryOrigin, display: CGRect?, ticket: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.generation == ticket, self.isVisible, self.drag == nil,
+                  let panel = self.panel, let anchor = self.environment.anchor(origin, display),
+                  let visible = self.environment.visibleFrame(display),
+                  let place = TEGlanceGeometry.place(origin: origin, anchor: anchor, visible: visible),
+                  place != self.placement else { return }
+            self.placement = place
+            panel.setFrame(place.frame, display: false)
+            self.placeShadow()
+            (self.content as? TEGlanceNativeContent)?.refresh()
+        }
+    }
+
     /// The open that waits for the page's first draw (its generation ticket); nil once it grew or was replaced.
     private(set) var waitingForContent: Int?
     private func grow(_ ticket: Int) {

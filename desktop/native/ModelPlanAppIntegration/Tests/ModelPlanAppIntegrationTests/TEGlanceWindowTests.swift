@@ -40,6 +40,23 @@ import XCTest
                          isARepeat: false, keyCode: code)!
     }
 
+    func testGlanceRechecksAnUnlaidMarkOnce() throws {
+        let glance = glance()
+        defer { glance.closeAtOnce() }
+        let mark = CGRect(x: 1200, y: 958, width: 28, height: 24)
+        var reads = 0
+        glance.environment.anchorNeedsLayout = { true }
+        glance.environment.anchor = { _, display in
+            reads += 1
+            let reported = reads == 1 ? CGRect(x: 0, y: 0, width: 36, height: 0) : mark
+            return EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: reported, display: display)
+        }
+        glance.show(origin: .mark, offersDeck: false, display: nil)
+        waitFor(.open, glance)
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(try XCTUnwrap(glance.panel).frame, CGRect(x: 1030, y: 528, width: 368, height: 424))
+    }
+
     func testD696GlanceOpensUnderTheMarkAndSettlesOpen() throws {
         let glance = glance()
         glance.show(origin: .mark, offersDeck: false, display: nil)
