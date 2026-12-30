@@ -45,8 +45,8 @@ type ManualKey struct {
 }
 
 type manualKeyFile struct {
-	SchemaVersion int                  `json:"schemaVersion"`
-	Providers     map[string]ManualKey `json:"providers"`
+	SchemaVersion int                        `json:"schemaVersion"`
+	Providers     map[string]json.RawMessage `json:"providers"`
 }
 
 // ManualKeyPath is the file; the caller passes the app support directory.
@@ -123,8 +123,10 @@ func manualKeyData(dir string) ([]byte, error) {
 	return b, nil
 }
 
-// Only explicit edits need the full set of credentials to preserve other entries.
-func loadManualKeys(dir string) (map[string]ManualKey, error) {
+// loadManualKeyEntries returns every entry as the file holds it. Each edit changes its own provider's entry and
+// writes the rest back as it was: an entry nobody can use still blocks that provider's lower routes until the
+// user replaces or removes it, and one of a provider this build does not know is not ours to drop.
+func loadManualKeyEntries(dir string) (map[string]json.RawMessage, error) {
 	b, err := manualKeyData(dir)
 	if b == nil || err != nil {
 		return nil, err
@@ -133,13 +135,10 @@ func loadManualKeys(dir string) (map[string]ManualKey, error) {
 	if json.Unmarshal(b, &f) != nil || f.SchemaVersion != 1 {
 		return nil, errors.New("manual key file unreadable")
 	}
-	out := map[string]ManualKey{}
-	for provider, entry := range f.Providers {
-		if k, ok := storedManualKey(provider, entry); ok {
-			out[provider] = k
-		}
+	if f.Providers == nil {
+		return map[string]json.RawMessage{}, nil
 	}
-	return out, nil
+	return f.Providers, nil
 }
 
 func storedManualKey(provider string, entry ManualKey) (ManualKey, bool) {
@@ -167,10 +166,7 @@ func loadManualKeyChecked(dir, provider string) (ManualKey, bool, error) {
 		return ManualKey{}, false, err
 	}
 	// Decode only the requested provider's credential from the shared file.
-	var f struct {
-		SchemaVersion int                        `json:"schemaVersion"`
-		Providers     map[string]json.RawMessage `json:"providers"`
-	}
+	var f manualKeyFile
 	if json.Unmarshal(b, &f) != nil || f.SchemaVersion != 1 {
 		return ManualKey{}, false, errors.New("manual key file unreadable")
 	}
@@ -519,7 +515,7 @@ func ManualKeyRegion(dir, provider string) string {
 
 // writeManualKeys replaces the file atomically with mode 0600 in a 0700 directory. An empty set
 // removes the file.
-func writeManualKeys(dir string, keys map[string]ManualKey) error {
+func writeManualKeys(dir string, keys map[string]json.RawMessage) error {
 	if len(keys) == 0 {
 		return publishManualKeys(dir, "", keys)
 	}
@@ -560,7 +556,7 @@ func writeManualKeys(dir string, keys map[string]ManualKey) error {
 // The caller holds lockManualKeys. Publish the provider names first so a failure
 // to write the record leaves the credentials intact. Restore the previous record
 // if the final rename or removal fails.
-func publishManualKeys(dir, tmp string, keys map[string]ManualKey) error {
+func publishManualKeys(dir, tmp string, keys map[string]json.RawMessage) error {
 	failure := errors.New("manual key file not written")
 	record := manualKeyProvidersPath(dir)
 	previous, status := readBounded(record, 4<<10)
@@ -569,7 +565,9 @@ func publishManualKeys(dir, tmp string, keys map[string]ManualKey) error {
 	}
 	ids := make([]string, 0, len(keys))
 	for id := range keys {
-		ids = append(ids, id)
+		if ManualKeyProvider(id) { // an index that names an unknown provider cannot be trusted
+			ids = append(ids, id)
+		}
 	}
 	slices.Sort(ids)
 	names, _ := json.Marshal(ids)
@@ -616,20 +614,24 @@ func storeManualKey(dir, provider string, k ManualKey) error {
 		return errors.New("manual key file not written")
 	}
 	defer unlock()
-	keys, err := loadManualKeys(dir)
+	entry, err := json.Marshal(k)
+	if err != nil {
+		return errors.New("manual key file not written")
+	}
+	keys, err := loadManualKeyEntries(dir)
 	if err != nil {
 		// An unreadable or unsafe file may hold the other provider's key: refuse, never replace it.
 		return ErrManualKeyFileUnsafe
 	}
 	if keys == nil {
-		keys = map[string]ManualKey{}
+		keys = map[string]json.RawMessage{}
 	}
 	// Invalidate first while holding the lock. If that fails, the earlier entry, or its absence, is still what the
 	// file holds, so the app may take back the Keychain item it wrote. Writing first and undoing it could fail twice.
 	if err := invalidateManualKeyReadings(dir, provider); err != nil {
 		return err
 	}
-	keys[provider] = k
+	keys[provider] = entry
 	if err := writeManualKeys(dir, keys); err != nil {
 		return err
 	}
@@ -747,14 +749,12 @@ func RemoveManualKey(dir, provider string) error {
 		return errors.New("manual key file not written")
 	}
 	defer unlock()
-	keys, err := loadManualKeys(dir)
+	keys, err := loadManualKeyEntries(dir)
 	if err != nil {
 		return ErrManualKeyFileUnsafe
 	}
 	if _, ok := keys[provider]; !ok {
-		if _, _, err := loadManualKeyChecked(dir, provider); err == nil {
-			return nil // nothing saved; an entry that cannot be used is still taken out below
-		}
+		return nil // nothing saved; an entry that cannot be used is taken out like any other
 	}
 	if provider == "zai" {
 		if err := invalidateManualKeyReadings(dir, provider); err != nil {

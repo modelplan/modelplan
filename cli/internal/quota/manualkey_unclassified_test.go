@@ -4,6 +4,7 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,6 +27,20 @@ const (
 	syntheticEnvKey   = "synthetic-environment-0002"
 )
 
+// keyEntries is keys as the entries of the key file.
+func keyEntries(t *testing.T, keys map[string]ManualKey) map[string]json.RawMessage {
+	t.Helper()
+	out := map[string]json.RawMessage{}
+	for id, k := range keys {
+		b, err := json.Marshal(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[id] = b
+	}
+	return out
+}
+
 // legacyKeyFile writes a key file as an older version left it: no provider index, and counters only if given.
 func legacyKeyFile(t *testing.T, cache, counters string, providers ...string) {
 	t.Helper()
@@ -37,7 +52,7 @@ func legacyKeyFile(t *testing.T, cache, counters string, providers ...string) {
 		}
 		entries[id] = k
 	}
-	data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: entries})
+	data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: keyEntries(t, entries)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,5 +351,95 @@ func Test4291InspectedFileWithoutAGLMKeyIsAbsent(t *testing.T) {
 	p.projectZaiManualKeyPresent()
 	if key := ZCodeRouteDiagnostics(p)[0]; key.Presence != "absent" {
 		t.Errorf("after the look: %+v", key)
+	}
+}
+
+// Every write of the shared key file, made for one provider, leaves the entries of the others as they are. An entry
+// that nobody can use still blocks that provider's lower routes until the user replaces or removes that entry.
+func Test4291WritesKeepTheOtherProvidersUnusableEntry(t *testing.T) {
+	const unusable = `{"key":"two words"}`
+	writes := []struct {
+		name, target string // target: the entry of the provider that is written
+		write        func(cache, provider string) error
+	}{
+		{"remove", unusable, RemoveManualKey},
+		{"replace", unusable, func(cache, provider string) error { return SetManualKey(cache, provider, syntheticSavedKey, "") }},
+		{"replace in the Keychain", unusable, func(cache, provider string) error { return KeepManualKeyInKeychain(cache, provider, "") }},
+		{"move to the Keychain", `{"key":"` + syntheticSavedKey + `"}`, func(cache, provider string) error {
+			k, ok, err := FileManualKey(cache, provider)
+			if err != nil || !ok {
+				return errors.New("no key to move")
+			}
+			return DropMovedManualKey(cache, provider, k.Digest())
+		}},
+	}
+	for _, w := range writes {
+		for _, target := range unclassifiedKeyCases {
+			for _, other := range unclassifiedKeyCases {
+				if target.provider == other.provider {
+					continue
+				}
+				t.Run(w.name+"/"+target.provider+"/"+other.provider, func(t *testing.T) {
+					p := connectedProfile(t, other.provider, other.keyEnv)
+					legacyKeyFile(t, p.Cache, "")
+					data := `{"schemaVersion":1,"providers":{"` + target.provider + `":` + w.target + `,"` + other.provider + `":` + unusable + `}}`
+					if err := os.WriteFile(ManualKeyPath(p.Cache), []byte(data), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					d529Set(t, []string{target.scope, other.scope}, nil, other.keyEnv)
+					ks := &keyServer{body: other.body}
+					useClient(t, ks.serve(t), other.host)
+					now := time.Now()
+					if err := w.write(p.Cache, target.provider); err != nil {
+						t.Fatal(err)
+					}
+					entries, err := loadManualKeyEntries(p.Cache)
+					if err != nil || string(entries[other.provider]) != unusable {
+						t.Errorf("the other entry was changed or dropped (error %v)", err)
+					}
+					if !ManualKeyUnusable(p.Cache, other.provider) || !ManualKeyHeld(p.Cache, other.provider) {
+						t.Error("the other entry no longer counts as saved")
+					}
+					_ = RefreshNative(context.Background(), p, now)
+					if len(ks.seen()) != 0 {
+						t.Fatal("the write for one provider let the environment key of the other out")
+					}
+					// Only the removal of its own entry frees the other provider's lower route.
+					if err := RemoveManualKey(p.Cache, other.provider); err != nil {
+						t.Fatal(err)
+					}
+					_ = RefreshNative(context.Background(), p, now.Add(time.Hour))
+					if got := ks.seen(); !reflect.DeepEqual(got, []string{"Bearer " + syntheticEnvKey}) {
+						t.Fatalf("after its own removal %d requests, want one with the environment key", len(got))
+					}
+				})
+			}
+		}
+	}
+}
+
+// An entry of a provider that this build does not know, or one that is no entry at all, stays too, and the index still
+// names only what this build can read.
+func Test4291WritesKeepEntriesThisBuildCannotRead(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	legacyKeyFile(t, cache, "")
+	data := `{"schemaVersion":1,"providers":{"opencodego":{"key":"two words"},"deepseek":7,"later-provider":{"key":"synthetic-later","kind":"new"}}}`
+	if err := os.WriteFile(ManualKeyPath(cache), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveManualKey(cache, "opencodego"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := loadManualKeyEntries(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || string(entries[deepseekVendor]) != "7" || string(entries["later-provider"]) != `{"key":"synthetic-later","kind":"new"}` {
+		t.Errorf("%d entries left, or one was changed", len(entries))
+	}
+	recorded, err := recordedManualKeyProviders(cache)
+	if err != nil || !reflect.DeepEqual(recorded, map[string]string{deepseekVendor: manualKeySaved}) {
+		t.Errorf("index = %v, %v", recorded, err)
 	}
 }

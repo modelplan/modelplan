@@ -276,7 +276,7 @@ func TestMixedLegacyManualKeyPresence(t *testing.T) {
 			if tc.deepseek {
 				entries[deepseekVendor] = ManualKey{Key: fakeDeepSeekKey}
 			}
-			data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: entries})
+			data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: keyEntries(t, entries)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -432,9 +432,9 @@ func TestMixedLegacyOpenCodeGoKeyRoute(t *testing.T) {
 	if err := os.WriteFile(manualKeyGenerationPath(dir), []byte(`{"opencodego":2,"zai":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: map[string]ManualKey{
+	data, err := json.Marshal(manualKeyFile{SchemaVersion: 1, Providers: keyEntries(t, map[string]ManualKey{
 		zaiVendor: {Key: fakeZaiKey, Region: "global"},
-	}})
+	})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1496,11 +1496,11 @@ func TestGLMKeyChangeCacheFailureKeepsCredential(t *testing.T) {
 			if err == nil {
 				t.Fatal("fault was not exercised")
 			}
-			keys, keyErr := loadManualKeys(p.Cache)
+			got, ok, keyErr := loadManualKeyChecked(p.Cache, "zai")
 			if keyErr != nil {
 				t.Fatal(keyErr)
 			}
-			if got, ok := keys["zai"]; !ok || got.Key != fakeZaiKey {
+			if !ok || got.Key != fakeZaiKey {
 				t.Fatal("failed cache clear changed the stored GLM credential")
 			}
 			after := manualKeyGenerations(p.Cache)["zai"]

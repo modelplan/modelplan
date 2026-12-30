@@ -4,6 +4,7 @@ package quota
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -126,15 +127,23 @@ func dropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
 		return errors.New("manual key file not written")
 	}
 	defer unlock()
-	keys, err := loadManualKeys(dir)
+	keys, err := loadManualKeyEntries(dir)
 	if err != nil {
 		return ErrManualKeyFileUnsafe
 	}
-	k, ok := keys[provider]
+	var held ManualKey
+	if raw, saved := keys[provider]; !saved || json.Unmarshal(raw, &held) != nil {
+		return errors.New("manual key changed")
+	}
+	k, ok := storedManualKey(provider, held)
 	if !ok || k.Keychain || k.Digest() != moved {
 		return errors.New("manual key changed")
 	}
-	keys[provider] = ManualKey{Region: k.Region, Keychain: true}
+	entry, err := json.Marshal(ManualKey{Region: k.Region, Keychain: true})
+	if err != nil {
+		return errors.New("manual key file not written")
+	}
+	keys[provider] = entry
 	return writeManualKeys(dir, keys)
 }
 
