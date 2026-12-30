@@ -326,6 +326,31 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
           state: 'unbound', reason, sessions: 1, tokens: tokens((5 - index) * 1000), pricedTokens: 0, costUsd: null })),
       ];
     }
+  } else if (scenario.startsWith('usage-all-')) {
+    const hoursBack = {
+      'usage-all-today': 1,
+      'usage-all-7d-record-inside-range': 3 * 24,
+      'usage-all-30d-record-before-range': 90 * 24,
+    }[scenario];
+    const { history } = data;
+    const subscriptions = history.subscriptions.slice(0, 2);
+    withoutLedger(data);
+    data.projection.rows = data.projection.rows.slice(0, 2);
+    data.subscriptions = data.subscriptions.slice(0, 2);
+    history.sources = history.sources.slice(0, 2);
+    history.recordingSince = at(-hoursBack * 60);
+    history.dailyFrom = history.recordingSince.slice(0, 10);
+    const missing = { state: 'not-reported', tokens: 0, unit: 'total' };
+    history.subscriptions = subscriptions.map(entry => ({
+      ...entry, usage: { today: missing, recent7d: missing, recent30d: missing },
+    }));
+    const session = { ...makeSession(0), share: 1, running: false,
+      projectRef: null, projectKind: 'none', projectState: 'none', projectLabel: null };
+    today.sessions = [session];
+    today.sessionCount = 1;
+    today.tokens = session.tokens;
+    today.bindings = [{ source: session.source, subscriptionRef: ref, state: 'bound',
+      sessions: 1, tokens: session.tokens, pricedTokens: 0, costUsd: null }];
   } else if (Object.hasOwn(unconfirmedScenes, scenario)) {
     unconfirmedRecords(data, scenario, at, makeSession(0));
     return withQuotaDisplay(data);

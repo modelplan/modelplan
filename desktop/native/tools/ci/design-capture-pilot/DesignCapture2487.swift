@@ -8,7 +8,6 @@ import ModelPlanWire
 import ModelPlanSettings
 import ModelPlanTEWindowLayout
 @testable import ModelPlanTEShell
-import ModelPlanTEWindowLayout
 import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
@@ -74,6 +73,7 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
+    func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
     func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
@@ -139,7 +139,11 @@ extension G1SettingsJourneys {
             let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
                 let suffix = "\(finish)-\(locale)"
-                if area == "date-reset" {
+                if area == "usage-all-no-total" {
+                    for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
+                    }
+                } else if area == "date-reset" {
                     for variant in ["date-reset-today", "date-reset-today-30d", "date-reset-confirmed-today"] {
                         images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
@@ -386,7 +390,7 @@ extension G1SettingsJourneys {
         }
         const windows = account.windows.slice(0, 2);
         if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
-          const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
+          const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项模型' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
             Object.assign(third, { id: 'mcp-month', limitKey: 'mcp', poolKey: 'main', role: 'monthly',
@@ -1015,6 +1019,16 @@ extension G1SettingsJourneys {
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+        case "usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range":
+            let range: CockpitRange = area == "usage-all-today" ? .today : area == "usage-all-7d-record-inside-range" ? .sevenDays : .thirtyDays
+            try await press("key-page-usage")
+            // The shipped Deck has a range lever and no range keys. As in the app, the coordinator gets the app's range
+            // and sends a choice to the page; without it the next shell message puts the page back to 7d.
+            coordinator.rangeState = CockpitRangeState()
+            coordinator.rangeState?.select(range)
+            try await waitDOM("document.querySelector('[data-role=te-usage-chart]')?.dataset.range === '\(range.rawValue)' && document.querySelectorAll('[data-role=te-usage-rows] [role=row]').length === 2")
+            try await g1Wait("the range lever at \(range.rawValue)") { mount.lastFrame?.sliderPosition == CockpitRange.allCases.firstIndex(of: range) }
+            images.append(try await image("deck-" + area, scale: 2))
         case "usage":
             try await press("key-sub-1")
             try await press("key-page-usage")
@@ -1259,12 +1273,12 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
-            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有型号记录"
+            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有模型记录"
             try await waitDOM("\(chart)?.textContent === '\(empty)'")
             images.append(try await image("deck-models-empty-range"))
             fixture = try edgeData("models-unscored-range", clock: clock)
             coordinator.refresh()
-            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的型号没有公开的档位数据"
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的模型没有公开的档位数据"
             try await waitDOM("\(chart)?.textContent === '\(unscored)'")
             images.append(try await image("deck-models-unscored-range"))
             fixture = try edgeData("models-no-chart", clock: clock)

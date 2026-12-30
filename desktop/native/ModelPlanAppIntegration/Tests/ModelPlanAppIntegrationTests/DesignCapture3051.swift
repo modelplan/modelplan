@@ -239,6 +239,7 @@ struct WidgetTableRow: Decodable {
                         let view = app.composition.dock.dockView
                         let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
                         XCTAssertTrue(words.contains("$18.46"))
+                        XCTAssertTrue(words.contains(language == .english ? "old" : "旧"))
                         let file = "widget-\(sizeName)-kept-balance-\(finish.name)-\(locale.prefix(2)).png"
                         try write(try draw(view), to: folder.appendingPathComponent(file))
                     }
@@ -320,9 +321,18 @@ struct WidgetTableRow: Decodable {
                                 XCTAssertEqual(name.bounds.width - 4, 120)
                                 XCTAssertGreaterThan(name.attributedStringValue.size().width, 120)
                                 XCTAssertGreaterThan(plan.attributedStringValue.size().width, plan.bounds.width - 4)
-                            } else if scene.name == "kept-balance" {
-                                XCTAssertTrue(fields.contains { $0.stringValue == (english ? "Last known reading · 01:17" : "上次读数 · 01:17") },
-                                              fields.map(\.stringValue).joined(separator: "\n"))
+                            } else if scene.name == "prepaid" || scene.name == "kept-balance" {
+                                let title = english ? "$18.46 Wallet balance" : "$18.46 钱包余额"
+                                let basis = scene.name == "kept-balance"
+                                    ? (english ? "Last known reading · 01:17" : "上次读数 · 01:17")
+                                    : (english ? "Pay as you go · No reset" : "按量付费 · 没有重置")
+                                for (id, text) in [("te.conclusion", title), ("te.basis", basis)] {
+                                    let field = try XCTUnwrap(fields.first { $0.stringValue == text }, text)
+                                    let lines = host.card.teLinesForChecks(id)
+                                    XCTAssertEqual(lines.map(\.text), [text])
+                                    XCTAssertLessThanOrEqual(try XCTUnwrap(lines.first).width, field.bounds.width - 4, text)
+                                    XCTAssertTrue(host.card.bounds.contains(field.frame), text)
+                                }
                             } else if scene.name == "overage" {
                                 XCTAssertEqual(host.card.bounds.height, 60)
                             } else if scene.name == "reset-on-account" {
@@ -467,7 +477,7 @@ struct WidgetTableRow: Decodable {
             ("reserve", .table("card-reserve")),
             ("overage", .table("card-overage")),
             ("prepaid", .table("card-prepaid")),
-            ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "failed",
+            ("kept-balance", .subs([Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], state: "stale",
                                         value: "retained", age: 4_800, failure: "network", balance: 18.46, currency: "USD")])),
             ("monthly-only", .table("card-monthly-only")),
             ("long-names", .table("card-long-names")),
@@ -621,7 +631,7 @@ struct WidgetTableRow: Decodable {
                 let kept = sub.value == "retained"
                 return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
                                       label: kept ? ("旧", "old") : ("余额", "Balance"),
-                                      value: (amount, amount), under: ("余额", "Balance"), spoken: (name, name))
+                                      value: (amount, amount), under: kept ? ("", "") : ("余额", "Balance"), spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
                 return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),

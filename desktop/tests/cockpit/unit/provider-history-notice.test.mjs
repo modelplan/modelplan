@@ -376,7 +376,7 @@ test('#4055 a tool count stays outside measured subscription usage, cost and sha
 test('a selected subscription totals its own count and says when models are not listed', async () => {
   const { rows, count, usage } = await countScene();
   count(12_600, 400_000);
-  for (const [locale, line] of [['en', 'Some models not listed'], ['zh-CN', '部分型号未列出']]) {
+  for (const [locale, line] of [['en', 'Some models not listed'], ['zh-CN', '部分模型未列出']]) {
     const page = usage(locale, rows[0]);
     assert.match(page.lower, /412\.6K token/, locale);
     assert.ok(page.lower.includes(line), locale);

@@ -85,11 +85,16 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The current or wallet scene's rows in the captured snapshot's envelope, and the notification scenes.
-    private func engineScenes(wallet: Bool = false) throws -> Scenes {
+    private func engineScenes(wallet: Bool = false, kept: Bool = false) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
+        let list = try XCTUnwrap(all["scenes"] as? [[String: Any]])
         let name = try WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
-        let scene = try XCTUnwrap((all["scenes"] as? [[String: Any]])?.first { $0["name"] as? String == name }, name)
-        let projected = try XCTUnwrap(scene["projection"] as? [String: Any])
+        let scene = try XCTUnwrap(list.first { $0["name"] as? String == name }, name)
+        var projected = try XCTUnwrap(scene["projection"] as? [String: Any])
+        if kept {
+            let rows = try XCTUnwrap(projected["rows"] as? [[String: Any]])
+            projected["rows"] = try keptWallet(rows, like: list)
+        }
         var snapshot = try schema("captures/WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
         for key in ["rowsVersion", "rows", "rowsSummary"] { projection[key] = try XCTUnwrap(projected[key], key) }
@@ -103,6 +108,29 @@ private actor SettingsSceneEngine: EngineClient {
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: stamp))
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
         return Scenes(now: now, rows: rows, tools: tools, notices: notices)
+    }
+
+    /// Keep the prepaid scene's wallet and use the failed card's retained reading and network failure.
+    private func keptWallet(_ rows: [[String: Any]], like scenes: [[String: Any]]) throws -> [[String: Any]] {
+        let name = try WidgetTableRow.scene("card-failed-no-action-kept")
+        let scene = try XCTUnwrap(scenes.first { $0["name"] as? String == name }, name)
+        let projection = try XCTUnwrap(scene["projection"] as? [String: Any])
+        let model = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first { $0["state"] as? String == "stale" })
+        let reading = try XCTUnwrap((model["accounts"] as? [[String: Any]])?.first)
+        var rows = rows
+        let index = try XCTUnwrap(rows.firstIndex { $0["id"] as? String == "deepseek" })
+        var row = rows[index]
+        for key in ["state", "reason", "nextStep", "expiresAt", "stateAfterExpiry"] { row[key] = try XCTUnwrap(model[key], key) }
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        for key in ["valueState", "observedAt", "freshUntil", "lastFailure"] { account[key] = try XCTUnwrap(reading[key], key) }
+        var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+        credits["observedAt"] = try XCTUnwrap(reading["observedAt"])
+        account["credits"] = credits
+        account.removeValue(forKey: "quotaDisplay")
+        account.removeValue(forKey: "nextChangeAt")
+        row["accounts"] = [account]
+        rows[index] = row
+        return rows
     }
 
     /// #3313: the longest sentences of the engine's cause list, each on a row of its own with a kept reading, so that the
@@ -501,6 +529,7 @@ private actor SettingsSceneEngine: EngineClient {
         defer { application.appearance = appearance }
         let scenes = try engineScenes()
         let wallet = try engineScenes(wallet: true)
+        let keptBalance = try engineScenes(wallet: true, kept: true)
         let causes = try causeScenes()
         var images = [[String: Any]]()
         for finish in TEWindowFrame.Finish.allCases {
@@ -510,10 +539,21 @@ private actor SettingsSceneEngine: EngineClient {
                 let app = try await launch(scenes, finish: finish, english: english)
                 for (pane, key) in Self.sections {
                     if pane == "subscriptions" {
-                        let balance = try await launch(wallet, finish: finish, english: english)
-                        images.append(try await picture(balance, pane: pane, key: key, scenes: wallet,
-                            file: "settings-subs-wallet-\(suffix)", into: folder))
-                        balance.settingsHost.suspend()
+                        for (scene, kept) in [(wallet, false), (keptBalance, true)] {
+                            let balance = try await launch(scene, finish: finish, english: english)
+                            let file = (kept ? "settings-subs-wallet-kept-" : "settings-subs-wallet-") + suffix
+                            images.append(try await picture(balance, pane: pane, key: key, scenes: scene, prepare: { _ in
+                                try await self.wait("DeepSeek shows the wallet's original reading") {
+                                    balance.settingsHost.application.editor.context.subscriptions.contains { row in
+                                        guard row.tool == "deepseek", let observed = row.observedAt else { return false }
+                                        let age = scene.now.timeIntervalSince(observed)
+                                        return kept ? row.source == .stale && row.causeCode == "network" && age == 4_200
+                                            : row.source == .fresh && age == 60
+                                    }
+                                }
+                            }, file: file, into: folder))
+                            balance.settingsHost.suspend()
+                        }
                     }
                     if pane == "privacy", finish == .silver {
                         let source = try WireHistoryImportSource(source: "codex", status: .incomplete, reason: "listing", turns: 0)
