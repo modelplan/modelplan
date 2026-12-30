@@ -1425,6 +1425,25 @@
       ]
     },
     {
+      "file": "WireCockpitEarlierScore.json",
+      "type": "WireCockpitEarlierScore",
+      "optional": [
+        {
+          "field": "effort",
+          "omission": true,
+          "null": true,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "coalesced"
+        }
+      ],
+      "required": [
+        "version",
+        "asOf",
+        "ability"
+      ]
+    },
+    {
       "file": "WireCockpitEffortComparison.json",
       "type": "WireCockpitEffortComparison",
       "optional": [
@@ -2014,7 +2033,40 @@
     {
       "file": "WireCockpitPublicationModel.json",
       "type": "WireCockpitPublicationModel",
-      "optional": [],
+      "optional": [
+        {
+          "field": "lineageId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lineageStatus",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "defaultSelected",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "earlierScore",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "id",
         "name",

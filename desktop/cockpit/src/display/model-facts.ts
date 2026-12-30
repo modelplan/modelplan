@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { WireCockpitData, WireCockpitPublication } from '../../generated/wire.js';
+import type { WireCockpitData } from '../../generated/wire.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import { displayEffort, shortModelName } from '../../shared/runtime/model-display.js';
 import { hasHiddenMembers } from '../members.js';
@@ -186,14 +186,9 @@ export interface DisplayModel extends ModelKey {
   readonly coverage: 'observed' | 'read' | 'unknown';
 }
 
-// The optional public metadata belongs to the publication, never to the effort ladder.
-type Lineage = { lineageId?: string | null; lineageStatus?: string | null; defaultSelected?: boolean | null };
-type EarlierScore = { version: string; asOf: string; ability: number; effort: string | null };
-type PublishedScores = WireCockpitPublication & { earlierScores?: Record<string, EarlierScore> };
-
-function successor(model: ModelKey['model'] & Lineage, keys: readonly ModelKey[]) {
+function successor(model: ModelKey['model'], keys: readonly ModelKey[]) {
   if (!model.lineageId || !['older', 'retired'].includes(model.lineageStatus ?? '')) return;
-  const matches = keys.filter(key => !key.chartExcluded).map(key => key.model as ModelKey['model'] & Lineage)
+  const matches = keys.filter(key => !key.chartExcluded).map(key => key.model)
     .filter(candidate => candidate.lineageId === model.lineageId && candidate.lineageStatus === 'current');
   if (matches.length === 1) return matches[0].id;
   const preferred = matches.filter(candidate => candidate.defaultSelected);
@@ -206,13 +201,12 @@ export function projectModelChart(data: WireCockpitData | undefined, rows: reado
   const read = historyRead(data, rows);
   const facts = { subscription, read, ...modelUsage(data, rows, subscription, range, now) };
   const peers = models.map(key => key.model.name);
-  const publication: PublishedScores | undefined = data?.details?.publication;
   const keys = unreadUnknown(models, data, rows, waiting).map((key): DisplayModel => {
     const { model } = key;
     const chartEffort = pointEffort(key) ?? null;
     const unknown = !read || key.useUnknown;
     const scored = model.efforts.some(level => level.ability != null);
-    const earlier = !scored && !key.unlisted ? publication?.earlierScores?.[model.id] : undefined;
+    const earlier = !scored && !key.unlisted ? model.earlierScore : undefined;
     return {
       ...key, fullName: model.name, shortName: key.unlisted ? model.name : shortModelName(model.name, peers),
       publicationStatus: key.unlisted ? 'unlisted' : scored ? 'scored' : 'unscored',

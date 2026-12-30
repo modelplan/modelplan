@@ -565,14 +565,22 @@ test('#4062 the count distinguishes a missing score from a missing cost in both 
   }
 });
 
+// The record sits on each published model object the page may read.
+function scoreModels(from, scores) {
+  const { publication, publishedModels = [] } = from.data.details;
+  for (const model of [...publishedModels, ...publication.models]) {
+    if (scores[model.id]) model.earlierScore = scores[model.id];
+  }
+  return from;
+}
+
 test('#4062 an earlier score is named and dated beside its level, and without a level when none is known', () => {
   for (const [effort, figures] of [
     ['high', { en: 'H · Ability 41 · Cost — · Speed —', 'zh-CN': 'H · 能力 41 · 成本 — · 速度 —' }],
     [null, { en: 'Ability 41 · Cost — · Speed —', 'zh-CN': '能力 41 · 成本 — · 速度 —' }],
   ]) {
-    const from = pendingPublication();
     const score = { version: 'v1', asOf: '2026-10-01', ability: 41, effort };
-    from.data.details.publication.earlierScores = { old: score, CodexUsed: score };
+    const from = scoreModels(pendingPublication(), { old: score, CodexUsed: score });
     for (const threeD of [false, true]) {
       for (const [locale, name, dated, limits] of [
         ['en', 'Astra 6.2 · earlier score', 'Earlier benchmark, 2026-10-01; not comparable with new scores',
@@ -594,11 +602,8 @@ test('#4062 an earlier score is named and dated beside its level, and without a 
 });
 
 // The record claims far more than any current score, on pending and on scored models, so a reader of it would show.
-const withEarlierScores = from => {
-  from.data.details.publication.earlierScores = Object.fromEntries(['old', 'other', 'CodexUsed'].map((id, index) =>
-    [id, { version: 'v1', asOf: '2026-10-01', ability: 999, effort: index ? null : 'max' }]));
-  return from;
-};
+const withEarlierScores = from => scoreModels(from, Object.fromEntries(['old', 'other', 'CodexUsed'].map((id, index) =>
+  [id, { version: 'v1', asOf: '2026-10-01', ability: 999, effort: index ? null : 'max' }])));
 const withAndWithout = read => [read(pendingPublication()), read(withEarlierScores(pendingPublication()))];
 const chartKeys = ({ data, rows }) => modelKeys(data, rows, '30d', now, true, true, true, false, true);
 const drawn = from => projectModelChart(from.data, from.rows, false, '30d', now, chartKeys(from), new Set());

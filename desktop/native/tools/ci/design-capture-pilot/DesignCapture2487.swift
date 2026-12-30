@@ -1446,8 +1446,8 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-undrawn-more"))
             try await press("key-model-1")
             try await waitDOM(missingScore)
-            // The cockpit wire omits lineage and former scores. Supply the publication fixtures directly
-            // to the bundled Models page inside the live Deck.
+            // These scenes set the lineage and the earlier score on a publication fixture and give it
+            // directly to the bundled Models page inside the live Deck.
             let scoreScene = String(decoding: try edgeOutput(["models-score-scene"]), as: UTF8.self)
             @MainActor func renderScore(_ state: String, fixture: String = "models-pending", threeD: Bool = false) async throws {
                 let data = try JSONSerialization.jsonObject(with: edgeOutput([fixture, clock]))

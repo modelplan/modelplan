@@ -746,8 +746,8 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
 }
 
 // The native capture sends this function to WKWebView. Playwright runs it directly.
-// The Deck wire omits lineage and earlier scores. Exercise the actual page renderer with a
-// publication fixture inside the live Deck for these captures, as in the page unit tests.
+// These scenes change the publication a live Deck was given: they set the lineage and the earlier
+// score on its models and run the actual page renderer, as in the page unit tests.
 export async function modelsScoreScene({ data, state, locale, now, threeD = false }) {
   const { deckModel } = await import('/src/deck-model.js');
   const { createModelsPage } = await import('/src/skins/te/pages/models.js');
@@ -759,9 +759,10 @@ export async function modelsScoreScene({ data, state, locale, now, threeD = fals
     Object.assign(newer, { lineageId: 'astra', lineageStatus: 'current' });
   } else {
     const scores = state === 'earlier-scores-many' ? data.details.publishedModels.slice(0, 4) : [old];
-    publication.earlierScores = Object.fromEntries(scores.map(({ id }) => [id, {
-      version: 'v1', asOf: '2026-10-01', ability: 41, effort: 'high',
-    }]));
+    const scored = new Set(scores.map(model => model.id));
+    for (const model of [...data.details.publishedModels, ...publication.models]) {
+      if (scored.has(model.id)) model.earlierScore = { version: 'v1', asOf: '2026-10-01', ability: 41, effort: 'high' };
+    }
   }
   const historyOffer = state === 'earlier-score-history-offer' || state === 'undrawn-history-offer';
   if (historyOffer) {

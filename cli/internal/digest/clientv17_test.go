@@ -191,3 +191,28 @@ func TestGainReadsTheChainFromClientV17(t *testing.T) {
 		t.Fatal("nil effort")
 	}
 }
+
+// The line fields are optional: a value of the wrong shape stays unknown for that model, never guessed.
+func TestLineageIsReadWhenPublishedAndLeftUnknownOtherwise(t *testing.T) {
+	d, err := v16Parse(t, func(d map[string]any) {
+		v17(d)
+		for _, m := range d["models"].([]any) {
+			m := m.(map[string]any)
+			switch m["id"] {
+			case "astra":
+				m["lineageId"], m["lineageStatus"], m["defaultSelected"] = "example:line", "older", false
+			case v16Pending:
+				m["lineageId"], m["lineageStatus"], m["defaultSelected"] = 7, "newest", "yes"
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := d.Model("astra"); m.LineageID != "example:line" || m.LineageStatus != "older" || m.DefaultSelected == nil || *m.DefaultSelected {
+		t.Fatalf("published line = %q %q %v", m.LineageID, m.LineageStatus, m.DefaultSelected)
+	}
+	if m := d.Model(v16Pending); m.LineageID != "" || m.LineageStatus != "" || m.DefaultSelected != nil {
+		t.Fatalf("a wrong-shaped line was read: %q %q %v", m.LineageID, m.LineageStatus, m.DefaultSelected)
+	}
+}
