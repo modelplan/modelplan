@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 quota.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/quota-view.mjs -->
 
-# 额度页状态表（39 个状态）
+# 额度页状态表（40 个状态）
 
 ## 1. current-all
 
@@ -69,13 +69,23 @@
 
 - 中文字样：连不上服务 · 上次成功 09:20
 - 英文字样：Can't reach the service · last ok 09:20
-- 情形：Read before; network or vendor-format failure; last reading still valid
+- 情形：Read before; network failure or format failure that no app update fixes; last reading still valid
 - 要看到：Grey numbers with the old mark; cause line; no "?"
 - 操作：现在重试 / Retry now
 - 不能出现："?" mark, run-out warning
 - 出处：decision (D943); owner 2026-12-24
 
-## 8. failed-no-valid-reading-must-act
+## 8. failed-reading-app-update
+
+- 中文字样：返回格式变了 · 上次成功 09:20；更新 ModelPlan
+- 英文字样：The returned format changed · last ok 09:20; Update ModelPlan
+- 情形：Read before; vendor-format or parse failure that an app update can fix; last reading still valid
+- 要看到：Grey numbers with the old mark; the present cause, last successful read and recovery step
+- 操作：检查更新 / Check for updates; without an updater 订阅管理 / Subscriptions
+- 不能出现："?" mark, run-out warning, second button
+- 出处：coordinator decision 2026-12-30, #4196
+
+## 9. failed-no-valid-reading-must-act
 
 - 中文字样：登录过期 · 上次成功 12/18；那次读到的数已经过期，重新登录后会再读
 - 英文字样：Sign-in expired · last ok 12/18; The last numbers have expired; sign in to read again
@@ -85,7 +95,7 @@
 - 不能出现：numbers, bars, times
 - 出处：decision (D943); owner 2026-12-24
 
-## 9. failed-without-last-reading
+## 10. failed-without-last-reading
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -95,7 +105,7 @@
 - 不能出现：whole row
 - 出处：decision (D943)
 
-## 10. failed-no-information-no-action
+## 11. failed-no-information-no-action
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -106,7 +116,7 @@
 - 出处：decision (D943)
 - 代码与设计不同处：Code on main differs: a subscription with nothing still valid is still listed: the ZCode placeholder with "?", any other tool as a row with its failed date and no numbers.
 
-## 11. all-failed-kept
+## 12. all-failed-kept
 
 - 中文字样：现在都读不到
 - 英文字样：Nothing can be read now
@@ -116,7 +126,7 @@
 - 不能出现：run-out and reset conclusions
 - 出处：design v5
 
-## 12. never-read
+## 13. never-read
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -126,7 +136,7 @@
 - 不能出现：whole row, "?" mark
 - 出处：decision (D943)
 
-## 13. consent-first-run
+## 14. consent-first-run
 
 - 中文字样：找到 3 个订阅的登录，读之前先逐个问你
 - 英文字样：Found 3 sign-ins; we ask about each one before reading
@@ -137,7 +147,7 @@
 - 出处：decision (D940-2); design v5
 - 代码与设计不同处：Code on main differs: with the app's subscription list the page says "No subscriptions yet" and lists no tool.
 
-## 14. no-permission-consent-later
+## 15. no-permission-consent-later
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -147,7 +157,7 @@
 - 不能出现：whole row
 - 出处：decision (D943)
 
-## 15. no-permission-system
+## 16. no-permission-system
 
 - 中文字样：没有读取权限；系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan
 - 英文字样：No permission to read; System Settings › Privacy & Security › Full Disk Access › ModelPlan
@@ -157,7 +167,7 @@
 - 不能出现：run-out warning
 - 出处：design v5
 
-## 16. no-permission-keychain
+## 17. no-permission-keychain
 
 - 中文字样：需要钥匙串访问权限；在订阅管理中查看该工具的钥匙串访问权限
 - 英文字样：Keychain access needed; Review this tool’s Keychain access in Subscriptions.
@@ -167,7 +177,7 @@
 - 不能出现：retry button
 - 出处：owner 2026-12-24
 
-## 17. hidden-one
+## 18. hidden-one
 
 - 中文字样：已隐藏 · 已停止读取
 - 英文字样：Hidden · reading paused
@@ -177,7 +187,7 @@
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
 
-## 18. all-hidden
+## 19. all-hidden
 
 - 中文字样：订阅已全部隐藏；在订阅管理里恢复显示
 - 英文字样：All subscriptions are hidden; Restore one in Subscriptions
@@ -187,7 +197,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 19. some-hidden-rest-empty
+## 20. some-hidden-rest-empty
 
 - 中文字样：没有额度可以显示；有订阅已隐藏，到订阅管理里查看
 - 英文字样：No quota to show; Some are hidden. Check Subscriptions
@@ -197,7 +207,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 20. none-has-information
+## 21. none-has-information
 
 - 中文字样：没有额度可以显示
 - 英文字样：No quota to show
@@ -207,7 +217,7 @@
 - 不能出现：rows, strip
 - 出处：design v5; owner 2026-12-24
 
-## 21. no-tool
+## 22. no-tool
 
 - 中文字样：接入一个工具 / 去设置里打开
 - 英文字样：Add a tool / Turn on in Settings
@@ -218,7 +228,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: "还没有订阅 · 在订阅管理里接入一家" / "No subscriptions yet · Add one in Subscriptions".
 
-## 22. reading
+## 23. reading
 
 - 中文字样：正在读取额度…；ModelPlan 会自动重试
 - 英文字样：Reading quotas…; ModelPlan retries on its own
@@ -228,7 +238,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 23. used-up
+## 24. used-up
 
 - 中文字样：用完；2 小时后恢复；等它恢复；{名称} 周额 周四 12:42 恢复
 - 英文字样：Used; back in 2h; wait for the reset; {name} weekly back Thu 12:42
@@ -239,7 +249,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: English writes "Resets in 2h" for "back in 2h"; Chinese writes "2时后恢复" for "2 小时后恢复"; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday).
 
-## 24. used-up-unknown-return
+## 25. used-up-unknown-return
 
 - 中文字样：用完；恢复时间未知
 - 英文字样：Used; unknown
@@ -250,7 +260,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown". Chinese writes "时间未知" for "恢复时间未知".
 
-## 25. paid-use-api
+## 26. paid-use-api
 
 - 中文字样：按量付费，没有额度；今天；7天；估算，按官方价
 - 英文字样：pay as you go, no quota; Today; 7d; estimate, list price
@@ -261,7 +271,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: it shows wallet balance and no spend (see prepaid-balance).
 
-## 26. paid-use-overage
+## 27. paid-use-overage
 
 - 中文字样：超额按量 · 2 小时后恢复
 - 英文字样：Overage · resets in 2h
@@ -271,7 +281,7 @@
 - 不能出现："用完"
 - 出处：owner 2026-12-24
 
-## 27. prepaid-balance
+## 28. prepaid-balance
 
 - 中文字样：¥12.50 钱包余额；按量付费；不设重置
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset cycle
@@ -282,7 +292,7 @@
 - 出处：owner 2026-12-24
 - 代码与设计不同处：Code on main differs: English writes the amount as "CN¥12.50"; the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 
-## 28. monthly-only
+## 29. monthly-only
 
 - 中文字样：月；每 30 天
 - 英文字样：Month; every 30d
@@ -293,7 +303,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: English writes "Every 30 days".
 
-## 29. monthly-mixed
+## 30. monthly-mixed
 
 - 中文字样：周 / 月；月 · 12天后
 - 英文字样：Week / Month; mo · in 12d
@@ -303,7 +313,7 @@
 - 不能出现：none
 - 出处：design v5
 
-## 30. monthly-overage
+## 31. monthly-overage
 
 - 中文字样：按量付费可用；现在用不了；额度内可用
 - 英文字样：Available, pay-as-you-go; Unavailable now; Available
@@ -313,7 +323,7 @@
 - 不能出现：Included use before the reset
 - 出处：#3829
 
-## 31. announced-reset
+## 32. announced-reset
 
 - 中文字样：官方公告 周五 20:42 重置（待确认）
 - 英文字样：announced reset Fri 20:42 (unconfirmed)
@@ -323,7 +333,7 @@
 - 不能出现：none
 - 出处：design v5
 
-## 32. confirmed-reset
+## 33. confirmed-reset
 
 - 中文字样：{时间} 额外重置（已确认）
 - 英文字样：extra reset {time} (confirmed)
@@ -333,7 +343,7 @@
 - 不能出现："unconfirmed"
 - 出处：owner 2026-12-24
 
-## 33. peak-known
+## 34. peak-known
 
 - 中文字样：斜线 = 高峰 工作日 10–18
 - 英文字样：Hatching = peak, weekdays 10–18
@@ -344,7 +354,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the legend gives clock hours ("10:00–18:00"), never "weekdays 10–18".
 
-## 34. peak-unavailable
+## 35. peak-unavailable
 
 - 中文字样：读不到高峰规则
 - 英文字样：Peak rules unavailable
@@ -354,7 +364,7 @@
 - 不能出现：hatching
 - 出处：owner 2026-12-24
 
-## 35. peak-tentative
+## 36. peak-tentative
 
 - 中文字样：斜线 = 高峰 {时段}（暂定）
 - 英文字样：Hatching = peak, {hours} (tentative)
@@ -364,7 +374,7 @@
 - 不能出现：none
 - 出处：owner 2026-12-24
 
-## 36. rows-1
+## 37. rows-1
 
 - 中文字样：够用到下次重置
 - 英文字样：Lasts to the reset
@@ -375,7 +385,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
 
-## 37. rows-2-4
+## 38. rows-2-4
 
 - 中文字样：额度 · 全部；都够用到下次重置
 - 英文字样：Quota · All; All last to their reset
@@ -386,7 +396,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the bottom line names the next event ("{name} weekly resets Sun 10:40") or says "No known changes in the next 7 days" (see conclusion-calm).
 
-## 38. rows-5-plus
+## 39. rows-5-plus
 
 - 中文字样：1–4 / 6；（第 2 页）
 - 英文字样：1–4 / 6; (page 2)
@@ -397,7 +407,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.) The English page key reads "Page", not "Next".
 
-## 39. long-name
+## 40. long-name
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
