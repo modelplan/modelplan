@@ -169,7 +169,7 @@ final class TEDeckAluminiumTests: XCTestCase {
         for row in -70..<70 {
           for column in -70..<70 {
             let x = (Double(column) + 0.5) / 2, y = (Double(row) + 0.5) / 2
-            let p = image.pixel((500 + 64) * 2 + column, (472 + 64) * 2 + row)
+            let p = image.pixel((496 + 64) * 2 + column, (472 + 64) * 2 + row)
             if (24...34).contains(hypot(x, y)) { outside += [p.r, p.g, p.b] }
             let across = cos(angle) * x + sin(angle) * y, along = -sin(angle) * x + cos(angle) * y + 14
             guard hypot(across, max(abs(along) - 4.8, 0)) <= 0.95 else { continue }
@@ -186,7 +186,7 @@ final class TEDeckAluminiumTests: XCTestCase {
         // Top and bottom mark: the wall that looks left, to the lamp, is the lit one.
         for y in [472 - 31, 472 + 30] {
           let at = (y + 64) * 2
-          let left = mean(image, [(499 + 64) * 2, at, 1, 2])[1], right = mean(image, [(500 + 64) * 2 + 1, at, 1, 2])[1]
+          let left = mean(image, [(495 + 64) * 2, at, 1, 2])[1], right = mean(image, [(496 + 64) * 2 + 1, at, 1, 2])[1]
           XCTAssertGreaterThan(right, left + 3, "\(name): mark at y \(y)")
         }
       }

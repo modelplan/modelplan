@@ -174,7 +174,7 @@ import WebKit
 
     /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
     init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
-         device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+         device: MTLDevice? = MTLCreateSystemDefaultDevice(), clock: TEControlClock = TESystemClock()) throws {
         let resources = try NativeDeckResources(main: main)
         self.resources = resources
         let deck = resources.surface
@@ -182,7 +182,7 @@ import WebKit
         presentation = appearance
         guard let device else { throw NativeDeckResources.Failure.device }
         guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
-                                           layout: deck, brandMarks: resources.marks)
+                                           layout: deck, clock: clock, brandMarks: resources.marks)
         else { throw NativeDeckResources.Failure.shader }
         metal = shell
         lcd = LCDHostView(surface: deck)

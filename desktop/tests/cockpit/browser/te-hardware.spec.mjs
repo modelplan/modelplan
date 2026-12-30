@@ -1371,6 +1371,40 @@ test.describe('Today strip in UTC', () => {
   });
 });
 
+test('#4273: the 3D view asks for the button and the small display shows what the shell says, inside its glass', async ({ page }) => {
+  for (const locale of ['en', 'zh-CN']) {
+    const { input } = await open(page, { native: true, name: 'knob', load: { appearance: { ...appearance, theme: 'day', locale } } });
+    const dot = page.locator('[data-role=te-dot]'), ask = async () => (await lastFrame(page)).knobFace ?? 'knob';
+    const models = pointerGen => input({ kind: 'commit', partId: 'key-page-models', pointerGen });
+    const show = display => input({ kind: 'launchDisplay', display });
+    expect(await ask()).toBe('knob');
+    await models(1);
+    expect(await ask()).toBe('knob');
+    await models(2);
+    await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
+    expect(await ask()).toBe('button');
+    const ordinary = await dot.innerHTML();
+    const words = { en: ['Preparing', 'Launch', 'Cancel'], 'zh-CN': ['准备中', '按下 发射', '再按取消'] }[locale];
+    for (const [display, text] of [['preparing', words[0]], ['waiting', words[1]], ['three', words[2]], ['two', words[2]], ['one', words[2]]]) {
+      expect(await show(display)).toBe(true);
+      await expect(dot.locator('text')).toHaveText(text);
+      // The glass is 68 wide and the words start at 5.
+      expect(await dot.locator('text').evaluate(node => node.getBBox().x + node.getComputedTextLength())).toBeLessThanOrEqual(63);
+      expect((await lastFrame(page)).knobFace).toBe('button');
+      expect((await lastFrame(page)).a11ySummary).toContain(await dot.getAttribute('aria-label'));
+    }
+    await show('normal');
+    expect(await dot.innerHTML()).toBe(ordinary);
+    await show('waiting');
+    await models(3);
+    expect(await ask()).toBe('knob');
+    // The faces change on the seat: until the shell says normal the page keeps the last value.
+    await expect(dot.locator('text')).toHaveText(words[1]);
+    await show('normal');
+    await expect(dot.locator('text').first()).not.toHaveText(words[1]);
+  }
+});
+
 test('D839: TE knob rim follows clockwise arcs on both sides', async ({ page }) => {
   await open(page, { native: false, name: 'knob' });
   const { x, y, width, height } = await page.locator('[data-role=te-dial]').boundingBox();

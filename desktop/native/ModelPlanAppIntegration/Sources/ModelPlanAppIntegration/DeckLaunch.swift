@@ -5,7 +5,8 @@ import ModelPlanTEShell
 
 /// The host's side of the launch button.
 @MainActor protocol DeckLaunchDelegate: AnyObject {
-    /// The standing button was pressed. A press during the rise, or before the picture was ready, arrives here later.
+    /// The standing button was pressed. A press during the rise arrives here once it
+    /// stands with its picture; a press of the dark button does nothing.
     func deckLaunchPressed()
 }
 

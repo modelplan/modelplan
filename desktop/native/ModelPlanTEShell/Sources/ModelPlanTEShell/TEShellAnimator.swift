@@ -251,7 +251,7 @@ public final class TEShellAnimator {
     launch.setReady(since: ready ? clock.nowMs : nil)
   }
 
-  /// The cap was pressed. A press while it rises, or before the picture is ready, counts later.
+  /// The cap was pressed. A press while it rises counts once it stands with its picture.
   public func pressLaunch() { launch = launch.capPressed(at: clock.nowMs) }
 
   /// True once for every press that counted.

@@ -634,6 +634,22 @@ import XCTest
     XCTAssertEqual(rig.event(2)?["pointerGen"] as? Int, 4)
   }
 
+  /// #4273: the small display is state. A value that found no room is told later; an older one is never told after a newer.
+  func testAFullQueueStillTellsThePageTheLastDisplayAndTheFrameKeepsItsFace() throws {
+    let rig = try Rig()
+    for gen in 1...32 { rig.shell.press(gen) }
+    for display in [HardwareLaunchDisplayState.preparing, .waiting, .normal] { rig.shell.make(.launchDisplay(.init(display: display))) }
+    rig.answerAll(from: 0)
+    XCTAssertEqual(rig.calls.count, 33)
+    XCTAssertEqual(rig.event(32), ["kind": "launchDisplay", "display": "normal"])
+    var message = rig.frameMessage(.h, through: rig.sequence(32))
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["knobFace"] = "button"
+    message["frame"] = frame
+    rig.post(message)
+    XCTAssertEqual(rig.shell.frames.last?.knobFace, .button)
+  }
+
   // MARK: the end of a trackpad gesture on the tape (it has no pointer number)
 
   private func tape(_ phase: HardwareTapeScrollPhase, _ delta: Int = 0) -> HardwareInputEvent {

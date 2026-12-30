@@ -2,7 +2,7 @@
 import type { HardwareKnobFace, HardwareLaunchDisplayState } from '../../../generated/hardware.js';
 import { teLaunchWords } from '../../strings/te/launch.js';
 import type { TE } from './state.js';
-import { escapeHTML } from './tape.js';
+import { escapeHTML } from './label.js';
 
 // #4273: the native knob rises as the launch button over the 3D view. The shell owns the change and its clock and says what
 // the small display shows; this file asks for the face and draws the display on the 17 x 14 dots of the ordinary one.

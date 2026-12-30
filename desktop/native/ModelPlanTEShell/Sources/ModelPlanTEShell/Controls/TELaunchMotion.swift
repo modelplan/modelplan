@@ -156,7 +156,8 @@ public struct TELaunchMotion: Equatable, Sendable {
     return next
   }
 
-  /// A press of the cap. While the button rises, or its picture is late, the press waits; after that it counts at once.
+  /// A press of the cap. While the button rises the press waits; the standing button takes it at once, and the dark
+  /// one, without its picture, does nothing.
   func capPressed(at t: Double) -> TELaunchMotion {
     var now = settled(at: t)
     guard now.towardsButton, now.launchedAt == nil else { return now }
