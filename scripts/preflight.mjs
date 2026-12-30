@@ -25,7 +25,7 @@ const startup = cli ? prepareRun() : null;
 const { findRouteContracts, replayPassed, routeContracts } = await import("./merge-gates/route-contracts.mjs");
 const { portTouch, referenceGroups } = await import("./merge-gates/rules.mjs");
 const { parseVisualChange, visualPathsChanged } = await import("./merge-gates/visual.mjs");
-const { missingDeclaration, readCaptures } = await import("./design-captures-plan.mjs");
+const { missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR } = await import("./design-captures-plan.mjs");
 const { copyTest, selectsCopyTest } = await import("./desktop-surface-copy.mjs");
 
 export const STAMP_HEADER = "preflight v1";
@@ -51,7 +51,7 @@ const SWIFT_TEXTS = "scripts/swift-texts.mjs";
 const OWN_STEP_TESTS = [WORKFLOW_TEST, LABEL_TEST]; // the script-test selections leave these to their own steps
 // What the scan and cli/cmd/provider-inventory read, the baselines, and the workflow the test takes its base ref from.
 const PROVIDER_LITERAL_INPUTS = /^desktop\/cockpit\/src\/|^desktop\/native\/.*\.swift$|^cli\/(internal\/(?!.*testdata\/)|cmd\/provider-inventory\/|go\.(mod|sum)$)|^desktop\/tests\/cockpit\/unit\/provider-(id|literal)-|^\.github\/workflows\/repo-checks\.yml$/;
-const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/(native-test-partition\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
+const PARTITION_INPUTS = /^desktop\/native\/(.*\.swift$|tools\/ci\/((native-test-partition|gui-left-out|gui-unstable)\.json|native_test_partition\.py)$)|^desktop\/tests\/cockpit\/rocket-frozen\.json$/;
 const WORKFLOW_INPUTS = /^docs\/install-beta\.md$|^\.github\/(workflows|actions)\/|^scripts\/(workflow-policy\.mjs|step-timeout-baseline\.json|tests\/workflow-policy\.test\.mjs|mac-compile\/|train\/|pr-review\/sol\.mjs)/;
 const LABEL_INPUTS = /^desktop\/native\/.*\.swift$|^desktop\/cockpit\/src\/.*\.ts$|^scripts\/tests\/lbl-coverage\.test\.mjs$/;
 const SWIFT_TEXTS_INPUTS = /^desktop\/native\/.*\.swift$|^scripts\/swift-texts\.mjs$|^\.github\/workflows\/repo-checks\.yml$/;
@@ -246,7 +246,8 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
   if (touches(SWIFT_TEXTS_INPUTS)) checks.push({ name: "Swift-chosen texts", kind: "run", cmd: "node", args: [SWIFT_TEXTS], env: { ...(base ? { SWIFT_TEXTS_BASE: base } : {}), ...(bodyFile ? { SWIFT_TEXTS_BODY_FILE: bodyFile } : {}) } });
   if (touches(PARTITION_INPUTS)) {
     const name = "native test partition";
-    if (pythonAvailable) checks.push({ name, kind: "run", cmd: "python3", args: [PARTITION_SCRIPT, "check"] });
+    // Run before other checks generate files in the snapshot.
+    if (pythonAvailable) checks.unshift({ name, kind: "run", cmd: "python3", args: [PARTITION_SCRIPT, "check"], mergedPartition: true });
     else skip(name, "native test partition check needs python3, which is not on PATH; CI runs it");
   }
   if (touches(WORKFLOW_INPUTS) || picked(WORKFLOW_TEST)) {
@@ -410,7 +411,7 @@ export function prBodyFile(root, env = process.env, exists = existsSync, argv = 
 // must contain for this diff. Reference:/Ported from:/Deviations: (D239, D507) and Decisions: test titles (D493) are checked by
 // check-pr-body.mjs (bodyVerdict). paths: changed repo-relative paths. body: the draft text, or null when there is no draft.
 // Returns {fails: [string], needs: [string]}; needs is what the body must contain, printed when there is no draft.
-export function prFormatReport(body, paths) {
+export function prFormatReport(body, paths, captures = readCaptures()) {
   const fails = [];
   const needs = [];
   const groups = referenceGroups(paths);
@@ -422,10 +423,13 @@ export function prFormatReport(body, paths) {
     needs.push("Visual-change: <area> (areas in desktop/tests/cockpit/visual-areas.json), or Visual-change: none");
     if (body !== null && !parseVisualChange(body).present) fails.push("visual paths changed but the PR body has no Visual-change: line. Fix: add 'Visual-change: <area>' (areas in desktop/tests/cockpit/visual-areas.json) or 'Visual-change: none'.");
   }
-  const captures = readCaptures();
   if (missingDeclaration("", paths, captures)) needs.push("Design-captures: <id>[, <id>...] (docs/design-captures.md), or Visual-change: none");
-  const undeclared = body === null ? null : missingDeclaration(body, paths, captures);
-  if (undeclared) fails.push(undeclared);
+  if (body !== null) {
+    const { error } = parseDeclaration(body, captures);
+    const undeclared = missingDeclaration(body, paths, captures);
+    if (error) fails.push(error);
+    if (undeclared) fails.push(undeclared);
+  }
   needs.push("Decisions: D<n> ... (if you cite decisions): each D<n> needs an added test whose title names it as a delimited token, or write 'D<n> (no-build)'");
   return { fails, needs };
 }
@@ -561,9 +565,27 @@ async function runNodeBatch(files, options) {
   return { status: failures.length ? 1 : 0, timedOut, stdout: failures.join("\n"), stderr: "" };
 }
 
+// Only the partition sees the PR merge. Keep the head and its comparison base for
+// every other check, including a child branch that carries its parent's changes.
+async function runPartition(snap, check, env) {
+  git(["fetch", "--no-tags", "origin", "main:refs/remotes/origin/main"], snap);
+  const main = git(["rev-parse", "origin/main"], snap);
+  const head = git(["rev-parse", "HEAD"], snap);
+  const args = [...check.args, "--rocket-frozen-ref", main];
+  if (git(["merge-base", main, head], snap) === main) return runGrouped(check.cmd, args, { cwd: snap, env });
+  const tree = git(["merge-tree", "--write-tree", main, head], snap);
+  git(["read-tree", "-m", "-u", head, tree], snap);
+  try {
+    return await runGrouped(check.cmd, args, { cwd: snap, env });
+  } finally {
+    git(["read-tree", "-m", "-u", tree, head], snap);
+  }
+}
+
 export async function runStep(snap, check, inherited = process.env) {
   const env = { ...inherited, ...check.env };
   const options = { cwd: resolve(snap, check.cwd ?? "."), env, timeoutMs: check.timeoutMs };
+  if (check.mergedPartition) return runPartition(snap, check, env);
   if (check.args[0] === "--test") return runNodeBatch(check.args.slice(1), options);
   if (check.name === "webkit spec") {
     // The server otherwise gives the caller's bundle precedence over the checked commit.
@@ -585,7 +607,8 @@ export async function runChecks({ root, snap, head, base, bodyFile = null, tePro
   let failed = 0;
   // One source of truth for PR-body rules: the gate's own code (scripts/check-pr-body.mjs). It reads the body file and the diff
   // against origin/main, so it runs in the worktree (clean, HEAD committed) rather than the snapshot.
-  const format = prFormatReport(bodyFile ? readFileSync(bodyFile, "utf8") : null, changed);
+  const captures = readCaptures(resolve(snap, SCENE_DIR));
+  const format = prFormatReport(bodyFile ? readFileSync(bodyFile, "utf8") : null, changed, captures);
   if (!bodyFile) {
     console.log("NOTE  pr-format: no PR body draft (--pr-body <file>, PR_BODY_FILE, .pr-body.md or .git/PR_BODY.md); not checked. For this diff the PR body must contain:");
     for (const n of format.needs) console.log(`        - ${n}`);

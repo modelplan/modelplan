@@ -309,6 +309,7 @@ test("#3314: Swift sources run the Swift-chosen texts check against the merge ba
 test("#2872: native test sources and the partition manifest run the partition check", () => {
   const name = "native test partition";
   selectsOnly(name, ["desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/XTests.swift",
+    "desktop/native/tools/ci/gui-left-out.json", "desktop/native/tools/ci/gui-unstable.json",
     "desktop/native/tools/ci/native-test-partition.json", "desktop/native/tools/ci/native_test_partition.py", "desktop/tests/cockpit/rocket-frozen.json"],
   ["README.md", "desktop/native/README.md", "desktop/native/tools/ci/gui-test-map.json", "desktop/cockpit/src/members.ts"]);
   const c = step(name, "desktop/native/tools/ci/native-test-partition.json");
@@ -628,13 +629,26 @@ if (a[0] === "test") console.log(JSON.stringify({ Action: "pass", Test: a[a.inde
   return { dir, git, preflight, bin };
 }
 
-test("a PR body on main gets a separate snapshot of the same commit", (t) => {
+function draftRepo(t) {
   const { dir, git, preflight } = routeRepo(t);
   writeFileSync(join(dir, "scripts/check-pr-body.mjs"), "");
   git("add", "scripts/check-pr-body.mjs");
   git("commit", "-qm", "body gate");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const body = join(dir, ".git/PR_BODY.md");
+  return { body, git, preflight };
+}
+
+test("#4216: preflight rejects an unknown capture in the actual draft even without a surface change", (t) => {
+  const { body, preflight } = draftRepo(t);
+  writeFileSync(body, "Visual-change: none\nDesign-captures: 2487-te-deck, unknown-scene");
+  const result = preflight({ PR_BODY_FILE: body });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /FAIL  pr-format: Unknown design-capture scenario "unknown-scene"/);
+});
+
+test("a PR body on main gets a separate snapshot of the same commit", (t) => {
+  const { body, git, preflight } = draftRepo(t);
   writeFileSync(body, "Part of #3397, left: historical replays");
   const result = preflight({ PR_BODY_FILE: body });
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -899,6 +913,73 @@ function cockpitRepo(t) {
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   return { ...repo, write };
 }
+
+test("#4216: a stack child checks merged sources under fresh main policy, with the #4123 skip", (t) => {
+  const { dir, git, write, preflight } = cockpitRepo(t);
+  const tools = "desktop/native/tools/ci";
+  const frozen = "desktop/tests/cockpit/rocket-frozen.json";
+  const testSources = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests";
+  const swift = testSources + "/G1WidgetSettingsJourneysB.swift";
+  const name = "app-integration:G1WidgetSettingsJourneysB";
+  const commit = (message) => {
+    git("add", "-f", "desktop", "scripts");
+    git("commit", "-qm", message);
+  };
+  for (const file of ["scripts/check-i18n-pairs.mjs", "scripts/swift-texts.mjs", "desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs"]) write(file, "");
+  write("scripts/tests/lbl-coverage.test.mjs", "import test from 'node:test'; test('labels', () => {});");
+  const partition = tools + "/native_test_partition.py";
+  write(partition, readFileSync(new URL("../../" + partition, import.meta.url)));
+  write(tools + "/native-test-partition.json", JSON.stringify({
+    schemaVersion: 1, packages: { "app-integration": { testSources, testModule: "ModelPlanAppIntegrationTests", headless: [] } },
+  }));
+  // The skipping test on 84d34732c, exempt on 4fab7748. On eed11d91 main
+  // removed both the exemption and the source. Exercise each change separately.
+  write(swift, `@MainActor final class G1WidgetSettingsJourneysB: XCTestCase {
+    func testG1_DOCK_3_1_04() async throws {
+        guard !NSScreen.screens.isEmpty else { throw XCTSkip("No native display available") }
+    }
+}`);
+  write(frozen, JSON.stringify({ browserSpecs: [], nativeGuiClasses: [name], nativeGuiReasons: { [name]: "legacy widget journeys" } }));
+  commit("base");
+  const base = git("rev-parse", "HEAD").trim();
+  git("branch", "-M", "main");
+  git("remote", "add", "origin", ".");
+  git("update-ref", "refs/remotes/origin/main", base);
+  git("switch", "-qc", "parent");
+  write("desktop/native/Parent.swift", "// parent");
+  commit("parent");
+  git("switch", "-qc", "child");
+  write(tools + "/gui-left-out.json", JSON.stringify({ schemaVersion: 1, skips: {}, buildFlags: {} }));
+  commit("list only");
+  const before = preflight();
+  assert.equal(before.status, 0, before.stdout + before.stderr);
+  git("switch", "-q", "main");
+  write(frozen, JSON.stringify({ browserSpecs: [] }));
+  commit("remove exemption");
+  git("switch", "-q", "child");
+  const stale = preflight({ ROCKET_FROZEN_BASE_REF: base });
+  assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+  assert.match(stale.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+  assert.match(stale.stdout, new RegExp("2 changed file.* vs " + base.slice(0, 9)));
+  assert.ok(!existsSync(join(dir, ".git/preflight", git("rev-parse", "HEAD").trim() + ".ok")));
+  git("switch", "-q", "main");
+  git("rm", "-q", swift);
+  commit("remove the obsolete test");
+  git("switch", "-q", "child");
+  const merged = preflight();
+  assert.equal(merged.status, 0, merged.stdout + merged.stderr);
+  assert.match(merged.stdout, /PASS  native test partition/);
+  assert.ok(existsSync(join(dir, swift)));
+  assert.equal(git("status", "--porcelain"), "");
+
+  git("switch", "-qc", "proposal", "main");
+  write(swift, git("show", "child:" + swift));
+  write(frozen, JSON.stringify({ browserSpecs: [], nativeGuiClasses: [name], nativeGuiReasons: { [name]: "proposed exclusion" } }));
+  commit("propose a new exclusion");
+  const proposal = preflight();
+  assert.equal(proposal.status, 1, proposal.stdout + proposal.stderr);
+  assert.match(proposal.stdout, /G1WidgetSettingsJourneysB\/testG1_DOCK_3_1_04 can skip on the gui leg/);
+});
 
 test("te-params permits only the three prototype skips without TE_PROTO_DIR", async (t) => {
   const { dir, write } = cockpitRepo(t);
