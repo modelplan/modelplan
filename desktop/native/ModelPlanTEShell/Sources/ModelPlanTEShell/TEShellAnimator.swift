@@ -98,7 +98,8 @@ public final class TEShellAnimator {
   private let wallSeconds: () -> Double
   private var breathing: Set<String> = []
   private static let modelsLamp = "key-page-models-lamp"
-  private var opened3D = false
+  /// Restored from the Deck's saved hints. Resetting hints makes the next flat entry breathe again.
+  public var models3DSeen = false
   private var in3D = false
   private var modelsStart: Double?
   private var modelsExit: Glow?
@@ -147,12 +148,12 @@ public final class TEShellAnimator {
       }
       modelsStart = nil
     } else if isOn && models3D {
-      opened3D = true
+      models3DSeen = true
       modelsStart = nil
       modelsExit = nil
     } else if isOn && !wasOn {
       modelsExit = nil
-      if !opened3D && !reduceMotion { modelsStart = nowMs }
+      if !models3DSeen && !reduceMotion { modelsStart = nowMs }
     }
     in3D = isOn && models3D
     for id in Set(litLamps.keys).union(lamps.keys) where litLamps[id] != lamps[id] {

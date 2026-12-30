@@ -578,6 +578,8 @@ private final class RangePreviewMark: NSView {
         if legend.icon == "next", disabled.contains(legend.partId) { ink = dark ? B.nextDisabled : S.nextDisabled }
         let line = DeckLine(legend.text ?? "", P.keySize, P.medium, ink, page && english ? P.pageTrackingEN : P.keyTracking)
         var x = box.midX - line.width / 2
+        // Keep all four English groups on the same centre, clear of the wider black lens.
+        if page && english { x -= 5 }
         if let icon = legend.icon {
             let gap = page ? (english ? I.pageGapEN : I.pageGap) : (icon == "close" ? I.closeGap : I.smallGap)
             let size = icon == "next" ? I.nextSize : (icon == "alert" ? I.alertSize : I.pageSize)

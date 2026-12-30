@@ -11,6 +11,11 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   private let renderer: TEShellRenderer
   private let surface: TELayout.Surface?
   private let animator: TEShellAnimator
+  public var models3DSeen: Bool {
+    get { animator.models3DSeen }
+    set { animator.models3DSeen = newValue }
+  }
+  public var onFirstModels3D: (() -> Void)?
   private var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
   private var tickerInterval = 0.0
@@ -109,7 +114,9 @@ public final class TEShellView: MTKView, MTKViewDelegate {
                     leverPosition: Double?, focus: String?, reduceMotion: Bool, blankKeys: Set<String> = []) {
     animator.reduceMotion = reduceMotion
     animator.setControls(pressed: pressed, knobAngle: knobAngle, leverPosition: leverPosition, focus: focus)
+    let seen = animator.models3DSeen
     animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)), blank: blankKeys)
+    if !seen && animator.models3DSeen { onFirstModels3D?() }
     sampleFrame()
   }
 
