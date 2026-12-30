@@ -19,23 +19,7 @@ const COMPILE_LABEL = "modelplan-compile";
 const NONGUI_LABEL = "modelplan-mac-nongui";
 const GUI_LABEL = "modelplan-mac-gui";
 export const INVENTORY_MAX_AGE_MS = 90_000;
-// GitHub runs at most five hosted macOS jobs at once for this account; more wait for a slot.
-export const HOSTED_MAC_LIMIT = 5;
-export const HOSTED_MISS_MS = 60 * 60_000;
-const NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts";
-const hostedMac = (j) => (j.labels ?? []).some((l) => /^macos-/i.test(l)) && !(j.labels ?? []).some((l) => /^self-hosted$/i.test(l));
-
-// Count the entire hosted queue, including siblings of the selecting job. Only queued jobs are waiting for a runner.
-export async function hostedShortage({ jobs, now = Date.now(), annotated }) {
-  const waiting = jobs.filter((j) => j.status === "queued" && hostedMac(j) && now - Date.parse(j.created_at ?? j.started_at) >= 3 * 60_000).length;
-  if (waiting) return `${waiting} hosted Mac job${waiting === 1 ? "" : "s"} waiting at least 3 minutes`;
-  const running = jobs.filter((j) => j.status === "in_progress" && hostedMac(j)).length;
-  if (running >= HOSTED_MAC_LIMIT) return `all ${HOSTED_MAC_LIMIT} hosted Mac slots are in use`;
-  const missed = jobs.filter((j) => hostedMac(j) && j.status === "completed" && ["cancelled", "failure"].includes(j.conclusion) && !j.runner_name && !(j.steps ?? []).length
-    && now - Date.parse(j.completed_at) >= 0 && now - Date.parse(j.completed_at) <= HOSTED_MISS_MS).slice(0, 5);
-  for (const j of missed) if ((await annotated(j.id)).includes(NOT_ACQUIRED)) return `GitHub did not assign a hosted Mac to job ${j.id}`;
-  return null;
-}
+export const NONGUI_NOTICE = "Non-GUI selection: ";
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 
 // Why the owner pool cannot take work, or null when GitHub just listed an online runner for it. A pool without jobs may
@@ -68,7 +52,7 @@ const QUEUE_STATUSES = ["queued", "pending", "waiting", "requested"];
 // -> { pool, reason }. jobs: Actions jobs of active runs ({status, labels, created_at, started_at, run_id});
 // inventory: { at, pools: { label: { online, idle } } } or { at, error }. Work needs an idle runner in the inventory and a
 // slot under the configured capacity; queued jobs reserve both.
-function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], inventory = null, shortage = null, ownRunId = "" }) {
+function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac-gui" || label === NONGUI_LABEL ? 1 : 2, force = "", fallbackMinutes = 15, now = Date.now(), jobs = [], inventory = null, ownRunId = "" }) {
   if (force === "hosted" || force === ownerValue) return { pool: force, reason: "forced by the maintenance dispatch input or MAC_CI_GUI_POOL=hosted" };
   const unavailable = poolUnavailable({ label, inventory, now });
   if (unavailable) return { pool: "hosted", down: true, reason: unavailable };
@@ -90,8 +74,7 @@ function pick({ label, ownerValue = "owner", capacity = label === "modelplan-mac
       ? `the pool takes no work although ${idle} of ${online} online runner(s) are idle` : `the pool is occupied, not offline (${idle} of ${online} online runner(s) idle, ${running.length} running jobs)`) };
   }
   const free = Math.min(idle - queued.length, capacity - running.length - queued.length);
-  if (free > 0 && label === NONGUI_LABEL && !shortage) return { pool: "hosted", reason: "GitHub-hosted first: no confirmed shortage of hosted Macs" };
-  return free > 0 ? { pool: ownerValue, reason: `${free} ${label} slot(s) free (${idle} of ${online} online runner(s) idle)${shortage ? "; " + shortage : ""}` }
+  return free > 0 ? { pool: ownerValue, reason: `${free} ${label} slot(s) free (${idle} of ${online} online runner(s) idle)` }
     : { pool: "hosted", reason: `${label} is occupied: ${idle} of ${online} online runner(s) idle, ${running.length} running + ${queued.length} queued jobs, capacity ${capacity}` };
 }
 
@@ -248,9 +231,7 @@ export async function main(env, pause = sleep) {
     } else {
       const workflows = label === NONGUI_LABEL ? {} : label === COMPILE_LABEL ? { workflow: "mac-compile.yml" } : { workflow: "desktop.yml", queueWorkflow: "ci.yml" };
       const jobs = await readJobs(env.GITHUB_REPOSITORY, env.GITHUB_TOKEN, { ...workflows, ...retry });
-      const shortage = label !== NONGUI_LABEL ? null : await hostedShortage({ jobs, annotated: async (id) =>
-        (await api(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/check-runs/${id}/annotations`, env.GITHUB_TOKEN, signal)).map((a) => a?.message ?? "") });
-      result = decide({ ...opts, jobs, shortage, now: Date.now() }); // the inventory can expire during the reads
+      result = decide({ ...opts, jobs, now: Date.now() }); // the inventory can expire during the reads
     }
   } catch (e) {
     result = { pool: "hosted", reason: `pool discovery failed, selecting hosted: ${String(e.message).slice(0, 160)}` };
@@ -269,6 +250,11 @@ export async function main(env, pause = sleep) {
     }
   }
   console.log(`pool=${result.pool} (${result.reason})`);
+  // train-ok can read the selector's check annotations after the job has finished.
+  if (label === NONGUI_LABEL && env.GITHUB_ACTIONS === "true") {
+    const reason = result.reason.replace(/[\r\n]/g, " ").replaceAll("%", "%25");
+    console.log(`::notice::${NONGUI_NOTICE}${result.pool} ${reason}`);
+  }
   const out = [`pool=${result.pool}`, `reason=${result.reason}`];
   const summary = [`${label === NONGUI_LABEL ? "Non-GUI" : label === COMPILE_LABEL ? "Compile" : "GUI"} pool: ${result.pool} (${result.reason})`];
   if (env.GUI_CLASSES !== undefined) {

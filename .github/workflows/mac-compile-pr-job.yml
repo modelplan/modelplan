@@ -65,15 +65,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
-          read -r head state draft pictures base kind < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
-            --jq '"\(.head.sha) \(.state) \(.draft) \([.labels[].name] | index("pictures") != null) \(.base.sha) \(if .base.ref == "main" then "main" else "parent" end)"')
+          read -r head state draft pictures ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+            --jq '"\(.head.sha) \(.state) \(.draft) \([.labels[].name] | index("pictures") != null) \(.base.ref)"')
           [ "$head" = "$SHA" ] || { echo "::error::superseded, nothing built: PR #$PR is at $head, this run is for $SHA"; exit 1; }
           [ "$state" = open ] || { echo "::error::nothing built: PR #$PR is $state"; exit 1; }
           [ "$draft" = false ] || [ "$pictures" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
             { echo "::error::nothing built: PR #$PR is back in draft"; exit 1; }
-          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the current base"; exit 1; }
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          git check-ref-format "refs/heads/$ref" || { echo "::error::cannot read the current base"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       # A rerun keeps its run ID. Record the comparison and the actual merge inputs on this attempt.
       - name: Mac comparison base ${{ inputs.base }}
         # Older planners emit no base. Their builds carry no comparison proof.
@@ -86,12 +85,24 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.sha }}
           persist-credentials: false
-      - name: Merge head ${{ inputs.sha }} into base ${{ steps.live.outputs.base }}
+      # Like the planner, use the fetched branch tip. GitHub's pull request base SHA can lag behind it.
+      - name: Resolve the live base
+        id: base
+        env:
+          REF: ${{ steps.live.outputs.ref }}
+        run: |
+          base=$(git show-ref --verify --hash "refs/remotes/origin/$REF") || { echo "::error::cannot read the current base $REF"; exit 1; }
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the current base"; exit 1; }
+          kind=parent
+          if [ "$REF" = main ]; then kind=main; fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+      - name: Merge head ${{ inputs.sha }} into base ${{ steps.base.outputs.base }}
         id: merge
         timeout-minutes: 1
         env:
-          BASE: ${{ steps.live.outputs.base }}
-          KIND: ${{ steps.live.outputs.kind }}
+          BASE: ${{ steps.base.outputs.base }}
+          KIND: ${{ steps.base.outputs.kind }}
           COMPARISON: ${{ inputs.base }}
         run: |
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
@@ -101,7 +112,10 @@ jobs:
               echo "::error::Merge the base into your branch to update the stack."
               exit 1
             fi
-            [ "$COMPARISON" = "$KIND:$compared" ] || { echo "::error::The comparison changed, re-run mac pr."; exit 1; }
+            if [ "$COMPARISON" != "$KIND:$compared" ]; then
+              echo "::error::The comparison changed from $COMPARISON to $KIND:$compared (merge base with $KIND $BASE). Re-run mac pr."
+              exit 1
+            fi
           fi
           git checkout -q --detach "$BASE"
           if ! git -c user.name="mac pr" -c user.email="mac-pr@users.noreply.github.com" merge --no-edit "$SHA" > "$RUNNER_TEMP/merge.log" 2>&1; then
@@ -265,7 +279,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 7
         env:
-          BASE: ${{ steps.live.outputs.base }}
+          BASE: ${{ steps.base.outputs.base }}
           HEAD: ${{ steps.merge.outputs.merged }}
           ROCKET_FROZEN_BASE_REF: ${{ steps.merge.outputs.main }}
         run: |
