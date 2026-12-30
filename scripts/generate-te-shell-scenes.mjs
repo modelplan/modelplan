@@ -42,7 +42,6 @@ function appKit(hull) {
     const t = Math.max(0, Math.min(1, (facing + fade) / (2 * fade)));
     return min + (1 - min) * t * t * (3 - 2 * t);
   });
-  const fields = { top: 'Top', middle: 'Middle', bottom: 'Bottom', glass: 'Glass', rim: 'Rim', blackLit: 'BlackLit', lip: 'Lip' };
   const lines = [
     '// SPDX-License-Identifier: ' + license,
     '// Generated from deck-scene.source.json. Do not edit by hand.',
@@ -60,13 +59,17 @@ function appKit(hull) {
     '  public static func finish(dark: Bool) -> Self { dark ? black : silver }',
   ];
   for (const [theme, { uniforms: u, params: p, shadow, widgetGrip }] of Object.entries(hull.finishes)) {
+    // Swift's memberwise initializer follows the stored property order.
+    const fields = {
+      top: u.uTop, middle: u.uMiddle, bottom: u.uBottom, glass: u.uGlass,
+      grip: widgetGrip, rim: u.uRim, blackLit: u.uBlackLit, lip: u.uLip,
+    };
     const color = ([r, g, b], alpha = 1) => `NSColor(srgbRed: ${r} / 255, green: ${g} / 255, blue: ${b} / 255, alpha: ${alpha})`;
     const cast = ([x, y, sigma, alpha]) => `Shadow(x: ${x}, y: ${y}, sigma: ${sigma}, alpha: ${alpha})`;
     const key = ['x', 'y', 'sigma'].map(k => hull.params['shadow.key.' + k]);
     const opacity = { rim: p['edge.rimAlpha'], lip: p['lip.alpha'] };
     lines.push(`  private static let ${theme} = TEAluminium(`,
-      ...Object.entries(fields).map(([k, name]) => `    ${k}: ${color(u['u' + name], opacity[k])},`),
-      `    grip: ${color(widgetGrip)},`,
+      ...Object.entries(fields).map(([k, rgb]) => `    ${k}: ${color(rgb, opacity[k])},`),
       `    grey: ${color(u.uGreyTop.map((v, i) => (v + u.uGreyBottom[i]) / 2))},`,
       `    key: ${cast([...key, p['shadow.key.alpha']])},`,
       `    contact: ${cast(shadow[0])}, ambient: ${cast(shadow[1])})`);

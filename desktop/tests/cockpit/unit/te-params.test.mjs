@@ -154,6 +154,18 @@ test('#4036: the floating rim follows the same light and transition as the cut',
   }
 });
 
+test('#4207: both AppKit finishes pass memberwise arguments in Swift declaration order', () => {
+  const { aluminium } = build(table());
+  const properties = [...aluminium.matchAll(/^  public let (.+): (?:NSColor|Shadow)$/gm)]
+    .flatMap(match => match[1].split(', '));
+  assert.ok(properties.includes('grip'));
+  for (const theme of ['silver', 'black']) {
+    const initializer = aluminium.split('static let ' + theme + ' = TEAluminium(')[1].split(')\n')[0];
+    const labels = [...initializer.matchAll(/\b(\w+): (?:NSColor|Shadow)\(/g)].map(match => match[1]);
+    assert.deepEqual(labels, properties, theme);
+  }
+});
+
 test('#4036: the compact plates, card, strip and CPU fallback share the approved Deck finish', () => {
   const out = build(table());
   const native = name => readFileSync(resolve(here, '../../../native', name), 'utf8');

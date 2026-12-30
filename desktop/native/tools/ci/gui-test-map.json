@@ -515,6 +515,7 @@
           "ProductionDockFactoryTests",
           "ReaderKeyNormalEntryTests",
           "SettingsFrameWindowServerTests",
+          "TEApprovedBehaviourTests",
           "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
         ]
