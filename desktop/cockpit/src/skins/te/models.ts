@@ -109,7 +109,7 @@ function ladderPlan(models: ModelKey[], chosen: ModelKey | undefined, comparison
   return { ladders, available, focused };
 }
 
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts, height = 192) {
   const words = teModelWords[locale];
   const peerNames = models.map(key => key.model.name);
   const comparison = comparisonPoints(models, chosen, showAll, facts);
@@ -153,8 +153,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const highCost = Math.max(3.3, ...points.map(relative)) + (points.some(point => relative(point) > 3.3) ? .15 : 0);
   const cost = (value: number) => (value - lowCost) / (highCost - lowCost);
   const abilities = points.map(point => point.ability);
-  // The lowest point of the flat chart stands at least 10 above the axis (at 160, 142 tall), so it has room for a name.
-  const floor = wireframe ? 0 : 10 / 142, highAbility = Math.max(...abilities) + 1;
+  // Keep the lower tick strip and the 10 px gap under the lowest point at every height.
+  const axisY = height - 32, plotHeight = axisY - 18;
+  const floor = wireframe ? 0 : 10 / plotHeight, highAbility = Math.max(...abilities) + 1;
   const lowAbility = Math.min(...abilities) - Math.max(2, floor * (highAbility - Math.min(...abilities)) / (1 - floor));
   // Round steps and no more lines than the prototype's three.
   const step = [1, 2, 5, 10, 20, 25, 50, 100].find(size =>
@@ -163,9 +164,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     (_, i) => (Math.ceil(lowAbility / step) + i) * step);
   const ability = (value: number) => (value - lowAbility) / (highAbility - lowAbility);
   const speed = axis(points.flatMap(point => point.speed ?? []));
-  // D26 map19 and map3d19 coordinates, less the 30 px of glass padding and the 40 px title: this drawing owns the whole 413 × 192 area.
+  // D26 map19 and map3d19 keep the same horizontal span. Only the vertical projection changes.
+  const floorY = height - 26, rise = (floorY - 11) / 155;
+  const abilityY = floorY - 106 * rise, speedY = floorY - 56 * rise;
+  const labelBottom = wireframe ? height - 3 : axisY - 2;
   const project = (x: number, y: number, z: number): Position => wireframe ?
-    [26 + 260 * x + 92 * y, 166 - 50 * y - 105 * z] : [38 + 362 * x, 160 - 142 * z];
+    [26 + 260 * x + 92 * y, floorY - (50 * y + 105 * z) * rise] : [38 + 362 * x, axisY - plotHeight * z];
   const at = (point: Point, height = ability(point.ability)) =>
     project(cost(relative(point)), wireframe && point.speed !== null ? speed(point.speed) : 0, height);
   // In 3D a line goes to no point without a speed, and across none: it breaks there.
@@ -176,19 +180,19 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }, [[]]).filter(run => run.length > 1) : [shown];
   const guide = 'class="guide"';
   const axisLabel = 'data-role="te-axis-label"';
-  const frame: Position[] = wireframe ? [project(0, 0, 1.05), project(0, 0, 0)] : [[30, 6], [30, 160], [400, 160]];
+  const frame: Position[] = wireframe ? [project(0, 0, 1.05), project(0, 0, 0)] : [[30, 6], [30, axisY], [400, axisY]];
   const axes = path(frame, 'class="axis"') +
     (wireframe ? path([project(0, 0, 0), project(1, 0, 0), project(1, 1, 0), project(0, 1, 0), project(0, 0, 0)], 'class="guide"') +
-      label(32, 60, words.ability, axisLabel) +
-      label(156, 181, words.costAxis, axisLabel + ' text-anchor="middle"') +
-      label(374, 110, words.speed, axisLabel + ' text-anchor="end"') :
+      label(32, abilityY, words.ability, axisLabel) +
+      label(156, floorY + 15, words.costAxis, axisLabel + ' text-anchor="middle"') +
+      label(374, speedY, words.speed, axisLabel + ' text-anchor="end"') :
       label(36, 14, words.ability, axisLabel));
   const grid = wireframe ? Array.from({ length: 6 }, (_, i) => {
     const v = i / 5;
     return path([project(v, 0, 0), project(v, 1, 0)], guide) + path([project(0, v, 0), project(1, v, 0)], guide);
   }).join('') : tickCost.map((value, i) => {
     const x = cost(value), [px] = project(x, 0, 0);
-    return path([[px, 18], [px, 160]], guide) + label(px, 174, '×' + costTicks[i], 'text-anchor="middle" data-role="te-cost-tick"');
+    return path([[px, 18], [px, axisY]], guide) + label(px, axisY + 14, '×' + costTicks[i], 'text-anchor="middle" data-role="te-cost-tick"');
   }).join('') + tickAbility.map(value => {
     const y = project(0, 0, ability(value))[1];
     return path([[30, y], [400, y]], guide) + label(24, y + 3.5, String(value), 'text-anchor="end" data-role="te-ability-tick"');
@@ -230,9 +234,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   }));
   for (const track of tracks.values()) segments.push(...track);
   const occupied: Bounds[] = wireframe ? [
-    { left: 31, right: 92, top: 49, bottom: 64 },
-    { left: 120, right: 192, top: 170, bottom: 185 },
-    { left: 330, right: 378, top: 99, bottom: 114 },
+    { left: 31, right: 92, top: abilityY - 11, bottom: abilityY + 4 },
+    { left: 120, right: 192, top: floorY + 4, bottom: floorY + 19 },
+    { left: 330, right: 378, top: speedY - 11, bottom: speedY + 4 },
   ] : [
     { left: 35, right: 98, top: 3, bottom: 18 },
   ];
@@ -241,7 +245,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   const litReference = focused?.points.find(point => point.effort === pointEffort(chosen!));
   const crossPoint = wireframe ? undefined : entry ? lit?.point : litReference;
   const crossLines: Segment[] = crossPoint ? [[[30, at(crossPoint)[1]], [400, at(crossPoint)[1]]],
-    [[at(crossPoint)[0], 18], [at(crossPoint)[0], 160]]] : [];
+    [[at(crossPoint)[0], 18], [at(crossPoint)[0], axisY]]] : [];
   if (entry) segments.push(...crossLines);
   // Ruling 1216c 3: a forced name may cross a line but never text. The boxes of text (axis words, ticks, placed labels) are kept apart from point circles and rockets.
   const textBoxes = new Set<Bounds>(axisWords);
@@ -308,7 +312,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const attachment = nearest(box, origin);
       const gap = distance(origin, attachment);
       if (accept && !accept(box) || gap > 12 + reach * 1.5 || box.left < (wireframe ? 4 : 32) || box.right > 409 ||
-          box.top < 3 || box.bottom > (wireframe ? 189 : 158) ||
+          box.top < 3 || box.bottom > labelBottom ||
           occupied.some(other => reservation.left < other.right && reservation.right > other.left &&
             reservation.top < other.bottom && reservation.bottom > other.top) ||
           segments.some(segment => crossesLabel(box, segment)) ||
@@ -339,11 +343,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const left = anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
       return { x, y, anchor, box: { left: left - .5, right: left + width + .5, top: y - font, bottom: y + drop(font) } };
     }).filter(({ box }) => !accept || accept(box));
-    const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 189 : 158) &&
+    const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= labelBottom &&
       !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&
       !segments.some(segment => crossesLabel(box, segment)) && !joins.some(segment => crossesLabel(box, segment));
     const freePlace = rects.find(free);
-    const clear = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= (wireframe ? 189 : 158) &&
+    const clear = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= labelBottom &&
       ![...textBoxes].some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top);
     // 'spare' crosses a line but covers neither text nor a point.
     const spare = (rect: typeof rects[number]) => clear(rect) && !occupied.some(other => rect.box.left < other.right &&
@@ -428,7 +432,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
         const graphemes = Array.from(new Intl.Segmenter(locale).segment(selectedLabel), part => part.segment);
         // At this stage only two priority tier labels can occupy this row. Give the shortened name
         // three well-spaced positions if the candidates beside the trace are crowded.
-        const shortenedPlaces: Candidate[] = [...forcedPlaces, [48, 148, 'middle'], [220, 148, 'middle'], [393, 148, 'middle']];
+        const shortenedPlaces: Candidate[] = [...forcedPlaces, [48, axisY - 12, 'middle'], [220, axisY - 12, 'middle'], [393, axisY - 12, 'middle']];
         do {
           graphemes.pop();
           selectedLabel = graphemes.join('').trimEnd() + '…';
@@ -544,7 +548,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       }
       for (const reach of [10, 22]) layout ??= place(caption, point, key, true, false, reach, undefined, font);
       // They are always named, at the foot of the chart when their own neighbourhood is full.
-      candidates.push([48, 148, 'middle'], [220, 148, 'middle'], [393, 148, 'middle']);
+      candidates.push([48, axisY - 12, 'middle'], [220, axisY - 12, 'middle'], [393, axisY - 12, 'middle']);
       // Only these names may sit on a point when nothing else is left; no name ever covers another.
       layout ??= placeBox(caption, candidates, true, 'clear', undefined, font);
       const graphemes = Array.from(new Intl.Segmenter(locale).segment(caption), part => part.segment);
@@ -590,7 +594,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       label(layout.x, layout.y, words.frontier, anchorHTML(layout) + ' data-role="te-frontier-label"') : ''}</g>`;
   }
 
-  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" viewBox="0 0 413 192"${wireframe && chosen ? ' data-act="chart-all"' : ''}
+  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" height="${height}" viewBox="0 0 413 ${height}"${wireframe && chosen ? ' data-act="chart-all"' : ''}
     role="${!wireframe && !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(words.chartName(
       wireframe ? words.wireframe : !entry ? words.ladder : levels ? words.levelComparison : words.modelComparison,
       chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? referenceEffort(chosen) ?? '', chosen?.model.recommended ?? '') +

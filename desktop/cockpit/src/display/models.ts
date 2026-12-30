@@ -166,7 +166,13 @@ export function unusedEffort(key: ModelKey | undefined): string | null {
 export function publishedModelLookup(details: WireCockpitData['details']) {
   const publication = [...details?.publishedModels ?? [], ...details?.publication?.models ?? []];
   // A model with only ranking metadata has no published effort levels.
-  return new Map(publication.map(model => [model.id, model.efforts == null ? { ...model, efforts: [] } : model]));
+  return new Map(publication.map(model => {
+    const efforts = model.efforts ?? [];
+    // A stale recommendation must never reach the keys, dial, native frame or small display.
+    if (efforts.every(level => level.ability === null) && model.recommended)
+      return [model.id, { ...model, efforts, recommended: '' }];
+    return [model.id, model.efforts == null ? { ...model, efforts } : model];
+  }));
 }
 
 export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: CockpitRange, now: number, all: boolean, currentDay = true, includeUnused = false, showAllModels = false, compareAll = false): ModelKey[] {

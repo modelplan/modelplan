@@ -59,10 +59,10 @@ export function decide({ pr, paths, registry, event }) {
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
 export const takesNoLane = (pr) => (pr.labels ?? []).some((l) => l.name === "priority:P0");
 
-// #3163: the lane of each last digit of a pull request number (docs/mac-ci.md), and the four lanes themselves. The digit
-// decides only when GitHub cannot say which lane is free.
+// #3163: the lane of each last digit of a pull request number (docs/mac-ci.md), and all lanes. The digit decides only when
+// GitHub cannot say which lane is free. #4227: sixteen more lanes for the Enterprise limits; only the plan gives them out.
 const DIGIT_LANES = ["0-3", "0-3", "2-3", "2-3", "4-6", "4-6", "4-6", "7-9", "7-9", "7-9"].map((range) => `mac-pr-lane-${range}`);
-export const MAC_PR_LANES = Object.freeze([...new Set(DIGIT_LANES)]);
+export const MAC_PR_LANES = Object.freeze([...new Set(DIGIT_LANES), ...Array.from({ length: 16 }, (_, i) => `mac-pr-lane-extra-${i + 1}`)]);
 export const LANE_READ_MS = 5000;
 
 // How many runs and jobs hold or wait for a lane. GitHub answers 404 for a group that nothing holds or waits for.
