@@ -25,6 +25,8 @@ extension CommunityCockpitEntryTests {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"])
         let output = URL(fileURLWithPath: path, isDirectory: true)
         try await StatusHelpMenuTests.checkMenuBarCaptions(output: output)
+        let placement = "The scene sets the status item position for Help and Glance, 200 points from the right edge of the screen and flush with the top. The frame is 22 × 24 points."
+        try placement.write(to: output.appendingPathComponent("status-item-placement.txt"), atomically: true, encoding: .utf8)
         for (locale, suffix, language) in [("en", "en", SettingsLanguage.english), ("zh-CN", "zh", .chinese)] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
@@ -71,8 +73,8 @@ extension CommunityCockpitEntryTests {
                            atomically: true, encoding: .utf8)
         }
         let dock = app.composition.dock
-        try await g1Wait("the docked Quota Bar and menu bar icon") {
-            dock.edgePresentation?.state == .expanded && app.statusButtonForTesting?.window?.isVisible == true
+        try await g1Wait("the docked Quota Bar") {
+            dock.edgePresentation?.state == .expanded
         }
         try record("widget-docked-size-open", dock.menu(), .widget)
         try record("status-normal", XCTUnwrap(app.liveStatusMenu), .status(hasUpdate: false), tick: .showQuotaBar)
@@ -83,14 +85,16 @@ extension CommunityCockpitEntryTests {
         try record("deck-docked", XCTUnwrap(page.contextMenuProvider?()), .deck(moved: false))
         page.setAttached(false)
         XCTAssertTrue(page.isAwayFromMark)
-        let visible = try XCTUnwrap(window.screen).visibleFrame
+        let screen = try XCTUnwrap(window.screen)
+        let visible = screen.visibleFrame
         window.setFrameOrigin(CGPoint(x: visible.minX + 40, y: visible.minY + 40))
         let moved = try XCTUnwrap(page.contextMenuProvider?())
         try record("deck-moved", moved, .deck(moved: true))
         try record("dock", XCTUnwrap(app.applicationDockMenu(NSApp)), .dockIcon(deckOpen: true))
         let glance = try XCTUnwrap(app.teGlance as? TEGlanceWindow)
-        let mark = try XCTUnwrap(app.statusButtonForTesting?.window)
-        let expected = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: mark.frame, visible: visible))
+        let mark = StatusHelpMenuTests.menuBarFrame(on: screen)
+        app.statusButtonFrameForTesting = mark
+        let expected = try XCTUnwrap(TEGlanceGeometry.place(origin: .mark, anchor: mark, visible: visible))
         moved.performActionForItem(at: 0)
         try await g1Wait("the Deck to close and Glance to settle") {
             !window.isVisible && glance.phase == .open && glance.panel?.occlusionState.contains(.visible) == true

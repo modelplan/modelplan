@@ -1327,7 +1327,11 @@ struct StatusNoticePresentation {
         if dockHelp == nil, !dockHelpSetupInProgress {
             dockHelpSetupInProgress = true
             let help = await DockHelpCoordinator.restored(dock: composition.dock, application: settings, statusAnchor: { [weak self] in
-                guard let self, let status = self.status, status.isVisible,
+                guard let self else { return nil }
+                if let frame = self.statusButtonFrameForTesting {
+                    return DockStatusHelpAnchor(frame: frame, sharing: .none, collection: [])
+                }
+                guard let status = self.status, status.isVisible,
                       let button = status.button, !button.isHiddenOrHasHiddenAncestor,
                       let window = button.window, window.isVisible, !window.isMiniaturized,
                       window.alphaValue > 0, window.occlusionState.contains(.visible) else { return nil }
@@ -1918,6 +1922,8 @@ struct StatusNoticePresentation {
         settings.update(context: context)
     }
     var statusButtonForTesting: NSStatusBarButton? { status?.button }
+    /// Synthetic screen coordinates for Help and Glance checks when the host parks the status item offscreen.
+    var statusButtonFrameForTesting: CGRect?
     var statusMenuForTesting: NSMenu? { status?.menu }
     var statusLengthForTesting: CGFloat? { status?.length }
     /// A caller supplying no autosave name owns a temporary, non-persisted item.
@@ -2025,7 +2031,8 @@ struct StatusNoticePresentation {
     }
     /// The display of the status item copy AppKit reports (the menu opened from it).
     private var teStatusDisplay: CGRect? {
-        teStatusDisplayOverride ?? teDisplay(at: status?.button?.window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) })
+        let frame = statusButtonFrameForTesting ?? status?.button?.window?.frame
+        return teStatusDisplayOverride ?? teDisplay(at: frame.map { CGPoint(x: $0.midX, y: $0.midY) })
     }
     /// Test seam for the display a status menu was used on (production: the status item copy's).
     var teStatusDisplayOverride: CGRect?
@@ -2067,7 +2074,8 @@ struct StatusNoticePresentation {
     /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
     /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
     private func teGlanceAnchor(origin: TEEntryOrigin, display: CGRect?) -> CGRect? {
-        return Self.glanceMarkAnchor(click: teMarkRect, reported: status?.button?.window.map(\.frame), display: display)
+        let reported = statusButtonFrameForTesting ?? status?.button?.window?.frame
+        return Self.glanceMarkAnchor(click: teMarkRect, reported: reported, display: display)
     }
     /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
     /// else the copy AppKit reports now; nil when neither is on that display.

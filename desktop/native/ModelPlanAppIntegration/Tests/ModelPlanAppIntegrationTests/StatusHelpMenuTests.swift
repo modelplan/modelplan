@@ -126,7 +126,15 @@ import ModelPlanInstruments
         try await Self.checkMenuBarCaptions(output: nil)
     }
 
-    static func checkMenuBarCaptions(output: URL?) async throws {
+    func testHelpMapOmitsTheParkedStatusButton() async throws {
+        try await Self.checkMenuBarCaptions(output: nil, parkedFrame: CGRect(x: 8, y: -23, width: 22, height: 22))
+    }
+
+    static func menuBarFrame(on screen: NSScreen) -> CGRect {
+        CGRect(x: screen.frame.maxX - 200, y: screen.frame.maxY - 24, width: 22, height: 24)
+    }
+
+    static func checkMenuBarCaptions(output: URL?, parkedFrame: CGRect? = nil) async throws {
         _ = NSApplication.shared
         for (locale, suffix, caption) in [
             ("en", "en", "Right-click the menu bar icon to show or hide the Quota Bar."),
@@ -147,10 +155,14 @@ import ModelPlanInstruments
             app.renderMenu()
             do {
                 let dock = app.composition.dock
-                try await g1Wait("the expanded Quota Bar and the status icon") {
-                    dock.currentDockHelpSurface?.visible == true &&
-                    app.statusButtonForTesting?.window?.occlusionState.contains(.visible) == true
+                try await g1Wait("the expanded Quota Bar") {
+                    dock.currentDockHelpSurface?.visible == true
                 }
+                let target = try XCTUnwrap(dock.currentDockHelpSurface?.mapAnchors.first)
+                let screen = try XCTUnwrap(NSScreen.screens.first { $0.visibleFrame.intersects(target.rect) })
+                let frame = parkedFrame ?? menuBarFrame(on: screen)
+                app.statusButtonFrameForTesting = frame
+                let diagnostic = "locale=\(locale) frame=\(frame) screens=\(NSScreen.screens.map(\.frame))"
                 let status = try XCTUnwrap(app.liveStatusMenu)
                 XCTAssertEqual(status.item(withTitle: locale == "en" ? "Show Quota Bar" : "显示额度条")?.state, .on)
                 let menu = dock.menu()
@@ -161,22 +173,30 @@ import ModelPlanInstruments
                 let panel = try XCTUnwrap(app.helpPanelForChecks, "Missing Help panel for \(locale)")
                 XCTAssertTrue(panel.isVisible)
                 let layer = try XCTUnwrap(panel.contentView as? HelpUILayerView)
-                let presentation = layer.presentation
-                let button = app.statusButtonForTesting
-                let window = button?.window
-                let buttonFrame = button.flatMap { button in
-                    window?.convertToScreen(button.convert(button.bounds, to: nil))
+                let input = try XCTUnwrap(layer.input, diagnostic)
+                let presentation = try XCTUnwrap(layer.presentation, diagnostic)
+                let bounds = CGRect(origin: .zero, size: screen.frame.size)
+                XCTAssertEqual(panel.frame, screen.frame, diagnostic)
+                XCTAssertEqual(input.viewport, bounds.size, diagnostic)
+                XCTAssertTrue(bounds.contains(try XCTUnwrap(presentation.mapHeader)), diagnostic)
+                XCTAssertTrue(presentation.unresolvedMapIDs.isEmpty, diagnostic)
+                XCTAssertFalse(presentation.mapLabels.isEmpty, diagnostic)
+                XCTAssertEqual(Set(presentation.mapLabels.map(\.anchorID)), Set(input.anchors.map(\.id)), diagnostic)
+                for label in presentation.mapLabels {
+                    XCTAssertTrue(bounds.contains(label.frame), diagnostic)
+                    XCTAssertTrue(label.leader.allSatisfy { bounds.contains($0) }, diagnostic)
                 }
-                let panelCount = NSApp.windows.filter { $0 is HelpOverlayPanel }.count
-                let labels = presentation?.mapLabels.map { "\($0.id) -> \($0.anchorID)" } ?? []
-                let diagnostic = """
-                    locale=\(locale) statusButtonFrame=\(String(describing: buttonFrame)) hidden=\(String(describing: button?.isHiddenOrHasHiddenAncestor)) \
-                    windowVisible=\(String(describing: window?.isVisible)) alpha=\(String(describing: window?.alphaValue)) miniaturized=\(String(describing: window?.isMiniaturized)) occlusionRaw=\(String(describing: window?.occlusionState.rawValue)) occlusionVisible=\(String(describing: window?.occlusionState.contains(.visible))) \
-                    screens=\(NSScreen.screens.map(\.frame)) panelFrame=\(panel.frame) HelpOverlayPanels=\(panelCount) \
-                    inputAnchors=\(layer.input?.anchors.map(\.id) ?? []) presentationNil=\(presentation == nil) mapLabels=\(labels) unresolved=\(presentation?.unresolvedMapIDs ?? [])
-                    """
-                let label = try XCTUnwrap(presentation?.mapLabels.first { $0.anchorID == "status.menu" }, diagnostic)
-                XCTAssertEqual(label.text, caption)
+                let anchor = input.anchors.first { $0.id == "status.menu" }
+                let label = presentation.mapLabels.first { $0.anchorID == "status.menu" }
+                if parkedFrame == nil {
+                    let local = CGRect(x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY,
+                                       width: frame.width, height: frame.height)
+                    XCTAssertEqual(try XCTUnwrap(anchor, diagnostic).rect, local)
+                    XCTAssertEqual(try XCTUnwrap(label, diagnostic).text, caption)
+                } else {
+                    XCTAssertNil(anchor, diagnostic)
+                    XCTAssertNil(label, diagnostic)
+                }
                 if let output {
                     try await g1Wait("the Help overlay to be visible") { panel.occlusionState.contains(.visible) }
                     let image = try await captureSingleWindow(panel, scale: 1)

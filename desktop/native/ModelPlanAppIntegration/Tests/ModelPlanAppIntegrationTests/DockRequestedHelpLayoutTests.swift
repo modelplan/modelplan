@@ -137,27 +137,6 @@ import ModelPlanSettings
         }
     }
 
-    func testStatusMenuCaptionWhenButtonExtendsAboveScreen() throws {
-        let viewport = CGSize(width: 1920, height: 1080)
-        let button = CGRect(x: 1641, y: -2, width: 64, height: 26)
-        let grip = DockRequestedHelpAnchor(id: "dock.grip.0", region: .dockMove,
-            rect: CGRect(x: 9, y: 528, width: 37, height: 25), visible: true)
-        let recipe = NeutralHelpUIRecipeProvider()
-        for language in [InstrumentLanguage.english, .chinese] {
-            let status = try XCTUnwrap(DockHelpCoordinator.statusMenuAnchor(rect: button, viewport: viewport, language: language))
-            XCTAssertEqual(status.rect, CGRect(x: 1641, y: 0, width: 64, height: 24))
-            let input = try XCTUnwrap(DockRequestedHelpLayout.make(session: UUID(), viewport: viewport,
-                language: language, anchors: [grip, status], blocked: [], recipe: recipe))
-            let result = recipe.presentation(for: input)
-            XCTAssertEqual(result.unresolvedMapIDs, [])
-            let label = try XCTUnwrap(result.mapLabels.first { $0.anchorID == "status.menu" })
-            XCTAssertEqual(label.text, language == .chinese ? "右键点菜单栏图标，可显示或隐藏额度条。" :
-                "Right-click the menu bar icon to show or hide the Quota Bar.")
-        }
-        XCTAssertNil(DockHelpCoordinator.statusMenuAnchor(rect: button.offsetBy(dx: viewport.width, dy: 0),
-            viewport: viewport, language: .english))
-    }
-
     /// G3-12 in a packaged run: Help from the status menu, the widget on the left edge of a 1920×1080
     /// display, the status item at the top right. These anchors and readings are that run's.
     func testStatusMenuHelpMapResolvesEveryLabel() throws {

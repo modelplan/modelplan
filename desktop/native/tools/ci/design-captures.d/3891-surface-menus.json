@@ -17,6 +17,7 @@
   "swiftFlags": [],
   "npmBuild": false,
   "outputs": [
+    "status-item-placement.txt",
     "help-map-menu-bar-en.png",
     "help-map-menu-bar-zh.png",
     "glance-from-moved-deck-en.png",
