@@ -359,7 +359,7 @@ extension G1SettingsJourneys {
         }
         const windows = account.windows.slice(0, 2);
         if (single || scene === 'quota-all-named-countdown' || countedUsed && index === 0) {
-          const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项型号' } };
+          const third = { ...windows[0], id: 'extra', poolKey: 'models', label: { en: 'Extra model', zh: '专项模型' } };
           if (index === 1) {
             Object.assign(row, { id: vendor, vendorKey: vendor, name: title });
             Object.assign(third, { id: 'mcp-month', limitKey: 'mcp', poolKey: 'main', role: 'monthly',
@@ -1157,12 +1157,12 @@ extension G1SettingsJourneys {
             images.append(try await image("deck-models-recommended"))
             fixture = try edgeData("models-empty-range", clock: clock)
             coordinator.refresh()
-            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有型号记录"
+            let empty = locale == "en-US" ? "No models used in this range" : "这段时间没有模型记录"
             try await waitDOM("\(chart)?.textContent === '\(empty)'")
             images.append(try await image("deck-models-empty-range"))
             fixture = try edgeData("models-unscored-range", clock: clock)
             coordinator.refresh()
-            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的型号没有公开的档位数据"
+            let unscored = locale == "en-US" ? "No published tiers for models used in this range" : "这段时间用过的模型没有公开的档位数据"
             try await waitDOM("\(chart)?.textContent === '\(unscored)'")
             images.append(try await image("deck-models-unscored-range"))
             fixture = try edgeData("models-no-chart", clock: clock)
