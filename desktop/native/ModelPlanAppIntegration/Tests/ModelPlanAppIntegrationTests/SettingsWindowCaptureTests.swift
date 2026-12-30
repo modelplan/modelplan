@@ -290,19 +290,38 @@ private actor SettingsSceneEngine: EngineClient {
         }
         XCTAssertEqual(field.stringValue, "synthetic")
         XCTAssertEqual(field.placeholderString, english ? "Paste a new key to replace it" : "粘贴新密钥可替换")
-        try await wait("the result has its wrapping width") {
-            frame.layoutSubtreeIfNeeded()
-            guard let label = control("readerkey.deepseek.result", in: frame) as? NSTextField else { return false }
-            return label.bounds.width > 0 && abs(label.preferredMaxLayoutWidth - label.bounds.width) <= 0.5
-        }
-        frame.layoutSubtreeIfNeeded()
-        let result = try XCTUnwrap(control("readerkey.deepseek.result", in: frame) as? NSTextField)
-        let row = try XCTUnwrap(control("subscriptions.row.deepseek", in: frame))
-        let box = result.convert(result.bounds, to: row)
-        XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box))
-        let needed = try XCTUnwrap(result.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: result.bounds.width, height: 10_000))
-        XCTAssertGreaterThanOrEqual(result.bounds.height + 0.5, needed.height)
         XCTAssertTrue((control("readerkey.deepseek.usefound", in: frame) as? NSButton)?.isHidden == true)
+    }
+
+    /// Measure the same layout that was drawn. The verifier decides after all four PNGs
+    /// exist, so a geometry failure still produces a partial artifact for inspection.
+    private func refusedReplacementGeometry(_ frame: NSView) -> [String] {
+        guard let row = control("subscriptions.row.deepseek", in: frame),
+              let entry = control("readerkey.deepseek", in: row),
+              let result = control("readerkey.deepseek.result", in: entry) as? NSTextField,
+              let cell = result.cell else {
+            return ["Missing row, entry or result in frame \(frame.bounds)"]
+        }
+        let entryBox = entry.convert(entry.bounds, to: row)
+        let box = result.convert(result.bounds, to: row)
+        let visible = result.convert(result.visibleRect, to: row)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.width, height: 10_000))
+        let measured = "row \(row.bounds), entry \(entryBox), result \(box), visible \(visible), needed \(needed), "
+            + "preferred width \(result.preferredMaxLayoutWidth), insets \(result.alignmentRectInsets)"
+        var errors: [String] = []
+        if box.width <= 0 || abs(result.preferredMaxLayoutWidth - box.width) > 0.5 {
+            errors.append("Wrapping width: \(measured)")
+        }
+        if !row.bounds.insetBy(dx: -1, dy: -1).contains(box) {
+            errors.append("Outside row: \(measured)")
+        }
+        if !visible.insetBy(dx: -1, dy: -1).contains(box) {
+            errors.append("Clipped by ancestor: \(measured)")
+        }
+        if box.height + 0.5 < needed.height {
+            errors.append("Text height: \(measured)")
+        }
+        return errors
     }
 
     /// Presses Add, which opens the supported tools, and then removes the saved DeepSeek key.
@@ -406,12 +425,15 @@ private actor SettingsSceneEngine: EngineClient {
                 // Open the editor with the saved key before driving the refused paste.
                 app.scopeConsentEntry.readerKeys = SceneKeys()
                 let file = "settings-reader-key-refused-\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
-                images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                var image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
                     prepare: { frame in
                         try await self.openDeepSeekKey(frame)
                         app.scopeConsentEntry.readerKeys = await makeBackend()
                         try await self.refuseReplacement(frame, english: english)
-                    }, file: file, into: folder))
+                    }, file: file, into: folder)
+                let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
+                image["geometryErrors"] = refusedReplacementGeometry(frame)
+                images.append(image)
             }
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])

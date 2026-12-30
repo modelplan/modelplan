@@ -82,7 +82,9 @@ import AppKit
         addArrangedSubview(actions)
         addArrangedSubview(help)
         addArrangedSubview(result)
-        result.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        // The stack aligns the label's alignment rect. Leave room for the frame
+        // beyond its trailing edge, as the hosted row does for its own text fields.
+        result.widthAnchor.constraint(equalTo: widthAnchor, constant: -result.alignmentRectInsets.right).isActive = true
         result.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         result.setContentCompressionResistancePriority(.required, for: .vertical)
         entry.onChange = { [weak self] in
@@ -192,6 +194,8 @@ import AppKit
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")
         result.isHidden = result.stringValue.isEmpty
+        // Save can replace the one-line progress label with a wrapped result at the same width.
+        result.invalidateIntrinsicContentSize()
         otherKey.stringValue = entry.status.present && entry.status.otherKeyFound && !isRefused ? ReaderKeyStatus.otherKeyLine.value(language) : ""
         otherKey.isHidden = otherKey.stringValue.isEmpty
         if look != nil {
