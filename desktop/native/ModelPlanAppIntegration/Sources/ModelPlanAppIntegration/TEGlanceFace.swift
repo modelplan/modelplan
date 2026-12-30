@@ -205,11 +205,11 @@ import ModelPlanWire
             .draw(in: CGRect(x: 12, y: 16, width: 32, height: 32), from: .zero, operation: .sourceOver, fraction: 1,
                   respectFlipped: true, hints: nil)
         let showsUsed = countsUsed && hasPercentage
-        ink.text("ModelPlan", x: 52, baseline: 36.5, width: showsUsed ? 76 : 136, size: 13,
-                 color: TEQuotaInk.color(dark ? Print.Black.brand : Print.Silver.brand))
+        let brand = TEQuotaInk.color(dark ? Print.Black.brand : Print.Silver.brand)
+        ink.text("ModelPlan", x: 52, baseline: 36.5, width: showsUsed ? 76 : 136, size: 13, color: brand)
         let legend = TEQuotaInk.color(dark ? Print.Black.grey : Print.Silver.grey)
         if showsUsed {
-            ink.text(chinese ? "已用比例" : "% used", x: 132, baseline: 36.5, width: 52, size: 11, color: legend, align: .right)
+            ink.text(chinese ? "已用比例" : "% used", x: 132, baseline: 36.5, width: 52, size: 11, color: brand, align: .right)
         }
         let alerts = Self.keys[0], panel = Self.keys[1], on = self.alerts != nil
         for (key, target) in [(alerts, TEGlanceTarget.alertsKey), (panel, .panelKey)] {

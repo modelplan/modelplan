@@ -468,12 +468,16 @@ import XCTest
         return result
     }
 
-    /// The stored sRGB bytes of the pixel at a point of the approved screen. Not `colorAt`: it names another
+    /// The stored sRGB bytes of the pixel at a point of the window. Not `colorAt`: it names another
     /// colour space for them, and converting that back to sRGB makes a dark grey lighter than it was drawn.
-    private func channels(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> [Int] {
+    private func windowPixel(_ picture: Picture, x: Int, y: Int) -> [Int] {
         var samples = [Int](repeating: 0, count: max(4, picture.bitmap.samplesPerPixel))
-        picture.bitmap.getPixel(&samples, atX: Int((x + TEGlanceFace.screen.minX) * 2), y: Int((y + TEGlanceFace.screen.minY) * 2))
+        picture.bitmap.getPixel(&samples, atX: x, y: y)
         return Array(samples.prefix(3))
+    }
+
+    private func channels(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> [Int] {
+        windowPixel(picture, x: Int((x + TEGlanceFace.screen.minX) * 2), y: Int((y + TEGlanceFace.screen.minY) * 2))
     }
 
     private func red(_ picture: Picture, _ x: CGFloat, _ y: CGFloat) -> Int { channels(picture, x, y)[0] }
@@ -532,6 +536,30 @@ import XCTest
         }
     }
 
+    /// The header lies outside the screen. Use the solid stroke pixels at 2x, since antialiased edges blend into the body.
+    private func headerContrast(_ picture: Picture, label: CGRect, dark: Bool) -> Double {
+        func luminance(_ x: Int, _ y: Int) -> Double {
+            let rgb = windowPixel(picture, x: x, y: y).map { byte in
+                let value = Double(byte) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+        }
+        let pixels = label.applying(CGAffineTransform(scaleX: 2, y: 2)).integral
+        var ink = dark ? 0.0 : 1.0
+        var body = 0.0
+        for y in Int(pixels.minY)..<Int(pixels.maxY) {
+            for x in Int(pixels.minX)..<Int(pixels.maxX) {
+                let value = luminance(x, y)
+                ink = dark ? max(ink, value) : min(ink, value)
+            }
+            // The bare strip two points to the right of the label, before the Alerts key.
+            body += luminance(Int(pixels.maxX) + 4, y)
+        }
+        body /= Double(pixels.height)
+        return dark ? (ink + 0.05) / (body + 0.05) : (body + 0.05) / (ink + 0.05)
+    }
+
     func testCountedUsedHeaderLabel() throws {
         struct Row: Decodable {
             let id: String
@@ -555,6 +583,8 @@ import XCTest
                 XCTAssertGreaterThanOrEqual(heading.frame.minX, 131.95)
                 XCTAssertEqual(heading.frame.maxX, 184, accuracy: 0.05)
                 XCTAssertLessThan(heading.frame.maxY, TEGlanceFace.screen.minY)
+                XCTAssertGreaterThanOrEqual(headerContrast(drawn, label: heading.frame, dark: dark), 4.5,
+                                            "\(label) on \(dark ? "black" : "silver")")
                 let left = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "left-" + row.id)
                 XCTAssertFalse(texts(left).contains(label))
                 XCTAssertEqual(Array(drawn.lines.dropFirst(4)), Array(left.lines.dropFirst(3)))
