@@ -64,7 +64,7 @@ registered ids. An empty line fails too.
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
 | `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
 | `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
-| `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. | none |
+| `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. `names-*.png` shows the Deck before the page's first frame in both finishes, en and zh-CN, 2x: only the fixed key names and the three range words, no lit lamp and an empty screen. | none |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
 | `4207-te-deck-range` | Quota overview in silver and black, English and zh-CN, at 1x and 2x. The whole Deck shows each range, a halfway drag, keyboard focus and focus with increased contrast. The preview mark sits on the field for Today and on the floor for 30d. | same |
 | `2083-te-deck-light` | the TE Deck (Quota overview) with the experimental light that follows it switched on and the Deck a full display away from its opening place: `deck-light-far-left-*`, `deck-light-far-right-*`, `deck-light-low-*`; silver and black, en, 1x. The harness puts the menu-bar icon at the other side for each side. Only for a PR that contains #2083; without it the light never moves and the scenario fails | same |
@@ -103,9 +103,11 @@ check, so this does not block a merge. Cockpit web sources, the Dock, and the me
 
 ## When a run fails
 
-The `mac / build` job carries one error annotation, `Design capture <id>: <reason>`: the first compile or test error, the
-verifier's last line, or the missing output. Scenarios after the failed one do not run; the images of those that passed
-before it are uploaded as `design-captures-partial-pr-<pr>-<sha>`, which is not a complete capture. A job that never got a hosted
+The `mac / build` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
+with the next requested scene. The summary gives each scene's picture coverage (complete, partial with a count, or none)
+and marks failures separately. Any failure leaves the capture report red. The partial upload
+`design-captures-partial-pr-<pr>-<sha>` keeps passing scenes and finished pictures from failed scenes.
+Each run starts with empty capture directories for the requested head. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
 The job checks the declaration before the build. If a named scene exists on `main` and is missing at the head, the

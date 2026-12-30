@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanCockpitWeb
+import ModelPlanDock
 import ModelPlanTEShell
 import ModelPlanWire
 import XCTest
@@ -216,6 +217,19 @@ import XCTest
         return TEGlanceAlerts(rows: Array(selected.prefix(limit)), ids: selected.map(\.id), update: nil, chinese: chinese)
     }
 
+    /// Both four-row scenes have the same weekly warning with 56% left.
+    private static func weeklyAlert(_ surface: WireSurface, now: Date, chinese: Bool, countsUsed: Bool) throws -> TEGlanceAlerts {
+        let row = try XCTUnwrap(surface.rows.first { $0.long?.mark == .warning })
+        let record = try WireUnreadRecord(id: String(repeating: "1", count: 32), source: "quota", subscriptionRef: row.memberId,
+                                          windowId: "weekly", severity: .warning, expiresAt: WireTimestamp("2026-12-30T20:00:00Z"))
+        let window = DockQuotaWindowInput(id: record.windowId, period: .week, label: chinese ? "周" : "Week", remainingPercent: 56,
+                                          resetsAt: now.addingTimeInterval(5 * 86400), durationSeconds: 7 * 86400)
+        var input = DockInstrumentInput(id: row.memberId, name: chinese ? row.name.zh : row.name.en, windows: [window])
+        input.dataState = .fresh
+        return TEGlanceAlerts(records: [record], hidden: [], update: nil, inputs: [input], runOuts: [:], names: [:],
+                              now: now, chinese: chinese, countsUsed: countsUsed)
+    }
+
     private static func alertScene() throws -> WireSurface {
         try teWidgetScene(WidgetTableRow.scene("key-unread"))
     }
@@ -282,7 +296,14 @@ import XCTest
         let panel = try shows("top-key-alerts").0
         let key = try alertScene(), dense = try teWidgetScene(WidgetTableRow.scene("widget-many"))
         let count = try XCTUnwrap(key.unread)
+        let used = try shows("glance-counted-used").0
+        let usedAlerts = try [false, true].map { try weeklyAlert(used, now: now, chinese: $0, countsUsed: true) }
         let touched: [(String, WireSurface, (inout TEGlanceFace) -> Void)] = [
+            ("counted-used-alerts", used, {
+                $0.countsUsed = true
+                $0.unread = true
+                $0.alerts = usedAlerts[$0.chinese ? 1 : 0]
+            }),
             ("alerts", panel, { $0.unread = count > 0; $0.alerts = alerts(key, count: count, chinese: $0.chinese) }),
             ("alerts-seven", panel, { $0.unread = true; $0.alerts = alerts(dense, count: 7, chinese: $0.chinese) }),
             ("alerts-unreadable", unread, { $0.unread = true; $0.alerts = unreadableAlert(unread.rows[0], chinese: $0.chinese) }),
@@ -373,9 +394,13 @@ import XCTest
 
     /// The Deck review uses the same native face, plate and scale as the Glance captures.
     static func countedUsedPNG(_ size: String, chinese: Bool, dark: Bool) throws -> Data {
-        let (surface, now) = try glance("glance_used_" + size)
+        try capturePNG("glance_used_" + size, chinese: chinese, dark: dark)
+    }
+
+    static func capturePNG(_ scene: String, chinese: Bool, dark: Bool) throws -> Data {
+        let (surface, now) = try glance(scene)
         let place = try deckPlace()
-        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: "glance-used-" + size) {
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: scene) {
             $0.deckPlace = place
             $0.countsUsed = true
         }
@@ -587,7 +612,22 @@ import XCTest
                                             "\(label) on \(dark ? "black" : "silver")")
                 let left = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "left-" + row.id)
                 XCTAssertFalse(texts(left).contains(label))
-                XCTAssertEqual(Array(drawn.lines.dropFirst(4)), Array(left.lines.dropFirst(3)))
+                let usedBody = drawn.lines.dropFirst(4)
+                let leftBody = left.lines.dropFirst(3)
+                XCTAssertEqual(usedBody.count, leftBody.count)
+                // Core Text can vary the last digits of a measured width between drawings.
+                for (index, pair) in zip(usedBody, leftBody).enumerated() {
+                    let (used, remaining) = pair
+                    let place = "\(label), \(dark ? "black" : "silver"), line \(index): \(used.text)"
+                    XCTAssertEqual(used.text, remaining.text, place)
+                    XCTAssertEqual(used.size, remaining.size, place)
+                    XCTAssertEqual(used.white, remaining.white, place)
+                    XCTAssertEqual(used.cut, remaining.cut, place)
+                    XCTAssertEqual(used.frame.origin.x, remaining.frame.origin.x, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.origin.y, remaining.frame.origin.y, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.width, remaining.frame.width, accuracy: 0.001, place)
+                    XCTAssertEqual(used.frame.height, remaining.frame.height, accuracy: 0.001, place)
+                }
             }
         }
     }
@@ -1201,6 +1241,30 @@ import XCTest
     }
 
     // MARK: Alerts, hover, press and focus
+
+    func testTheOpenAlertMatchesItsWeeklyRowInBothPercentageModes() throws {
+        for countsUsed in [false, true] {
+            let (surface, now) = try Self.glance(countsUsed ? "counted_used" : "normal")
+            let index = try XCTUnwrap(surface.rows.firstIndex { $0.long?.mark == .warning })
+            let cell = try XCTUnwrap(surface.rows[index].long)
+            for chinese in [false, true] {
+                let alerts = try Self.weeklyAlert(surface, now: now, chinese: chinese, countsUsed: countsUsed)
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "weekly-alert") {
+                    $0.countsUsed = countsUsed
+                    $0.unread = true
+                    $0.alerts = alerts
+                }
+                let top = 40 + CGFloat(index) * 48
+                let number = try XCTUnwrap(drawn.lines.first {
+                    $0.frame.minX == 246 && $0.frame.midY >= top && $0.frame.midY < top + 24
+                })
+                XCTAssertEqual(number.text, chinese ? cell.value.zh : cell.value.en)
+                let message = try XCTUnwrap(drawn.lines.first { $0.frame.minX == 108 && $0.frame.minY > 264 })
+                XCTAssertEqual(message.text, (chinese ? "周 " : "Week ") + number.text + "%")
+                XCTAssertFalse(message.cut)
+            }
+        }
+    }
 
     func testTheAlertsStandInPlaceOfTheConclusionAndTheStrip() throws {
         let (surface, now) = try Self.shows("top-key-alerts")

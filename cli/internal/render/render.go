@@ -58,7 +58,7 @@ var ZH = Text{
 	WhichEngine: "选哪台", AtRec: "各模型都在 ★推荐档", BaseIs: "成本以 %s 为 ×1",
 	Ability: "能力", Cost: "成本", Time: "耗时", Skip: "跳过", SkipWhy: "又贵又不更强",
 	Strongest: "最强", BestValue: "最划算", Cheapest: "最省", NotBetter: "不如 %s", Equivalent: "≈ %s 但更贵",
-	Recommended: "推荐", AboveRec: "超推荐", Estimated: "估算", Provisional: "暂定", Stale: "数据过期", NotListed: "未核对型号",
+	Recommended: "推荐", AboveRec: "超推荐", Estimated: "估算", Provisional: "暂定", Stale: "数据过期", NotListed: "未核对模型",
 	Syncing: "正在同步数据…", VsRec: "相对 ★推荐", Pts: "分", SkipFmt: "%s：%s（%s）", StepUp: "↑ 比低一档",
 }
 

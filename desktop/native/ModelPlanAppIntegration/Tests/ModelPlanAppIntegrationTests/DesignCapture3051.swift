@@ -736,10 +736,10 @@ struct WidgetTableRow: Decodable {
 
     static func providerID(for code: String) throws -> String {
         switch code {
-        case "schema_changed": return "kiro"
+        case "schema_changed", "option_rejected": return "kiro"
         case "unsupported_client": return "gemini"
         case "keychain_denied", "saved_key_refused": return "zai"
-        case "network", "file_unreadable": return "codex"
+        case "network", "file_unreadable", "parse_error": return "codex"
         case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
         }
@@ -841,13 +841,9 @@ struct WidgetTableRow: Decodable {
                 if sub.value == "none" { row["surfaces"] = ["menu", "settings"] }
                 let kind = try XCTUnwrap(words["class"]), said = try XCTUnwrap(words["text"]), step = try XCTUnwrap(words["nextStep"])
                 row["reason"] = ["code": code, "class": kind, "text": said]
-                let action = code == "keychain_denied" ? "open_settings_keychain"
-                    : code == "schema_changed" ? "update_cli"
-                    : code == "saved_key_refused" ? "open_settings_consent"
-                    : code == "unsupported_client" ? "none"
-                    : code == "login_expired" ? "open_tool" : "refresh"
+                let action = try XCTUnwrap(words["action"] as? String)
                 row["nextStep"] = ["action": action, "text": step, "availableAt": NSNull(), "disabledReason": NSNull()]
-                account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "nextStep": step]
+                account["lastFailure"] = ["code": code, "at": stamp(-60), "class": kind, "text": said, "action": action, "nextStep": step]
             }
             row["accounts"] = sub.value == "none" ? [[String: Any]]() : [account]
             rows.append(row)
