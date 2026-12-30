@@ -227,6 +227,7 @@ struct TEUniforms {
   float4 uGlass;
   float4 uSeal;
   float4 uModelGlass;
+  float4 uTrackLine;
   float4 B[24];    // uB: raised parts x, y, w, h (CSS px)
   float4 BP[24];   // uBP: corner, height, material, stroke
   float4 W[24];    // uW: openings
@@ -251,6 +252,7 @@ struct Ctx { constant TEUniforms* u; constant float* k; float2 glFrag; };
 #define uDock (C.u->dock.xy)
 #define uKnob (C.u->knob)
 #define uThumb (C.u->thumb)
+#define uTrackLineOn (C.u->light.z)
 #define uWin (C.u->win)
 #define uWinR (C.u->dock.w)
 #define RGB(name) (C.u->name.rgb / 255.)
@@ -514,7 +516,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     float2 cW = rW(C, w.xy + w.zw * .5); float2 h = w.zw * .5 * uRecK; float corner = min(wp.x * uRecK, min(h.x, h.y));
     float2 q = world - cW; float sd = wellSd;
     int fm = int(wp.z); float gi = wp.w;
-    if (gi >= 1.5 && sd > 0.) {
+    if ((gi >= 1.5 || fm == 9) && sd > 0.) {
       float facing = facing89(C, edgeDir(q, h, corner));
       float lip = saturate(1.4 - abs(2. * sd / uRecK - .7));
       hull = mix3(hull, RGB(uLip), lip * max(-facing, 0.) * P[126]);
@@ -569,17 +571,18 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
       seam = mix3(seam, RGB(uLip), f * (blank || pale ? P[127] : P[128]));
       col = knob ? mouth : mix3(mouth, seam, cover89(C, inside) * (blank ? P[129] : 1.));
     } else {
-      // Range track. The thumb moves in the same light as the other keys.
+      // The slot wall and the moving field stand the same height above the floor.
       float depth = max(0., -sd / uRecK), f = facing89(C, edgeDir(q, h, corner));
       float3 track = mix3(RGB(uTrackTop), RGB(uTrackBottom), saturate(.5 + .5 * q.y / h.y));
       track += grain * P[117] * P[67] / 255.;
-      float wall = saturate(2. * (P[73] - depth)) * (f > 0. ? P[75] + P[76] * f : P[77]);
-      track = mix3(track, RGB(uTrackEdge), wall);
-      track = mix3(track, RGB(uTrackEdge), exp(-depth / P[74]) * max(f, 0.) * P[75]);
       float2 th = uThumb.zw * .5, tq = p - uThumb.xy - th;
-      float d = rbox(tq, th, 3.);
-      track *= 1. - keyShade(C, tq, th, 3., 0.);
-      track = mix3(track, RGB(uSeamDark), cover89(C, .5 - d));
+      float d = rbox(tq, th, 3.), ff = facing89(C, edgeDir(tq, th, 3.));
+      float shade = max(exp(-depth / P[74]) * max(f, 0.), exp(-max(d, 0.) / P[74]) * max(-ff, 0.));
+      track = mix3(track, RGB(uTrackEdge), shade * P[75]);
+      float wall = saturate(2. * (P[73] - depth));
+      track = f > 0. ? mix3(track, RGB(uTrackEdge), wall * (P[75] + P[76] * f))
+                     : mix3(track, RGB(uLip), wall * -f * P[77]);
+      track = mix3(track, RGB(uSeamLight), cover89(C, .5 - d));
       col = mix3(hull, track, cover89(C, -sd / uRecK));
     }
   } else if (!hidden) {
@@ -594,7 +597,9 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     int m = int(pr.z);
     bool dis = m == 5;
     float2 en = edgeDir(q, h, corner);
-    float3 kc = shoulder(C, m, en, -sd / uRecK, saturate(.5 + .5 * q.y / h.y), grain * P[117], press);
+    float3 kc = thumb ? anodised(C, p / uDevice, grain * P[117])
+                      : shoulder(C, m, en, -sd / uRecK, saturate(.5 + .5 * q.y / h.y), grain * P[117], press);
+    if (thumb) kc = mix3(kc, RGB(uTrackLine), uTrackLineOn * cover89(C, sd / uRecK + 1.));
     if (m == 4) { // model key window (D24 content), a shallow pocket in the porcelain
       float2 wq = q - uWin.xy * uRecK; float2 wh = uWin.zw * uRecK; float wr = uWinR * uRecK; float wd = rbox(wq, wh, wr);
       if (wd < aaW) {
