@@ -64,7 +64,7 @@ export function earlierMarks(keys: readonly DisplayModel[], locale: Locale) {
     if (!key.earlier || key.unused || key.chartExcluded) return [];
     const caption = html(key.fullName + ' · ' + words.earlierScore);
     return [`<button type="button" data-act="chart-model:${index}" title="${caption}">
-      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor" stroke="var(--te-glass)" stroke-width="2" stroke-dasharray="3 2"/></svg>${caption}</button>`];
+      <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.4 2.31"/></svg>${caption}</button>`];
   });
   return marks.length ? `<div class="te-earlier-scores">${marks.join('')}</div>` : '';
 }

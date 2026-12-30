@@ -18,7 +18,7 @@ const states = [
   'current-h-preview-xh',
   'pending', 'undrawn-3d', 'successor', 'earlier-score',
 ];
-const silverOnly = new Set(['compare-close', 'pending', 'undrawn-3d', 'successor', 'earlier-score']);
+const silverOnly = new Set(['compare-close', 'undrawn-3d']);
 
 const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-level'];
 

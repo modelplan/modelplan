@@ -636,6 +636,7 @@ export async function modelsScoreScene({ data, state, locale, now }) {
   const top = document.querySelector('.te-top');
   const title = top.querySelector('.te-screen-title');
   title.querySelector('b').textContent = view.heading;
+  title.querySelector('[data-role=te-entry-note]')?.remove();
   title.querySelector('.te-map-header').outerHTML = view.header('');
   top.replaceChildren(title);
   top.insertAdjacentHTML('beforeend', view.top);

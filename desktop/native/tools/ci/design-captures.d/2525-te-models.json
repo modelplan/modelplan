@@ -140,12 +140,18 @@
     "deck-models-current-h-preview-xh-black-zh-CN.png",
     "deck-models-pending-silver-en-US.png",
     "deck-models-pending-silver-zh-CN.png",
+    "deck-models-pending-black-en-US.png",
+    "deck-models-pending-black-zh-CN.png",
     "deck-models-undrawn-3d-silver-en-US.png",
     "deck-models-undrawn-3d-silver-zh-CN.png",
     "deck-models-successor-silver-en-US.png",
     "deck-models-successor-silver-zh-CN.png",
+    "deck-models-successor-black-en-US.png",
+    "deck-models-successor-black-zh-CN.png",
     "deck-models-earlier-score-silver-en-US.png",
-    "deck-models-earlier-score-silver-zh-CN.png"
+    "deck-models-earlier-score-silver-zh-CN.png",
+    "deck-models-earlier-score-black-en-US.png",
+    "deck-models-earlier-score-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }

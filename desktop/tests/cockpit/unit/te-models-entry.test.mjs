@@ -528,6 +528,7 @@ test('#4062 both chart views name used models without a point and link only the 
       assert.match(top, /Sol 6\.1/);
       assert.match(header, locale === 'en' ? /3 used, 2 without a score/ : /用过 3 个，2 个没有评分/);
       assert.ok(lower.includes(message), lower);
+      assert.ok(lower.includes(locale === 'en' ? 'Newer model' : '较新型号'));
       const link = lower.match(/data-act="(chart-model:\d+)"[^>]*>Astra 6\.3/);
       assert.ok(link);
       const chartModels = modelKeys(from.data, from.rows, '30d', now, true, true, true, false, true);
@@ -568,7 +569,7 @@ test('#4062 former scores stay outside current comparisons and lose precedence t
   publication.formerScores = { old: score, CodexUsed: score };
   for (const threeD of [false, true]) {
     const { top, lower } = rendered('', { from, threeD, lit: 'old' });
-    assert.match(top, /stroke-dasharray/);
+    assert.match(top, /<circle [^>]*r="4\.5" fill="none" stroke="currentColor" stroke-width="1\.5" stroke-dasharray="2\.4 2\.31"/);
     assert.match(top, /Astra 6\.2 · earlier score/);
     assert.match(lower, /Earlier benchmark, 2026-10-01; not comparable with new scores/);
     assert.match(lower, /H · Ability 41 · Cost — · Speed —/);

@@ -2514,10 +2514,14 @@ for (const locale of ['en', 'zh-CN']) {
     await page.locator('[data-act=page3]').press('Enter');
     for (const state of ['successor', 'earlier-score']) {
       await page.evaluate(modelsScoreScene, { data, state, locale, now: Date.parse(edgeClock) });
+      await expect(page.locator('.te-screen-title [data-role=te-entry-note]')).toHaveCount(1);
       if (state === 'successor') {
         await expect(page.locator('.te-lower button[data-act^="chart-model:"]')).toHaveText('Astra 6.3');
       } else {
-        await expect(page.locator('.te-earlier-scores [stroke-dasharray]')).toBeVisible();
+        const mark = page.locator('.te-earlier-scores circle');
+        await expect(mark).toBeVisible();
+        await expect(mark).toHaveAttribute('fill', 'none');
+        await expect(mark).toHaveAttribute('stroke-dasharray', '2.4 2.31');
         await expect(page.locator('.te-lower')).toContainText('2026-10-01');
       }
     }

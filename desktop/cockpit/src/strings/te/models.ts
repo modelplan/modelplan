@@ -77,7 +77,7 @@ export const teModelWords = {
     earlierScore: '旧版分数',
     earlierBenchmark: (day: string) => '旧版评测，' + day + '，不能和新分数直接比',
     earlierLimits: '未公布成本、速度、其他档位和当时的推荐档。',
-    newerModel: '更新型号',
+    newerModel: '较新型号',
     ladder: "档位对比图", wireframe: "立体档位对比图", costAxis: "成本 →", ability: "能力 ↑",
     speed: "速度 ↗", noSpeed: "无速度", empty: "这段时间用过的型号没有公开的档位数据",
     noModels: "这段时间没有型号记录", noChart: "这些档位没有图表数据",
