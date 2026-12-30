@@ -1266,11 +1266,10 @@ actor EntrySyntheticClient: EngineClient {
         let editor = app.settingsHost.application.editor
 
         func items() throws -> [NSMenuItem] {
-            // MENU-50: the range's total line appears only with cockpit figures; these checks are about the other rows.
-            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }
+            try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }
         }
-        let english = ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"]
-        let chinese = ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"]
+        let english = ["Open Deck", "Open Glance", "Show Quota Bar", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "Quit ModelPlan"]
+        let chinese = ["打开完整面板", "打开速览", "显示额度条", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "退出 ModelPlan"]
         XCTAssertEqual(try items().map(\.title), english)
         _ = try await editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertEqual(try items().map(\.title), chinese)

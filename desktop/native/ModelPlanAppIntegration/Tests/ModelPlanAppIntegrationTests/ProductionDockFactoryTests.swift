@@ -14,9 +14,9 @@ import ModelPlanSettings
         XCTAssertEqual(production.purpose, .production)
         XCTAssertEqual(preview.purpose, .selfTest)
         let productionTitles = production.menu().items.map(\.title).joined(separator: " | ")
-        XCTAssertTrue(productionTitles.contains("Quit ModelPlan"))
+        XCTAssertFalse(productionTitles.contains("Quit ModelPlan"))
         XCTAssertFalse(productionTitles.contains("preview")); XCTAssertFalse(productionTitles.contains("自测"))
-        XCTAssertTrue(preview.menu().items.contains { $0.title.contains("Quit Preview") })
+        XCTAssertEqual(preview.menu().items.map(\.title), production.menu().items.map(\.title))
         XCTAssertNil(production.nativePanel); XCTAssertNil(preview.nativePanel)
     }
     func testQuitMenuFollowsLoadedLanguageWithoutOpeningWindows() async throws {
@@ -27,13 +27,12 @@ import ModelPlanSettings
         let preview = StaticDockPreviewHost(purpose: .selfTest)
         defer { production.close(); preview.close() }
         let app = SettingsApplicationCoordinator(store: store) { value in production.apply(value); preview.apply(value) }
-        for (language, expectedProduction, expectedPreview) in [(SettingsLanguage.chinese, "退出 ModelPlan", "退出自测版"), (.english, "Quit ModelPlan", "Quit Preview")] {
+        for (language, title) in [(SettingsLanguage.chinese, "隐藏额度条"), (.english, "Hide Quota Bar")] {
             try await store.update { $0.language = language }
             await app.reload()
-            for (host, title) in [(production, expectedProduction), (preview, expectedPreview)] {
+            for host in [production, preview] {
                 let item = try XCTUnwrap(host.menu().items.first { $0.title == title })
-                XCTAssertEqual(item.action, #selector(NSApplication.terminate(_:)))
-                XCTAssertTrue(item.target === NSApplication.shared, "Quit must reach the application termination route")
+                XCTAssertFalse(item.isEnabled, "No hide handler is installed")
                 XCTAssertEqual(item.keyEquivalent, "", "D37: no shortcut hint in the widget menu")
                 XCTAssertNil(host.nativePanel)
             }

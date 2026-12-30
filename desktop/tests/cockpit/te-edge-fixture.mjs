@@ -378,7 +378,7 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.subscriptions[0].accounts[0].account = structuredClone(account);
     if (scenario === 'alerts-unread') data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id,
       subscriptionRef: ref, windowId: weekly.id, severity: 'critical', expiresAt: weekly.validUntil });
-  } else if (scenario === 'deck') {
+  } else if (['deck', 'share-no-record', 'share-local-count', 'share-unassigned'].includes(scenario)) {
     // Every Deck page has data: four subscriptions, one session each, and two published models in use.
     const tools = data.projection.rows.map(tool => ({ source: tool.id, subscriptionRef: tool.accounts[0].subscriptionRef }));
     today.sessions = tools.map(({ source, subscriptionRef }, index) => ({ ...makeSession(index, subscriptionRef), source,
@@ -403,9 +403,51 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
     data.details.recentSessions = ['model-a', 'model-b'].map((model, index) => ({ sessionRef: '00000000000000a' + index,
       subscriptionRef: ref, source: 'codex', model, effort: index ? 'high' : 'medium', projectLabel: null,
       lastObservedAt: at(-5 - index), totalTokens: 4000 - index * 1000 }));
+    if (scenario !== 'deck') {
+      // #3775: two equal readings. The third subscription has no record, a local count, or a measured zero with unassigned history.
+      const { history } = data;
+      const third = tools[2];
+      data.projection.rows.length = data.subscriptions.length = 3;
+      // Two quota windows leave room for both usage rows in the four-slot list.
+      const account = data.projection.rows[0].accounts[0];
+      account.windows = account.windows.slice(0, 2);
+      data.subscriptions[0].accounts[0].account.windows = account.windows;
+      history.sources = tools.slice(0, 3).map(tool => tool.source);
+      history.cost.models = { today: [], recent7d: [], recent30d: [] };
+      history.cost.hourly = history.cost.daily = [];
+      history.subscriptions = history.subscriptions.slice(0, 2);
+      today.sessions = today.sessions.slice(0, 2);
+      today.sessionCount = 2;
+      const measured = { state: 'measured', tokens: 500, unit: 'total' };
+      today.tokens = tokens(2 * measured.tokens);
+      Object.assign(today.projects[0], { sessions: 2, tokens: today.tokens, sources: history.sources.slice(0, 2),
+        subscriptionRefs: tools.slice(0, 2).map(tool => tool.subscriptionRef) });
+      for (const session of today.sessions) session.tokens = tokens(measured.tokens);
+      data.details.recentSessions = data.details.recentSessions.slice(0, 1);
+      data.details.recentSessions[0].totalTokens = measured.tokens;
+      for (const entry of history.subscriptions) entry.usage = { today: measured, recent7d: measured, recent30d: measured };
+      if (scenario === 'share-local-count') {
+        history.localCounts = [countSource(countOnlyTools[1], third.subscriptionRef)];
+      } else if (scenario === 'share-unassigned') {
+        const zero = { ...measured, tokens: 0 };
+        history.subscriptions.push({ subscriptionRef: third.subscriptionRef, sources: [],
+          usage: { today: zero, recent7d: zero, recent30d: zero } });
+        today.bindings = today.sessions.map(({ source, subscriptionRef, tokens }) =>
+          ({ source, subscriptionRef, tokens, state: 'bound', sessions: 1, pricedTokens: 0, costUsd: null }));
+        const unassigned = tokens(4000);
+        today.bindings.push({ source: third.source, subscriptionRef: null, state: 'unbound', reason: 'imported_without_session',
+          sessions: 0, tokens: unassigned, pricedTokens: 0, costUsd: null });
+        today.tokens = tokens(today.tokens.total + unassigned.total);
+      }
+      today.projects[0].share = today.projects[0].tokens.total / today.tokens.total;
+      for (const session of today.sessions) session.share = session.tokens.total / today.tokens.total;
+    }
   } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
-    'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed'].includes(scenario)) {
-    const used = scenario === 'models-nine' ? 9 : 5;
+    'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed',
+    'models-pending', 'models-unscored-levels', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored',
+    'models-level-focus', 'models-knob-hint'].includes(scenario)) {
+    const crowded = ['models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario);
+    const used = scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
       const cost = 1 + index;
@@ -430,6 +472,24 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       catalog[0].name = 'Experimental Deep Reasoning 6.2';
       catalog[1].name = 'GLM-5.3-Flash';
       catalog[2].name = 'GPT-6.2 Sol';
+    }
+    if (scenario === 'models-pending') {
+      Object.assign(catalog[0], { name: 'Astra 6.2', efforts: [], recommended: '' });
+      catalog[1].name = 'Astra 6.3';
+    }
+    if (scenario === 'models-unscored-levels') {
+      Object.assign(catalog[0], { name: 'Astra 6.2', recommended: '' });
+      for (const level of catalog[0].efforts) Object.assign(level, { ability: null, cost: null, time: null, star: false });
+    }
+    if (crowded) {
+      const names = scenario === 'models-undrawn-overflow' ?
+        ['Astra 6.2', 'Sol 6.1', 'Aurora Frontier Research Preview Extended 2026', 'Experimental Deep Reasoning 6.2', 'Nova', 'Orion'] :
+        ['Astra 6.2', 'Sol 6.1', 'Nova 5.2', 'Orion 4.1', 'Aurora'];
+      names.forEach((name, i) => Object.assign(catalog[i], { name, efforts: [], recommended: '' }));
+      if (scenario === 'models-no-speed-unscored') {
+        for (const model of catalog.slice(5, 10)) Object.assign(model, { efforts: [], recommended: '' });
+        for (const effort of catalog[10].efforts) effort.time = null;
+      }
     }
     if (scenario === 'models-nine') catalog.at(-1).efforts.find(level => level.star).ability = 1;
     if (scenario === 'models-combined-reasons') {
@@ -465,6 +525,24 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
       data.details.publishedModels = [];
       data.details.recentSessions = [];
       for (const subscription of data.details.subscriptions) subscription.reportedModels = [];
+    }
+    if (scenario === 'models-level-focus' || scenario === 'models-knob-hint') {
+      const pair = scenario === 'models-knob-hint';
+      const models = pair ? [catalog[0], catalog[2]] : [catalog[0]];
+      if (pair) {
+        for (const model of models) model.name = model.name.replace('Model', 'Aurora Frontier Research Model');
+      } else {
+        models[0].efforts = models[0].efforts.slice(0, 3);
+      }
+      data.details.publication.models = data.details.publishedModels = models;
+      data.projection.rows = [row];
+      data.subscriptions = [data.subscriptions[0]];
+      data.history.subscriptions = data.history.subscriptions.filter(subscription => subscription.subscriptionRef === ref);
+      data.details.subscriptions = [data.details.subscriptions[0]];
+      data.details.subscriptions[0].reportedModels = models.map(model => model.id);
+      data.details.recentSessions = data.details.recentSessions.filter(session => models.some(model => model.id === session.model))
+        .map(session => ({ ...session, subscriptionRef: ref, source: row.id }));
+      today.sessions = today.sessions.filter(session => session.subscriptionRef === ref);
     }
     if (scenario === 'models-recommended') withoutCurrentEfforts(data);
     else withEffortComparisons(data);
@@ -667,7 +745,56 @@ export function teEdgeFixture(scenario, clock = edgeClock) {
   return display;
 }
 
-// #4136: the Quota capture sends this function to WKWebView. Playwright runs it directly.
+// The native capture sends this function to WKWebView. Playwright runs it directly.
+// The Deck wire omits lineage and former scores. Exercise the actual page renderer with a
+// publication fixture inside the live Deck for these captures, as in the page unit tests.
+export async function modelsScoreScene({ data, state, locale, now, threeD = false }) {
+  const { deckModel } = await import('/src/deck-model.js');
+  const { createModelsPage } = await import('/src/skins/te/pages/models.js');
+  const { fitModelsHeader } = await import('/src/skins/te/models-entry.js');
+  const publication = data.details.publication;
+  const [old, newer] = publication.models;
+  if (state === 'successor') {
+    Object.assign(old, { lineageId: 'astra', lineageStatus: 'older' });
+    Object.assign(newer, { lineageId: 'astra', lineageStatus: 'current' });
+  } else {
+    const scores = state === 'earlier-scores-many' ? data.details.publishedModels.slice(0, 4) : [old];
+    publication.formerScores = Object.fromEntries(scores.map(({ id }) => [id, {
+      benchmarkVersion: 'v1', asOf: '2026-10-01', efforts: [{ effort: 'high', ability: 41 }],
+    }]));
+  }
+  const historyOffer = state === 'earlier-score-history-offer' || state === 'undrawn-history-offer';
+  if (historyOffer) {
+    data.history.coverage = 'unavailable';
+    data.history.subscriptions = [];
+    data.history.providerHistory = [{ tool: data.projection.rows[0].id, availability: 'consent_required' }];
+  }
+  const model = deckModel(data, now);
+  const rows = model.quota(false, 'all').rows;
+  const range = '30d';
+  const selected = historyOffer ? rows[0] : undefined;
+  const selection = model.models({ rows: selected ? [selected] : rows, now, range, all: !selected, currentDay: true, onModels: true,
+    showAll: false, entering: false, previousUnused: false, modelID: old.id, pickedModelID: old.id });
+  const appearance = { locale };
+  const c = { ...selection, appearance, screenPage: 3, preview: null, range, detected: [],
+    showAllModels: false, local: name => name[locale === 'en' ? 'en' : 'zh'], text: () => locale === 'en' ? 'All' : '全部' };
+  const page = createModelsPage();
+  if (threeD) page.onReselect();
+  const view = page.render(c, { ...selection, model, rows, selected, now, range, appearance,
+    preview: null, modelKey: selection.models.find(key => key.model.id === old.id) });
+  const top = document.querySelector('.te-top');
+  const title = top.querySelector('.te-screen-title');
+  title.querySelector('b').textContent = view.heading;
+  title.querySelector('[data-role=te-entry-note]')?.remove();
+  title.querySelector('.te-map-header').outerHTML = view.header('');
+  top.replaceChildren(title);
+  top.insertAdjacentHTML('beforeend', view.top);
+  document.querySelector('.te-lower').innerHTML = view.lower;
+  await document.fonts.ready;
+  fitModelsHeader(top);
+  return true;
+}
+
 export function verifyQuotaComparison() {
   const zh = document.documentElement.lang.startsWith('zh');
   const lower = document.querySelector('.te-lower');
@@ -732,7 +859,9 @@ export function verifyQuotaComparison() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] === 'quota-comparison-verifier') {
+  if (process.argv[2] === 'models-score-scene') {
+    process.stdout.write('return await (' + modelsScoreScene + ')({ data, state, locale, now, threeD });');
+  } else if (process.argv[2] === 'quota-comparison-verifier') {
     process.stdout.write('(' + verifyQuotaComparison + ')()');
   } else {
     process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : process.argv[2] === 'count-tools' ? countTools :

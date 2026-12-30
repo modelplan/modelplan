@@ -133,7 +133,7 @@ func (w ProjectWindow) withImported(cache, from string, ps []ImportProject, rows
 	}
 	var imported int64
 	for _, r := range rows {
-		if r.Day >= from {
+		if r.Day >= from && !subagentImport(&r) { // the live projects count no subagents either
 			imported += r.ObservedOutputTokens
 		}
 	}
@@ -182,15 +182,22 @@ func importedProjectRef(key []byte, name string) string {
 }
 
 // WithImported returns the view with the imported rows added to the live ledger's, for the 7- and
-// 30-day windows and rankings. Rows stay tagged with their origin. Use ImportedDaily for the
-// per-day series, which keeps the two origins apart.
+// 30-day windows and rankings; subagents' usage stays apart from the timing rows. Rows stay tagged with
+// their origin. Use ImportedDaily for the per-day series, which keeps the two origins apart.
 func (v PerfView) WithImported(rows []PerfRow) PerfView {
 	if len(rows) == 0 {
 		return v
 	}
 	merged := make([]PerfRow, 0, len(v.Ledger.Rows)+len(rows))
 	merged = append(merged, v.Ledger.Rows...)
-	merged = append(merged, rows...)
+	v.Ledger.subagentImports = nil
+	for _, r := range rows {
+		if subagentImport(&r) {
+			v.Ledger.subagentImports = append(v.Ledger.subagentImports, r)
+		} else {
+			merged = append(merged, r)
+		}
+	}
 	v.Ledger.Rows = merged
 	return v
 }

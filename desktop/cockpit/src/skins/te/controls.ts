@@ -124,7 +124,8 @@ export function paintDial(c: TE, key: ModelKey | undefined) {
   c.root.querySelectorAll<SVGTextElement>('[data-role=te-detent]').forEach((label, index) => {
     label.classList.toggle('current', index === detent);
     label.classList.toggle('observed', detents[index][2] === key?.current);
-    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended);
+    label.classList.toggle('recommended', detents[index][2] === key?.model.recommended &&
+      key.model.efforts.some(level => level.effort === key.model.recommended && level.ability !== null));
   });
   face.querySelectorAll<HTMLElement>('.te-dial-lamp').forEach(lamp => {
     lamp.classList.toggle('observed', detents.some(([label, , tier]) => label === lamp.dataset.level && tier === key?.current));
@@ -229,7 +230,7 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.modelButtons.forEach((button, index) => {
     const entry = c.models[index];
     button.disabled = index === 3 ? c.models.length <= 3 : !entry;
-    button.setAttribute('aria-pressed', String(index === 3 ? c.more || inMore : !!entry && entry.model.id === c.modelID));
+    button.setAttribute('aria-pressed', String(index === 3 ? !!c.more || inMore : !!entry && entry.model.id === c.modelID));
     if (index === 3) {
       if (button.disabled) {
         c.legends.delete(button);

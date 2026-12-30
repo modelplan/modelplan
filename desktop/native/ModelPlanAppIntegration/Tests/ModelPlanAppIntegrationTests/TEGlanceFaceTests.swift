@@ -289,6 +289,7 @@ import XCTest
             ("kept-keychain-overage", try glance("kept_keychain_overage").0),
             ("kept-keychain-day-window", try glance("kept_keychain_day_window").0),
             ("dense-kept-week", try glance("dense_kept_week").0),
+            ("kept-week-three", try glance("kept_week_three").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
         ]
