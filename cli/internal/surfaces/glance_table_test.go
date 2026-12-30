@@ -245,6 +245,31 @@ func TestGlanceTableKeptDenseOld(t *testing.T) {
 	}
 }
 
+func TestDenseKeptWeekTooltip(t *testing.T) {
+	scene := sceneNamed(t, "dense_kept_week").Surfaces.Glance
+	earlier := lasting("antigravity")
+	earlier.windows[1].ObservedAt = in(-day - read0920)
+	for name, c := range map[string]struct {
+		glance wire.Surface
+		age    rows.Text
+		tip    rows.Text
+	}{
+		"today": {scene, text("旧 09:20", "old 09:20"),
+			text("Antigravity · 上次成功 10:29 · 周额度上次读到 09:20", "Antigravity · last ok 10:29 · week last read 09:20")},
+		"earlier": {at(project(sixWith(earlier)...), now).Glance, text("旧 12/14", "old 12/14"),
+			text("Antigravity · 上次成功 10:29 · 周额度上次读到 12/14 09:20", "Antigravity · last ok 10:29 · week last read 12/14 09:20")},
+	} {
+		row := drawnRow(t, c.glance, "antigravity")
+		if !row.PlanIsAge || row.Plan != c.age || row.Tooltip == nil || *row.Tooltip != c.tip {
+			t.Errorf("%s: age %+v and tooltip %+v, want %+v and %+v", name, row.Plan, row.Tooltip, c.age, c.tip)
+		}
+	}
+	old := drawnRow(t, scene, "claude")
+	if want := text("Claude Code · 上次成功 09:20", "Claude Code · last ok 09:20"); old.Tooltip == nil || *old.Tooltip != want {
+		t.Errorf("wholly old: tooltip %+v, want %+v", old.Tooltip, want)
+	}
+}
+
 func TestGlanceTableFailedReading(t *testing.T) {
 	want := tableFacts(t, "failed-reading-no-action", "")[0]
 	row := glanceRow(t, "failed-reading-no-action")

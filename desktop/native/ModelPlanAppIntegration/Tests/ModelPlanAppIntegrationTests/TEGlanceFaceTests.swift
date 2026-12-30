@@ -325,7 +325,7 @@ import XCTest
                 }
             }
         }
-        for (state, surface) in states where ["all-kept", "peak-one", "empty"].contains(state) {
+        for (state, surface) in states where ["all-kept", "peak-one", "empty", "dense-kept-week"].contains(state) {
             for dark in [false, true] {
                 for chinese in [false, true] {
                     try tooltipPicture(surface, now: now, chinese: chinese, dark: dark, state: state, into: folder)
@@ -334,7 +334,7 @@ import XCTest
         }
     }
 
-    /// The face with the tooltip of its conclusion written beside it. A drawn face has no system tooltip window, so the
+    /// The face with the tooltip of its conclusion or row written beside it. A drawn face has no system tooltip window, so the
     /// picture holds the string the app registers over the dashed area, and says that the test wrote it there.
     private static func tooltipPicture(_ surface: WireSurface, now: Date, chinese: Bool, dark: Bool, state: String,
                                        into folder: URL) throws {
@@ -353,7 +353,18 @@ import XCTest
         CGRect(origin: .zero, size: size).fill()
         drawn.bitmap.draw(in: CGRect(origin: .zero, size: TEGlanceFace.size), from: .zero, operation: .sourceOver, fraction: 1,
                           respectFlipped: true, hints: nil)
-        let area = NSBezierPath(rect: TEGlanceFace.summaryFrame)
+        let frame: CGRect
+        let tip: String?
+        if state == "dense-kept-week" {
+            let row = try XCTUnwrap(surface.rows.first { $0.planIsAge == true && $0.emphasis == .value })
+            let element = try XCTUnwrap(face.elements.first { $0.target == .row(row.memberId) })
+            frame = element.frame
+            tip = try XCTUnwrap(element.tooltip)
+        } else {
+            frame = TEGlanceFace.summaryFrame
+            tip = face.conclusionTip
+        }
+        let area = NSBezierPath(rect: frame)
         area.setLineDash([3, 2], count: 2, phase: 0)
         NSColor.systemPink.setStroke()
         area.stroke()
@@ -362,7 +373,7 @@ import XCTest
                                     withAttributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.black])
         }
         write("Written by the test, not the system tooltip window. Tooltip over the dashed area:", y: 200, size: 11)
-        write(face.conclusionTip ?? "(none: no tooltip is registered there)", y: 250, size: 13)
+        write(tip ?? "(none: no tooltip is registered there)", y: 250, size: 13)
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         let file = folder.appendingPathComponent("glance-face-\(state)-tooltip-\(dark ? "black" : "silver")-\(chinese ? "zh" : "en").png")
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
@@ -784,6 +795,10 @@ import XCTest
         XCTAssertEqual(surface.rows[oldIndex].short?.emphasis, WireSurfaceEmphasis.none)
         for dark in [false, true] {
             for chinese in [false, true] {
+                let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: dark, zaiMarkEnabled: true,
+                                        panelWord: Self.panelWord(chinese))
+                XCTAssertEqual(face.elements[index].tooltip, chinese ? "Antigravity · 上次成功 10:29 · 周额度上次读到 09:20"
+                                                                     : "Antigravity · last ok 10:29 · week last read 09:20")
                 let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "dense-kept-week")
                 let age = chinese ? "旧 09:20" : "old 09:20"
                 for position in [index, oldIndex] {

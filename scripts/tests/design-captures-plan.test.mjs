@@ -167,6 +167,10 @@ test("Glance captures the kept week in both finishes and languages", () => {
     "glance-face-dense-kept-week-silver-zh.png",
     "glance-face-dense-kept-week-black-en.png",
     "glance-face-dense-kept-week-black-zh.png",
+    "glance-face-dense-kept-week-tooltip-silver-en.png",
+    "glance-face-dense-kept-week-tooltip-silver-zh.png",
+    "glance-face-dense-kept-week-tooltip-black-en.png",
+    "glance-face-dense-kept-week-tooltip-black-zh.png",
   ]);
 });
 
