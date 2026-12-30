@@ -358,7 +358,8 @@ func (v PerfView) Coverage() DailyCoverage {
 }
 
 // DailyLong: as Daily, per local day of the last LongDays, from daily-long.json together with what
-// perf.json holds now (the larger figures of the two, as the ledger itself keeps them). Without a
+// perf.json holds now (the larger figures of the two, as the ledger itself keeps them) and with the
+// usage of Claude Code's subagents, which neither counts among its turns. Without a
 // usable daily-long.json it is what perf.json holds: the days it keeps whole.
 func (v PerfView) DailyLong() []Daily {
 	from, ok := v.longFrom()
@@ -374,6 +375,7 @@ func (v PerfView) DailyLong() []Daily {
 		}
 	}
 	out, _ = mergeDaily(out, rollup(v.Ledger.Rows, from), from)
+	out = addDaily(out, v.subagentDays(from))
 	if out == nil {
 		return []Daily{}
 	}

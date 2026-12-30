@@ -175,6 +175,16 @@ func sessionHistories(perf *speed.PerfView, accounts []quota.Account, allowed ma
 			rows[session.SubscriptionRef] = append(rows[session.SubscriptionRef], r)
 		}
 	}
+	for ref, subagents := range perf.SubagentRows() { // by the account of the session that started them
+		if !verified[ref] {
+			continue
+		}
+		for _, r := range subagents {
+			if allowed[r.Source] {
+				rows[ref] = append(rows[ref], r)
+			}
+		}
+	}
 	out := []PerfSubscriptionHistory{}
 	for ref, rs := range rows {
 		entry := PerfSubscriptionHistory{SubscriptionRef: ref, Sources: []PerfSourceHistory{}}

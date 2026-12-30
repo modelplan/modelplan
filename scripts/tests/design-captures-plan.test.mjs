@@ -176,6 +176,17 @@ test("Glance captures the kept week in both finishes and languages", () => {
   ]);
 });
 
+test("Glance captures three rows with one kept week in both finishes and languages", () => {
+  const p = plan("Design-captures: glance-face", registry);
+  assert.equal(p.error, undefined);
+  assert.deepEqual(p.scenarios[0].outputs.filter(name => name.startsWith("glance-face-kept-week-three-")), [
+    "glance-face-kept-week-three-silver-en.png",
+    "glance-face-kept-week-three-silver-zh.png",
+    "glance-face-kept-week-three-black-en.png",
+    "glance-face-kept-week-three-black-zh.png",
+  ]);
+});
+
 test("the 2404 Settings pages run from the head's harness and require their pictures", () => {
   const p = plan("Design-captures: 2404-te-settings-pages", registry);
   assert.equal(p.error, undefined);
