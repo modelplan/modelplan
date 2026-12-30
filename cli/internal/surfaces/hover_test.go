@@ -17,7 +17,7 @@ import (
 // own IDs. They need the same finished cards as the app, even when their
 // test engine only delivers a rows snapshot.
 func hoverCards() map[string]*wire.SurfaceCard {
-	cards := map[string]*wire.SurfaceCard{}
+	cards := nativeCards()
 	add := func(name string, s sub) {
 		if s.tool == "" {
 			s.tool = "codex"
@@ -94,24 +94,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 		"arrivalFive": {five(80, 5*hour-time.Minute)},
 	} {
 		p := project(plan("codex", windows...))
-		a := &p.Rows[0].Accounts[0]
-		for i := range a.Windows {
-			w := &a.Windows[i]
-			id := "week"
-			if w.Role == rows.RoleSession {
-				id = "five"
-			}
-			d := &a.QuotaDisplay[0]
-			if d.LimitingWindowID == w.ID {
-				d.LimitingWindowID = id
-			}
-			for j := range d.Windows {
-				if d.Windows[j].ID == w.ID {
-					d.Windows[j].ID = id
-				}
-			}
-			w.ID = id
-		}
+		renameWindows(&p.Rows[0].Accounts[0], map[rows.Role]string{rows.RoleSession: "five", rows.RoleWeekly: "week"})
 		cards[name] = at(p, now, func(q *Input) { q.Zone = time.FixedZone("noon", 9*3600+1800) }).Widget.Rows[0].Card
 		if name == "arrivalWeek" {
 			// An extra pool carries a reading but cannot stand in for the plan.

@@ -814,6 +814,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        try teAnswerCards(app.composition, ["native-compact"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa", dock = app.composition.dock
         func weekly() throws -> String {
@@ -840,6 +841,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        try teAnswerCards(app.composition, ["native-money"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa", dock = app.composition.dock
         func balance() throws -> DockCardRow {
@@ -871,6 +873,7 @@ actor EntrySyntheticClient: EngineClient {
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: readings) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        try teAnswerCards(app.composition, ["native-extra"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa", dock = app.composition.dock, view = dock.dockView
         let placement = try XCTUnwrap(dock.edgePresentation?.placement)
@@ -906,6 +909,7 @@ actor EntrySyntheticClient: EngineClient {
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        try teAnswerCards(app.composition, ["native-units"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
 
         let dock = app.composition.dock, view = dock.dockView
@@ -964,6 +968,7 @@ actor EntrySyntheticClient: EngineClient {
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        try teAnswerCards(app.composition, ["native-credits"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, view = dock.dockView
         let id = "aaaaaaaaaaaaaaaa"
@@ -1063,6 +1068,7 @@ actor EntrySyntheticClient: EngineClient {
                 deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
                 makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
             addTeardownBlock { @MainActor in await app.composition.stop() }
+            try teAnswerCards(app.composition, ["native-expiry"])
             await app.prepare(); app.allowDockPresentation(); await app.composition.start()
             let dock = app.composition.dock, view = dock.dockView
             let id = "aaaaaaaaaaaaaaaa"
@@ -1079,6 +1085,7 @@ actor EntrySyntheticClient: EngineClient {
             }
             for (offset, label) in zip([0.0, 180, 720], labels) {
                 wall = start.addingTimeInterval(offset)
+                if offset > 0 { try teAnswerAgain(app.composition, ["native-expiry-\(Int(offset / 60))m"]) }
                 let deadline = ContinuousClock.now + .seconds(2)
                 while (dock.card.isHidden || !text(dock.card).contains(label)) && ContinuousClock.now < deadline {
                     try await Task.sleep(for: .milliseconds(10))
@@ -1127,6 +1134,7 @@ actor EntrySyntheticClient: EngineClient {
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         addTeardownBlock { @MainActor in await app.composition.stop() }
+        try teAnswerCards(app.composition, ["native-resets-two"])
         await app.prepare(); app.allowDockPresentation()
         let dock = app.composition.dock
         var opened: [URL] = []
@@ -1222,12 +1230,14 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertTrue(try dock.cardContent(for: id, at: wall)?.rows.contains { $0.label == "官方额度重置" } == true)
         XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
+        try teAnswerCards(app.composition, ["native-resets-kept"])
         try await render(Self.rows(weekly: 75, sequence: 10, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: 12 * 60, retainedPartial: true)))
         XCTAssertEqual(try reserve().value, "1")
         XCTAssertTrue(text(dock.card).contains("expires in 12m · Reported subset · Details truncated · Last known reading"))
         // #3494 replaced DOCK-3.7-03's own restart rule ("`restartedReading` and its callers are gone"): a restarted
         // reading alone changes nothing, the engine's answer does.
+        try teAnswerCards(app.composition, ["native-resets-expired"])
         try await render(Self.rows(weekly: 75, sequence: 11, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(count: 1, expiresIn: -60, restarted: true)))
         XCTAssertTrue(text(dock.card).contains { $0.hasPrefix("extra reset ") })
@@ -1310,6 +1320,7 @@ actor EntrySyntheticClient: EngineClient {
             makeClient: { _, store in acceptedStore = store; return EntrySyntheticClient(store: store, rows: snapshot) },
             makeSettingsSurface: { _ in surface },
             activateSettings: {})
+        try teAnswerCards(app.composition, ["native-values", "native-values:2"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let problems = try XCTUnwrap(app.liveStatusMenu).items.filter { $0.title == "Synthetic account: Reading stale · Details…" }
         XCTAssertEqual(problems.count, 1, "Multiple members from one provider produce one diagnostic line")
@@ -1359,6 +1370,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment:normalEntryTestEnvironment, deadlineNow: { wall }, deadlineElapsed: { 0 }, deadlineScheduling: timer,
             makeClient: { _, store in acceptedStore = store; return EntrySyntheticClient(store: store, rows: snapshot) },
             activateSettings: {})
+        try teAnswerCards(app.composition, ["native-values"])
         await app.prepare(); await app.composition.start()
         let id = "codex#saved_login_api"
         let card = try XCTUnwrap(app.composition.dock.cardContent(for: id, at: wall))

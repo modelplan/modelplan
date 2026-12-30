@@ -45,6 +45,21 @@ func teCardRow(_ card: WireSurfaceCard, id: String, tool: String) throws -> Wire
     }
 }
 
+/// The engine's next answer for the same rows, at a later or a previewed instant. The app reads an answer again without new
+/// rows through the pass that a language change also takes, so this takes that pass and ends in the language it began with.
+@MainActor func teAnswerAgain(_ composition: EngineDockMenuComposition, _ names: [String], previews: [String] = []) throws {
+    try teAnswerCards(composition, names)
+    let cards = try previews.map { try teHoverCard($0) }
+    composition.contentProvider.previewRows = { [weak composition] in
+        zip(composition?.accountMembers.members ?? [], cards).compactMap { member, card in
+            try? teCardRow(card, id: member.id, tool: member.rowID)
+        }
+    }
+    let language = composition.language
+    composition.setLanguage(language == "en" ? "zh" : "en")
+    composition.setLanguage(language)
+}
+
 struct WidgetTableRow: Decodable {
     let id: String, zh: String, en: String, code_differs: String?
     let scenes: [String]
