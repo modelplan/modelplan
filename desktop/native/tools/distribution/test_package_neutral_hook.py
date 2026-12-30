@@ -51,6 +51,9 @@ class PackageNeutralFixture:
         # D531: a synthetic committed Sparkle public key (32 zero bytes), read only by MODELPLAN_SPARKLE=1 packages.
         (self.repo / 'desktop/native/update').mkdir(parents=True)
         (self.repo / 'desktop/native/update/sparkle-public-key.txt').write_text('A' * 43 + '=\n')
+        # The committed accent colours that packaging compiles with actool.
+        shutil.copytree(ROOT / 'desktop/native/SettingsColors.xcassets',
+                        self.repo / 'desktop/native/SettingsColors.xcassets')
         self.archives = root / 'archives'
         self.archives.mkdir()
         sums = []
@@ -134,6 +137,15 @@ elif name == 'ditto':
 elif name == 'install_name_tool':
     pass
 elif name == 'xcrun':
+    if args[:1] == ['actool']:
+        catalog, resources = Path(args[1]), Path(args[3])
+        if (args[2] != '--compile' or args[4:] != ['--platform', 'macosx', '--minimum-deployment-target', '15.0',
+                                                   '--target-device', 'mac']
+                or catalog.name != 'SettingsColors.xcassets'
+                or not (catalog / 'AccentColor.colorset/Contents.json').is_file() or not resources.is_dir()):
+            raise SystemExit('unsupported fixture actool command')
+        (resources / 'Assets.car').write_bytes(b'synthetic compiled colours; not an actool proof')
+        raise SystemExit(0)
     if args[:2] == ['lipo', '-archs']:
         print(os.environ.get('PACKAGING_ARCHS', 'arm64')); raise SystemExit(0)
     if args[:2] != ['lipo', '-create']:
@@ -252,6 +264,9 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertFalse((resources / 'TE').exists())
         self.assertNotIn('CFBundleIconFile', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'THIRD-PARTY-TRADEMARKS.md').is_file())
+        # The app accent is compiled into the bundle and named in Info.plist.
+        self.assertTrue((resources / 'Assets.car').is_file())
+        self.assertIn('<key>NSAccentColorName</key><string>AccentColor</string>', (resources.parent / 'Info.plist').read_text())
 
     def test_official_edition_adds_the_official_icon_and_visuals_licence(self):
         result = self.fixture.run(environment={'MODELPLAN_EDITION': 'official'})

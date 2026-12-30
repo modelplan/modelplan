@@ -27,7 +27,7 @@ struct StatusNoticePresentation {
     public let composition: EngineDockMenuComposition
     private let scopeBinding: EngineScopeConsentBinding
     public var scopeConsentEntry: ScopeConsentEntry { scopeBinding.entry }
-    private let settings: SettingsApplicationCoordinator
+    let settings: SettingsApplicationCoordinator
     private var interactionBinding: EngineDockInteractionBinding?
     public let foundationStore: SettingsStore
     private let contextSource: EngineSettingsContext
@@ -408,8 +408,8 @@ struct StatusNoticePresentation {
     private let engineConfiguration: EngineClientConfiguration
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
-    private let notificationConsumer = SettingsNotificationConsumer()
-    private var notificationObservation = 0
+    let notificationConsumer = SettingsNotificationConsumer()
+    var notificationObservation = 0
     /// The default is the one-page first run in its native window. Synthetic composition tests
     /// may supply an in-memory surface before preparation; no system service runs.
     public var makeFirstRunSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
@@ -1568,21 +1568,6 @@ struct StatusNoticePresentation {
         settings.update(context: context)
         if window == nil { Task { await settingsHost.present(paneID: "diagnostics", origin: .userInitiated) } }
     }
-    public func applicationDidBecomeActive(_ notification: Notification) {
-        guard !terminating, let service = notificationAuthorizationService else { return }
-        notificationObservation += 1
-        let revision = notificationObservation
-        Task { [weak self] in
-            let observed = await service.authorization()
-            guard let self, !self.terminating, self.notificationObservation == revision,
-                  observed != self.notificationConsumer.policy.authorization else { return }
-            self.notificationConsumer.observeAuthorization(observed)
-            var context = self.settings.editor.context
-            context.notificationAuthorization = observed
-            self.settings.update(context: context)
-        }
-    }
-
     private func dispatchHostRequest(_ request: SettingsHostRequest) {
         guard !terminating, let current = settings.editor.snapshot, request.revision == current.revision else { return }
         if let adapter = loginServiceAdapter {
@@ -1595,20 +1580,7 @@ struct StatusNoticePresentation {
             }
         }
         switch request.intent {
-        case .notificationConsentChanged:
-            let effect = notificationConsumer.committedConsent(request, snapshot: current)
-            if case .requestAuthorization(let token) = effect, let service = notificationAuthorizationService {
-                notificationObservation += 1
-                Task { [weak self] in
-                    let observed = await service.requestAuthorization()
-                    guard let self, !self.terminating else { return }
-                    self.notificationConsumer.receivedAuthorization(observed, request: token)
-                    self.notificationObservation += 1
-                    var context = self.settings.editor.context
-                    context.notificationAuthorization = self.notificationConsumer.policy.authorization
-                    self.settings.update(context: context)
-                }
-            }
+        case .notificationConsentChanged: applyNotificationConsent(request, current: current)
         case .openPublicLink(let link): if link == .feedback { openFeedback(from: settingsHost.window) } else { openPublicURL(link.url) }
         case .openSystemSettings(let pane): openSystemSettings(pane.url)
         case .action(.clearAppCache):
