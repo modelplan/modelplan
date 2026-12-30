@@ -143,8 +143,8 @@ counts as none. Lines of one session that repeat a message without a request ID 
 response; ccusage links them by their record chain. ccusage gives a copy with a recorded price precedence; ModelPlan reads no recorded price.
 
 The live observer reads a subagent's log while it or its session is in use. After an update, logs written
-since recording began are read once in the background, and an existing import reads its logs once more, for
-subagents alone and within the range already granted. Importing again changes no total. A bounded import
+since recording began are read once in the background, and an existing import reads its logs once more
+within the range already granted. Importing again changes no total. A bounded import
 judges a log by its newest usage, which can stand in a progress record under an older outer time (ccusage
 c6f5f11f). Days that leave the 35-day cache keep the subagents' sums per day and model in `daily-long.json`.
 
@@ -158,6 +158,22 @@ does not suppress a later live scan. Unproven pre-release cache ownership fails
 closed on import removal. A version marker makes existing admitted imports eligible for
 one re-read, preserving their earlier coverage. Clear/revoke boundaries apply to
 both paths. No provider request or new dependency is needed.
+
+An import that cannot read a log keeps it in a list and adds it to its days later. That is right only for
+days that the same version wrote: accounting version 1 could keep an older row of a day and then add the
+day's logs to it, so their turns counted twice (#4293). A span of version 1 is therefore read again once,
+without a question, and settled day by day:
+
+- The new reading replaces a day when it holds at least as many requests and turns as the saved row.
+- It also replaces a day whose saved row is the new reading plus, once more, the turns of the logs that the
+  record no longer lists as open. Turns and their milliseconds must match exactly, or requests and output.
+- Any other larger day has lost logs since, and keeps its row. A day that counted twice and has also lost
+  logs cannot be told from it and stays as it is.
+
+If a log still cannot be read and a day had to keep its row, the span stays at version 1 and the next import
+settles it. Otherwise it becomes version 2, and an open log is added when it can be read. A cancelled import
+changes nothing. The automatic retries start anew with the version. ccusage has no equivalent: it stores no
+totals and reads every log on every run.
 
 The personal CLI snapshot exposes the shared `tokenAccounting` windows per source;
 account rows and cockpit details expose optional `observedTotalTokens`. The native

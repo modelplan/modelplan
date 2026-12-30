@@ -367,7 +367,7 @@ func checkIncompleteMigration(t *testing.T, reason string) {
 		if n, out := total(l, "codex"); n != 1 || out != 300 {
 			t.Errorf("read %d: %d requests, %d output tokens", attempt+1, n, out)
 		}
-		if c := l.Coverage["codex"]; c.AccountingVersion != 1 || !c.Complete {
+		if c := l.Coverage["codex"]; c.AccountingVersion != importAccounting || !c.Complete {
 			t.Errorf("read %d: migration still open", attempt+1)
 		}
 	}
