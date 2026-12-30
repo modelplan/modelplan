@@ -460,7 +460,6 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5
 - 引擎场景：login_lost
-- 代码与设计不同处：#3779: last successful date needs an observation on the failed account. [differs: native]
 
 ## 39. card-permission-system
 

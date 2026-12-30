@@ -3,6 +3,8 @@ import AppKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -393,6 +395,24 @@ import ModelPlanWire
             XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true, lostView.paintedLinesForChecks)
             XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota }, lostView.paintedLinesForChecks)
             check(gone.id, language, try contains(text(lost), gone.id, language), card: lostView)
+
+            // The engine can drop the last observation on a subsequent failure of the same account.
+            let missing = try withoutObservation(gone.rows)
+            let store = gone.app.composition.store
+            let context = try XCTUnwrap(store.snapshot.delivery)
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID,
+                storeEpoch: context.floor.storeEpoch, consentGeneration: 1, data: missing), delivery: context), invalidRowCount: 0))
+            let dropped = try card(gone)
+            check(gone.id, language, try contains(text(dropped), gone.id, language), card: try render(dropped))
+            let row = try XCTUnwrap(gone.app.composition.presentedContent.snapshot.presentationRows[dropped.subscriptionID])
+            XCTAssertNil(row.originalObservedAt)
+            XCTAssertNil(try DockInstrumentProjection.evaluate(row.input, now: now).remainingPercent)
+
+            let first = try await launch(gone.id, language: language, initialRows: missing)
+            let firstCard = try card(first)
+            XCTAssertNil(first.app.composition.presentedContent.snapshot.presentationRows[firstCard.subscriptionID]?.cardFailure?.lastSuccessfulReadAt)
+            XCTAssertFalse(text(firstCard).contains(language == .english ? "last ok" : "上次成功"))
+            XCTAssertEqual(firstCard.rows.first?.value, language == .english ? "? Sign-in expired" : "? 登录过期")
         }
     }
 
@@ -615,6 +635,19 @@ import ModelPlanWire
         var view: DockInstrumentView { app.composition.dock.dockView }
     }
 
+    private func withoutObservation(_ rows: WireRowsSnapshot) throws -> WireRowsSnapshot {
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var tools = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var accounts = try XCTUnwrap(tools[0]["accounts"] as? [[String: Any]])
+        accounts[0].removeValue(forKey: "observedAt")
+        tools[0]["accounts"] = accounts
+        projection["rows"] = tools
+        root["projection"] = projection
+        root["sequence"] = rows.sequence + 1
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
     private func ref(_ index: Int) -> String { String(format: "%016x", index + 1) }
 
     private func windowID(_ period: Period) -> String {
@@ -766,10 +799,11 @@ import ModelPlanWire
     }
 
     /// Deliver the projection and the surface together, with the clock shifted to the test instant.
-    private func launch(_ id: String, language: SettingsLanguage, autoHide: Bool = false) async throws -> Scene {
+    private func launch(_ id: String, language: SettingsLanguage, autoHide: Bool = false,
+                        initialRows: WireRowsSnapshot? = nil) async throws -> Scene {
         let name = try WidgetTableRow.scene(id)
         let (rows, finished) = try WidgetTableRow.live(name, at: now)
-        return try await launch(id, rows: rows, finished: finished, language: language, autoHide: autoHide)
+        return try await launch(id, rows: initialRows ?? rows, finished: finished, language: language, autoHide: autoHide)
     }
 
     private func launch(_ id: String, rows: WireRowsSnapshot, finished: WireSurfaces?,

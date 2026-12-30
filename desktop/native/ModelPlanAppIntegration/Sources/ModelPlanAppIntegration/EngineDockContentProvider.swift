@@ -218,6 +218,9 @@ public enum EngineDeadlineFacts {
     /// only when a count read at or after the confirmation exceeds the latest count read before it (never from the
     /// confirmation alone, never without a baseline). Independent of the direct-reset dot-retirement predicate.
     private var reserveReadings: [String: [(count: Int, at: Date)]] = [:]
+    // A failed read can drop the entire observation. Keep only the date for the card,
+    // scoped to the same subscription and tool for as long as the member is present.
+    private var lastSuccessfulReads: [String: (rowID: String, at: Date)] = [:]
     nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
         guard let baseline = readings.last(where: { $0.at < confirmedAt }),
               let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
@@ -305,7 +308,11 @@ public enum EngineDeadlineFacts {
     private func text(_ value:RowsName) -> String { english ? value.en : value.zh }
     private let liveMenus = LivePrivateMenus()
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
-    func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
+    func scrubInvalidatedMenus() {
+        guard source.dockContent.status == .cleared else { return }
+        lastSuccessfulReads.removeAll()
+        liveMenus.scrubAll()
+    }
     public let source: EngineDockMenuProvider
     /// Legacy snapshots omit the Go verdict and keep the local dial's hold.
     private let windowMemories = DockWindowSelectionMemories()
@@ -347,6 +354,7 @@ public enum EngineDeadlineFacts {
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
+        var successfulReads: [String: (rowID: String, at: Date)] = [:]
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
@@ -369,6 +377,19 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
+            let failureCode = member.account.lastFailure?.code.rawValue
+            let readFailed = row.state == .failed || row.state == .needsAction ||
+                (failureCode != nil && failureCode != "ok")
+            if value.status == .ready, member.isStable, member.subscriptionRef == member.id,
+               row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired {
+                if hasReading || readFailed, let observed = date(member.account.observedAt), observed <= context.now {
+                    successfulReads[member.id] = (row.id, observed)
+                } else if readFailed, let previous = lastSuccessfulReads[member.id],
+                          previous.rowID == row.id, previous.at <= context.now {
+                    successfulReads[member.id] = previous
+                }
+            }
+            // A last successful date supplies card copy only. It cannot grant a widget slot.
             // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
             // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
             let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
@@ -376,16 +397,15 @@ public enum EngineDeadlineFacts {
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"
-                let lastFailure = member.account.lastFailure?.code.rawValue
-                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
-                    (lastFailure != nil && lastFailure != "ok")
+                let unreadable = readFailed || row.state == .needsKeychain
                 // Older snapshots can still mark an admitted reading "off" with a successful reason.
                 // The account keeps its slot; makeInput still checks whether its quota is current.
                 let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
                 if !establishedPlaceholder && (needsConsent || inactive || row.state == .unsupported ||
                     (unreadable && !hasReading)) { continue }
             }
-            if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
+            if let seen = seenSubscriptions, value.status == .ready,
+               !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let account=member.account
             let hasWindowSources = account.windows.contains { $0.source != nil }
@@ -597,6 +617,9 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
+            if readFailed && !hasReading {
+                presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id]?.at)
+            }
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
@@ -721,6 +744,7 @@ public enum EngineDeadlineFacts {
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
+        lastSuccessfulReads = successfulReads
         newsClock.tick(shown:passNewsKeys,present:isPresent(),at:context.now)
         onNewsTick?()
         verifiedWindows = passWindows; retainedWindows = passRetained; recomputeDeadline = passDeadline
