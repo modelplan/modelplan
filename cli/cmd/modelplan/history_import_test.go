@@ -20,8 +20,8 @@ import (
 func TestHistoryImportIncompleteListing(t *testing.T) {
 	result := speed.SourceResult{Source: "codex", Status: speed.StatusIncomplete, Reason: speed.IncompleteListing}
 	for lang, want := range map[string]string{
-		"en": "codex: Import incomplete. Could not list all session folders.\n",
-		"zh": "codex: 导入未完成. 无法列出所有会话文件夹.\n",
+		"en": "codex: Some session folders could not be opened. Run modelplan history --import to try again.\n",
+		"zh": "codex: 有些会话文件夹打不开。请运行“modelplan history --import”再试。\n",
 	} {
 		var out bytes.Buffer
 		printImportSource(&out, common{lang: lang}, result)

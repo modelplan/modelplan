@@ -145,11 +145,11 @@ public enum HistoryImportText {
             if let source = s.sources.first(where: { $0.status == .incomplete }) {
                 switch source.reason {
                 case "listing":
-                    return .init("Import incomplete. Could not list all session folders.", "导入未完成。无法列出所有会话文件夹。")
+                    return .init("Some session folders could not be opened. Press Import now to try again.", "有些会话文件夹打不开。请点“立即导入”再试。")
                 case "read":
-                    return .init("Import incomplete. Some logs could not be read.", "导入未完成。部分日志无法读取。")
+                    return .init("Some sessions could not be read. Press Import now to try again.", "有些会话读不出来。请点“立即导入”再试。")
                 case "migration":
-                    return .init("Import incomplete. Some saved days have no matching logs.", "导入未完成。部分已保存日期缺少对应日志。")
+                    return .init("Older days without sessions keep their old numbers. Nothing to do.", "找不到会话的旧日期保留原数字，无需操作。")
                 default:
                     return .init("Import incomplete.", "导入未完成。")
                 }

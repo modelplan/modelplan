@@ -99,14 +99,17 @@ func printImportSource(stdout io.Writer, c common, s speed.SourceResult) {
 		fmt.Fprintf(stdout, "%s: %s (%d turns)\n", s.Source, s.Status, s.Turns)
 		return
 	}
-	reason := say(c, "Some logs could not be read", "部分日志无法读取")
+	reason := say(c, "Some sessions could not be read. Run modelplan history --import to try again.",
+		"有些会话读不出来。请运行“modelplan history --import”再试。")
 	switch s.Reason {
 	case speed.IncompleteListing:
-		reason = say(c, "Could not list all session folders", "无法列出所有会话文件夹")
+		reason = say(c, "Some session folders could not be opened. Run modelplan history --import to try again.",
+			"有些会话文件夹打不开。请运行“modelplan history --import”再试。")
 	case speed.IncompleteMigration:
-		reason = say(c, "Some saved days have no matching logs", "部分已保存日期缺少对应日志")
+		reason = say(c, "Older days without sessions keep their old numbers. Nothing to do.",
+			"找不到会话的旧日期保留原数字，无需操作。")
 	}
-	fmt.Fprintf(stdout, "%s: %s. %s.\n", s.Source, say(c, "Import incomplete", "导入未完成"), reason)
+	fmt.Fprintf(stdout, "%s: %s\n", s.Source, reason)
 }
 
 func say(c common, en, zh string) string {
