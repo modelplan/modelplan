@@ -451,9 +451,21 @@ import XCTest
     /// where the engine says that the user has to act.
     func testAKeptReadingIsGreyBesideItsWord() throws {
         let kept = try Self.widget("tile-failed-must-act-kept-reading").0
-        let wallet = try editedTEWidget(Self.widget("tile-prepaid").0) { rows in
+        let current = try Self.widget("tile-prepaid").0
+        let wallet = try editedTEWidget(current) { rows in
             let index = try XCTUnwrap(rows.firstIndex { ($0["label"] as? [String: String])?["en"] == "Balance" })
-            rows = [rows[index].merging(["tile": "kept", "emphasis": "none", "label": ["en": "old", "zh": "旧"]]) { _, new in new }]
+            rows = [rows[index].merging(["tile": "kept", "emphasis": "none", "label": ["en": "old", "zh": "旧"],
+                                         "detail": ["en": "", "zh": ""]]) { _, new in new }]
+        }
+        for surface in [current, wallet] {
+            let row = try XCTUnwrap(surface.rows.first { $0.rowId == "deepseek" })
+            for chinese in [true, false] {
+                for side in Self.sides {
+                    let drawn = try picture(face(surface, chinese: chinese), row, side: side)
+                    XCTAssertTrue(drawn.texts.contains("$18.46"), "\(drawn.texts)")
+                    assertLaidOut(drawn, side, "\(row.tile) \(side) zh \(chinese)")
+                }
+            }
         }
         XCTAssertEqual(kept.rows.filter { $0.mark == .question }.count, 1, "one of them needs the user")
         for row in kept.rows + wallet.rows {
