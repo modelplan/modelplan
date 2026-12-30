@@ -401,8 +401,10 @@ func (b codexBinding) retainsEvidence() bool {
 }
 
 // codexRenewalGap (#4238) is the longest time between two good readings that a rewritten sign-in
-// file may lie in without ending the verified period: one missed five-minute reading.
-const codexRenewalGap = 2 * AccountEvery
+// file may lie in without ending the verified period: 10 minutes 30 seconds, inclusive. That is one
+// missed reading: the ordinary interval, the first retry with its largest spread, and one read
+// timeout. Longer backoffs and sleep do not extend it.
+var codexRenewalGap = AccountEvery + transientRetries[0] + RetrySpread(transientRetries[0]) + accountTimeout
 
 // acrossRenewal is the evidence that can outlive a rewrite of Codex's sign-in file, as in a token
 // renewal: verified at most codexRenewalGap ago, under a file that was present then and at the last

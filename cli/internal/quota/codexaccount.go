@@ -501,6 +501,9 @@ func accountFailureWait(s *accountSnap) time.Duration {
 // normal timer (Sources/CodexBar/Settings/SettingsStore.swift:9-34, five minutes by default).
 var transientRetries = []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, accountRetryAfter}
 
+// RetrySpread is the most the scheduler adds to a retry's wait, to spread the requests.
+func RetrySpread(wait time.Duration) time.Duration { return min(wait/20, 30*time.Second) }
+
 // transientFailure: the cause clears without the user (an outage, a lost pipe, a timeout). A
 // sign-in problem, a missing or outdated CLI keep the ordinary wait.
 func transientFailure(code string) bool {

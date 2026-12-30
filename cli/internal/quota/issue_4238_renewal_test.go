@@ -33,10 +33,11 @@ func TestCodexRenewalNeedsVerifiedEvidenceOnBothSides(t *testing.T) {
 	}{
 		{"5 minutes", 5 * time.Minute, nil, true},
 		{"exactly 10 minutes", 10 * time.Minute, nil, true},
-		{"just over 10 minutes", 10*time.Minute + time.Nanosecond, nil, false},
+		{"exactly 10 minutes 30 seconds", 10*time.Minute + 30*time.Second, nil, true},
+		{"just over 10 minutes 30 seconds", 10*time.Minute + 30*time.Second + time.Nanosecond, nil, false},
 		{"a clock that runs back", -time.Second, nil, false},
 		{"a failed attempt between", 10 * time.Minute, failed("timeout"), true},
-		{"a failed attempt does not move the clock", 10*time.Minute + time.Nanosecond, failed("timeout"), false},
+		{"a failed attempt does not move the clock", 10*time.Minute + 30*time.Second + time.Nanosecond, failed("timeout"), false},
 		{"a sign-out between", 10 * time.Minute, failed("not_signed_in"), false},
 		{"an expired sign-in between", 10 * time.Minute, failed("login_expired"), false},
 		{"a failed attempt without a verified file", 10 * time.Minute, func(prev, next *accountSnap) {

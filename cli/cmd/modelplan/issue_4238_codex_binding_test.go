@@ -405,7 +405,7 @@ func TestCodexWorkWithoutOneAccountOnBothSidesStaysUnassigned(t *testing.T) {
 }
 
 // The limit of #4238: the period outlives a rewritten sign-in file only when the good readings
-// around it lie at most ten minutes apart. A failed reading between them neither ends the period
+// around it lie at most 10 minutes 30 seconds apart. A failed reading between them neither ends the period
 // nor moves that clock. The last good reading before the rewrite is at minute 50.
 func TestCodexSessionAcrossSignInRenewal(t *testing.T) {
 	for _, tc := range []struct {
@@ -416,9 +416,10 @@ func TestCodexSessionAcrossSignInRenewal(t *testing.T) {
 	}{
 		{"5 minutes", 5 * time.Minute, nil, true},
 		{"exactly 10 minutes", 10 * time.Minute, nil, true},
-		{"just over 10 minutes", 10*time.Minute + time.Second, nil, false},
+		{"exactly 10 minutes 30 seconds", 10*time.Minute + 30*time.Second, nil, true},
+		{"just over 10 minutes 30 seconds", 10*time.Minute + 31*time.Second, nil, false},
 		{"a failed reading after the rewrite", 10 * time.Minute, func(j *bindingJourney) { j.failedReading(55) }, true},
-		{"a failed reading does not extend the limit", 10*time.Minute + time.Second, func(j *bindingJourney) { j.failedReading(55) }, false},
+		{"a failed reading does not extend the limit", 10*time.Minute + 31*time.Second, func(j *bindingJourney) { j.failedReading(55) }, false},
 		{"a second rewrite after a failed reading", 10 * time.Minute, func(j *bindingJourney) { j.failedReading(55); j.rewriteLogin(56) }, true},
 		{"a restart", 5 * time.Minute, (*bindingJourney).restart, true},
 	} {
@@ -449,6 +450,55 @@ func TestCodexSessionAcrossSignInRenewal(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The real sequence of one missed reading: verified, sign-in file renewed, a transient failure at
+// minute five, and the retry with its largest spread and one read timeout.
+func TestCodexRenewalWithOneMissedReading(t *testing.T) {
+	for _, tc := range []struct {
+		name, account string
+		back          time.Duration
+		kept          bool
+	}{
+		{"the same account at 10:30", accountA, 10*time.Minute + 30*time.Second, true},
+		{"the same account at 10:31", accountA, 10*time.Minute + 31*time.Second, false},
+		{"another account at 10:30", accountB, 10*time.Minute + 30*time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newBindingJourney(t)
+			j.rewriteLogin(0)
+			ref := j.verify(0, accountA)
+			j.rewriteLogin(2)
+			j.turn("work", 3)
+			back := j.start.Add(tc.back)
+			noAccount := func(at time.Time) {
+				t.Helper()
+				if got, _ := quota.CodexSessionBinding(j.st.Dir, at); got != "" {
+					t.Fatalf("%v after the verification the open gap shows %q", at.Sub(j.start), got)
+				}
+			}
+			noAccount(j.at(4))
+			j.failedReading(5)
+			noAccount(j.at(5))
+			noAccount(back)
+			after := j.verifyAt(back, tc.account)
+			if (after == ref) != (tc.account == accountA) {
+				t.Fatalf("the account at the return is %q, before it was %q", after, ref)
+			}
+			want := back
+			if tc.kept {
+				want = j.start
+			}
+			if _, since := quota.CodexSessionBinding(j.st.Dir, back); !since.Equal(want) {
+				t.Fatalf("the period starts %v after the first verification, want %v", since.Sub(j.start), want.Sub(j.start))
+			}
+			j.observe(12)
+			got := j.usage(ref, after)
+			if tc.kept && got.accounts[ref] != got.total || !tc.kept && got.reasons[speed.BeforeCutoff] != got.total {
+				t.Fatalf("accounts %v of %d tokens, want all: %v; without an account, by reason: %v", got.accounts, got.total, tc.kept, got.reasons)
+			}
+		})
 	}
 }
 
