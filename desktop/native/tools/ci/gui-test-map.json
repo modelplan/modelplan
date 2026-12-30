@@ -186,6 +186,7 @@
           "StatusItemLaunchTests",
           "TEGlanceCloseFocusTests",
           "TEGlanceMountTests",
+          "TEGlanceWindowTests",
           "U6StatusItemFrameTests",
           "WP17LaunchOpenTests"
         ]

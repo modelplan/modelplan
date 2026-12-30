@@ -2065,17 +2065,6 @@ struct StatusNoticePresentation {
         }
         return TEGlanceWindow(environment: environment)
     }
-    /// Glance opens under the copy of the mark on `display`: the one last clicked, else the one AppKit reports; with
-    /// neither drawn there it opens at the display's right side (`TEGlanceGeometry.place`).
-    /// The mark's rect Glance opens under on `display`: the click that is opening it (nil for every other entry, Sol G3),
-    /// else the copy AppKit reports now; nil when neither is on that display.
-    static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?,
-                                 displays: [StatusItemAnchor.Display], menuHeight: CGFloat) -> CGRect? {
-        if let click, !click.isEmpty, display?.contains(CGPoint(x: click.midX, y: click.midY)) != false { return click }
-        guard let reported, let placed = StatusItemAnchor.menuBarDisplay(of: reported, displays: displays, menuHeight: menuHeight),
-              display == nil || placed.frame == display else { return nil }
-        return reported
-    }
     private func makeTEEntry() -> TEEntryCoordinator {
         var performers = placePerformers()
         performers.closeDeck = { [weak self] in
