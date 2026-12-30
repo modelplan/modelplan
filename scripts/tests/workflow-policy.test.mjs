@@ -2138,13 +2138,68 @@ test("test-build-walkthrough: the workflow token never reaches a step that runs 
 
 test("test-build-walkthrough resolves its subject once to a full sha before any checkout (1298 follow-up)", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
-  const resolve = text.split("\n  resolve:\n")[1].split("\n  walkthrough:\n")[0];
+  const resolve = text.split("\n  resolve:\n")[1].split("\n  package:\n")[0];
   assert.match(resolve, /set -euo pipefail/);
   assert.match(resolve, /\[\[ "\$sha" =~ \^\[0-9a-f\]\{40\}\$ \]\]/, "a non-empty full sha or the run stops");
   assert.match(resolve, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "a scheduled run walks the commit it was triggered at");
   assert.equal((text.match(/gh api "repos\/\$GITHUB_REPOSITORY\/commits\//g) ?? []).length, 1, "resolved once");
-  for (const job of ["walkthrough", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*(?:    name: .*\n)?    needs: resolve\n/, job);
-  assert.doesNotMatch(text.split("\n  walkthrough:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+  for (const job of ["package", "notch-geometry"]) assert.match(text.split(`\n  ${job}:\n`)[1], /^(?:    #.*\n)*    needs: resolve\n/, job);
+  assert.doesNotMatch(text.split("\n  package:\n")[1], /steps\.find\.outputs/, "the jobs read the resolved outputs, not their own");
+});
+
+product.test("#4229: all walkthrough legs require the one verified package of the resolved commit", { skip: !HAVE_YAML }, () => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const { package: build, walkthrough: walk, "notch-geometry": geometry } = parseWorkflowYaml(text).doc.jobs;
+  const sha = "${{ needs.resolve.outputs.sha }}";
+  assert.equal(build.strategy, undefined);
+  assert.equal(build.if, geometry.if);
+  assert.equal(build.if, "${{ needs.resolve.outputs.busy != 'true' }}");
+  assert.deepEqual(walk.needs, ["resolve", "package"]);
+  assert.equal(walk.if, "${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}");
+  assert.equal(walk.name, "walkthrough (${{ matrix.leg }})");
+  assert.equal(walk.strategy.matrix.include.length, 6);
+  assert.equal((text.match(/package-neutral\.sh/g) ?? []).length, 1);
+  assert.doesNotMatch(walk.steps.map(s => s.run).join("\n"), /source_cli\.py|fetch_credential_artifact\.py|package-neutral\.sh/);
+  for (const job of [build, walk]) {
+    assert.equal(job.steps.find(s => s.with?.path === "subject").with.ref, sha);
+    assert.ok(job.steps.some(s => s.uses?.startsWith("actions/setup-go@") && s.with["go-version-file"] === "subject/cli/go.mod"));
+  }
+  const archive = build.steps.find(s => s.id === "archive");
+  assert.match(archive.run, /tar -cf "\$RUNNER_TEMP\/app.tar"[\s\S]*shasum -a 256[\s\S]*checksum=\$checksum" >> "\$GITHUB_OUTPUT"/);
+  const upload = build.steps.find(s => s.id === "upload");
+  assert.equal(upload.with.path, "${{ runner.temp }}/app.tar");
+  assert.equal(upload.with["if-no-files-found"], "error");
+  assert.deepEqual(build.outputs, { checksum: "${{ steps.archive.outputs.checksum }}", artifact: "${{ steps.upload.outputs.artifact-id }}" });
+  const download = walk.steps.find(s => s.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(download.with["artifact-ids"], "${{ needs.package.outputs.artifact }}");
+  const verify = walk.steps.find(s => s.name === "Verify the transferred app");
+  assert.equal(verify.if, undefined);
+  assert.equal(verify.env.SHA, sha);
+  assert.equal(verify.env.CHECKSUM, "${{ needs.package.outputs.checksum }}");
+  assert.match(verify.run, /^set -euo pipefail/);
+  assert.match(verify.run, /shasum -a 256 -c -[\s\S]*tar -xpf[\s\S]*one-app\.sh[\s\S]*cmp modes restored-modes/);
+  assert.match(verify.run, /test -x "\$app\/Contents\/MacOS\/ModelPlan"[\s\S]*test -x "\$app\/Contents\/Helpers\/modelplan"/);
+  assert.match(verify.run, /codesign --verify --deep --strict "\$app"[\s\S]*check_cli_pin_consistency\.py"[\s\S]*--source-sha "\$SHA"[\s\S]*APP=\$app/);
+  assert.ok(walk.steps.indexOf(download) < walk.steps.indexOf(verify));
+  assert.ok(walk.steps.indexOf(verify) < walk.steps.findIndex(s => s.name === "Walk the app"));
+  assert.equal(walk.steps.find(s => s.uses?.startsWith("actions/upload-artifact@")).with.name, "${{ matrix.prefix }}-${{ needs.resolve.outputs.sha }}");
+});
+
+product.test("#4229: a corrupt walkthrough archive stops before extraction", { skip: !HAVE_YAML }, (t) => {
+  const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
+  const { steps } = parseWorkflowYaml(text).doc.jobs.walkthrough;
+  const verify = steps.find(s => s.name === "Verify the transferred app");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "walk-package-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "app.tar"), "corrupted");
+  const result = spawnSync("bash", ["-c", verify.run], {
+    env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
+      DOWNLOAD_START: "0", CHECKSUM: "0".repeat(64) },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /app\.tar: FAILED/);
+  assert.equal(fs.existsSync(path.join(dir, "subject-build")), false);
 });
 
 test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {

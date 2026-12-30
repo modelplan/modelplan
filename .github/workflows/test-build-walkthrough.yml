@@ -64,12 +64,75 @@ jobs:
             echo "scheduled run resolved $sha, not the triggering commit $GITHUB_SHA" >&2; exit 1
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+  package:
+    needs: resolve
+    if: ${{ needs.resolve.outputs.busy != 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      checksum: ${{ steps.archive.outputs.checksum }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: subject
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: subject/cli/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Cache the approved credential helper archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/modelplan-fetch-cache
+          key: credential-helper-${{ hashFiles('subject/desktop/native/credential-agent-artifact-pin.json') }}
+      - name: Fetch the approved credential helper
+        working-directory: subject
+        env:
+          MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
+        run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
+      - name: Package the ref with the cockpit entry open
+        id: archive
+        working-directory: subject
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+          MODELPLAN_EDITION: official
+          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/source_cli.py" --subject . --sha "$SHA" --out "$RUNNER_TEMP/cli-archives"
+          bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/subject-build" --owner-test
+          # The selected ref's own packager names the app (pre-rename refs: "ModelPlan Community.app").
+          app=$(bash "$GITHUB_WORKSPACE/desktop/native/verification/walkthrough/one-app.sh" "$RUNNER_TEMP/subject-build")
+          python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/check_cli_pin_consistency.py" --repo . --app "$app" --source-sha "$SHA"
+          cd "$RUNNER_TEMP/subject-build"
+          # Keep the bundle modes inside the tar across the artifact service.
+          LC_ALL=C find "${app##*/}" -exec stat -f '%Sp %N' {} + | LC_ALL=C sort > modes
+          tar -cf "$RUNNER_TEMP/app.tar" "${app##*/}" modes
+          checksum=$(shasum -a 256 "$RUNNER_TEMP/app.tar" | cut -d ' ' -f 1)
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+          echo "Package for $SHA: $(wc -c < "$RUNNER_TEMP/app.tar") bytes, SHA-256 $checksum" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: walk-package-${{ needs.resolve.outputs.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app.tar
+          if-no-files-found: error
+          retention-days: 1
   walkthrough:
     # Every leg decides the result of the run (#3362): a leg that may fail unseen stays red for days. The four dogfood
     # variants provide the packaged D766 evidence for both finishes and languages.
     name: walkthrough (${{ matrix.leg }})
-    needs: resolve
-    if: ${{ needs.resolve.outputs.busy != 'true' && github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
+    needs: [resolve, package]
+    if: ${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -122,33 +185,41 @@ jobs:
         with:
           go-version-file: subject/cli/go.mod
           cache: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - name: Cache the approved credential helper archive
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/modelplan-fetch-cache
-          key: credential-helper-${{ hashFiles('subject/desktop/native/credential-agent-artifact-pin.json') }}
-      - name: Fetch the approved credential helper
-        working-directory: subject
+      - name: Start package download timer
         env:
-          MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
-        run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
-      - name: Package the ref with the cockpit entry open
+          ARTIFACT: ${{ needs.package.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT" =~ ^[0-9]+$ ]]
+          echo "DOWNLOAD_START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Verify the transferred app
         working-directory: subject
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
-          MACOSX_DEPLOYMENT_TARGET: "14.0"
-          MODELPLAN_EDITION: official
-          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+          CHECKSUM: ${{ needs.package.outputs.checksum }}
         run: |
           set -euo pipefail
-          python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/source_cli.py" --subject . --sha "$SHA" --out "$RUNNER_TEMP/cli-archives"
-          bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/subject-build" --owner-test
-          # The selected ref's own packager names the app (pre-rename refs: "ModelPlan Community.app").
+          echo "Package download: $(($(date +%s) - DOWNLOAD_START)) seconds" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$CHECKSUM" "$RUNNER_TEMP/app.tar" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/subject-build"
+          tar -xpf "$RUNNER_TEMP/app.tar" -C "$RUNNER_TEMP/subject-build"
           app=$(bash "$GITHUB_WORKSPACE/desktop/native/verification/walkthrough/one-app.sh" "$RUNNER_TEMP/subject-build")
+          (
+            cd "$RUNNER_TEMP/subject-build"
+            LC_ALL=C find "${app##*/}" -exec stat -f '%Sp %N' {} + | LC_ALL=C sort > restored-modes
+            cmp modes restored-modes
+          )
+          test -x "$app/Contents/MacOS/ModelPlan"
+          test -x "$app/Contents/Helpers/modelplan"
+          codesign --verify --deep --strict "$app"
           python3 "$GITHUB_WORKSPACE/desktop/native/tools/distribution/check_cli_pin_consistency.py" --repo . --app "$app" --source-sha "$SHA"
+          echo "Verified signature, permissions and source $SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "APP=$app" >> "$GITHUB_ENV"
       - name: Build the input helper
         run: swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
