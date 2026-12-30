@@ -322,12 +322,13 @@ test.describe('#4122 Shanghai date announcements', () => {
         expiresAt: '2027-01-04T00:00:00+08:00', schedule: { from, through, precision: 'date' } });
       const { list } = await openList(page, data, 'en', time);
       const calendar = await page.evaluate(async data => {
-        const { calendarModel } = await import('/src/calendar-model.js');
-        return calendarModel(data, Date.now()).items.filter(item => item.kind === 'official')
-          .map(item => [new Date(item.at).getDate(), item.allDay, item.until]);
+        const { calendarFromCockpit } = await import('/src/calendar-data.js');
+        return calendarFromCockpit(data, Date.now()).spans.filter(span => span.kind === 'announced')
+          .map(span => [new Date(span.to).getDate(), new Date(span.to).getHours()]);
       }, data);
       const mark = page.locator('.te-tape-announced');
-      expect(calendar).toEqual(date ? [[until ? 29 : 30, true, until ? Date.parse(until) : null]] : []);
+      // The calendar places it on the local day itself (midnight), the first one of a range.
+      expect(calendar).toEqual(date ? [[until ? 29 : 30, 0]] : []);
       if (date) await expect.poll(() => sentences(list)).toContain('Antigravity announced reset ' + date);
       else await expect(list).not.toContainText('announced reset');
       await page.locator('[data-role=te-alert]').press('Enter');

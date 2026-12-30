@@ -90,7 +90,7 @@ public struct DockCardPluginStyle: Equatable, Sendable {
 }
 
 /// D371 B4c: the status colours of a plugin's ring and bars where there is no skin palette (the neutral edition and the
-/// card): the cockpit's `--st-ok #5ad9ba`, `--st-mid #eac17b`, `--st-low #ef4444` (prototype-theme.css).
+/// card): the cockpit's `--st-ok #5ad9ba`, `--st-mid #eac17b`, `--st-low #ef4444` (cockpit/web/tokens.css).
 public enum DockPluginStatusColour {
     /// sRGB 0–1.
     public static func rgb(_ tone: DockQuotaStatus) -> (red: Double, green: Double, blue: Double) {

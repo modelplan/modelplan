@@ -278,7 +278,6 @@ extension CockpitWindowController {
   public func discard() {
     guard !ending else { return }
     suspendDeckInput()
-    porthole?.discard(); porthole = nil
     // Spec item 1: a late monitor or observer event cannot start a close during teardown.
     dismissal.disarm(); menuTrackingHold = nil; menuTrackingDepth = 0; endWidgetPress()
     cancelSystemSignals?(); cancelSystemSignals = nil
