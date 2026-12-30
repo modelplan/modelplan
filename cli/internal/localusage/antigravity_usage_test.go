@@ -431,6 +431,97 @@ func TestAntigravityExactModelBeforeNamelessGeneration(t *testing.T) {
 	}
 }
 
+func TestAntigravityCoveredRetryReservesExactModel(t *testing.T) {
+	a := agAccess(t)
+	for _, linked := range []bool{false, true} {
+		for _, reverse := range []bool{false, true} {
+			name := fmt.Sprintf("covered-linked=%t-reverse=%t", linked, reverse)
+			t.Run(name, func(t *testing.T) {
+				path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", name+".db")
+				primary := agFix{modelID: 246, input: 10}
+				flash := agFix{modelID: 312, input: 100}
+				first, second := agFix{input: 100}, flash
+				if reverse {
+					first, second = second, first
+				}
+				step := agPutBytes(agStepBlob("", &primary, agBase()), 28, agRetry(first))
+				step = agPutBytes(step, 28, agRetry(second))
+				var listed []uint64
+				if linked {
+					listed = []uint64{7}
+				}
+				agWriteDB(t, path, agDB{
+					gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &primary, agBase(), []agFix{flash}, listed)},
+					steps: map[int64][]byte{7: step},
+				})
+				r := agRead(t, a, path)
+				// The unmatched nameless retry inherits the answer's Pro model.
+				if row := agFindRow(r, "gemini-2.5-flash"); row == nil || n64(row.Input) != 100 || agInput(r.HistoryResult) != 210 {
+					t.Fatalf("want 100 Flash and 110 Pro input tokens, got %+v", r.Rows)
+				}
+			})
+		}
+	}
+}
+
+func TestAntigravityMixedAttemptsReserveNamedMirrors(t *testing.T) {
+	a := agAccess(t)
+	pro := agFix{modelID: 246, input: 100}
+	short := agFix{modelID: 246, input: 10}
+	wild := agFix{input: 100}
+	proRetry := agPutBytes(agStepBlob("", nil, agBase()), 28, agRetry(pro))
+	for _, tc := range []struct {
+		name    string
+		primary *agFix
+		retries []agFix
+		other   []byte
+	}{
+		{"named-primary", &short, []agFix{wild}, agStepBlob("", &pro, agBase())},
+		{"named-primary-before-named-retry", &short, []agFix{wild}, proRetry},
+		{"named-retry", &wild, []agFix{pro}, agStepBlob("", &short, agBase())},
+		{"named-after-wildcard-retry", &short, []agFix{wild, pro}, nil},
+		{"named-before-wildcard-retry", &short, []agFix{pro, wild}, nil},
+		{"retry-only", nil, []agFix{wild, pro}, agStepBlob("", &short, agBase())},
+	} {
+		for _, reverse := range []bool{false, true} {
+			if reverse && tc.other == nil {
+				continue
+			}
+			name := fmt.Sprintf("%s-reverse=%t", tc.name, reverse)
+			t.Run(name, func(t *testing.T) {
+				path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", name+".db")
+				mixed := agStepBlob("", tc.primary, agBase())
+				for _, retry := range tc.retries {
+					mixed = agPutBytes(mixed, 28, agRetry(retry))
+				}
+				steps := map[int64][]byte{7: mixed}
+				if tc.other != nil {
+					steps[8] = tc.other
+				}
+				if reverse {
+					steps[7], steps[8] = steps[8], steps[7]
+				}
+				agWriteDB(t, path, agDB{
+					gens: map[int64][]byte{
+						1: agGenBlob("Gemini 2.5 Pro", &wild, agBase(), nil, nil),
+						2: agGenBlob("Gemini 2.5 Flash", &wild, agBase(), nil, nil),
+					},
+					steps: steps,
+				})
+				r := agRead(t, a, path)
+				if got := agInput(r.HistoryResult); got != 210 {
+					t.Fatalf("want 210 input tokens, got %d", got)
+				}
+				for model, want := range map[string]int64{"gemini-2.5-pro": 110, "gemini-2.5-flash": 100} {
+					if row := agFindRow(r, model); row == nil || n64(row.Input) != want {
+						t.Fatalf("want %d input tokens for %s, got %+v", want, model, r.Rows)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestAntigravityNamedMirrorBeforeWildcard(t *testing.T) {
 	a := agAccess(t)
 	for _, reverseGens := range []bool{false, true} {
