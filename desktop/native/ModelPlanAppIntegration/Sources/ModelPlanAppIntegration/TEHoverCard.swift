@@ -12,6 +12,15 @@ extension EngineDockMenuApplication {
 }
 
 extension StaticDockPreviewHost {
+    func teCardContent(for row: DockContentRow?, previewing: Bool, now: Date, language: SettingsLanguage,
+                       revision: UInt64, links: () -> [DockCardLink]) throws -> DockCardContent? {
+        // An engine-backed tile has no hover content until its own answer arrives.
+        guard let row else { return nil }
+        let preview = previewing ? row.previewCard : nil
+        guard let card = preview ?? row.surfaceCard else { return nil }
+        return try teCardContent(card, row: row, now: now, language: language, revision: revision, links: links())
+    }
+
     func teCardContent(_ card: WireSurfaceCard, row: DockContentRow, now: Date, language: SettingsLanguage,
                        revision: UInt64, links: [DockCardLink]) throws -> DockCardContent {
         func words(_ text: RowsText) -> String { language == .english ? text.en : text.zh }

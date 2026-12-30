@@ -2918,14 +2918,17 @@ struct DockHelpInteraction: Equatable {
                 dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
             return cockpitEntryEnabled ? pluginContent : Self.withoutCockpitRow(pluginContent)
         }
+        if usesTEWidget {
+            return try teCardContent(for: model?.presentationRows[id], previewing: teTapePreview != nil,
+                                     now: now, language: preferences.language, revision: application?.snapshot.revision ?? 0,
+                                     links: { currentCardSourceLinks(for: id, at: now) })
+        }
         var projected = memberSafePreferences.applying(to: input)
         projected.name = projected.duplicateDisplayName
         let language = preferences.language, english = language == .english
         let enterLabel = (cardUsesSettings(id) ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction).value(language)
         let dismissLabel = EngineRowsText.contextClose.value(language)
         guard let row = model?.presentationRows[id] else {
-            // An engine-backed tile has no hover content until its own answer arrives.
-            guard !usesTEWidget else { return nil }
             // No presentation row (a bare preview input): the earlier neutral card.
             return try DockCardProjection.content(input: projected, revision: application?.snapshot.revision ?? 0,
                 sourceAndAge: CommunityDockObservation.cardHeaderText(input: projected, snapshot: snapshot, model: model, now: now, language: language),
@@ -2934,12 +2937,6 @@ struct DockHelpInteraction: Equatable {
                 links: currentCardSourceLinks(for: id, at: now), enterLabel: enterLabel, dismissLabel: dismissLabel,
                 cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
                 redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
-        }
-        if usesTEWidget {
-            let preview = teTapePreview == nil ? nil : row.previewCard
-            guard let card = preview ?? row.surfaceCard else { return nil }
-            return try teCardContent(card, row: row, now: now, language: language,
-                                     revision: application?.snapshot.revision ?? 0, links: currentCardSourceLinks(for: id, at: now))
         }
         let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
         let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
