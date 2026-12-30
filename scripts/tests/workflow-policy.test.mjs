@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_PR_PATH, MAC_PR_JOB_PATH, MAC_PR_PLAN_IF, macPrProblems, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
+import { reviewerCredentialProblems, TRAIN_MAC_CLAUSE, TRAIN_CONCURRENCY, TRAIN_ON, MERGE_GATES_PATH, mergeGatesProblems, ALLOWED_ROUTES, GUI_LEND_GUARD, MAC_COMPILE_IF, MAC_COMPILE_PATH, MAC_COMPILE_ROUTE, MAC_PR_PATH, MAC_PR_JOB_PATH, MAC_PR_PLAN_IF, MAC_PR_MAC_IF, macPrProblems, NONGUI_JOBS, RUNNER_SMOKE_IF, RUNNER_SMOKE_PATH, RUNNER_SMOKE_ROUTE, runnerSmokeProblems, TRUSTED_MAC_ROUTE, draftGuardProblems, guiGuardProblems, isWorkflowFile, macCompileProblems, macConcurrencyProblems, macPathGateProblems, nonPrFilterProblems, parseWorkflowYaml, prCancelProblems, runnerSmokeNameLeakProblems, workflowProblems, macCompileAppProblems } from "../workflow-policy.mjs";
 import { stepRunHash, stepTimeoutProblems, stepsNeedingTimeout } from "../workflow-policy.mjs";
 import { AUTO_MERGE_PATH, GATES_APP_SECRETS, jobIfText } from "../workflow-policy.mjs";
 import { MACOS_RELEASE_PATH, RELEASE_ENVIRONMENTS, macosReleaseProblems, DESKTOP_PATH, desktopOwnerTestProblems } from "../workflow-policy.mjs";
@@ -382,7 +382,9 @@ test("#3044: the policy accepts the pull request Mac job's conditions only as re
     ["no label needed", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace("contains(github.event.pull_request.labels.*.name, 'pictures')", "true")],
     ["a fork's head", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace("github.event.pull_request.head.repo.full_name == github.repository && ", "")],
     ["any label starts it", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace(" && (github.event.action != 'labeled' || github.event.label.name == 'pictures')", "")],
-    ["the Mac job without the plan", "    if: ${{ needs.plan.outputs.mac == 'true' }}\n", "    if: ${{ always() }}\n"],
+    ["the Mac job without the plan", MAC_PR_MAC_IF, "if: ${{ always() }}"],
+    ["unbounded admission", "    timeout-minutes: 2\n", ""],
+    ["P0 waits", " && needs.plan.outputs.p0 == 'false'", ""],
     ["another trigger", "on:\n  pull_request:\n", "on:\n  push:\n  pull_request:\n"],
     ["a secret", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n          T: ${{ secrets.X }}\n"],
     ["a wider write", "      statuses: write\n", "      statuses: write\n      contents: write\n"],

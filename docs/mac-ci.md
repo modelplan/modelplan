@@ -1046,14 +1046,20 @@ Three hosted Mac jobs of pull requests share four lanes, so at most four of thos
 the train and `main` runs never wait for a lane. Other Mac jobs of pull requests are not in the lanes. The lanes are
 the concurrency groups `mac-pr-lane-0-3`, `mac-pr-lane-2-3`, `mac-pr-lane-4-6` and `mac-pr-lane-7-9`.
 
-**The `mac` job takes the free lane (#3163).** As its last step, `plan` reads each of the four lanes with
-`GET /repos/{owner}/{repo}/actions/concurrency_groups/{name}` (5 s each; 404 means empty). Of the lanes with the fewest
-runs and jobs, running or waiting, it takes the one the run number picks (`run number % how many tie`) and gives it
-out as `lane`. When any read fails, `lane` follows the last digit of the pull request number (table below), and `plan`
-does not fail over it. The `mac` job uses `lane` only when it is one of the four names, and `mac-pr-lane-7-9`
-otherwise: that is what happens while `main`'s `plan` script gives none, as on the pull request that adds it. The run's
-summary says which lane it took and why. A run that waits in a lane does not move to one that becomes free later. Two
-runs planned at the same moment can pick the same lane; then one waits.
+**Late choice (#4227).** For a non-P0 Mac build, `Wait for a free Mac lane (Linux)` queues in
+`mac-pr-admission` after `plan`. Only the front job polls. It checks the open pull request's exact head before each
+read of the four lanes, chooses an empty one by run number and reports the choice. A closed or superseded head stops
+admission. The Mac build checks the live head again after any wait. A free lane can fill before GitHub registers the
+Mac job. The lane still serializes builds, and a job already waiting there stays there.
+
+The front job checks again every 10 seconds after a busy read, for up to 60 seconds. Its two-minute job timeout
+includes checkout. These limits start on the runner. GitHub can also queue the job before it starts and the Mac job
+after admission. The log shows busy polls and the summary shows the selected lane or fallback.
+
+**Fallback (#3163).** If admission runs out of time, fails or gives no lane, the Mac job uses the choice recorded
+by `plan`. It reads `GET /repos/{owner}/{repo}/actions/concurrency_groups/{name}` in parallel (5 s each, 404 means
+empty). Of the lanes with the fewest running or waiting entries, the run number picks one modulo the number tied.
+A failed read uses the last digit below. An empty or unknown final name takes `mac-pr-lane-7-9`.
 
 A hand-started `native-headless` and the updater compile keep the lane of the last digit, and so does `plan` when it
 cannot read the lanes:
@@ -1069,19 +1075,23 @@ The key `mac-pr-lane-0-3` keeps its old name on purpose, although the table give
 1. A head with older workflow files still puts the numbers ending in 0 to 3 in that group, so old and new files share
 that one place and together never hold more places than meant.
 
-The updater compile is in the lanes since #3737: on 2026-12-26 it took a third of a Mac on average outside them, and one
-merge-group Mac job waited 46 minutes. This is a trial, measured on 2026-12-27. Go back to three lanes, with the updater
-compile inside, if any of these happens (remove `mac-pr-lane-2-3` from the `mac` group and from `plan`'s list in `scripts/mac-compile/pr.mjs`, and
-let the numbers ending in 0 to 3 share `mac-pr-lane-0-3` again in the digit rules):
+The updater compile joined the lanes in #3737. Four lanes leave the fifth hosted Mac for merge groups and main.
+For the #3032 withdrawal rule, count only the parts of merge-group and main-train Mac waits during which four
+pull request jobs run together. Return to three lanes with the updater inside if that counted wait exceeds
+10 minutes at the merge-group median, 30 minutes for one merge-group job or 30 minutes for one train job.
+To do so, remove `mac-pr-lane-2-3` from the Mac allowlist and `scripts/mac-compile/lanes.mjs` and restore the
+0 to 3 digit mapping in both auxiliary workflows.
 
-- the median wait of merge-group Mac jobs is over 10 minutes;
-- one merge-group Mac job waits over 30 minutes;
-- a Mac job of the main train waits over 30 minutes.
+At 2027-01-07 12:00Z check #4227. Keep late choice if time waiting beside a free hosted Mac is below 12.5%,
+PR wait p90 including admission is below 38 minutes, and merge-group median and maximum waits are at most
+1 and 30 minutes respectively. Otherwise restore #3163. Only after acceptance remove the early assignment and
+the separate digit routing in the auxiliary workflows.
 
 The jobs are `mac` (`mac-compile-pr.yml`, the job above), `compile` (`macos-updater-compile.yml`, only for pull requests
-that touch the updater's files) and a hand-started run of `native-headless` (`desktop.yml`, a dispatch with `pr=`). Each uses `queue: max` without `cancel-in-progress`: GitHub keeps up to 100
-waiting jobs in a group and cancels further ones, and it does not guarantee their order. Every other run of these jobs
-gets its own group. A lane cancels nothing.
+that touch the updater's files) and a hand-started run of `native-headless` (`desktop.yml`, a dispatch with `pr=`). Each lane and admission use
+`queue: max` without cancelling running work. GitHub keeps up to 100 waiting jobs per group and cancels additional
+jobs. It processes by time spent waiting on the group, with no guarantee of actual start order. Other runs of these
+jobs get their own group.
 
 A pull request labelled `priority:P0` takes no lane: its `mac` and `compile` jobs start as soon as GitHub has a free Mac. `plan` reads
 the label when it runs, so set it before the push; for a run that already waits, cancel it and re-run all jobs. A
