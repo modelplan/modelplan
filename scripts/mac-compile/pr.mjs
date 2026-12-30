@@ -92,10 +92,10 @@ export async function pickLane({ number, runNumber, api = "https://api.github.co
 }
 
 // The earlier build this start takes over, or null to build. A re-run of a run that built builds again.
-// A re-run of a run that never built (refused, or before its Mac job) takes over a green build like a first start.
+// A refused dispatch can take over a green automatic build on retry.
 export async function reused(gh, repo, number, sha, runId, captures, event, attempt, base, paths = []) {
-  if (event === "workflow_dispatch" && attempt === "1")
-    return dispatchReuse(gh, repo, number, sha, runId, captures, base, paths);
+  if (event === "workflow_dispatch")
+    return dispatchReuse(gh, repo, number, sha, runId, captures, base, paths, Number(attempt));
   if (event !== "pull_request") return null;
   const rerun = attempt !== "1";
   if (rerun && macBuildJob(await gh.all(`/actions/runs/${runId}/jobs?filter=all`, "jobs"))) return null;
@@ -167,15 +167,33 @@ export async function comparisonBase(pr, { gh, repo, number, sha }) {
   return parent.sha;
 }
 
+// A failed plan stops the Mac call. Require positive evidence for every earlier attempt, including the first.
+async function refusedDispatch(gh, current) {
+  const { items, complete } = await gh.pages(`/actions/runs/${current.id}/jobs?filter=all`, "jobs", 500);
+  if (!complete || items.some(j => j.run_id !== current.id || j.head_sha !== current.head_sha ||
+      !Number.isSafeInteger(j.run_attempt) || j.run_attempt < 1 || j.run_attempt > current.run_attempt)) return false;
+  for (let n = 1; n < current.run_attempt; n++) {
+    const jobs = items.filter(j => j.run_attempt === n);
+    const plans = jobs.filter(j => j.name === "plan");
+    if (plans.length !== 1 || plans[0].conclusion !== "failure") return false;
+    if (jobs.some(j => j.status !== "completed" || !j.conclusion)) return false;
+    if (jobs.some(j => j.conclusion !== "skipped" && (j.name.startsWith("mac / ") || j.name === "build"))) return false;
+  }
+  return true;
+}
+
 // Only the newest build can qualify. Ties at Actions' second precision are ambiguous.
-async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths) {
+async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths, attempt) {
   const file = MAC_PR_WORKFLOW.split("/").pop();
   let run, job, jobs;
   try {
     const { workflow_runs } = await gh.get(`/actions/workflows/${file}/runs?head_sha=${sha}&per_page=100`);
     const runs = macPrRunsOf(workflow_runs, { number, head: sha, repo });
     const current = runs.find(r => r.id === Number(runId));
-    if (current?.event !== "workflow_dispatch" || current.run_attempt !== 1) return null;
+    if (current?.event !== "workflow_dispatch" || current.run_attempt !== attempt ||
+        !Number.isSafeInteger(attempt) || attempt < 1) return null;
+    const retry = attempt > 1;
+    if (retry && !(await refusedDispatch(gh, current))) return null;
     for (const candidate of runs) {
       if (candidate === current) continue;
       jobs = await gh.all(`/actions/runs/${candidate.id}/jobs?filter=all`, "jobs");
@@ -184,11 +202,17 @@ async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths
       if (job) { run = candidate; break; }
     }
     if (run?.status !== "completed" || run.run_attempt !== 1 || !macBuildMatchesBase(job, base)) return null;
+    if (retry && (run.event !== "pull_request" || job.conclusion !== "success" ||
+        job.run_id !== run.id || job.head_sha !== sha)) return null;
     if (job.conclusion === "success" && run.conclusion !== "success") return null;
     if (!jobs.every(j => j.status === "completed" && j.run_attempt === 1)) return null;
-    const created = Date.parse(run.created_at), asked = Date.parse(current.created_at);
-    const ended = Math.max(...jobs.map(j => Date.parse(j.completed_at)));
-    if (!(created < asked && asked < ended)) return null;
+    const created = Date.parse(run.created_at);
+    // A refused dispatch can be retried after the ready event has finished its build.
+    if (!retry) {
+      const asked = Date.parse(current.created_at);
+      const ended = Math.max(...jobs.map(j => Date.parse(j.completed_at)));
+      if (!(created < asked && asked < ended)) return null;
+    }
     const [owner, name] = repo.split("/");
     const { repository } = await gh.graphql(`query ($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid lastEditedAt } }

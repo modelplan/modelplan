@@ -932,9 +932,9 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    nothing is passed over, and nothing older than a build that did not succeed is reused. When the newest build of the
    head failed, was stopped or still runs, such a later event builds nothing and its run is red.
    Captures that were tried are not made again by an event. To turn such a red run green, re-run that run once the run
-   it names has succeeded, or push: a re-run of a run that never built takes over a green build of the head (and builds
-   when there is none). A re-run of a run that built builds again. A hand start can reuse the same proof only if
-   requested during the earlier run and the body has had no edits since that run began.
+   it names has succeeded, or push. An automatic run that never built can take over a green build on retry.
+   A fresh hand start can reuse the same proof only if requested during the earlier run and the body has had no
+   edits since that run began. A retry of a dispatch that built or has unclear history requests a new build.
 
    For a pull request into `main`, the plan compares the head with its merge base with `origin/main`. For each
    layer above the bottom of a native stack on `main`, `readStackMembership` must identify the live direct parent and Git
@@ -1024,7 +1024,10 @@ For a manual draft start, `plan` first decides whether a Mac is needed and check
 `cli` to pass in the latest attempt of the newest `ci.yml` pull request run for this exact head, including for a
 stack child. The rest of CI may still be running. If the evidence is missing, running, failed or unreadable,
 `plan` fails before lane selection and publishes no compile status. Follow the Linux link, fix or retry CI as
-needed, then re-run the failed jobs after `cli` passes. Automatic starts and ready pull requests keep their usual rules.
+needed, then re-run the failed jobs after `cli` passes. If every earlier attempt failed in `plan` before the Mac
+started, the retry can reuse a successful automatic build for the same head and comparison, including one started
+by `ready_for_review` after the refusal. The usual body and capture checks apply. Reuse needs no Linux lookup or lane.
+Automatic starts and ready pull requests keep their usual rules.
 
 **Starting by hand.** For one head, dispatch on the pull request's own branch; a dispatch from `main` is refused:
 
