@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, appendFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -25,19 +26,34 @@ export const cases = [
   {provider:'claude',app:'ccusage',pkg:'speed',files:['rust/adapters/claude/src/load/tests.rs'],rustLiteral:'keeps_most_complete_duplicate_usage_entry',extension:'jsonl',
     expected:{sessions:1,models:['claude-opus-4-6'],tokens:{input:100,output:250}}},
   {provider:'droid',app:'Pulse',pkg:'localusage',files:[pulseParsing],swiftRaw:'droidThinkingWithoutCacheIsPartial',extension:'json',
-    expected:{sessions:2,models:['m'],tokens:{input:200,output:40}}},
+    expected:{sessions:2,models:['m'],tokens:{input:200,output:40}},
+    comparison:{
+      sha256:'db6a8461ad87f8b4a5a859d6308a97e7604c20be62e4fbd9e2244ed0d4ac52a9',
+      expected:{sessions:2,models:[],tokens:{input:200,output:40}},
+      reason:'Droid settings name the current model only. Historical session totals stay unallocated (docs/readers/droid.md).',
+    }},
   {provider:'gemini',app:'Pulse',pkg:'localusage',files:[pulseParsing],literal:'geminiSessionShape',extension:'json',
     expected:{sessions:1,models:['gemini-2.5-pro'],tokens:{output:50,cacheRead:60}}},
   {provider:'qwen',app:'Pulse',pkg:'localusage',files:[pulseParsing],literal:'qwenMetadata',extension:'jsonl',
     expected:{sessions:1,models:['qwen3-coder'],tokens:{output:25,cacheRead:30}}},
   {provider:'amp',app:'Pulse',pkg:'localusage',files:[pulseParsing],literal:'ampReconciliation',extension:'json',
-    expected:{sessions:1,models:['gpt-5'],tokens:{input:150,output:15}}},
+    expected:{sessions:1,models:['gpt-5'],tokens:{input:150,output:15}},
+    comparison:{
+      sha256:'2cdd86f5dfbc0db63a44cf9b5b07252e63bcd48926069a4b3b7922f2d9620630',
+      expected:{sessions:1,models:['gpt-5'],tokens:{input:100,output:10}},
+      reason:'The Amp ledger covers message 7. Pulse adds message 8, but an unmatched message alone cannot establish another call (docs/readers/amp.md).',
+    }},
   {provider:'antigravity', app:'ccusage', pkg:'localusage', files:['rust/adapters/antigravity/src/loader/tests.rs'],
     expected:{sessions:1,models:['gemini-2.5-pro'],tokens:{input:4,output:6}}},
   {provider:'codex', app:'ccusage', pkg:'speed', files:['rust/crates/ccusage/tests/fixtures/codex/issue_1970.jsonl'],
     expected:{sessions:1,models:['gpt-5'],tokens:{total:1010}}},
   {provider:'codex', app:'CodexBar', pkg:'speed', files:['parent','child'].map(name=>`Tests/CodexBarTests/Fixtures/CostUsage/Issue2037/archived-fork-33ce-3869/codex-home/archived_sessions/${name}.jsonl`),
-    expected:{sessions:2,models:['fixture-model'],tokens:{total:15352834}}},
+    expected:{sessions:2,models:['fixture-model'],tokens:{total:15352834}},
+    comparison:{
+      sha256:'0010b41232bb7de5b26e7cf282fb02872e010257e76e25876a1af748d019fb03',
+      expected:{sessions:2,models:['fixture-model'],tokens:{total:15309178}},
+      reason:'CodexBar ORACLE.md sums stored last totals. Parent lines 41 and 76 and child line 138 add 43,656 with zero components and flat cumulative counters. Count input plus output once after fork deduplication.',
+    }},
   {provider:'copilot', app:'ccusage', pkg:'localusage', files:['rust/adapters/copilot/tests/fixtures/session-state/session-receipts/events.jsonl'],
     expected:{sessions:1,models:['claude-sonnet-4.6','gpt-5.4'],tokens:{input:250,output:180,cacheRead:1600,cacheWrite:150}}},
 ];
@@ -53,11 +69,23 @@ export function compare(expected, actual) {
 }
 const cannotCompare = 'could not compare';
 
+// Scope reviewed differences to the extracted files in order. A changed fixture
+// goes back to the upstream oracle, even when the provider and test name agree.
+export function compareFixture(c, paths, actual) {
+  if (!c.comparison) return compare(c.expected, actual);
+  const digest = createHash('sha256');
+  for (const path of paths) digest.update(readFileSync(path)).update('\0');
+  if (digest.digest('hex') !== c.comparison.sha256) return compare(c.expected, actual);
+  const {expected, reason} = c.comparison;
+  return {...compare(expected, actual), target:expected, reason};
+}
+
 export function issueBody(findings) {
   return ['Weekly reader fixture differences', ...findings.map(result => {
     const header = `\nProvider: ${result.provider}\nReference app: ${result.app}\nUpstream commit: ${result.commit ?? 'unavailable'}`;
     if (result.status === cannotCompare) return `${header}\nStatus: ${cannotCompare} (${result.reason})`;
-    return `${header}\nReference output: ${JSON.stringify(result.expected)}\nModelPlan output: ${JSON.stringify(result.actual)}`;
+    const target = result.target ? `\nComparison target: ${JSON.stringify(result.target)}\nReason: ${result.reason}` : '';
+    return `${header}\nReference output: ${JSON.stringify(result.expected)}${target}\nModelPlan output: ${JSON.stringify(result.actual)}`;
   })].join('\n');
 }
 export function runFixture(c,paths,output) {
@@ -67,7 +95,7 @@ export function runFixture(c,paths,output) {
   const actual=JSON.parse(readFileSync(output,'utf8'));
   // Only bounded model identifiers and numeric counters may leave the workspace.
   actual.models=actual.models.map(id=>/^[A-Za-z0-9][A-Za-z0-9._:+/@\[\]-]{0,159}$/.test(id)?id:'unknown');
-  return compare(c.expected,actual);
+  return compareFixture(c,paths,actual);
 }
 // A difference is a result of the job; an entry that could not be compared is a failure of the run.
 export function exitStatus(results) {
