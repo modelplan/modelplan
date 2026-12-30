@@ -147,7 +147,9 @@ response; ccusage links them by their record chain. ccusage gives a copy with a 
 
 The live observer reads a subagent's log while it or its session is in use. After an update, logs written
 since recording began are read once in the background, and an existing import reads its logs once more
-within the range already granted. Importing again changes no total. A bounded import
+within the range already granted. Importing again changes no total. Live reading and import both read the
+session's transcript with a subagent's log to know its copies, also when it is older than the import's range;
+such a transcript gives no usage of its own. A bounded import
 judges a log by its newest usage, which can stand in a progress record under an older outer time (ccusage
 c6f5f11f). Days that leave the 35-day cache keep the subagents' sums per day and model in `daily-long.json`.
 

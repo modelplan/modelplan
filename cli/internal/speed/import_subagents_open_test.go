@@ -285,3 +285,56 @@ func TestOpenRecordsWithPathsAreRemoved(t *testing.T) {
 	o.want("both logs readable", 2, 307)
 	o.settled("both logs readable", true)
 }
+
+// A bounded import lists a recent subagent's log but not its session's older transcript. The transcript
+// is still read to tell a copy from a request, and gives no usage or row of its own.
+func TestBoundedImportKnowsCopiesOfAnOlderTranscript(t *testing.T) {
+	start := func(t *testing.T) (o *openImport, main string) {
+		o = newOpenImport(t)
+		main = o.log("s.jsonl", agentRow{id: "msg_1", request: "r1", at: -38, input: 100, output: 50})
+		old := o.now.AddDate(0, 0, -40)
+		if err := os.Chtimes(main, old, old); err != nil {
+			t.Fatal(err)
+		}
+		o.log("s/subagents/agent-a.jsonl", side("msg_1", "r2", -1, 50), side("msg_2", "r3", -1, 7))
+		return o, main
+	}
+	// want counts all rows, so that one of the original would show, and what the accounting took over.
+	want := func(o *openImport, requests int, output int64) {
+		o.t.Helper()
+		o.want("subagents", requests, output)
+		l, _ := LoadImported(o.cache)
+		if n, out := total(l, toolid.ClaudeCodeSource); n != requests || out != output {
+			o.t.Errorf("all rows: %d requests, %d output; want %d, %d", n, out, requests, output)
+		}
+		if n, out := (subagentLogs{t: o.t, cache: o.cache}).accounted(); n != requests || out != output {
+			o.t.Errorf("accounting: %d requests, %d output; want %d, %d", n, out, requests, output)
+		}
+	}
+	t.Run("older transcript", func(t *testing.T) {
+		o, _ := start(t)
+		for range 2 {
+			o.read(30)
+			want(o, 1, 7)
+			o.settled("transcript read", true)
+		}
+	})
+	t.Run("transcript deleted", func(t *testing.T) {
+		o, main := start(t)
+		o.gone(main)
+		o.read(30)
+		want(o, 2, 57) // nothing proves the copy
+		o.settled("transcript deleted", true)
+		if l, _ := LoadImported(o.cache); !l.Coverage[toolid.ClaudeCodeSource].Complete {
+			t.Error("the import is not complete")
+		}
+	})
+	t.Run("transcript unreadable at first", func(t *testing.T) {
+		o, main := start(t)
+		o.read(30, main)
+		o.settled("transcript unreadable", false)
+		o.read(30)
+		o.want("transcript readable", 1, 7)
+		o.settled("transcript readable", true)
+	})
+}

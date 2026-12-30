@@ -143,8 +143,9 @@ func RetryKey(path string) string {
 
 // importItem is one log to read and the spans whose turns it may contribute.
 type importItem struct {
-	path   string
-	ranges []span
+	path     string
+	ranges   []span
+	evidence bool // a transcript read only to know the copies in its subagents' logs
 }
 
 // codexTurnKey is one turn of a Codex thread, the same in every copy of its log. Kept in memory only.
@@ -963,6 +964,8 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 		}
 		return first(a) - first(b)
 	})
+	transcripts := j.unlistedTranscripts(work)
+	work, prog.total = append(work, transcripts...), prog.total+len(transcripts)
 	for i, it := range work {
 		p := it.path
 		if err := ctx.Err(); err != nil {
@@ -1000,7 +1003,7 @@ func (j *importJob) read(ctx context.Context, prog *importProgress) error {
 			}
 			continue
 		}
-		if j.isTranscript() && (claudeSubagentOf(j.source, p) != "" || len(it.ranges) == 0 && j.projectRescan.empty()) {
+		if j.isTranscript() && (it.evidence || claudeSubagentOf(j.source, p) != "" || len(it.ranges) == 0 && j.projectRescan.empty()) {
 			if len(j.subagentRanges()) == 0 {
 				continue // listed for folder names, or beside a log that is retried
 			}

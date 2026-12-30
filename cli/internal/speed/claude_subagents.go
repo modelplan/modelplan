@@ -3,6 +3,7 @@ package speed
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -559,6 +560,26 @@ func (j *importJob) collectCopies(path string, usage *accountingParser) {
 			j.copies = append(j.copies, countedRecord{usageRecord: *r, source: j.source, epoch: j.epoch, file: fileKey(path), transcript: transcript})
 		}
 	}
+}
+
+// unlistedTranscripts returns the transcripts of the listed subagents' logs that are not listed themselves,
+// as one older than the import's range. One that does not exist is no error; links are not followed.
+func (j *importJob) unlistedTranscripts(work []importItem) (out []importItem) {
+	listed := map[string]bool{"": true} // claudeSubagentOf gives "" for any other log
+	for _, it := range work {
+		listed[it.path] = true
+	}
+	for _, it := range work {
+		path := claudeSubagentOf(j.source, it.path)
+		if listed[path] {
+			continue
+		}
+		listed[path] = true
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
+			out = append(out, importItem{path: path, evidence: true})
+		}
+	}
+	return out
 }
 
 // readForSubagents reads one log for that usage alone. A log that cannot be read leaves the source
