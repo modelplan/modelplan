@@ -73,10 +73,13 @@ import ModelPlanWire
     /// ended between the Keychain and `readerkey/kept`: it is offered for use or removal, and its key is not read.
     private func compared(_ provider: ReaderKeyProvider, _ result: WireReaderKeyResult?) async -> ReaderKeyStatus {
         let recorded = reply(result).status
-        guard let vault, result != nil else { return recorded }
+        guard let vault, let result else { return recorded }
         guard vault.keepsKeys else {
             if recorded.inKeychain { signedAppKeys.insert(provider) } else { signedAppKeys.remove(provider) }
             return recorded.inKeychain ? recorded.keptBySignedBuild() : recorded
+        }
+        if result.outcome == .ok {
+            await vault.recover(wire(provider).rawValue, recordedRegion: result.inKeychain ? result.region.rawValue : nil)
         }
         // A file record stands on its own. For a Keychain record, check both names without reading a key.
         let holdsItem = recorded.present && !recorded.inKeychain ? false : await vault.holdsItem(wire(provider).rawValue)
@@ -114,24 +117,33 @@ import ModelPlanWire
         guard !key.isEmpty, key.utf8.count <= 4096, key.utf8.allSatisfy({ (0x21...0x7e).contains($0) }) else {
             return .init(outcome: .notAccepted, status: await current(provider))
         }
+        // Snapshot the record before staging. Its region distinguishes a lost reply
+        // after a region change from an interruption before the engine committed.
+        guard let previous = await call(.status, provider, key: "", region: nil) else {
+            return reply(nil)
+        }
         let mayReadEarlier = await earlierKeyAccess(provider)
-        guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true, mayReadEarlier: mayReadEarlier,
+        _ = await compared(provider, previous)
+        guard let kept = await vault.keep(key, for: wire(provider).rawValue, replacesUnreadable: true,
+                                          previousRegion: previous.inKeychain ? previous.region.rawValue : "",
+                                          mayReadEarlier: mayReadEarlier,
                                           confirmConsent: consentQuestion(provider)) else {
             return .init(outcome: .keychainUnavailable, status: await current(provider))
         }
-        // No answer is not a refusal: the engine may have recorded the key, so the checked item stays.
         guard let result = await call(.kept, provider, key: "", region: region) else {
+            // A missing answer may hide a committed region change. Resolve against
+            // the record, leaving both items blocked if status is unavailable too.
             return .init(outcome: .failed, status: await current(provider))
         }
         let outcome = outcome(result.outcome)
-        if outcome != .saved {
-            await vault.restore(kept, for: wire(provider).rawValue, hasRecord: result.present)
+        if outcome == .saved {
+            guard await vault.accept(kept, for: wire(provider).rawValue) else {
+                return .init(outcome: .keychainUnavailable, status: reply(result).status)
+            }
+        } else {
+            await vault.restore(kept)
         }
-        let status = await compared(provider, result)
-        if outcome != .saved && result.inKeychain && !status.present {
-            return await dropRecord(provider, because: outcome)
-        }
-        return .init(outcome: outcome, status: status)
+        return .init(outcome: outcome, status: await compared(provider, result))
     }
     /// Whether a save may read the key it replaces: only while the engine's live consent allows the key's own scope.
     /// The answer holds as long as its delivery is current, which a consent change ends; no answer means no. That end

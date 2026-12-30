@@ -283,12 +283,12 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertTrue(save.isEnabled)
         save.performClick(nil)
         let message = ReaderKeyOutcome.failed.message.value(english ? .english : .chinese)
-        try await wait("the refused paste leaves a field for a new key") {
+        try await wait("the refused paste leaves the saved key in place") {
             let result = control("readerkey.deepseek.result", in: frame) as? NSTextField
             let remove = control("readerkey.deepseek.remove", in: frame) as? NSButton
-            return result?.stringValue == message && remove?.isEnabled == false && field.isEnabled
+            return result?.stringValue == message && remove?.isEnabled == true && field.isEnabled
         }
-        XCTAssertEqual(field.placeholderString, english ? "Paste your API key" : "粘贴你的密钥")
+        XCTAssertEqual(field.placeholderString, english ? "Paste a new key to replace it" : "粘贴新密钥可替换")
         XCTAssertTrue((control("readerkey.deepseek.usefound", in: frame) as? NSButton)?.isHidden == true)
     }
 
@@ -390,7 +390,7 @@ private actor SettingsSceneEngine: EngineClient {
             for english in [true, false] {
                 let app = try await launch(scenes, finish: finish, english: english, keyProvider: .deepseek)
                 defer { app.settingsHost.suspend() }
-                // Open the editor explicitly so it stays attached after the saved key disappears.
+                // Open the editor with the saved key before driving the refused paste.
                 app.scopeConsentEntry.readerKeys = SceneKeys()
                 let file = "settings-reader-key-refused-\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
                 images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes,
