@@ -418,6 +418,9 @@ public enum TEDesignParams {
     public enum Silver {
       public static let brand: [Double] = [65, 66, 68]
       public static let range: [Double] = [54, 55, 58]
+      public static let rangeSelected: [Double] = [26, 26, 26]
+      public static let rangeContrast: [Double] = [26, 26, 26]
+      public static let rangeLine: [Double] = [65, 66, 68]
       public static let grey: [Double] = [244, 244, 240]
       public static let nextDisabled: [Double] = [140, 141, 143]
       public static let page: [Double] = [26, 26, 26]
@@ -427,7 +430,10 @@ public enum TEDesignParams {
     }
     public enum Black {
       public static let brand: [Double] = [201, 203, 206]
-      public static let range: [Double] = [193, 195, 198]
+      public static let range: [Double] = [160, 162, 166]
+      public static let rangeSelected: [Double] = [255, 255, 255]
+      public static let rangeContrast: [Double] = [201, 203, 206]
+      public static let rangeLine: [Double] = [201, 203, 206]
       public static let grey: [Double] = [236, 236, 232]
       public static let nextDisabled: [Double] = [131, 133, 138]
       public static let page: [Double] = [17, 17, 17]

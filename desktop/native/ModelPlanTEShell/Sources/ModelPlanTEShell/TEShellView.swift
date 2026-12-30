@@ -9,6 +9,14 @@ import ModelPlanTEShellVisuals
 public final class TEShellView: MTKView, MTKViewDelegate {
   public private(set) var scene: TEShellScene
   private let renderer: TEShellRenderer
+  public var increaseContrast: Bool {
+    get { renderer.increaseContrast }
+    set {
+      guard newValue != renderer.increaseContrast else { return }
+      renderer.increaseContrast = newValue
+      requestDraw()
+    }
+  }
   private let surface: TELayout.Surface?
   private let animator: TEShellAnimator
   public var models3DSeen: Bool {
@@ -16,7 +24,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     set { animator.models3DSeen = newValue }
   }
   public var onFirstModels3D: (() -> Void)?
-  private var frameState = TEShellAnimator.Frame.rest
+  private(set) var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
   private var tickerInterval = 0.0
   private(set) var redraw = TEShellRedraw()

@@ -78,7 +78,7 @@ func (c *accountingCache) drop() {
 // place by the retention passes) and the epoch pointers. A nil slice stays nil and an empty one
 // empty, as the JSON form tells them apart.
 func (l accountingLedger) clone() accountingLedger {
-	out := accountingLedger{Version: l.Version}
+	out := accountingLedger{Version: l.Version, Subagents: l.Subagents}
 	if l.Files != nil {
 		out.Files = make(map[string]usageFile, len(l.Files))
 	}

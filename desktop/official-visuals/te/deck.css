@@ -306,7 +306,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   background:linear-gradient(rgba(255,255,255,.035), rgba(255,255,255,0) 28%) }
 .te-deck .te-model-window { position:relative }
 /* D26 prototype: the empty-sessions line stands at y 64, 24 below the title line (it sat right under it). */
-.te-deck .te-where-empty { margin:14px 0 0 }
+.te-deck :is(.te-where-empty,.te-usage-empty) { margin:14px 0 0 }
 .te-deck .te-ghost { position:absolute!important; z-index:-1; pointer-events:none; overflow:hidden; box-sizing:border-box }
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title)::before { content:''; position:absolute; width:3px; height:20px; left:-7px; top:10px; background:var(--te-ink) }
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title) small, .te-deck .te-column-labels, .te-deck .te-muted { color:var(--te-muted); font:inherit }
@@ -868,8 +868,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
   white-space:nowrap; font:700 11px/1.2 var(--te-font) }
 .te-deck :is(.te-top,.te-snapshot-top) .te-map-waiting { position:absolute; right:5px; bottom:0; max-width:190px; margin:0;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:13px }
-.te-deck .te-effort-map { display:block; width:100%; height:192px; color:var(--te-muted) }
-.te-deck .te-effort-map:has(+ .te-focused-consent) { height:164px }
+.te-deck .te-effort-map { display:block; width:100%; color:var(--te-muted) }
 .te-deck .te-effort-map + .te-focused-consent { min-height:28px; font-size:11px }
 .te-deck .te-effort-map + .te-focused-consent p { margin:0 }
 .te-deck .te-effort-map polyline { stroke:currentColor; stroke-width:1; fill:none }
@@ -914,6 +913,26 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-map-header { display:flex; flex:none; justify-content:flex-end; align-items:baseline;
   gap:8px; padding-left:8px; text-align:right }
 .te-deck .te-map-header small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
+.te-deck [data-models=true] .te-screen-title:has(.te-map-header button) > b { flex:none; text-overflow:clip }
+.te-deck .te-screen-title[data-wrap-legend] { align-items:flex-start; padding-top:3px }
+.te-deck .te-screen-title[data-wrap-legend] :is(b,small.te-entry-note) { margin-top:4px }
+.te-deck .te-screen-title[data-wrap-legend] .te-map-header > small { position:absolute; left:24px; bottom:3px }
+.te-deck :is(.te-map-header,.te-earlier-scores,[data-role=te-undrawn]) button {
+  color:var(--te-ink); background:transparent; font:500 11px/1.2 var(--te-font);
+  padding:4px 0; border:0; cursor:pointer; text-decoration:underline;
+}
+.te-deck .te-map-header button:has([data-role=te-model-count]) { flex:none }
+.te-deck .te-map-header button small { color:inherit }
+.te-deck [data-role=te-undrawn] {
+  height:24px; white-space:nowrap; overflow:hidden; color:var(--te-muted);
+  font:500 11px/24px var(--te-font); padding-inline:2px;
+}
+.te-deck [data-role=te-undrawn] button { margin:0; vertical-align:baseline }
+.te-deck [data-role=te-undrawn] [data-act=chart-more] { margin-left:6px }
+.te-deck .te-earlier-scores { display:flex; gap:10px; overflow:hidden; white-space:nowrap }
+.te-deck .te-earlier-scores > span { flex:none }
+.te-deck .te-earlier-scores svg { vertical-align:middle; margin-right:4px }
+.te-deck .te-earlier-scores:has(~ .te-map-waiting) { max-width:calc(100% - 194px) }
 .te-deck .te-badge .star { color:var(--te-accent); font-style:normal }
 #cockpit.te-panel { width:456px; height:416px; padding:16px 20px }
 #cockpit.te-panel[data-panel=about] { width:360px; height:332px }
@@ -1242,6 +1261,7 @@ button.te-first-open { cursor:pointer }
 .te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels) {
   position:absolute; left:30px; top:.5px; width:412px; height:40px; display:grid; grid-template-columns:var(--te-columns); gap:0; align-items:center; pointer-events:none }
 .te-deck :is(.te-column-labels,.te-usage-labels,.te-snapshot-usage-labels,.te-where-labels) small { color:var(--te-muted); font:500 11px/1.2 var(--te-font); white-space:nowrap }
+.te-deck :is(.te-usage-labels,.te-snapshot-usage-labels) .te-usage-date { text-align:right; pointer-events:auto }
 .te-deck .te-last-column { display:flex; flex-wrap:wrap; justify-content:space-between; column-gap:10px; height:1.2em; overflow:hidden }
 .te-deck .te-last-column .te-column-plan { max-width:none }
 /* Keep the token heading on the grid. A wider Where plan wraps into the space below it in the 40 px header. */
@@ -1345,4 +1365,5 @@ button.te-first-open { cursor:pointer }
 .te-deck [data-role=te-model-comparison] small { margin-left:auto }
 .te-deck .te-compare-head:not([data-role=te-model-comparison]) small { flex:none }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map [data-role=te-model-point]:focus circle { stroke:var(--te-ink); stroke-width:2 }
+.te-deck .te-effort-map [data-level]:focus-visible circle { outline:1px solid var(--te-ink); outline-offset:1px }
 #cockpit.te-deck[data-kbd-nav] .te-effort-map[data-view=wireframe] [role=button]:focus .model-name { text-decoration:underline }

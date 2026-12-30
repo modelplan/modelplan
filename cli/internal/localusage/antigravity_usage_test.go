@@ -377,6 +377,164 @@ func TestAntigravityUnlinkedStepResponses(t *testing.T) {
 	}
 }
 
+// Each example has attempts that carry no model name. Matching then ignores models for the whole
+// group, so the total is what the reader counted before it compared models. With the same attempts
+// named, every call counts once under its own model.
+func TestAntigravityNamelessGroupsMatchWithoutModels(t *testing.T) {
+	a := agAccess(t)
+	const pro, flash = 246, 312
+	use := func(model, input uint64) *agFix { return &agFix{modelID: model, input: input} }
+	gen := func(u *agFix, retries ...agFix) []byte { return agGenBlob("", u, agBase(), retries, nil) }
+	step := func(u *agFix, retries ...agFix) []byte {
+		b := agStepBlob("", u, agBase())
+		for _, r := range retries {
+			b = agPutBytes(b, 28, agRetry(r))
+		}
+		return b
+	}
+	reply := func(model, input uint64) *agFix { return &agFix{modelID: model, input: input, response: "X"} }
+	for _, tc := range []struct {
+		name  string
+		model uint64                                // names the attempts that have none
+		db    func(m uint64) (gens, steps [][]byte) // m is 0 or model
+		total int64                                 // without names
+		named map[string]int64
+	}{
+		{"nameless step before a named one", flash, func(m uint64) ([][]byte, [][]byte) {
+			return [][]byte{gen(use(pro, 100)), gen(use(flash, 100))}, [][]byte{step(use(m, 100)), step(use(pro, 100))}
+		}, 200, map[string]int64{"gemini-2.5-pro": 100, "gemini-2.5-flash": 100}},
+		{"retry with its own enum", flash, func(m uint64) ([][]byte, [][]byte) {
+			return [][]byte{agGenBlob("Gemini 2.5 Pro", &agFix{input: 10}, agBase(), []agFix{*use(flash, 100)}, nil)}, [][]byte{step(use(m, 100))}
+		}, 110, map[string]int64{"gemini-2.5-pro": 10, "gemini-2.5-flash": 100}},
+		{"nameless generation beside one with a response", flash, func(m uint64) ([][]byte, [][]byte) {
+			return [][]byte{gen(use(m, 100)), gen(reply(pro, 100))}, [][]byte{step(use(pro, 100)), step(use(flash, 100))}
+		}, 200, map[string]int64{"gemini-2.5-pro": 100, "gemini-2.5-flash": 100}},
+		{"nameless retry before a named step", flash, func(m uint64) ([][]byte, [][]byte) {
+			return [][]byte{gen(use(pro, 100)), gen(use(flash, 100))}, [][]byte{step(use(pro, 10), *use(m, 100)), step(use(pro, 100))}
+		}, 210, map[string]int64{"gemini-2.5-pro": 110, "gemini-2.5-flash": 100}},
+		{"nameless primary with two equal retries", pro, func(m uint64) ([][]byte, [][]byte) {
+			return [][]byte{gen(use(pro, 10), *use(flash, 100))}, [][]byte{step(use(m, 10), *use(flash, 100), *use(m, 100))}
+		}, 210, map[string]int64{"gemini-2.5-pro": 110, "gemini-2.5-flash": 100}},
+		{"retry that shares the response of a nameless primary", pro, func(m uint64) ([][]byte, [][]byte) {
+			return [][]byte{gen(use(pro, 10))}, [][]byte{step(reply(m, 10), *reply(m, 5))}
+		}, 10, map[string]int64{"gemini-2.5-pro": 10}},
+		{"nameless retry before a covered one", pro, func(m uint64) ([][]byte, [][]byte) {
+			return [][]byte{gen(use(pro, 10), *use(flash, 100))}, [][]byte{step(use(pro, 10), *use(m, 100), *use(flash, 100))}
+		}, 210, map[string]int64{"gemini-2.5-pro": 110, "gemini-2.5-flash": 100}},
+	} {
+		read := func(m uint64) AntigravityResult {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", fmt.Sprintf("%s-%d.db", tc.name, m))
+			d := agDB{gens: map[int64][]byte{}, steps: map[int64][]byte{}}
+			gens, steps := tc.db(m)
+			for i, b := range gens {
+				d.gens[int64(i+1)] = b
+			}
+			for i, b := range steps {
+				d.steps[int64(i+7)] = b
+			}
+			agWriteDB(t, path, d)
+			return agRead(t, a, path)
+		}
+		t.Run(tc.name+"/nameless", func(t *testing.T) {
+			if r := read(0); agInput(r.HistoryResult) != tc.total {
+				t.Fatalf("want %d input tokens, got %+v", tc.total, r.Rows)
+			}
+		})
+		t.Run(tc.name+"/named", func(t *testing.T) {
+			r := read(tc.model)
+			got := map[string]int64{}
+			for _, row := range r.Rows {
+				got[row.Model] += n64(row.Input)
+			}
+			if !maps.Equal(got, tc.named) {
+				t.Fatalf("want %v, got %v", tc.named, got)
+			}
+		})
+	}
+}
+
+func TestAntigravityRetryMirrorUsesAttemptModel(t *testing.T) {
+	a := agAccess(t)
+	for i, stepModel := range []string{"", "Gemini 2.5 Pro"} {
+		path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", fmt.Sprintf("flash-retry-%d.db", i))
+		retry := agFix{modelID: 312, input: 60, totalOut: 5}
+		agWriteDB(t, path, agDB{
+			gens:  map[int64][]byte{1: agGenBlob("Gemini 2.5 Pro", &agFix{input: 100}, agBase(), []agFix{retry}, nil)},
+			steps: map[int64][]byte{7: agStepBlob(stepModel, &retry, agBase())},
+		})
+		r := agRead(t, a, path)
+		pro, flash := agFindRow(r, "gemini-2.5-pro"), agFindRow(r, "gemini-2.5-flash")
+		if len(r.Rows) != 2 || pro == nil || n64(pro.Input) != 100 || flash == nil || n64(flash.Input) != 60 || n64(flash.Output) != 5 {
+			t.Fatalf("step model %q: want one Pro call and one Flash retry, got %d total input: %+v", stepModel, agInput(r.HistoryResult), r.Rows)
+		}
+	}
+}
+
+func TestAntigravitySameCountersDifferentModels(t *testing.T) {
+	a := agAccess(t)
+	for i, tc := range []struct {
+		gen, step string
+		want      int
+	}{
+		{"Gemini 3 Pro", "Gemini 3 Flash", 2},
+		{"Gemini 3 Pro", "Gemini 3 Pro", 1},
+		{"Gemini 3 Pro", "", 1},
+		{"", "Gemini 3 Pro", 1},
+	} {
+		t.Run(tc.gen+"/"+tc.step, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", fmt.Sprintf("models-%d.db", i))
+			usage := &agFix{input: 100, totalOut: 20}
+			agWriteDB(t, path, agDB{
+				gens:  map[int64][]byte{1: agGenBlob(tc.gen, usage, agBase(), nil, nil)},
+				steps: map[int64][]byte{7: agStepBlob(tc.step, usage, agBase())},
+			})
+			r := agRead(t, a, path)
+			pro := agFindRow(r, "gemini-3-pro")
+			if len(r.Rows) != tc.want || pro == nil || n64(pro.Input) != 100 {
+				t.Fatalf("got %+v, want %d model rows including one Pro call", r.Rows, tc.want)
+			}
+			if tc.want == 2 {
+				flash := agFindRow(r, "gemini-3.6-flash")
+				if flash == nil || n64(flash.Input) != 100 {
+					t.Fatalf("missing Flash call: %+v", r.Rows)
+				}
+			}
+		})
+	}
+}
+
+// The two other fallbacks compare known models too: a generation without a time, and one listed for
+// a step that is not there.
+func TestAntigravityOtherFallbacksCompareKnownModels(t *testing.T) {
+	a := agAccess(t)
+	for _, tc := range []struct {
+		name   string
+		genSec uint64
+		listed []uint64
+		step   uint64
+		want   int64
+	}{
+		{"undated-other-model", 0, nil, 312, 200},
+		{"undated-same-model", 0, nil, 246, 100},
+		{"undated-nameless", 0, nil, 0, 100},
+		{"listed-other-model", agBase(), []uint64{9}, 312, 200},
+		{"listed-same-model", agBase(), []uint64{9}, 246, 100},
+		{"listed-nameless", agBase(), []uint64{9}, 0, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity", "conversations", tc.name+".db")
+			agWriteDB(t, path, agDB{
+				gens:  map[int64][]byte{1: agGenBlob("", &agFix{modelID: 246, input: 100}, tc.genSec, nil, tc.listed)},
+				steps: map[int64][]byte{7: agStepBlob("", &agFix{modelID: tc.step, input: 100}, agBase())},
+				traj:  [][]byte{agPutBytes(nil, 2, agTS(agBase(), 0))},
+			})
+			if r := agRead(t, a, path); agInput(r.HistoryResult) != tc.want {
+				t.Fatalf("want %d input tokens, got %+v", tc.want, r.Rows)
+			}
+		})
+	}
+}
+
 func TestAntigravityLegacyUnlinkedMirrorMerges(t *testing.T) {
 	a := agAccess(t)
 	for _, tc := range []struct {

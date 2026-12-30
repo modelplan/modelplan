@@ -16,7 +16,7 @@ func TestStatuslineReviewedIdentityAndLocalizedUnknown(t *testing.T) {
 		name    string
 		text    Text
 		unknown string
-	}{{"zh", ZH, "未核对型号"}, {"en", EN, "id not reviewed"}} {
+	}{{"zh", ZH, "未核对模型"}, {"en", EN, "id not reviewed"}} {
 		t.Run(lang.name, func(t *testing.T) {
 			s := Style{T: lang.text}
 			for _, tc := range []struct {

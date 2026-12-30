@@ -46,6 +46,7 @@
           "SubscriptionMarksAreWhiteTests",
           "SurfaceRecoveryTests",
           "TEApprovedBehaviourTests",
+          "TEGlanceFaceTests",
           "TEWidgetCardWordsTests",
           "TEWidgetSurfaceRuleTests",
           "TEWidgetTileFaceTests",
@@ -174,10 +175,11 @@
     {
       "area": "menu-bar-status-item",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StatusItemAnchor,StatusAutoDisplay,StatusTitleKeeper,EngineMenuBarTitle,U6StatusItemFrameSampler,StatusMenuRange}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StatusItemAnchor,StatusAutoDisplay,StatusTitleKeeper,EngineMenuBarTitle,U6StatusItemFrameSampler,SurfaceMenu}.swift"
       ],
       "classes": {
         "app-integration": [
+          "CockpitContextMenusTests",
           "D377StatusAutoDisplayTests",
           "MENU04MenuBarDisplayTests",
           "MenuBarRangeSelectorTests",
@@ -186,6 +188,7 @@
           "StatusItemLaunchTests",
           "TEGlanceCloseFocusTests",
           "TEGlanceMountTests",
+          "TEGlanceWindowTests",
           "U6StatusItemFrameTests",
           "WP17LaunchOpenTests"
         ]
@@ -194,7 +197,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,TEGlanceMount}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Place,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -240,6 +243,7 @@
           "StatusItemLaunchTests",
           "SurfaceRecoveryTests",
           "TEGlanceCloseFocusTests",
+          "TEGlanceWindowTests",
           "TEWidgetTileFaceTests",
           "U6StatusItemFrameTests",
           "V01TrayTemplateTests",
@@ -379,6 +383,7 @@
         "app-integration": [
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
+          "CockpitContextMenusTests",
           "CommunityDockSnapshotTests",
           "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
@@ -458,12 +463,13 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
           "CardMovementStateTableTests",
           "CardPointerEvidenceTests",
+          "CockpitContextMenusTests",
           "CommunityDockSnapshotTests",
           "D3494ResetArrivalTests",
           "D65ZeroQuotaTests",
@@ -476,6 +482,7 @@
           "H33DockPresenterTests",
           "HeldDockDropTests",
           "IgnitionEntryTests",
+          "IgnitionHoldEntryTests",
           "NativeDeckMountTests",
           "NormalEntryActivityTests",
           "PluginRingCloseMenuTests",
@@ -515,6 +522,7 @@
           "ProductionDockFactoryTests",
           "ReaderKeyNormalEntryTests",
           "SettingsFrameWindowServerTests",
+          "TEApprovedBehaviourTests",
           "TEGlanceMountTests",
           "ZaiMarkSwitchTests"
         ]

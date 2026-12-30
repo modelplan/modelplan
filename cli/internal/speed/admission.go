@@ -2,6 +2,7 @@
 package speed
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -172,5 +173,6 @@ func LegacyAdmitted(ledger Ledger, perf PerfLedger, long LongLedger, admission c
 		}
 	}
 	long.Rows = longRows
+	long.Subagents = slices.DeleteFunc(slices.Clone(long.Subagents), func(d Daily) bool { return !allowed(d.Source) })
 	return ledger, perf, long
 }

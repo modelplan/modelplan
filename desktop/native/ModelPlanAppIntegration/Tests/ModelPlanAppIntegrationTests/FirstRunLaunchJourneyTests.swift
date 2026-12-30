@@ -214,7 +214,8 @@ private actor GateProbe {
         XCTAssertEqual(next.page.shows, 0, "a second launch shows no invitation")
         let secondCalls = await secondGate.calls
         XCTAssertTrue(secondCalls.isEmpty, "a profile that has seen it keeps its permission store untouched")
-        XCTAssertTrue(try menuTitles(next.app).contains("Time range"), "the normal menu (MENU-50)")
+        XCTAssertFalse(next.app.setupActive)
+        XCTAssertTrue(try menuTitles(next.app).contains("Open Deck"), "the normal menu")
     }
 
     /// The gate is part of the shipped entry, not of a test's wiring.
@@ -412,6 +413,21 @@ private actor GateProbe {
         XCTAssertEqual(page.shows, shown)
         let grants = await launch.engine.recordedGrants()
         XCTAssertTrue(grants.isEmpty)
+    }
+
+    func testReturningUserSeesNoFirstRunAndNormalMenu() async throws {
+        let first = try await make()
+        try await first.app.settingsHost.application.editor.recordFirstRunShown()
+        let again = try await make(profile: first.profile, prepares: false)
+        startLifecycle(again.app, preparing: true)
+        await again.app.startEngineAlongsidePreparation()
+        await again.app.prepare()
+        await again.app.beginSetupAtLaunch()
+        startLifecycle(again.app); await again.engine.release()
+        try await wait { !again.app.lifecyclePaused && self.widgetIsPainted(again.app) }
+        XCTAssertEqual(again.page.shows, 0, "a returning user never sees first run")
+        XCTAssertFalse(again.app.setupActive)
+        XCTAssertTrue(try menuTitles(again.app).contains("Open Deck"), "the normal menu")
     }
 
     /// An upgraded profile whose tool is already allowed: the reason for an empty widget is in Settings, not a new question.

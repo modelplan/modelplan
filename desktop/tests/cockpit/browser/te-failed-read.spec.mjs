@@ -270,21 +270,29 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
 const { causes } = JSON.parse(readFileSync(new URL('../../shared/cause-words.json', import.meta.url)));
 const longest = causes.reduce((a, b) => a.text.en.length > b.text.en.length ? a : b);
 const retired = causes.find(cause => cause.code === 'unsupported_client' && cause.tools.includes('gemini'));
-for (const cause of [retired, longest]) {
-  test('the whole English cause wraps inside the glass for ' + cause.code, async ({ page }) => {
-    const failed = sub('gemini', { failure: cause.code, state: 'needs_action', placeholder: true });
+for (const [cause, kept] of [[retired, false], [longest, false], [retired, true]]) {
+  test('the whole English cause wraps inside the glass for ' + cause.code + (kept ? ' with a kept reading' : ''), async ({ page }) => {
+    const failed = sub('gemini', { failure: cause.code, state: kept ? 'stale' : 'needs_action',
+      reason: kept ? 'stale_reading' : cause.code, placeholder: !kept });
     const what = scene([failed, sub('claude')]);
     const row = what.data.projection.rows[0];
-    row.reason = { code: cause.code, class: cause.class, text: cause.text };
-    row.nextStep = { action: 'none', text: cause.nextStep };
-    Object.assign(row.accounts[0].lastFailure, { ...row.reason, nextStep: cause.nextStep });
+    const reason = { code: cause.code, class: cause.class, text: cause.text };
+    if (kept) row.reason.class = 'reading';
+    else row.reason = reason;
+    row.nextStep = { action: kept ? 'refresh' : 'none', text: cause.nextStep };
+    Object.assign(row.accounts[0].lastFailure, { ...reason, action: 'none', nextStep: cause.nextStep });
     await page.setViewportSize({ width: 580, height: 528 });
     await openDeck(page, what, 'en', { expect });
     await page.locator('.te-quota-home-row').filter({ hasText: 'Gemini' }).click();
     const lower = page.locator('.te-lower');
     const heading = lower.locator('h2');
     await expect(heading).toContainText(cause.text.en);
-    await expect(heading.locator('.te-badge')).toHaveText('?');
+    if (kept) {
+      await expect(heading.locator('.te-badge')).toHaveCount(0);
+      await expect(heading.locator('small')).toHaveText(/^last ok .+/);
+    } else {
+      await expect(heading.locator('.te-badge')).toHaveText('?');
+    }
     await expect(lower.locator('p')).toHaveText(cause.nextStep.en);
     await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready);
@@ -294,7 +302,8 @@ for (const cause of [retired, longest]) {
       text.selectNodeContents(node);
       const lines = [...text.getClientRects()].filter(rect => rect.width > 0);
       const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
-      return node.offsetHeight > lineHeight && node.offsetHeight <= 2 * lineHeight + 1 &&
+      return node.parentElement.scrollWidth <= node.parentElement.clientWidth &&
+        node.offsetHeight > lineHeight && node.offsetHeight <= 2 * lineHeight + 1 &&
         lines.every(rect => rect.right <= glass.right && rect.bottom <= glass.bottom);
     })).toBe(true);
   });
@@ -311,6 +320,7 @@ for (const locale of ['en', 'zh-CN']) {
     const what = scene([failed, sub('claude')]);
     const row = what.data.projection.rows[0];
     row.reason.class = 'nothing_to_do';
+    row.accounts[0].lastFailure.action = 'update_cli';
     row.nextStep = { action: 'update_cli', text: { en: 'Update ModelPlan', zh: '更新 ModelPlan' } };
     await page.setViewportSize({ width: 580, height: 528 });
     await openDeck(page, what, locale, { expect });
@@ -320,9 +330,9 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(lower.locator('h2')).toContainText(reason);
     await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
     await expect(lower.locator('p').last()).toHaveText(step);
-    await expect(lower.locator('.te-badge')).toHaveText('?');
-    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
-    await expect(lower.locator('[data-primary]')).toBeVisible();
+    await expect(lower.locator('.te-badge, .te-muted')).toHaveCount(0);
+    await expect(lower.locator('button')).toHaveCount(1);
+    await expect(lower.locator('[data-act=subscriptions]')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await lower.evaluate(node => {
       const box = node.getBoundingClientRect();
@@ -379,6 +389,35 @@ for (const locale of ['en', 'zh-CN']) {
       await expect(status.locator('small')).toHaveText([tool.reasonStep, tool.notice]);
       await row.locator('[data-sub-action=expand]').click();
       await expect(page.locator('.te-sub-disclosure')).not.toContainText(tool.reasonStep);
+    }
+  });
+}
+
+for (const [id, failure, action] of [
+  ['kiro', 'schema_changed', 'update_cli'], ['codex', 'parse_error', 'update_cli'],
+  ['gemini', 'unsupported_client', 'none'], ['codex', 'network', 'refresh'],
+]) {
+  test('#4196 kept ' + failure + ' uses the account recovery with and without an updater', async ({ page }) => {
+    const kept = sub(id, { name: id, ref: '0000000000000036', failure, state: 'stale', reason: 'stale_reading' });
+    const what = scene([kept], { scope: id });
+    const row = what.data.projection.rows[0];
+    row.nextStep = { action: 'refresh', text: { en: 'Refresh', zh: '刷新' } };
+    const cause = causeWords(id, failure);
+    expect(cause.action).toBe(action);
+    Object.assign(row.accounts[0].lastFailure, cause);
+    const { receive, settings } = await openDeck(page, what, 'en', { expect });
+    const lower = page.locator('.te-lower');
+    for (const teCanUpdate of [false, true]) {
+      await receive('appearance', { ...settings, teCanUpdate });
+      await expect(lower.locator('h2')).toContainText(cause.text.en);
+      await expect(lower.locator('.te-badge, .te-muted, .te-warning')).toHaveCount(0);
+      await expect(lower.locator('button')).toHaveText(action === 'none' ? [] : [
+        action === 'refresh' ? 'Retry now' : teCanUpdate ? 'Check for updates' : 'Subscriptions',
+      ]);
+    }
+    if (action === 'update_cli') {
+      await lower.locator('[data-act=update]').click();
+      expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
     }
   });
 }

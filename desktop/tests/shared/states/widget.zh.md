@@ -429,12 +429,12 @@
 
 - 中文字样：周额度上次剩 34%；连不上服务 · 上次成功 09:20
 - 英文字样：Weekly was 34%; Can't reach the service · last ok 09:20
-- 情形：Read before; network or format failure; reading still valid
+- 情形：Last reading still valid after a network failure, a format failure an app update can fix, a service ending, or a tool version that is too old
 - 要看到：Grey bars; last value; cause and last good read; no "?"
-- 操作：none (retry is in the Deck)
+- 操作：none (the Deck offers Retry now for network or a tool that is too old, and Check for updates for a repairable format failure or ended service, or Subscriptions without an updater)
 - 不能出现："?", "!"
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：decision (Quota table, owner 2026-12-24) for line 3; line 2 design v5
+- 出处：Coordinator decision 2026-12-30, #4196; line 2 design v5
 - 引擎场景：network_kept
 
 ## 37. card-failed-must-act-kept

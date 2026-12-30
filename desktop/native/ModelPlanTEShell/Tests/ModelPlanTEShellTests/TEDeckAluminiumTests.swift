@@ -209,7 +209,7 @@ final class TEDeckAluminiumTests: XCTestCase {
       let labels: [(name: String, ink: [Double], ground: [Int])] = [
         ("wordmark", dark ? Ink.Black.brand : Ink.Silver.brand, [110, 30, 10, 6]),
         ("first range", range, [200, 26, 6, 8]), ("last range", range, [400, 26, 6, 8]),
-        ("selected range", Ink.white, [278, 26, 10, 6]),
+        ("selected range", dark ? Ink.Black.rangeSelected : Ink.Silver.rangeSelected, [278, 26, 10, 6]),
         ("grey key", dark ? Ink.Black.grey : Ink.Silver.grey, [26, 376, 10, 6]),
         ("number key", dark ? Ink.Black.number : Ink.Silver.number, [26, 250, 10, 6]),
         ("page key", dark ? Ink.Black.page : Ink.Silver.page, [26, 426, 10, 6]),

@@ -330,9 +330,8 @@ import ModelPlanTEWindowLayout
         owner.retryReadings = { [weak application] in application?.refreshRows() }
         owner.feedback = { [weak application, weak owner] in application?.openFeedback(from: owner?.currentPage?.window) }
         owner.refreshMember = { [weak application] key in application?.refreshFromCockpit(key) }
-        owner.currentSize = { [weak application] in application?.composition.latestSettings?.snapshot.preferences.size }
-        owner.setSize = { [weak application] size in Task { await application?.setWidgetSize(size) } }
-        application.resetCockpitPosition = { [weak owner] in owner?.currentPage?.resetPosition() }
+        owner.canOpenGlance = { [weak application] in application?.canOpenGlanceFromDeck == true }
+        owner.openGlance = { [weak application] in application?.openGlanceFromDeck() }
         // Only an entry with a resource surface opts in. The packaged entry has neither a ring nor a column.
         #if MODELPLAN_TEST_ONLY_SPI
         let installsResources = installsResourcePlugin || verificationResourcePlugin
@@ -450,25 +449,36 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var feedback: (() -> Void)?
     var deckTape: ((Date?) -> Void)?
     /// Right-click menu hooks, set by the factory beside `settings`.
-    var setSize: ((SettingsSize) -> Void)?
-    var currentSize: (() -> SettingsSize?)?
+    var canOpenGlance: () -> Bool = { false }
+    var openGlance: (() -> Void)?
     weak var currentPage: CockpitWindowController?
-    private var contextMenu: CockpitContextMenu?
     /// Spec item 2: the app's single system-signal source, read when a page is made (nil keeps the page's own).
     var systemSignals: (() -> CockpitSystemSignalSource?)?
     /// Spec item 4: the app's one Dock/Cmd-Tab presence, shared with Settings.
     weak var presence: PulseDockPresence?
     /// The presence tracks windows weakly; the owner keeps the current page's adapter alive.
     private var presenceWindow: DetachedCockpitPresence?
-    /// The cockpit's own right-click menu: Settings…, Reset Position, Quota Gauges Size, Help.
-    func makeContextMenu(page: CockpitWindowController?) -> NSMenu {
-        let menu = CockpitContextMenu(language: appearance.locale == .en ? .english : .chinese, size: currentSize?(),
-            actions: .init(settings: { [weak self, weak page] in if page?.deckInputOwned != true { self?.settings?() } },
-                           resetPosition: { [weak page] in page?.resetPosition() },
-                           help: { [weak page] in page?.showHelpMap() },
-                           setSize: { [weak self, weak page] in if page?.deckInputOwned != true { self?.setSize?($0) } }))
-        contextMenu = menu
-        return menu.menu
+    func makeContextMenu(page: CockpitWindowController?) -> NSMenu? {
+        guard let page else { return nil }
+        let component = DockSliverMenu(labels: [:], handlers: [:])
+        let menu = component.menu
+        component.retainWithMenu()
+        let surface = SurfaceMenu.deck(moved: page.isAwayFromMark)
+        var actions: [SurfaceMenu.Key: () -> Void] = [
+            .putBack: { [weak page] in page?.resetPosition() },
+            .close: { [weak page] in page?.requestClose() },
+            .settings: { [weak self, weak page] in
+                if page?.deckInputOwned == false { self?.settings?() }
+            },
+            .help: { [weak page] in page?.showHelpMap() }
+        ]
+        if canOpenGlance() {
+            actions[.openGlance] = { [weak self, weak page] in
+                if page?.deckInputOwned == false { self?.openGlance?() }
+            }
+        }
+        component.replace(with: surface.items(language: appearance.locale == .en ? .english : .chinese, actions: actions))
+        return menu
     }
     /// The one way a cockpit website link leaves the app; tests read the URL instead of a browser.
     var openWebsite: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -620,7 +630,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = snapshot.preferences.te
         appearance = .init(theme:CockpitDayPolicy.resolve(theme),locale:snapshot.preferences.language == .english ? .en:.zhCN,profile:.full,
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
-            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(snapshot.preferences),skin:deckSkin(snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
+            size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(snapshot.preferences),skin:deckSkin(snapshot.preferences),
+            teContrast:teFeel.contrast || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+            teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func applySettingsAppearance(_ value: SettingsApplication) {
@@ -632,7 +644,9 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         teFeel = value.snapshot.preferences.te
         return .init(theme:appearance.theme,locale:e.language == .english ? .en:.zhCN,profile:.full,
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
-            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(value.snapshot.preferences),skin:deckSkin(value.snapshot.preferences),teContrast:teFeel.contrast,teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
+            size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(value.snapshot.preferences),skin:deckSkin(value.snapshot.preferences),
+            teContrast:teFeel.contrast || e.increaseContrast,
+            teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL

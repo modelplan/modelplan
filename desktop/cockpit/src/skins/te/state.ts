@@ -78,7 +78,7 @@ export interface TE extends TapeState {
   alertsOpener?: HTMLButtonElement;
   /** The open disclosure came from the white or number key, not from a row link. */
   consentFromKey?: boolean;
-  more: boolean;
+  more: boolean | 'chart';
   hostScope: string;
   hostScopeRevision: number;
   glanceOffset?: number;
