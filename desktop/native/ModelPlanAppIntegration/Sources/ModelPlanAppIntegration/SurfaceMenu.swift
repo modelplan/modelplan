@@ -6,17 +6,17 @@ import ModelPlanSettings
 enum SurfaceMenu {
     case deck(moved: Bool)
     case widget
-    case status(hasUpdate: Bool, recovery: SettingsText? = nil)
+    case status(hasUpdate: Bool, recovery: SettingsText? = nil, problem: DockMenuPresentationItem? = nil)
     case application
     case dockIcon(deckOpen: Bool)
 
     enum Key {
-        case update, recovery, refresh, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
+        case problem, update, recovery, refresh, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
         case showQuotaBar, settings, about, help, feedback, quit, separator, closeDeck
 
         var text: SettingsText? {
             switch self {
-            case .update, .recovery, .separator: return nil
+            case .problem, .update, .recovery, .separator: return nil
             case .refresh: return EngineRowsText.refresh
             case .openDeck: return EngineRowsText.openCockpit
             case .openGlance: return EngineRowsText.openGlance
@@ -46,8 +46,9 @@ enum SurfaceMenu {
             return [.about, .settings, .close, .separator, .quit]
         case .dockIcon(let deckOpen):
             return deckOpen ? [.closeDeck] : []
-        case .status(let hasUpdate, let recovery):
-            var rows: [Key] = hasUpdate ? [.update, .separator] : []
+        case .status(let hasUpdate, let recovery, let problem):
+            var rows: [Key] = recovery == nil && problem != nil ? [.problem] : []
+            if hasUpdate { rows += [.update, .separator] }
             if recovery != nil { rows += [.recovery, .refresh, .separator] }
             return rows + [
                 .openDeck, .openGlance, .showQuotaBar, .separator, .settings, .about, .help, .feedback, .separator, .quit
@@ -60,7 +61,8 @@ enum SurfaceMenu {
                           update: DockMenuPresentationItem? = nil) -> [DockMenuPresentationItem] {
         keys.map { key in
             if key == .update, let update { return update }
-            if key == .recovery, case .status(_, let recovery) = self {
+            if key == .problem, case .status(_, _, let problem?) = self { return problem }
+            if key == .recovery, case .status(_, let recovery, _) = self {
                 return .init(title: recovery?.value(language))
             }
             let title = key.text?.value(language)

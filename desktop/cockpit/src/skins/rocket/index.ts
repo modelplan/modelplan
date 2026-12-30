@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
-import type { CockpitSkin, DeckModel } from '../../deck-model.js';
+import type { CockpitSkin } from '../../deck-model.js';
 import { rocketGeometry, rocketTourTargets, rocketVisualScenes } from './geometry.js';
-import { mountCockpit } from './view.js';
+import { mountCockpit, type rocketModel } from './view.js';
+export { rocketModel } from './view.js';
+type DeckModel = ReturnType<typeof rocketModel>;
 import { mountPortholeStill } from './porthole-still.js';
 import { mountPortholeLive } from './porthole-live.js';
 import portholeStills from './porthole-stills-data.js';
 
-export function createRocketSkin(): CockpitSkin {
+export function createRocketSkin(): CockpitSkin<DeckModel> {
   let draw: ((model: DeckModel) => void) | undefined;
   return {
     mount(root, actions) {

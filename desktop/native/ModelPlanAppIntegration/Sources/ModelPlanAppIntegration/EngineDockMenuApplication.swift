@@ -224,7 +224,7 @@ struct StatusNoticePresentation {
     private var statusMenuComponent: DockStatusMenu?
     let noticeIndicator = DockNoticeIndicatorView(frame: .zero)
     public let cockpitEntryEnabled: Bool
-    private var terminating = false
+    private(set) var terminating = false
     /// D534: set on a real launch; removed on a normal quit so the next launch can tell an unexpected one.
     private var uncleanQuitMarker: UncleanQuitMarker?
     private var lifecycleCoordinator: AppLifecycleCoordinator?
@@ -264,6 +264,8 @@ struct StatusNoticePresentation {
     private var autoCollapseFailed = false
     /// True only for a sealed owner-test package; a release package never offers or applies these.
     private var memberRefreshInFlight = Set<String>()
+    private var unavailableMemberRefreshes = Set<String>()
+    private var providerReadHistory = ProviderReadHistory()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
             composition.dock.ringRefreshAvailable = memberRefreshAdapter != nil
@@ -576,12 +578,15 @@ struct StatusNoticePresentation {
         composition.menuDidChange = { [weak self] in
             guard let self else { return }
             if self.composition.provider.dockContent.status == .cleared {
+                self.unavailableMemberRefreshes.removeAll(); self.providerReadHistory.reset()
                 if self.settings.editor.context.refreshHistory?.isEmpty == false {
                     var context = self.settings.editor.context
                     context.refreshHistory = []
                     self.settings.update(context: context)
                 }
             }
+            let delivered = self.composition.provider.dockContent
+            self.providerReadHistory.observe(delivered.menuRows + delivered.dockRows)
             self.updateMemberRefreshCapability()
             self.updateForecastProducerCapability()
             self.updateReaderKeyCapability()
@@ -750,7 +755,7 @@ struct StatusNoticePresentation {
             activateMember(member.id, batch: batch)
         }
     }
-    private func isVisibleForRefresh(_ id: String) -> Bool {
+    func isVisibleForRefresh(_ id: String) -> Bool {
         // The admitted engine snapshot retains hidden members. Visibility belongs to Settings.
         let snapshot = composition.presentedContent.snapshot
         guard let preferences = settings.editor.snapshot?.preferences else { return false }
@@ -767,8 +772,14 @@ struct StatusNoticePresentation {
         defer { if !handedOff { composition.dock.resolveRefreshReadout(id) } }
         guard let member = composition.accountMembers.members.first(where: { $0.id == id && $0.isStable }),
               let delivery = composition.store.snapshot.delivery, composition.client.isCurrent(delivery) else { return }
-        guard let adapter = memberRefreshAdapter,
-              adapter.admission(for: member, delivery: delivery, now: Date()) == .ready else { return }
+        guard let adapter = memberRefreshAdapter else { unavailableMemberRefreshes.insert(id); renderMenu(); return }
+        let admission = adapter.admission(for: member, delivery: delivery, now: Date())
+        guard admission == .ready else {
+            if admission == .unavailable { unavailableMemberRefreshes.insert(id) }
+            else { unavailableMemberRefreshes.remove(id) }
+            renderMenu(); return
+        }
+        unavailableMemberRefreshes.remove(id)
         memberRefreshInFlight.insert(id)
         currentCockpitPage?()?.updateMemberRefreshInFlight(true)
         handedOff = true
@@ -805,6 +816,9 @@ struct StatusNoticePresentation {
             }
             catch {
                 landed = false
+                guard !self.terminating, self.composition.client.isCurrent(delivery),
+                      self.isVisibleForRefresh(id) else { return }
+                self.unavailableMemberRefreshes.insert(id); self.renderMenu()
             }
         }
     }
@@ -1232,20 +1246,7 @@ struct StatusNoticePresentation {
         context.capabilities.loginTranslocated = loginServiceAdapter?.observedTranslocated ?? false
         context.notificationAuthorization = observedAuthorization
         context.observeWidgetConsumers(StaticDockPreviewHost.consumedSettingKeys)
-        // D41: the Keychain card still asks for Keychain access. DOCK-3.8-53 (WP-15): any other unreadable card's button is
-        // "重新读取", one foreground refresh, the same request as the menu's Refresh and a Settings row's Retry.
-        composition.dock.cardActionRequested = { [weak self] id in
-            guard let self else { return }
-            let vendor = self.settings.editor.context.subscriptions.first { $0.id == id }?.vendor
-            if self.scopeConsentEntry.controller.needsKeychainAccess, vendor == nil || vendor == "claude" {
-                Task { await self.scopeConsentEntry.controller.allowKeychain() }
-            } else if let vendor, self.scopeConsentEntry.controller.needsKeychainAccess(tool: vendor), vendor != "claude" {
-                // D380: ZCode's Keychain card asks for its own Keychain choice the same way.
-                Task { await self.scopeConsentEntry.controller.allowKeychain(tool: vendor) }
-            } else {
-                Task { await self.composition.refresh() }
-            }
-        }
+        installRetryNotices()
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
         scopeConsentEntry.view.rowActions.retry = { [weak self] tool in self?.retryReading(tool) }
         context.loginServiceObserved = true
@@ -2222,7 +2223,7 @@ struct StatusNoticePresentation {
         }
         applicationSettingsItem.isEnabled = settingsAvailable
         applicationSettingsItem.keyEquivalent = applicationSettingsItem.isEnabled ? "," : ""
-        let menuItems = statusMenuItems(language: language, recovery: recovery, canRetry: canRetry)
+        let menuItems = statusMenuItems(language: language, feedback: feedback, recovery: recovery, canRetry: canRetry)
         LivePrivateMenus.scrubItems(menu)
         component.replace(with: menuItems)
         liveStatusMenu = menu
@@ -2249,9 +2250,11 @@ struct StatusNoticePresentation {
         #endif
     }
 
-    private func statusMenuItems(language: SettingsLanguage, recovery: SettingsText,
+    private func statusMenuItems(language: SettingsLanguage, feedback: String?, recovery: SettingsText,
                                  canRetry: Bool) -> [DockMenuPresentationItem] {
         let available = !lifecyclePaused
+        let admitted = composition.presentedContent.snapshot.presentationRows
+        unavailableMemberRefreshes.formIntersection(Set(admitted.keys))
         if setupActive {
             // Owner 11-12 (E6): while setup is not finished the menu has only the way back, About and Quit.
             return [
@@ -2269,6 +2272,19 @@ struct StatusNoticePresentation {
         // shows the stored switch (the same one as Settings); choosing it toggles show/hide.
         // While Settings load or save the item stays put and is only disabled.
         let widgetShown = settings.editor.snapshot?.preferences.showDock ?? false
+        let problem: DockMenuPresentationItem?
+        if !available {
+            problem = nil
+        } else if !usesTEMenuBar, let feedback {
+            problem = .init(title: feedback)
+        } else {
+            let openDiagnostics: () -> Void = { [weak self] in
+                Task { await self?.settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
+            }
+            problem = diagnosticMenuItem(language: language, admitted: admitted, history: providerReadHistory,
+                                         onlyWithAnswer: usesTEMenuBar, unavailable: unavailableMemberRefreshes,
+                                         openDiagnostics: openDiagnostics)
+        }
         let update = teUpdateMenuItem(language: language)
         var actions: [SurfaceMenu.Key: () -> Void] = [
             .about: { [weak self] in self?.showAbout() },
@@ -2303,9 +2319,9 @@ struct StatusNoticePresentation {
                 else { self.showHelp(fromStatusMenu: true) }
             }
         }
-        return SurfaceMenu.status(hasUpdate: update != nil, recovery: lifecyclePaused ? recovery : nil).items(
+        return SurfaceMenu.status(hasUpdate: update != nil, recovery: lifecyclePaused ? recovery : nil,
+                                  problem: problem).items(
             language: language, actions: actions, checked: [.showQuotaBar: widgetShown], update: update)
-
     }
     private func applyMenuNotice(_ notice: DockNotice?, first: Bool) {
         let pulse: CABasicAnimation? = first ? CABasicAnimation(keyPath: "opacity") : nil
@@ -2730,6 +2746,7 @@ struct StatusNoticePresentation {
     }
     @objc func refreshRows() {
         if lifecyclePaused || lifecycleEngineStopped { lifecycleCoordinator?.retryPending(); return }
+        let answer = beginMenuRefreshAnswers()
         Task {
             #if MODELPLAN_U6_DRIVE
             if let driveGuard {
@@ -2740,11 +2757,11 @@ struct StatusNoticePresentation {
                     if observer == nil { try? await Task.sleep(for: .milliseconds(20)) }
                 }
                 guard let observer else { return }
-                await composition.refresh(prepared: observer.prepared, onResult: observer.result)
+                await composition.refresh(prepared: observer.prepared, onResult: { result in observer.result(result); answer(result) })
                 return
             }
             #endif
-            await composition.refresh()
+            await composition.refresh(onResult: answer)
         }
     }
     private func retireApplicationSurfaces() {

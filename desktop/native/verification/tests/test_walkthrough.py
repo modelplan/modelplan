@@ -975,6 +975,42 @@ class DogfoodSeed(unittest.TestCase):
 class Script(unittest.TestCase):
     STEPS = json.loads((ROOT / "steps.json").read_text(encoding="utf-8"))["steps"]
 
+    def test_shortcuts_release_command_and_check_the_session_modifiers(self):
+        source = (ROOT / "walkthrough_input.swift").read_text(encoding="utf-8")
+        key = source.split("func key(", 1)[1].split("// MARK: Display", 1)[0]
+        self.assertIn("event.flags = flags", key)
+        self.assertIn("let shortcut = flags.contains(.maskCommand)", key)
+        self.assertIn("let command: CGKeyCode = 55", key)
+        self.assertIn("let commandDown = makeEvent(command, down: true, flags: .maskCommand)", key)
+        self.assertIn("let commandUp = makeEvent(command, down: false, flags: [])", key)
+        for event in ("commandDown", "commandUp"):
+            self.assertIn(f"{event}.type = .flagsChanged", key)
+        self.assertIn("let letterDown = makeEvent(code, down: true, flags: flags)", key)
+        self.assertIn("let letterUp = makeEvent(code, down: false, flags: flags)", key)
+        self.assertIn("events = [commandDown, letterDown, letterUp, commandUp]", key)
+        self.assertRegex(key, r"for event in events \{\s*event\.post\(tap: \.cghidEventTap\)")
+        self.assertIn("CGEventSource.flagsState(.combinedSessionState)", key)
+        self.assertIn("isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift])", key)
+        self.assertIn('fail("modifier still set after shortcut")', key)
+
+    def test_mouse_events_do_not_inherit_session_modifiers(self):
+        source = (ROOT / "walkthrough_input.swift").read_text(encoding="utf-8")
+        post = source.split("func post(", 1)[1].split("func glide(", 1)[0]
+        scroll = source.split('case ("scroll", 2):', 1)[1].split('case ("move", 3)', 1)[0]
+        for action in (post, scroll):
+            self.assertRegex(action, r"event\.flags = \[\]\s*event\.post\(tap: \.cghidEventTap\)")
+
+    def test_a_drag_is_released_at_its_end_and_not_at_a_lagging_cursor(self):
+        host = FakeHost()
+        walk = w.Walkthrough(host, "App.app", "out", [], {}, (1920, 1080))
+        walk.op_dragTo({"point": [0.01, 0.5]})
+        walk.op_dragEnd({})
+        held, up = [c for c in host.calls if c[0] in ("held", "up")]
+        self.assertEqual(up, ("up", *held[1:3]))
+        source = (ROOT / "walkthrough_input.swift").read_text(encoding="utf-8")
+        release = source.split('case ("up", 3):', 1)[1].split("default:", 1)[0]
+        self.assertNotIn("cursor()", release)
+
     def test_settings_targets_follow_the_swift_window_and_its_navigation_layout(self):
         native = ROOT.parents[1]
         shell = native / "ModelPlanTEShell/Sources/ModelPlanTEShell"

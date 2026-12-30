@@ -57,7 +57,7 @@ import ModelPlanDock
         let ordinary = surface.keys.filter { $0 != .recovery && $0 != .refresh }
         let table = try XCTUnwrap(rows.first { $0.0.keys == ordinary })
         var expected = chinese ? table.2 : table.1
-        if case .status(_, let recovery?) = surface {
+        if case .status(_, let recovery?, _) = surface {
             expected = [recovery.value(language), chinese ? "刷新" : "Refresh", "—"] + expected
         }
         XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, expected)

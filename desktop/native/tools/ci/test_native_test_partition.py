@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -79,7 +80,6 @@ class VerifyTests(unittest.TestCase):
                             partition.verify(PKG, self.expected, log([("Mod.Fast/testA", "failed"), ("Mod.Fast/testEnvGated", "passed")]), "headless")))
 
     def test_repository_admits_exactly_the_deferred_settings_and_capture_skips_on_the_gui_leg(self):
-        import re
         pkg = MANIFEST["packages"]["app-integration"]
         source = (ROOT / "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift").read_text()
         methods = re.findall(r"func (testG1_\w+)\(\) async throws \{(.*?)\n    \}\n", source, re.S)
@@ -386,6 +386,43 @@ class CheckTests(unittest.TestCase):
 
     def test_conditionally_compiled_headless_class_fails(self):
         self.assertTrue(any("conditionally" in e for e in self.run_check("#if DRIVE\nfinal class Fast: XCTestCase {}\n#endif")))
+
+    def test_official_page_tests_must_pass_after_the_build(self):
+        pkg = MANIFEST["packages"]["app-integration"]
+        cases = set()
+        partition.skip_problems(ROOT, pkg, partition.source_classes(ROOT, pkg), official_tests=cases)
+        # These captures only run with an explicit output directory. The General capture also builds its own page.
+        captures = {
+            "NativeDeckMountTests/testMountedOfficialPage",
+            "D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck",
+            "TEGeneralSectionTests/testCaptureGeneralWhenRequested",
+        }
+        self.assertTrue(captures <= cases)
+        for capture in captures:
+            self.assertIn("opt-in", pkg["allowedSkips"][capture]["reason"])
+        cases -= captures
+        self.assertIn("D726ReaderRouteJourneys/testD726_ConsentToRealReaderCardByRoute", cases)
+        self.assertIn("NativeDeckMountTests/testColdOpenDrawsSavedDeckFinishOnFirstFrame", cases)
+        for path in (".github/workflows/desktop.yml", ".github/actions/train-mac/cockpit-spi-tests/action.yml"):
+            with self.subTest(path=path):
+                job = (ROOT / path).read_text()
+                if path.endswith("desktop.yml"):
+                    job = job.split("\n  cockpit-spi-tests:\n", 1)[1].split("\n  app-smoke:", 1)[0]
+                commands = re.sub(r" *\\\n\s*", " ", job)
+                build = re.search(r"^\s*npm run build:official --prefix desktop/cockpit$", commands, re.M)
+                self.assertIsNotNone(build)
+                run = re.search(
+                    r'^\s*swift test --package-path desktop/native/ModelPlanAppIntegration .*'
+                    r'--filter "([^"]+)" 2>&1 \| tee "\$log"$',
+                    commands[build.end():], re.M)
+                self.assertIsNotNone(run)
+                checks = commands[build.end() + run.end():]
+                for case in sorted(cases):
+                    with self.subTest(case=case):
+                        test_id = f"{pkg['testModule']}.{case}"
+                        self.assertRegex(test_id, run.group(1))
+                        passed = f"""grep -Fq "Test Case '-[{test_id.replace('/', ' ')}]' passed" "$log" """
+                        self.assertRegex(checks, r"(?m)^ *" + re.escape(passed) + r'\|\| \{ [^\n]*exit 1; \}$')
 
     def test_repository_manifest_passes(self):
         manifest = partition.load_manifest()

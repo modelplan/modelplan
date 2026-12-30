@@ -586,6 +586,50 @@ const withIdle = () => {
   return from;
 };
 
+test('#3665: All checks history separately for two accounts of one tool', () => {
+  const from = withIdle();
+  const { data, rows } = from;
+  rows[1].row = rows[0].row;
+  data.history.providerHistory = [];
+  data.details.publication.models = [offeredModel('CodexUsed', 20, 2), offeredModel('CodexIdle', 30, 1.5),
+    offeredModel('CodexOther', 40, 1)];
+  data.details.subscriptions[1].reportedModels = ['CodexOther'];
+
+  const { top } = rendered('', { from, showAll: true });
+  assert.equal(marks(top).CodexOther, 'unknown-model');
+  assert.doesNotMatch(top, /<title>CodexOther [^<]*Unused/);
+  assert.equal(marks(top).CodexIdle, 'unused-model');
+  assert.match(top, /<title>CodexIdle [^<]*Unused/);
+});
+
+test('#3665: All draws the unread account’s dominated model as unknown with Show all models off', () => {
+  const from = mixed();
+  const { data, rows } = from;
+  rows[1].row = rows[0].row;
+  data.history.providerHistory = [{ tool: 'codex', availability: 'ok' }];
+  const used = [1, 2, 3, 4].map(index => offeredModel('Used' + index, 20 + index, index));
+  const other = offeredModel('CodexOther', 10, 5);
+  other.efforts[0].time = 60;
+  data.details.publication.models = [...used, other];
+  data.details.subscriptions[0].reportedModels = used.map(model => model.id);
+  data.details.subscriptions[1].reportedModels = [other.id];
+  data.details.recentSessions = used.map((model, index) => ({
+    ...session(model.id, first, 'medium', '2026-11-04T12:00:00Z'), sessionRef: String(index), totalTokens: 10,
+  }));
+
+  const { top } = rendered('', { from, showAll: false });
+  assert.deepEqual(marks(top), {
+    Used1: 'used-model lit-model', Used2: 'used-model', Used3: 'used-model', Used4: 'used-model',
+    CodexOther: 'unknown-model',
+  });
+  const point = top.match(/data-model-id="CodexOther"[^>]*aria-label="([^"]+)"[^>]*><g><title>([^<]+)<\/title>/);
+  assert.ok(point);
+  for (const text of point.slice(1)) {
+    assert.match(text, /CodexOther/);
+    assert.doesNotMatch(text, /Unused/);
+  }
+});
+
 test('#3217: a point of unknown use has its own mark, lit or not, and only a model known unused has the ring', () => {
   const resting = marks(rendered('', { from: withIdle(), showAll: true }).top);
   assert.equal(resting.CodexIdle, 'unused-model');

@@ -140,12 +140,18 @@ import XCTest
         XCTAssertEqual(failedRow.state, .failed, "Producer result: " + String(describing: failedRow.reason.code))
         XCTAssertTrue(failedRow.accounts.isEmpty, "The real failed provider need not retain an account")
         XCTAssertEqual(app.composition.store.snapshot.delivery, delivery)
-        XCTAssertEqual(try items().map(\.title), chinese)
+        let zhProblem = failedRow.name.zh + "：读取失败 · 查看…"
+        XCTAssertEqual(try items().filter { $0.title == zhProblem }.count, 1)
+        XCTAssertEqual(try items().filter { $0.title != zhProblem }.map(\.title), chinese)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
-        XCTAssertEqual(try items().map(\.title), english)
+        let enProblem = failedRow.name.en + ": Couldn't read · Details…"
+        XCTAssertEqual(try items().filter { $0.title == enProblem }.count, 1)
+        XCTAssertEqual(try items().filter { $0.title != enProblem }.map(\.title), english)
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let index = try XCTUnwrap(menu.items.firstIndex { $0.title == enProblem })
         let shown = expectation(description: "The problem opens Settings › Subscriptions")
         surface.onShow = { shown.fulfill() }
-        await app.presentSettings(paneID: "subscriptions")
+        menu.performActionForItem(at: index)
         await fulfillment(of: [shown], timeout: 2)
         XCTAssertEqual(surface.shown, ["subscriptions"])
 

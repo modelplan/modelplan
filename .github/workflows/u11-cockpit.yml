@@ -196,7 +196,7 @@ jobs:
           echo "shard ${{ matrix.shard }}/${{ strategy.job-total }}" >> .tmp/u11/subject.txt
       - name: WebKit behaviour and callback counts (shard ${{ matrix.shard }}/${{ strategy.job-total }})
         timeout-minutes: 25
-        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npm run test:webkit --prefix desktop/cockpit -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=dot,../tests/cockpit/shard-reporter.mjs
       - name: Find the evidence specs in this shard
         id: where
         working-directory: desktop/cockpit

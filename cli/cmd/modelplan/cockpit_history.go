@@ -66,7 +66,11 @@ func (s sharedCockpit) cockpitHistory(ctx context.Context, view appserver.View, 
 				}
 			}
 			out.Projects = cockpitProjects(perf.Projects().WithImportedProjects(s.cache, now, importedProjects, imported), projectLabels(), view.PublicModels)
-			out.Usage = cockpitUsage(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
+			options := cockpitUsageOptions{coverage: appserver.CockpitDisplayCoverageEnabled(ctx)}
+			if view.Publication != nil {
+				options.publicationID = view.Publication.PublicationID
+			}
+			out.Usage = options.project(*perf, allowed, groups, projectLabels(), view.PublicModels, view.PublicSpeedTiers, view.PublicMultipliers...)
 			out.Cost = cockpitCost(*perf, allowed, view.PublicModels, view.PublicSpeedTiers, now, view.PublicMultipliers...)
 			if out.Cost != nil {
 				for source := range allowed {

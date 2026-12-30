@@ -10,7 +10,7 @@ const source = readFileSync(new URL(
 test('the installed TE menu receives the recovery state independently of widget visibility (#3842)', () => {
   const render = source.slice(source.indexOf('func renderMenu()'), source.indexOf('func applyMenuNotice('));
   const te = render.slice(render.indexOf('func statusMenuItems('));
-  assert.match(te, /SurfaceMenu\.status\(hasUpdate: update != nil, recovery: lifecyclePaused \? recovery : nil\)/);
+  assert.match(te, /SurfaceMenu\.status\(hasUpdate: update != nil, recovery: lifecyclePaused \? recovery : nil,\s*problem: problem\)/);
   assert.match(te, /if canRetry \{ actions\[\.refresh\] = [^\n]*refreshRows\(\)/);
   assert.match(render, /let canRetry = lifecyclePaused && dockPresentationGateOpen/);
   assert.match(render, /checked: \[\.showQuotaBar: widgetShown\]/);
@@ -19,7 +19,10 @@ test('the installed TE menu receives the recovery state independently of widget 
   const builder = readFileSync(new URL(
     '../../../native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/SurfaceMenu.swift',
     import.meta.url), 'utf8');
-  assert.match(builder, /hasUpdate \? \[\.update, \.separator\] : \[\]\s*if recovery != nil \{ rows \+= \[\.recovery, \.refresh, \.separator\] \}/);
+  assert.match(builder, /if hasUpdate \{ rows \+= \[\.update, \.separator\] \}\s*if recovery != nil \{ rows \+= \[\.recovery, \.refresh, \.separator\] \}/);
+  assert.match(te, /diagnosticMenuItem\(language: language, admitted: admitted, history: providerReadHistory,\s*onlyWithAnswer: usesTEMenuBar, unavailable: unavailableMemberRefreshes,\s*openDiagnostics: openDiagnostics\)/);
+  assert.match(builder, /recovery == nil && problem != nil \? \[\.problem\] : \[\]/);
+  assert.match(builder, /if key == \.problem, case \.status\(_, _, let problem\?\) = self \{ return problem \}/);
   assert.match(builder, /case \.refresh: return EngineRowsText.refresh/);
   assert.match(builder, /if key == \.recovery,[^\n]*\s*return \.init\(title: recovery\?\.value\(language\)\)/);
   assert.match(builder, /action: actions\[key\]/);

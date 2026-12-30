@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { effectiveAt } from '../../../calendar-data.js';
-import { cautionItems, type CautionItem } from '../../../caution.js';
+import { announcedDate, effectiveAt } from '../../../calendar-data.js';
+import { dayOffset } from '../../../calendar-time.js';
+import type { CautionItem } from '../../../caution.js';
+import { pagesFor } from '../../../display/pages.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { unreadableCause, unreadableCauseKey } from '../../../../shared/runtime/alert-sentence.js';
 import { tables } from '../../../../shared/runtime/i18n.js';
@@ -15,10 +17,7 @@ import type { TE } from '../state.js';
 import { escapeHTML as html, HOUR, tapePlateTime } from '../tape.js';
 
 export function paintReminderKey(c: TE, now: number) {
-  const visibleMembers = c.managedSubscriptions ? new Set(c.rows.map(row => row.id)) : null;
-  const reminders = c.model ? cautionItems(c.model.data, now, c.redBelow, c.yellowBelow, true, (member, window) =>
-    c.rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
-    .filter(item => item.topic !== 'advice' && (!visibleMembers || visibleMembers.has(item.member))) : [];
+  const reminders = pagesFor(c.model).alerts(c.rows, now, c.redBelow, c.yellowBelow, c.managedSubscriptions);
   const unreadIDs = reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []), c.appearance.teUpdateRead ? undefined : c.appearance.teUpdateReminder);
   c.openedAlertIDs = c.alerts ? c.openedAlertIDs ?? unreadIDs : null;
   const unreadCount = unreadIDs.length, reminderKey = c.get<HTMLButtonElement>('te-alert');
@@ -83,7 +82,9 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
     const forecast = item.quota?.runOutMinutes != null && item.quota.remaining > 0;
     let sentence = item.text[lang].replace(/。$/, '');
     const keychainBusy = item.failure?.code === 'keychain_temporarily_unavailable' ? item.failure : null;
-    if (keychainBusy) {
+    if (item.failure?.reason) {
+      sentence = words.keychainBusy.replace('{name}', item.failure.name[lang]).replace('{cause}', item.failure.reason[lang]);
+    } else if (keychainBusy) {
       sentence = words.keychainBusy.replace('{name}', keychainBusy.name[lang]).replace('{cause}', teQuotaWords[locale].keychainBusy);
     } else if (item.failure && unreadableCauseKey(item.failure.code, item.failure.tool)) {
       const { code, tool } = item.failure;
@@ -103,18 +104,17 @@ function reminderRows(c: TE, items: CautionItem[], now: number) {
       const { name: subscription, schedule, relative } = item.announced;
       // A quoted time is the published one. Only the middle of a range is rounded, as the tape and the calendar round it;
       // that, and a time published as approximate, is marked. A date-only schedule has no time to show; it may name
-      // several days (the last one counts whole), and the row shows the first, so more than one is marked too.
-      const from = Date.parse(schedule.from), point = Date.parse(schedule.through) === from;
-      const dated = schedule.precision === 'date';
-      const at = point && !dated ? from : relative?.middle ?? effectiveAt(schedule)!;
-      const about = dated ? new Date(from).toDateString() !== new Date(schedule.through).toDateString() :
-        !point || schedule.precision === 'approximate';
+      // the date is approximate when the window covers more than one local day. Its end is exclusive.
+      const from = Date.parse(schedule.from), through = Date.parse(schedule.through), point = through === from;
+      const date = announcedDate(schedule, now);
+      const at = date?.at ?? (point ? from : relative?.middle ?? effectiveAt(schedule)!);
+      const about = date ? through > from && dayOffset(from, through - 1) > 0 : !point || schedule.precision === 'approximate';
       if (relative) {
         const time = relativeMoment(at, { now, lang: locale });
         sentence = String(tables[locale][relative.key]).replace('{s}', subscription[lang])
           .replace('{at}', about ? words.about.replace('{time}', time) : time);
       } else {
-        const when = dated ? teEventMonthDay[locale](new Date(at)) : moment(at);
+        const when = date ? teEventMonthDay[locale](new Date(at)) : moment(at);
         sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
       }
     } else if (name && item.quota) {

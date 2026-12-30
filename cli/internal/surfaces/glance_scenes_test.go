@@ -103,6 +103,9 @@ func tableScenes() []scene {
 		// Each account was last read on its own day, which its "?" row names (#2990). The one the network fails has no row.
 		{Name: "causes", input: []sub{lost("zai", rows.CodeNetwork), lost("codex", rows.CodeLoginExpired),
 			aged(lost("claude", rows.CodeHTTP403), 4*day), aged(lost("cursor", rows.CodeKeychainDenied), 5*day), lost("kimi", rows.CodeHTTP401)}},
+		// A saved key that is refused, beside kept numbers and without any: the sentence must fit both places (#3313).
+		{Name: "saved_key_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeSavedKeyRefused, read0920), lasting("claude")}},
+		{Name: "saved_key_lost", input: []sub{lost("zai", rows.CodeSavedKeyRefused), lasting("claude")}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},

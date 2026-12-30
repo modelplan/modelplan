@@ -1275,10 +1275,15 @@ actor EntrySyntheticClient: EngineClient {
         let reply = try EngineReply(envelope: .init(sessionId: delivery.sessionID, storeEpoch: delivery.floor.storeEpoch,
             consentGeneration: 1, data: failed), delivery: delivery)
         await app.composition.store.consume(.rowsChanged(reply, invalidRowCount: failed.projection.invalidRowCount))
-        XCTAssertEqual(try items().map(\.title), chinese)
+        let zhProblem = "合成账户：读取失败 · 查看…"
+        XCTAssertEqual(try items().filter { $0.title == zhProblem }.count, 1)
+        XCTAssertEqual(try items().filter { $0.title != zhProblem }.map(\.title), chinese)
         _ = try await editor.commit(SettingsB21Edit.language(.english))
-        XCTAssertEqual(try items().map(\.title), english)
-        await app.presentSettings(paneID: "subscriptions")
+        let enProblem = "Synthetic account: Couldn't read · Details…"
+        XCTAssertEqual(try items().filter { $0.title == enProblem }.count, 1)
+        XCTAssertEqual(try items().filter { $0.title != enProblem }.map(\.title), english)
+        let problem = try XCTUnwrap(try items().first { $0.title == enProblem })
+        _ = try XCTUnwrap(problem.target as? NSObject).perform(try XCTUnwrap(problem.action), with: problem)
         await surface.waitForShow()
         XCTAssertEqual(surface.pane, "subscriptions", "master spec S2: the health line opens Settings › 订阅")
     }
@@ -1303,8 +1308,9 @@ actor EntrySyntheticClient: EngineClient {
             activateSettings: {})
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let problems = try XCTUnwrap(app.liveStatusMenu).items.filter { $0.title == "Synthetic account: Reading stale · Details…" }
-        XCTAssertTrue(problems.isEmpty)
-        await app.presentSettings(paneID: "subscriptions")
+        XCTAssertEqual(problems.count, 1, "Multiple members from one provider produce one diagnostic line")
+        let problem = try XCTUnwrap(problems.first)
+        _ = try XCTUnwrap(problem.target as? NSObject).perform(try XCTUnwrap(problem.action), with: problem)
         await surface.waitForShow()
         XCTAssertEqual(surface.pane, "subscriptions", "master spec S2: the health line opens Settings › 订阅")
         let id = "aaaaaaaaaaaaaaaa"

@@ -3,8 +3,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/swiftwire"
 	"os"
 	"path/filepath"
@@ -34,7 +36,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	messages, err := json.MarshalIndent(rows.SummaryCatalog(), "", "  ")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	outputs := map[string][]byte{
+		filepath.Join(*root, "schema/app-cli/display-messages.json"):                                    append(messages, '\n'),
 		filepath.Join(*root, "clients/swift/ModelPlanWire/Sources/ModelPlanWire/OfflineSurfaces.swift"): offline,
 		filepath.Join(*root, "clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift"):       generated,
 		filepath.Join(*root, "schema/app-cli/child-environment.json"):                                   environment,
