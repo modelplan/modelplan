@@ -26,7 +26,8 @@ import XCTest
     }
     private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(2)
+        // How fast it opens is measured elsewhere; a busy test Mac once stood still for more than 3 s here.
+        let deadline = Date().addingTimeInterval(15)
         while glance.phase != phase, Date() < deadline { wait(0.02) }
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
